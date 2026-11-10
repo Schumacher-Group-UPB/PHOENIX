@@ -19,90 +19,95 @@ struct GuiContext;
 
 /**
  * @brief "Setup" workspace: the window that exists INSTEAD of the Control window
- *        while no run is active (AppMode::Setup).
+ * while no run is active (AppMode::Setup).
  *
- * It is where the next run is configured and launched, with two tabs:
- * "Configure" (the workspace, structural and launch settings) and "Project"
- * (import a .phoenix, additive export-at-end).
+ * It configures and launches the next run through two tabs: "Configure" (workspace,
+ * structural and launch settings) and "Project" (import a .phoenix, additive
+ * export-at-end). It owns:
  *
- * What lives in Configure and why:
+ *  - The workspace directory. Each launch gets its own <workspace>/run_NNN/ subfolder;
+ *    layouts and configs stay at the root.
+ *  - The six STRUCTURAL parameters. They have no registry setter on purpose (config
+ *    load and timeline replay both walk `d.set` unconditionally), so they are staged
+ *    as TEXT in the shared SetupModel and merged by composeLaunchRunstring().
+ *  - The launch-critical combos (precision, backend, device, iterator), which do have
+ *    setters and are driven straight through the registry.
  *
- *  - The workspace directory. Everything a run writes goes under it, and each
- *    launch gets its own <workspace>/run_NNN/ subfolder; layouts and configs
- *    stay at the root.
- *  - The six STRUCTURAL parameters. They have no registry setter on purpose
- *    (--config load and timeline replay both walk `d.set` unconditionally, so a
- *    setter would let a config load change N under a running solver), so they
- *    are staged as TEXT in the shared SetupModel and merged into the launch
- *    runstring by composeLaunchRunstring().
- *  - The launch-critical combos (precision, backend, device, iterator). These DO
- *    have setters and are driven straight through the registry — in Setup edit
- *    context, where `requires_restart` is vacuous.
- *
- * Everything else — physics, time control, output — is edited in the ordinary
- * Parameters window, which is available in both modes.
+ * Everything else is edited in the ordinary Parameters window, available in both modes.
  */
 class SetupWindow {
    public:
-    /**
-     * @brief Non-closable, like the Control window it replaces: closing the only way to
-     *        start a run would leave the application with no way forward.
-     */
-    bool open = true;
+    bool open = true; ///< Non-closable, like the Control window it replaces: closing the only way to start a run would leave the application with no way forward.
 
-    /** @brief Render the Setup workspace. */
+    /**
+     * @brief Draws the Setup window and its tab bar.
+     * The ImGui id stays "Setup##setup" because users' imgui.ini dock layouts
+     * reference it. On the first real render the Configure tab is forced, so a fresh
+     * start never lands on Project; a programmatic jump (menu "Load Project...", a
+     * boot import) still wins, and an offscreen screenshot capture must not consume
+     * that one-shot because it forces its own tab.
+     * @param[in,out] ctx [GuiContext&] TODO
+     */
     void render( GuiContext& ctx );
 
     /**
-     * @brief The window's tabs (label + body): Configure and Project.
-     *
-     * The single source of truth: render() draws them via tabBar(), and
-     * buildWindowTable() reads the labels from the same call, so both are
-     * automatically screenshot candidates. (These were plain buttons before, only
-     * so the Project tab could be force-selected; tabBar()'s force index and
-     * ctx.screenshot_force_tab cover that now.)
+     * @brief The window's tabs (label + body): Configure and Project. The single source
+     * of truth: render() draws them via tabBar(), and buildWindowTable() reads the
+     * labels from the same call, so both are automatically screenshot candidates.
+     * @param[in,out] ctx [GuiContext&] TODO
+     * @return [std::vector<TabPage>] TODO
      */
     std::vector<TabPage> tabs( GuiContext& ctx );
 
     /**
-     * @brief Called by GuiApp when a deferred launch request was rejected at the frame
-     *        boundary, so the failure lands in the same report list the Validate button
-     *        fills instead of only in a toast.
+     * @brief Records a deferred launch request rejected at the frame boundary, so the
+     * failure lands in the same report list the Validate button fills.
+     * @param[in] ok [bool] TODO
+     * @param[in] errors [std::vector<std::string>] TODO
+     * @param[in] warnings [std::vector<std::string>] TODO
      */
     void setLaunchReport( bool ok, std::vector<std::string> errors, std::vector<std::string> warnings );
 
    private:
     /**
-     * @brief Render the Configure tab: system, workspace, grid, device, solver
-     *        and launch groups, each an inline section under its own
-     *        SeparatorText header.
+     * @brief Render the Configure tab: system, workspace, grid, device, solver and
+     * launch groups, each an inline section under its own SeparatorText header.
+     * The system picker is a row of selector cards rather than a dropdown because the
+     * built-ins are few and always present: each card shows the document's title and
+     * description, and clicking one only stages it for the next launch — a switch
+     * rebuilds the session, so it must never fire from the picker itself. Every
+     * section renders inline under its own SeparatorText header. The workspace row
+     * normalises its trailing separator the way FileHandler::init does and moves both
+     * path fields, which is safe because no run exists yet.
+     * @param[in,out] ctx [GuiContext&] TODO
      */
     void renderConfigureTab( GuiContext& ctx );
-    /** @brief Render the Project tab: inline import review + additive export-at-end. */
+    /**
+     * @brief Render the Project tab: inline import review + additive export-at-end.
+     * A staged import replaces the whole body with its review, so the toggles are only
+     * offered while nothing is staged. Clearing drops the staged import but keeps the
+     * export-at-end and start-paused settings, which belong to the launch, not to the
+     * project.
+     * @param[in,out] ctx [GuiContext&] TODO
+     */
     void renderProjectTab( GuiContext& ctx );
-    /** @brief Raise a deferred import request, launching the run when @p run_now. */
+    /**
+     * @brief Raise a deferred import request, launching the run when @p run_now.
+     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in] run_now [bool] True for "Import & run now".
+     */
     void raiseImport( GuiContext& ctx, bool run_now );
 
-    /** @brief Edit buffer for the workspace path, seeded from the live --path once. */
-    char workspace_buf_[512] = {};
+    char workspace_buf_[512] = {}; ///< Edit buffer for the workspace path, seeded from the live --path once.
     bool workspace_synced_   = false; ///< whether the buffer was seeded
 
-    /**
-     * @brief X/Y link toggles for the Grid size / System size rows. When on,
-     *        editing one axis mirrors the other.
-     */
-    bool grid_link_   = false;
-    bool system_link_ = false;
+    bool grid_link_   = false; ///< X/Y link toggles for the Grid size / System size rows: editing one axis mirrors the other.
+    bool system_link_ = false; ///< TODO
 
-    /** @brief Edit buffer + sync flag for the export-at-end path (SetupModel::export_path). */
-    char export_buf_[512] = {};
+    char export_buf_[512] = {}; ///< Edit buffer + sync flag for the export-at-end path (SetupModel::export_path).
     bool export_synced_   = false; ///< whether the buffer was seeded
 
-    /**
-     * @brief Import review (Project tab): file, its manifest and the per-member
-     *        restore toggles, staged into SetupModel on "Import".
-     */
-    char         import_path_[512] = {};
+    char         import_path_[512] = {}; ///< Import review (Project tab): file, its manifest and the per-member restore toggles, staged into SetupModel on "Import".
     std::string  last_import_loaded_;              ///< file the manifest was last read from
     bool         import_manifest_loaded_ = false;  ///< whether a manifest is loaded
     PhoenixManifest import_manifest_;              ///< the loaded manifest
@@ -111,37 +116,27 @@ class SetupWindow {
                  import_restore_layout_ = true, import_restore_snapshots_ = true,
                  import_restore_timeline_ = true;
 
-    /** @brief Last Validate result, rendered as a list until the next Validate/Launch. */
-    std::vector<std::string> report_errors_;
-    std::vector<std::string> report_warnings_;
+    std::vector<std::string> report_errors_; ///< Last Validate result, rendered as a list until the next Validate/Launch.
+    std::vector<std::string> report_warnings_; ///< TODO
     bool                     report_ok_   = false; ///< whether validation passed
     bool                     have_report_ = false; ///< whether a report exists
 
-    /**
-     * @brief Backing store for the editable runstring. It is re-synced from the
-     *        composed configuration whenever that changes and the box is not
-     *        dirty; once the user edits it, the edits win until the reset icon
-     *        clears the dirty flag.
-     */
-    std::vector<char> runstring_buf_;
-    std::string       runstring_cache_;
-    bool              runstring_dirty_ = false;
+    std::vector<char> runstring_buf_; ///< Backing store for the editable runstring. Re-synced from the composed configuration whenever that changes and the box is not dirty; once the user edits it, the edits win until the reset icon clears the dirty flag.
+    std::string       runstring_cache_; ///< TODO
+    bool              runstring_dirty_ = false; ///< TODO
+
+    bool tabs_initialized_ = false; ///< One-shot: on the first render, force the Configure tab unless a programmatic jump (menu "Load Project...", boot import) asked for Project.
+
+    float launch_spinner_ = 0.f; ///< Phase accumulator for the launch-progress spinner.
 
     /**
-     * @brief One-shot: the first time the window renders, force the Configure tab
-     *        unless a programmatic jump (menu "Load Project...", boot import) asked
-     *        for Project. Without this, ImGui opens on whichever tab it happened to
-     *        select last.
+     * @brief Read the import manifest when the selected file changes.
+     * Reading the manifest is also what re-seeds the restore toggles, so a file that
+     * fails to read leaves them untouched rather than half-set.
      */
-    bool tabs_initialized_ = false;
-
-    /** @brief Phase accumulator for the launch-progress spinner. */
-    float launch_spinner_ = 0.f;
-
-    /** @brief Read the import manifest when the selected file changes. */
     void readImportManifestIfChanged();
 };
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

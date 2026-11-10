@@ -1,3 +1,8 @@
+/**
+ * @file tracked_topology.cpp
+ * @brief Engine registration and overlay caching for tracked vortex regions.
+ */
+
 #include "gui/windows/tracked_topology.hpp"
 
 #ifdef SFML_RENDER
@@ -82,7 +87,7 @@ void TrackedTopologySeries::sample( GuiContext& ctx ) {
     if ( !eng ) return;
 
     std::unique_lock<std::mutex> lk;
-    if ( !ctx.solver_ctl.lockDisplay( lk ) ) return; // solver publishing; retry next frame
+    if ( !ctx.solver_ctl.lockDisplay( lk ) ) return;
     for ( auto& tr : tracks ) {
         if ( tr.engine_idx < 0 ) continue;
         PHOENIX::Analysis::TopologySeriesView v;
@@ -101,6 +106,6 @@ const TrackedTopology* TrackedTopologySeries::forMatrix( const std::string& matr
     return nullptr;
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

@@ -1,3 +1,8 @@
+/**
+ * @file topology.cpp
+ * @brief Winding-number integration and vortex detection over phase fields.
+ */
+
 #include "analysis/topology.hpp"
 
 #include <algorithm>
@@ -12,23 +17,29 @@ namespace PHOENIX::Analysis {
 
 namespace {
 
-constexpr double kPi = 3.14159265358979323846264338327950288;
-constexpr double kTwoPi = 2.0 * kPi;
+constexpr double kPi = 3.14159265358979323846264338327950288; ///< TODO
+constexpr double kTwoPi = 2.0 * kPi; ///< TODO
 
-/** @brief Wrap a phase difference into (-pi, pi]. */
+/**
+ * @brief Wrap a phase difference into (-pi, pi].
+ * @param[in] a [double] TODO
+ * @return [double] TODO
+ */
 inline double wrapPi( double a ) {
     const double r = std::fmod( a + kPi, kTwoPi );
     return ( r < 0.0 ? r + kTwoPi : r ) - kPi;
 }
 
-/** @brief Vortex candidate before transitive clustering. */
+/**
+ * @brief Vortex candidate before transitive clustering.
+ */
 struct Candidate {
-    double x = 0.0;
-    double y = 0.0;
-    double amp = 0.0;
+    double x = 0.0; ///< TODO
+    double y = 0.0; ///< TODO
+    double amp = 0.0; ///< TODO
 };
 
-} // namespace
+}
 
 int windingNumber( const TopologyField& f, double cx, double cy, double radius ) {
     if ( !f.valid() || radius <= 0.0 ) return 0;
@@ -39,10 +50,6 @@ int windingNumber( const TopologyField& f, double cx, double cy, double radius )
     const int n_pts = std::max( 64, (int)std::ceil( kTwoPi * radius / step ) );
     std::vector<Type::complex> psi( (std::size_t)n_pts );
 
-    // Bilinear sample of the field at a physical point. Nearest-neighbour
-    // sampling collapses many loop samples onto the same few cells for a small
-    // refinement circle, which aliases the phase of a strong core (|m| > 1) and
-    // reports the wrong charge; interpolating keeps the phase continuous.
     const auto sample = [&]( double x, double y ) -> Type::complex {
         const double fx = ( x - f.x0 ) / f.dx;
         const double fy = ( y - f.y0 ) / f.dy;
@@ -96,10 +103,6 @@ std::vector<Vortex> findVortices( const TopologyField& f, int min_radius, double
         }
     }
 
-    // Local-minimum mask of the amplitude field: a cell is a local minimum when
-    // it is no higher than any neighbour and strictly lower than at least one.
-    // Flat regions have no such cell, so requiring the core corner to be one
-    // rejects their phase noise while keeping every true (dipping) core.
     std::vector<char> local_min( stride * (std::size_t)nr, 0 );
     for ( int i = 0; i < nr; ++i ) {
         for ( int j = 0; j < nc; ++j ) {
@@ -126,7 +129,6 @@ std::vector<Vortex> findVortices( const TopologyField& f, int min_radius, double
     const auto col_x = [&]( int j ) { return f.x0 + (double)j * f.dx; };
     const auto row_y = [&]( int i ) { return f.y0 + (double)i * f.dy; };
 
-    // Nearest-cell amplitude lookup, used by the optional core-dip check.
     const auto ampAt = [&]( double x, double y ) {
         const long ix = std::lround( ( x - f.x0 ) / f.dx );
         const long iy = std::lround( ( y - f.y0 ) / f.dy );
@@ -203,10 +205,6 @@ std::vector<Vortex> findVortices( const TopologyField& f, int min_radius, double
 
     if ( candidates.empty() ) return {};
 
-    // Defensive cap: a degenerate field (e.g. a heavily oscillating real part)
-    // can mark almost every cell as a candidate. The clustering below is linear,
-    // but the per-cluster winding refinement is not free; refuse rather than
-    // stall a live GUI frame.
     if ( candidates.size() > 200000 ) return {};
 
     const double radius = 2.0 * std::max( std::abs( f.dx ), std::abs( f.dy ) );
@@ -215,10 +213,6 @@ std::vector<Vortex> findVortices( const TopologyField& f, int min_radius, double
     const std::size_t n = candidates.size();
     std::vector<Vortex> out;
 
-    // Spatial-hash union-find clustering: bucket candidates into cells of side
-    // `link` and only compare within the 3x3 neighbourhood. This is near-linear
-    // for the sparse core / zero-line candidates a topology field yields, unlike
-    // the all-pairs O(K^2) scan that stalled on real-component (`re`) fields.
     const auto cell_of = [&]( double v ) { return (long long)std::floor( v / link ); };
     const auto key_of  = []( long long gx, long long gy ) {
         return ( (std::uint64_t)(std::uint32_t)gx << 32 ) | (std::uint64_t)(std::uint32_t)gy;
@@ -289,8 +283,6 @@ std::vector<Vortex> findVortices( const TopologyField& f, int min_radius, double
         if ( q == 0 ) continue;
 
         if ( min_dip > 0.0 ) {
-            // Reject flat-region phase noise: a genuine core dips well below the
-            // amplitude of the ring around it; noise does not.
             const double ring_r = 6.0 * std::max( std::abs( f.dx ), std::abs( f.dy ) );
             double       sum = 0.0;
             constexpr int kRing = 16;
@@ -316,4 +308,4 @@ std::vector<Vortex> findVortices( const TopologyField& f, int min_radius, double
     return out;
 }
 
-} // namespace PHOENIX::Analysis
+}

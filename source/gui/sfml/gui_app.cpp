@@ -1,3 +1,8 @@
+/**
+ * @file gui_app.cpp
+ * @brief The GUI application shell: launch/stop lifecycle, per-frame sequence and the facade.
+ */
+
 #include "gui/phoenix_gui.hpp"
 
 #include <iostream>
@@ -41,8 +46,8 @@
 #include "gui/panels/matrix_panel_window.hpp"
 #include "gui/panels/panel_manager.hpp"
 #include "gui/render/panel_export.hpp"
-#include "gui/widgets/gui_widgets.hpp" // stripImGuiId (result-panel retitling)
-#include "gui/widgets/plot_controls.hpp" // exportDir / exportFileName (screenshot export)
+#include "gui/widgets/gui_widgets.hpp"
+#include "gui/widgets/plot_controls.hpp"
 #include "gui/windows/overview_window.hpp"
 #include "gui/windows/snapshot_manager.hpp"
 #include "gui/windows/tracked_cuts.hpp"
@@ -60,16 +65,19 @@ namespace PHOENIX::Gui {
 namespace {
 
 /**
- * @brief Wall-clock stage timer for the launch path.
- *
- * Launch used to be one opaque synchronous block; these lines make a slow
- * launch attributable at a glance ("Launch: initializeSolver 1420.3 ms") instead
- * of guessing. They run once per launch, so the log cost is irrelevant.
+ * @brief Wall-clock stage timer for the launch path; logs a stage that took at least 5 ms.
  */
 struct StageTimer {
-    const char*                            name;
-    std::chrono::steady_clock::time_point  t0 = std::chrono::steady_clock::now();
+    const char*                            name; ///< TODO
+    std::chrono::steady_clock::time_point  t0 = std::chrono::steady_clock::now(); ///< TODO
+    /**
+     * @brief TODO
+     * @param[in] n [const char*] TODO
+     */
     explicit StageTimer( const char* n ) : name( n ) {}
+    /**
+     * @brief TODO
+     */
     ~StageTimer() {
         const double ms = std::chrono::duration<double, std::milli>(
                               std::chrono::steady_clock::now() - t0 ).count();
@@ -79,8 +87,13 @@ struct StageTimer {
     }
 };
 
-// Normalise a matrix name (lowercase, strip _/space/-) so a CLI analysis spec
-// can name a matrix by its declared name or its display label.
+/**
+ * @brief Lowercases a matrix name and drops underscores, spaces and hyphens.
+ * Both the declared name and the display label reduce to one key, so a CLI analysis spec can
+ * name a matrix either way.
+ * @param[in] raw [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string normalizeMatrixName( const std::string& raw ) {
     std::string n;
     for ( char c : raw ) {
@@ -91,9 +104,14 @@ std::string normalizeMatrixName( const std::string& raw ) {
     return n;
 }
 
-// Index of the MatrixRegistry row matching `name`, or -1 when no row does.
-// Resolution is document-driven: the declared matrix name first, then the
-// display label, then the declared group tag (first member).
+/**
+ * @brief Index of the matrix registry row matching @p name, or -1 when no row does.
+ * Tried in document order: the declared matrix name, then the display label, then the declared
+ * group tag (its first member).
+ * @param[in] ctx [const GuiContext&] TODO
+ * @param[in] name [const std::string&] TODO
+ * @return [int] TODO
+ */
 int findMatrixRow( const GuiContext& ctx, const std::string& name ) {
     const std::string want = normalizeMatrixName( name );
     if ( want.empty() ) return -1;
@@ -108,22 +126,23 @@ int findMatrixRow( const GuiContext& ctx, const std::string& name ) {
     return -1;
 }
 
-} // namespace
+}
 
-// GuiApp - application shell: owns all services, models and
-// windows, runs the per-frame event/update/render sequence.
-
+/**
+ * @brief TODO
+ */
 class GuiApp {
    public:
-    // Init-list order follows declaration order (session_, then solver_ctl_,
-    // then timeline_recorder_, then ctx_ last). ctx_ must stay last: it
-    // aggregates references/pointers to every member above it.
-    //
-    // solver_ctl_ and timeline_recorder_ bind to session state that exists as
-    // soon as the session does: system() and system().timeline are always
-    // valid, and session.solver() is read for its CURRENT value — null at boot
-    // unless -start was given. attachSystem/attachSolver/attach rebind all three
-    // when a Launch replaces the session.
+    /**
+     * @brief Binds the services to @p session and seeds the aggregated context.
+     * Members initialise in declaration order with ctx_ last, since it aggregates references to
+     * every member above it. solver_ctl_ and timeline_recorder_ bind to session state that exists
+     * as soon as the session does; attachSystem/attachSolver/attach rebind all three when a Launch
+     * replaces the session.
+     * @param[in,out] session [SimulationSession&] TODO
+     * @param[in] project [const ProjectDirective&] TODO
+     * @param[in] boot_tokens [const std::vector<std::string>&] TODO
+     */
     explicit GuiApp( SimulationSession& session, const ProjectDirective& project,
                      const std::vector<std::string>& boot_tokens )
         : session_( &session ),
@@ -136,51 +155,47 @@ class GuiApp {
                 env_histories_, matrix_stats_, snapshots_, timeline_recorder_, notifications_, windows_,
                 popouts_, catalog_, setup_ } {}
 
-    // The session currently being displayed. GuiMode::run needs it for the
-    // end-of-application teardown, which must act on whatever is current rather
-    // than on the boot session it happens to own.
+    /**
+     * @brief The session currently displayed.
+     * End-of-application teardown must act on whatever session is current, not on the boot
+     * session this object happens to own.
+     * @return [SimulationSession&] TODO
+     */
     SimulationSession& session() { return *session_; }
 
+    /**
+     * @brief Joins any launch worker, then tears the surfaces down in order.
+     * A launch still building must be joined before anything it touches is destroyed; an
+     * un-consumed future would destroy the finished session itself. Popouts and the capture
+     * surface go before the main surface, which must not leave other ImGui-SFML contexts
+     * registered behind it.
+     */
     ~GuiApp() {
-        // A launch still building on the worker must be joined before anything
-        // it touches is torn down; an un-consumed future destroys the finished
-        // session itself (its destructor halts + releases the solver).
         if ( launch_job_ ) {
             if ( launch_job_->thread.joinable() ) launch_job_->thread.join();
             launch_job_.reset();
         }
-        // Popouts first: destroying the main surface must not leave other
-        // ImGui-SFML contexts registered behind it. The offscreen capture
-        // surface goes with them (it restores the main context on teardown).
         popouts_.shutdown();
         exporter_.shutdown();
         surface_.destroy();
     }
 
-    // One-time application setup: everything that belongs to the PROCESS rather
-    // than to a run. None of it may be redone per session — recreating the
-    // surface would destroy the live ImGui/ImPlot contexts and every popout with
-    // them, and rebuilding the colormaps would invalidate the ImPlot colormap
-    // ids the panels already hold.
+    /**
+     * @brief One-time application setup: everything that belongs to the process, not to a run.
+     * None of it may be redone per session: recreating the surface would destroy the live
+     * ImGui/ImPlot contexts and every popout with them, and rebuilding the colormaps would
+     * invalidate the colormap ids the panels already hold. The capture surface is created here so
+     * its hidden host window never appears at the moment of a capture; init() then lands back on
+     * the main surface.
+     * @note A boot `--project export` seeds the Setup checkbox and also registers the end-of-run
+     * write on the boot session, which never passes through the Setup Launch path below.
+     */
     void init() {
         colormaps_.build();
-        surface_.create( 1920, 1080, "PHOENIX", colormaps_, /*docking=*/true, "imgui.ini" );
-        // Create the offscreen capture surface now so the small hidden host window
-        // is never created (and briefly shown) at the moment of a capture. Its
-        // create() leaves the offscreen ImGui context current, so land back on the
-        // main surface for the rest of init().
+        surface_.create( 1920, 1080, "PHOENIX", colormaps_, true, "imgui.ini" );
         exporter_.ensureCreated();
         surface_.makeCurrent();
 
-        // A boot `--project export ...` pre-checks the Setup's "Export at end"
-        // (the CLI flag is headless by intent, but seeding the checkbox keeps the
-        // same persistence visible when the same command boots the GUI).
-        //
-        // It must ALSO register the end-of-run write on the boot session itself:
-        // with `-start` GuiMode::run builds and runs that session directly, never
-        // going through the Setup Launch path below, so without this the boot run
-        // finishes without writing its .phoenix. (Headless registers the same way
-        // in Harness::runSimulation.)
         if ( project_directive_.verb == ProjectDirective::Verb::Export ) {
             setup_.export_project = true;
             setup_.export_path    = project_directive_.export_path;
@@ -192,58 +207,35 @@ class GuiApp {
                 } );
             }
         }
-        // A boot `--project import ...` opens the Setup on its Project tab so the
-        // user is one Import away from continuing a saved run.
         if ( project_directive_.verb == ProjectDirective::Verb::Import )
             ctx_.goto_setup_project_tab = true;
 
-        // The boot session may already have a solver (`-start`), but its worker
-        // thread is started by GuiMode::run AFTER this GUI exists: the per-frame
-        // refresh in doFrame() is what keeps SolverControl's "worker live" flag
-        // in step, so nothing is set here.
-
-        // The boot session exists but usually has NO solver: GuiMode::run only
-        // initializes one when -start was given. onSessionLaunched() handles both
-        // (its registry builds have parameter-only fallbacks), and the mode
-        // follows from whether a solver came out of it.
         onSessionLaunched();
     }
 
-    // Per-session setup: everything bound to ONE run. Split out of init() so the
-    // same work can be redone for a later run without touching the process-level
-    // state above.
+    /**
+     * @brief Per-session setup: everything bound to one run.
+     * Split out of init() so the same work is redone for a later run without touching the
+     * process-level state. The default layout is auto-loaded once per process, not once per
+     * session, because loadLayout() rebuilds the panel set and would throw away the previous
+     * run's retained result panels. A live view is added only when a solver exists and no live
+     * panel survived; retained result panels must not count as live ones.
+     */
     void onSessionLaunched() {
         auto& sys = session_->system();
 
-        // A new run invalidates the previous run's summary; keeping the window
-        // open is fine, it simply returns to its "run in progress" placeholder.
         windows_.run_summary.reset();
 
-        // Keep the picker's catalogue in step with the system this session
-        // actually runs: a `--system <path>` (or a `.phoenix` embedded
-        // definition) must be selectable and re-embeddable from the picker.
         catalog_.noteActive( sys.system_name, PHOENIX::System::activeSystemText() );
 
-        // The two registries are the only device-backed part of this. Both take
-        // the build( Solver& ) path whenever a solver exists; the parameter-only
-        // fallbacks keep the GUI renderable for a session that has none.
         if ( Solver* solver = session_->solver() )
             matrices_.build( *solver );
         else
-            matrices_.detach(); // keeps existing labels, drops every device pointer
+            matrices_.detach();
 
         env_histories_.build( sys );
         matrix_stats_.rebuild( ctx_ );
 
-        // Auto-load a saved default layout if present — replaces the default
-        // single-panel split. From the WORKSPACE root, not the run directory:
-        // a layout describes the workspace, and each launch's run_NNN/ is new
-        // and would never contain one.
-        //
-        // ONCE per process, not once per session: loadLayout() rebuilds the
-        // panel set from the file, which on a relaunch would throw away the
-        // previous run's retained result panels — the exact thing a Stop went to
-        // some trouble to keep.
         if ( !layout_autoloaded_ ) {
             layout_autoloaded_        = true;
             const std::string def     = sys.filehandler.workspacePath + "default.layout";
@@ -251,11 +243,6 @@ class GuiApp {
                 applyLayout( def );
         }
 
-        // A live view only makes sense with a solver. In Setup mode there is
-        // nothing to display, and a placeholder panel created against the
-        // pre-launch grid would carry the wrong image dimensions into the run.
-        // "No panels at all" is the wrong test after a relaunch, because the
-        // previous run's frozen RESULT panels are still there.
         if ( session_->hasSolver() ) {
             bool has_live_panel = false;
             for ( const auto& p : panels_.panels )
@@ -269,37 +256,26 @@ class GuiApp {
         else
             envelopes_.buildFromSystem( sys );
 
-        // Register the headless analysis specs parsed from the command line into
-        // the GUI's own live models, so the Time Evolution / Kymograph / Overview
-        // windows display them. Done once per process (a relaunch re-runs
-        // onSessionLaunched, and the registered points must not be duplicated).
         registerCliAnalysis();
 
         windows_.parameters.initDefaults( sys );
 
-        // The structural staging is seeded from whatever configuration is now
-        // loaded, so the Setup window and the Developer tab open on the values
-        // this session actually uses.
         setup_.seedFrom( sys );
 
-        // The mode IS "does a solver exist": there is no third state, and
-        // deriving it here means a failed launch cannot leave the GUI in Running
-        // mode with nothing to control.
         ctx_.mode = session_->hasSolver() ? AppMode::Running : AppMode::Setup;
 
-        // "Start paused" is an explicit Setup checkbox; honouring it here means
-        // the pause is in place before the worker thread is started.
         solver_ctl_.setPaused( ctx_.mode == AppMode::Running && setup_.start_paused );
     }
 
-    // Seed the GUI's tracked-point / tracked-cut / matrix-stats models from the
-    // CLI analysis specs (--trackPoint / --trackCut / --matrixStats), so a
-    // headless-style runstring launched into the GUI shows the same analysis
-    // windows. The spec's `matrix` name is resolved against the active Matrix
-    // Registry labels with a document-driven resolver (see findMatrixRow above).
+    /**
+     * @brief Seeds the tracked-point, tracked-cut and topology models from the CLI analysis specs.
+     * A spec's matrix name is resolved against the registry with findMatrixRow(). Runs once per
+     * process, since a relaunch re-enters onSessionLaunched() and the registered entities must not
+     * be duplicated.
+     */
     void registerCliAnalysis() {
         if ( cli_analysis_registered_ ) return;
-        if ( !session_->hasSolver() ) return; // labels need a built registry for isComplex()
+        if ( !session_->hasSolver() ) return;
         auto& sys = session_->system();
 
         bool point_added = false, cut_added = false, topology_added = false;
@@ -311,7 +287,6 @@ class GuiApp {
 
             TrackedPoint tp;
             tp.matrix_idx = mi;
-            // The session store built one point entity per CLI spec, in order.
             tp.engine_idx = (int)si;
             tp.col        = spec.col;
             tp.row        = spec.row;
@@ -357,9 +332,6 @@ class GuiApp {
             cut_added = true;
         }
 
-        // Topology tracks: the session registered one engine entity per CLI
-        // spec, in order, so engine_idx == si regardless of whether the matrix
-        // row resolves. The GUI model only adds label/registry bookkeeping.
         for ( std::size_t si = 0; si < sys.analysis_topology_tracks.size(); ++si ) {
             const auto& spec = sys.analysis_topology_tracks[si];
             const int mi = findMatrixRow( ctx_, spec.matrix );
@@ -376,8 +348,6 @@ class GuiApp {
             topology_added = true;
         }
 
-        // matrixStats needs no seeding: the Overview readout already records every
-        // registry row; the CLI spec merely names which ones the user cares about.
         if ( !sys.analysis_matrix_stats.empty() )
             ctx_.windows.overview.open = true;
 
@@ -385,8 +355,6 @@ class GuiApp {
         if ( cut_added )      ctx_.windows.tracked_cuts.open   = true;
         if ( topology_added ) ctx_.windows.topology.open       = true;
 
-        // Observables are system-declared or GUI-defined; mode tracks are read
-        // straight off the engine by the Mode window.
         const bool has_observables = !sys.analysis_observables.empty();
         if ( has_observables )              ctx_.windows.observables.open = true;
         if ( !sys.analysis_mode_tracks.empty() ) ctx_.windows.mode.open  = true;
@@ -396,91 +364,38 @@ class GuiApp {
                                    || has_observables || !sys.analysis_mode_tracks.empty();
     }
 
-    // End the run and keep everything it produced.
-    //
-    // Called from a FRAME BOUNDARY only (see doFrame's pending_stop consume) —
-    // never while windows are rendering, because every step below pulls the
-    // ground out from under objects the windows read.
-    //
-    // The ordering is the whole point of this function. Steps 1-5 all run while
-    // the solver is STILL ALIVE; step 6 is what destroys it. Reordering any of
-    // them past step 6 is a use-after-free or a blit from freed device memory.
+    /**
+     * @brief Ends the run and keeps everything it produced.
+     * Called from a frame boundary only, never while windows render: every step pulls the ground
+     * out from under objects the windows read. Steps 1-5 run while the solver is still alive and
+     * step 6 is what destroys it; reordering any of them past step 6 is a use-after-free or a blit
+     * from freed device memory.
+     */
     void onSessionStopped() {
         auto& sys = session_->system();
 
-        // --- 0. Leave the pause state -------------------------------------
-        // The GUI's pause loop spins on solver_ctl_.paused(), and the worker may
-        // be parked in the pause handshake. Clearing the flag first means the
-        // stop signal below actually reaches the worker, and that the frame loop
-        // does not stay in a pause that no longer has anything to pause.
         solver_ctl_.setPaused( false );
 
-        // --- 0b. Halt the worker, but do NOT destroy the solver yet --------
-        // finish() (finalize + benchmark export + summary) needs a live solver,
-        // and it must not run against a thread that is still iterating. So the
-        // stop flag + join happen here, and SimulationSession::stop() — which
-        // halts AND destroys — is deferred to step 6. halt() is idempotent, so
-        // calling it twice costs nothing.
         session_->halt();
 
-        // --- 0c. End-of-run bookkeeping, solver alive, worker joined ------
-        // Shared with the headless path, so a GUI run and a headless run write
-        // the same files and print the same summary.
         session_->finish();
 
-        // --- 1. Turn live panels into result panels -----------------------
-        // Before the registry is detached, so each panel can still be identified
-        // by the matrix it was showing while the descriptor is intact. After
-        // this every panel is frozen and unbound, so nothing on their render or
-        // update path can reach a descriptor at all.
         const std::vector<int> frozen_panels = freezePanelsAsResults();
 
-        // --- 1b. Snapshot the finished run's statistics -------------------
-        // Still before matrices_.detach() and session_->stop(): this reads the
-        // final host mirrors for the per-matrix table. The window then owns the
-        // copy, so it keeps rendering after the solver is gone.
         windows_.run_summary.capture( ctx_, frozen_panels );
         windows_.run_summary.open = true;
 
-        // --- 2. Copy the process-global timing stores into the window -----
-        // TimeIt and KernelCostStore belong to the process, not to the run:
-        // SimulationSession::initializeSolver() clears both, so a future
-        // relaunch erases whatever was not copied out right here.
         windows_.benchmark.captureStoppedTimings( ctx_ );
 
-        // --- 3. Detach the matrix registry --------------------------------
-        // MUST precede the solver's destruction. The descriptors point straight
-        // at DeviceMatrix objects owned by Solver::matrix, and PanelManager
-        // blits from whatever they point at every frame — a dangling descriptor
-        // is a read of freed memory, not a blank panel. detach() keeps the
-        // labels and nulls the pointers, marking every row unavailable, which is
-        // what every reader already branches on.
         matrices_.detach();
 
-        // --- 4. Rebuild the envelope registry from parameters only --------
-        // Same reason: EnvelopeRegistry::build( Solver& ) attached device
-        // targets. buildFromSystem() re-creates the identical row set with the
-        // labels and source_env pointers (which live in SystemParameters and
-        // outlive the solver) but no device targets.
         envelopes_.buildFromSystem( sys );
 
-        // --- 5. Unbind the solver from the pause/dirty protocol -----------
-        // After this every SolverControl call is a no-op instead of a call
-        // through a pointer that is about to dangle. Clearing the thread flag
-        // first means no pause request can wait for a worker that is already gone.
         solver_ctl_.setThreadRunning( false );
         solver_ctl_.detachSolver();
 
-        // --- 6. Destroy the solver ----------------------------------------
-        // Halts + joins (already done above, so this is just the destroy) and
-        // then releases the solver. Nothing in the GUI points into it any more.
         session_->stop();
 
-        // --- 7. Back to the Setup workspace -------------------------------
-        // The session, its parameters and every result the steps above retained
-        // stay exactly as they are; only the mode changes, which swaps the
-        // Control window for the Setup one and re-opens every parameter for
-        // editing (ParamEditContext::Setup).
         ctx_.mode = AppMode::Setup;
 
         notifications_.push( NotificationLevel::Info, "Run stopped",
@@ -488,43 +403,38 @@ class GuiApp {
                              "the Run Summary window holds the final statistics." );
     }
 
-    /** @brief Outcome of a launch built on the worker thread. */
+    /**
+     * @brief Outcome of a launch built on the worker thread.
+     */
     struct LaunchResult {
         std::unique_ptr<SimulationSession> session;  ///< built session, or null on failure
         std::string                        error;    ///< failure message (when session is null)
     };
 
     /**
-     * @brief A launch in flight.
-     *
-     * initializeSolver() does device selection, kernel warm-up and the initial
-     * matrix dump — seconds of blocking work that used to run on the render
-     * thread and froze the window for its whole duration. Only that part runs on
-     * the worker; everything that touches GUI state (registries, layouts,
-     * panels, notifications) runs on the render thread in finishLaunch(), at a
-     * frame boundary.
+     * @brief A launch in flight; only the blocking solver build runs on the worker.
+     * initializeSolver() does device selection, kernel warm-up and the initial matrix dump, which
+     * used to freeze the render thread for its whole duration. Everything that touches GUI state
+     * (registries, layouts, panels, notifications) runs on the render thread in finishLaunch(), at
+     * a frame boundary.
      */
     struct LaunchJob {
-        std::thread   thread;
-        std::promise<LaunchResult> promise;
-        std::future<LaunchResult>  future;
+        std::thread   thread; ///< TODO
+        std::promise<LaunchResult> promise; ///< TODO
+        std::future<LaunchResult>  future; ///< TODO
         std::vector<std::string>   warnings; ///< validator notes, kept for finishLaunch
     };
 
     /**
-     * @brief Start building a session from @p runstring on the launch thread.
-     *
-     * Parsing/validation stays on THIS thread on purpose: it is cheap, it gives
-     * immediate feedback, and it is what swaps the process-global active system
-     * document (System::selectActiveSystem), which every rendering window reads
-     * each frame — so it must never run concurrently with a frame. Only the
-     * expensive part (device init, JIT warm-up, the initial matrix dump) runs on
-     * the worker, and the worker never touches GuiApp state: the result travels
-     * back through the promise, whose future readiness is the happens-before
-     * edge for every field of LaunchResult.
+     * @brief Starts building a session from @p runstring on the launch thread.
+     * Parsing and validation stay on this thread: they are cheap, give immediate feedback, and
+     * swap the process-global active system document that every window reads each frame, so they
+     * must never overlap a frame. The worker touches no GuiApp state; the result travels back
+     * through the promise, whose readiness is the happens-before edge for every field.
+     * @param[in] runstring [const std::string&] TODO
      */
     void startLaunch( const std::string& runstring ) {
-        if ( launch_job_ ) return; // one launch at a time
+        if ( launch_job_ ) return;
 
         LaunchCandidate cand = prepareLaunch( runstring );
         if ( !cand.ok() ) {
@@ -543,8 +453,6 @@ class GuiApp {
         ctx_.launch_stage     = "Building solver...";
 
         LaunchJob* job = launch_job_.get();
-        // Adopt the already-parsed parameters rather than re-parsing: parsing
-        // created the workspace directory and printed the startup banner.
         auto params = std::move( cand.system );
         job->thread = std::thread( [job, params = std::move( params )]() mutable {
             LaunchResult res;
@@ -563,7 +471,9 @@ class GuiApp {
         } );
     }
 
-    /** @brief Consume a finished launch job; finish the launch on this thread. */
+    /**
+     * @brief Consume a finished launch job; finish the launch on this thread.
+     */
     void pollLaunchJob() {
         if ( !launch_job_ ) return;
         LaunchJob& job = *launch_job_;
@@ -586,18 +496,17 @@ class GuiApp {
         finishLaunch( std::move( res.session ), std::move( warnings ) );
     }
 
-    // Adopt the session the launch thread built: everything from here on touches
-    // GUI state, so it all runs on the render thread at a frame boundary.
-    //
-    // Called from the SAME frame boundary as onSessionStopped(), and for a
-    // stronger version of the same reason: the swap destroys the previous
-    // SystemParameters, which every window holds references into (envelope
-    // source_env pointers, the matrix registry's labels, the parameter editor's
-    // live values). Doing it mid-render is a use-after-free.
+    /**
+     * @brief Adopts the session the launch thread built and rebinds every reference into it.
+     * Runs at the same frame boundary as onSessionStopped(), for a stronger reason: the swap
+     * destroys the previous SystemParameters, which every window holds references into (envelope
+     * source_env pointers, registry labels, live editor values), so doing it mid-render is a
+     * use-after-free. An import restores the GUI-only members after the registries are rebuilt and
+     * before the worker starts, because the layout must be applied before the next NewFrame.
+     * @param[in] next [std::unique_ptr<SimulationSession>] TODO
+     * @param[in] warnings [std::vector<std::string>] TODO
+     */
     void finishLaunch( std::unique_ptr<SimulationSession> next, std::vector<std::string> warnings ) {
-        // Additive "Export at end": register the session's end-of-run .phoenix
-        // write with the GUI extras provider so a full archive is produced
-        // (headless never registers one).
         if ( setup_.export_project ) {
             next->setProjectExport( setup_.export_path, setup_.export_profile );
             next->setProjectExportExtras( [this]( PHOENIX::PhoenixSaveData& data ) {
@@ -605,9 +514,6 @@ class GuiApp {
             } );
         }
 
-        // A staged project import is consumed by this launch: restore the saved
-        // matrices/state on the new solver before it starts. Failure must not
-        // move the session — `next` is destroyed below and the current one stays.
         const bool import_restore = setup_.import_staged;
         if ( import_restore ) {
             std::vector<std::string> log;
@@ -621,18 +527,9 @@ class GuiApp {
                 notifications_.push( NotificationLevel::Info, "Project import", m );
         }
 
-        // If a run is somehow still live (the Launch button only exists in Setup
-        // mode, so this is defensive), end it properly rather than letting the
-        // assignment below destroy it from under its own worker thread.
         if ( session_->hasSolver() )
             onSessionStopped();
 
-        // The swap. Assigning owned_session_ destroys the PREVIOUS owned session
-        // (the boot session is externally owned and is simply let go of), which
-        // invalidates every reference into its SystemParameters — so the rebinds
-        // and onSessionLaunched() below must run before anything renders again.
-        // They do: this is a frame boundary with no ImGui frame open on any
-        // surface.
         {
             StageTimer stage( "session swap" );
             owned_session_ = std::move( next );
@@ -645,18 +542,11 @@ class GuiApp {
         solver_ctl_.attachThreadState( &session_->threadState() );
         timeline_recorder_.attach( session_->system().timeline );
 
-        // Rebuilds the matrix/envelope registries against the new solver, seeds
-        // the staging from the new parameters and sets the mode.
         {
             StageTimer stage( "session registries" );
             onSessionLaunched();
         }
 
-        // An import restores the GUI-only members (layout/snapshots/timeline)
-        // AFTER the registries are rebuilt, and before the worker starts. The
-        // layout must be applied before the next NewFrame (imgui.ini is consumed
-        // there); the matrix registry (built just above) is what panel labels
-        // resolve against.
         if ( import_restore ) {
             auto& imported = setup_.imported;
             auto& d        = setup_.import_directive;
@@ -693,12 +583,8 @@ class GuiApp {
 
         windows_.setup.setLaunchReport( true, {}, std::move( warnings ) );
         session_->startThread();
-        // The worker is live from here on: pause requests must park it again.
         solver_ctl_.setThreadRunning( true );
 
-        // An import-and-run-now resumes the run; pause it so the restored
-        // matrices/layout can be inspected first, unless the process was launched
-        // with -start.
         if ( import_restore )
             solver_ctl_.setPaused( !session_->system().start_immediately );
 
@@ -714,10 +600,13 @@ class GuiApp {
                                                  : "Solver created and running." );
     }
 
-    // Attach the GUI-only members of a Full archive: the workspace view state
-    // (imgui.ini as layout.ini, panel content + window-open flags as panels.json),
-    // the change timeline and the snapshots. Shared by the on-demand Save Project
-    // dialog and the session's end-export extras provider.
+    /**
+     * @brief Attaches the GUI-only members of a Full archive.
+     * The workspace view state (imgui.ini as layout.ini, panel content and window-open flags as
+     * panels.json), the change timeline and the snapshots; shared by the Save Project dialog and
+     * the session's end-export extras provider.
+     * @param[in,out] data [PHOENIX::PhoenixSaveData&] TODO
+     */
     void attachProjectExtras( PHOENIX::PhoenixSaveData& data ) {
         const auto layout = captureLayout( ctx_ );
         data.layout_ini  = layout.imgui_ini_snapshot;
@@ -731,22 +620,24 @@ class GuiApp {
             data.snapshots.push_back( toPhoenixSnapshot( s ) );
     }
 
-    // Runs at the post-Render frame boundary, so captureLayout() sees the
-    // finished frame's window geometry. The device->host matrix gather needs the
-    // solver parked (ScopedSolverPause). Returns nothing; success/failure is
-    // reported through the notification centre.
+    /**
+     * @brief Gathers the device matrices and writes the project file.
+     * Runs at the post-Render frame boundary so captureLayout() sees the finished frame's window
+     * geometry, and parks the solver around the device-to-host gather. Success and failure are
+     * reported through the notification centre.
+     * @param[in] req [const ProjectSaveRequest&] TODO
+     */
     void performProjectSave( const ProjectSaveRequest& req ) {
         PHOENIX::PhoenixSaveData data;
         std::string              err;
 
         {
-            ScopedSolverPause pause( solver_ctl_ ); // matrices + clock stable during the gather
+            ScopedSolverPause pause( solver_ctl_ );
             if ( !PHOENIX::buildProjectSaveData( *session_, req.profile, data, err ) ) {
                 notifications_.push( NotificationLevel::Error, "Project save failed", err );
                 return;
             }
         }
-        // A staged runstring (rare) overrides the live system's.
         if ( !req.staged_content.empty() ) data.runstring = req.staged_content;
 
         if ( req.profile == PhoenixProfile::Full )
@@ -758,14 +649,13 @@ class GuiApp {
             notifications_.push( NotificationLevel::Error, "Project save failed", err );
     }
 
-    // Renders each registered window AND each of its tabs offscreen
-    // (frame-to-texture), writing a PNG per window and per tab to the run's
-    // screenshots folder. Runs at the frame boundary (no ImGui frame open on any
-    // surface) so the offscreen contexts may be switched in and out.
-    //
-    // The candidate list is the dispatch table itself: buildWindowTable() is the
-    // single registration point, so a newly registered window or tab needs no
-    // change here.
+    /**
+     * @brief Renders every registered window and tab offscreen and writes one PNG each.
+     * Runs at the frame boundary, so the offscreen contexts may be switched in and out. The
+     * candidate list is the dispatch table itself, so a newly registered window or tab needs no
+     * change here. Conditional FFT popouts are enabled for the batch and their toggles restored
+     * afterwards; a popout with no data renders no frame and is skipped.
+     */
     void runPendingScreenshot() {
         if ( !ctx_.pending_screenshot ) return;
         ctx_.pending_screenshot.reset();
@@ -773,10 +663,6 @@ class GuiApp {
         auto&             sys = ctx_.system();
         const std::string dir = exportDir( sys, ExportKind::Screenshot );
 
-        // Transiently enable the conditional FFT popouts (Time Evolution FFT +
-        // each cut's k/f-FFT) so they enter the dispatch table; restore the
-        // previous toggle state afterwards. A popout with no data renders no
-        // frame and is simply skipped.
         const bool tev_fft_saved = ctx_.windows.tracked_points.show_fft_;
         ctx_.windows.tracked_points.show_fft_ = true;
         struct CutToggle { int cut; bool spatial; bool saved; };
@@ -793,32 +679,21 @@ class GuiApp {
 
         int total = 0, ok = 0, skipped = 0, failed = 0;
         {
-            // One-shot capture batch: park the solver so live panels render a
-            // consistent frame (same convention as snapshot compare under pause).
             ScopedSolverPause pause( solver_ctl_ );
 
-            // include_other_mode lists Setup while running, so both
-            // mode-exclusive windows (and their tabs) are captured.
-            const WindowTable table = buildWindowTable( ctx_, /*include_other_mode=*/true );
+            const WindowTable table = buildWindowTable( ctx_, true );
             for ( const auto& e : table ) {
-                // Control renders in Running mode, Setup in Setup mode — they are
-                // mutually exclusive, so the mode is set per window.
                 ctx_.mode = ( e.id == "Setup##setup" ) ? AppMode::Setup : AppMode::Running;
 
-                // Capture EVERY available window/tab, not just the ones already
-                // open: transiently open a closed window, render it, then restore
-                // its previous state. Windows with no toggle (Control/Setup)
-                // render anyway.
                 const bool was_open = e.open ? *e.open : true;
                 if ( e.open ) *e.open = true;
 
-                // tab_index >= 0 forces that tab for this capture; -1 = as-is.
                 const auto capture = [&]( int tab_index, const std::string& component, const char* kind ) {
                     ++total;
                     ctx_.screenshot_force_tab = tab_index;
                     sf::Image img = exporter_.captureWindow( ctx_, e.id, e.render );
                     if ( img.getSize().x == 0 || img.getSize().y == 0 ) {
-                        ++skipped; // window produced no frame even when open
+                        ++skipped;
                         return;
                     }
                     const std::string path = uniqueExportPath(
@@ -827,11 +702,7 @@ class GuiApp {
                     else                          ++failed;
                 };
 
-                // Whole window: screenshot_<Win>_..._window.png. Force the first
-                // tab when the window has tabs so the capture is deterministic
-                // (the offscreen context otherwise remembers the last tab forced).
                 capture( e.tabs.empty() ? -1 : 0, stripImGuiId( e.id ), "window" );
-                // One PNG per tab: screenshot_<Win>_<Tab>_..._tab.png.
                 for ( int i = 0; i < (int)e.tabs.size(); i++ )
                     capture( i, stripImGuiId( e.id ) + "_" + e.tabs[i], "tab" );
 
@@ -864,12 +735,15 @@ class GuiApp {
                                      " skipped/not open)." );
     }
 
-    // Stages a .phoenix into the pre-launch configuration: the project's config
-    // is the base, overlaid by the boot CLI tokens (CLI > project), and the
-    // Setup's own staged structural edits win at launch. `run_now` also composes
-    // the launch runstring (import base + Setup overrides) and raises the
-    // pending launch, so finishLaunch() restores the saved matrices/state.
-    // Otherwise only the staged state + diff panel are populated.
+    /**
+     * @brief Stages a .phoenix into the pre-launch configuration.
+     * The project's config is the base, overlaid by the boot CLI tokens (CLI > project), and the
+     * Setup's own staged structural edits win at launch. With @p run_now the launch runstring is
+     * composed and a pending launch raised, so finishLaunch() restores the saved state; otherwise
+     * only the staged state and the diff panel are populated.
+     * @param[in] req [const SetupImportRequest&] TODO
+     * @param[in] run_now [bool] TODO
+     */
     void stageProjectImport( const SetupImportRequest& req, bool run_now ) {
         PHOENIX::PhoenixLoadData project;
         std::string               err;
@@ -878,22 +752,15 @@ class GuiApp {
             return;
         }
 
-        // Register the project's embedded system definition under the `--system`
-        // token so prepareLaunch() below resolves the exact system even when its
-        // external file is absent on this machine. A project without an embed
-        // falls back to name/file.
         if ( !project.system_definition.empty() && !project.system_name.empty() ) {
             std::string reg_err;
             if ( !PHOENIX::System::registerSystemText( project.system_name, project.system_definition, reg_err ) ) {
                 notifications_.push( NotificationLevel::Error, "Project import rejected", reg_err );
                 return;
             }
-            // List the project's system in the picker too, so it can be selected
-            // and re-embedded without the external file present.
             catalog_.noteActive( project.system_name, project.system_definition );
         }
 
-        // Precedence-composed config: imported project base + boot CLI override.
         const std::string base = composeImportedRunstring( project.config_runstring, boot_tokens_ );
         LaunchCandidate    cand = prepareLaunch( base );
         if ( !cand.ok() ) {
@@ -910,7 +777,6 @@ class GuiApp {
         if ( !req.restore_snapshots ) d.exclude.push_back( "snapshots" );
         if ( !req.restore_timeline ) d.exclude.push_back( "timeline" );
 
-        // Diff: what the project would change relative to the current setup config.
         const std::string current = composeLaunchRunstring( ctx_.system(), setup_.staged );
         const auto        diff    = PHOENIX::buildProjectDiff( project.config_runstring, current );
 
@@ -919,7 +785,6 @@ class GuiApp {
         setup_.import_runstring = base;
         setup_.import_diff      = diff;
         setup_.import_staged    = true;
-        // Show the composed grid/L/subgrid/boundary in the Setup fields.
         setup_.seedFrom( *cand.system );
 
         if ( run_now ) {
@@ -932,35 +797,30 @@ class GuiApp {
         }
     }
 
-    // Convert every panel into an immutable result panel: frozen, unbound from
-    // the registry, rendering only from state it owns.
-    //
-    // Returns the ids of the panels frozen by THIS stop. The Run Summary uses
-    // them to decide what its Dismiss button owns; result panels kept from an
-    // earlier run are deliberately not included.
+    /**
+     * @brief Converts every panel into an immutable result panel: frozen, unbound, self-contained.
+     * The Run Summary uses the returned ids to decide what its Dismiss button owns, so panels kept
+     * from an earlier run are excluded. The source data is retained rather than the rendered image,
+     * because a result panel keeps switching transform and colormap after the solver is gone.
+     * Real-valued matrices retain result_real only; the render path branches on
+     * result_is_complex, never on a null complex buffer. Only the visible label changes: the
+     * "##view_N" suffix is rebuilt from the same panel_id, so the window reappears under the new
+     * title in the dock node saved_dock_id names.
+     * @return [std::vector<int>] The ids of the panels frozen by this stop.
+     */
     std::vector<int> freezePanelsAsResults() {
         auto& sys = session_->system();
         std::vector<int> frozen_ids;
         for ( auto& p : panels_.panels ) {
-            if ( p.is_result ) continue; // already a result of an earlier run
+            if ( p.is_result ) continue;
 
-            // Mark it before clearing `selected`, so the title below can still
-            // be read off the descriptor.
             const std::string label = ctx_.matrices.validIndex( p.selected )
                                           ? ctx_.matrices[p.selected].label
                                           : stripImGuiId( p.title );
 
-            // Retain the SOURCE DATA, not just the rendered image. A result
-            // panel must keep switching |z|^2 / |z| / Re / Im / Phase and
-            // colormaps after the solver is gone, and every one of those is a
-            // transform of the raw values — an image has them baked in. This
-            // runs BEFORE matrices_.detach(), which is the only window in which
-            // the descriptor's host mirror is still readable.
             if ( ctx_.matrices.validIndex( p.selected ) ) {
                 const auto&  desc = ctx_.matrices[p.selected];
                 const size_t need = (size_t)sys.p.N_c * (size_t)sys.p.N_r;
-                // Same lock discipline as PanelManager::blit: the solver writes
-                // host_data under display_mutex.
                 auto lock = solver_ctl_.displayLock();
                 if ( desc.complex_mat ) {
                     const auto& hd = desc.complex_mat->getDisplayData();
@@ -969,10 +829,6 @@ class GuiApp {
                         p.result_is_complex = true;
                     }
                 } else if ( desc.real_mat ) {
-                    // Real-valued matrices (pump, potential) have no complex
-                    // mirror at all — retain the real values and leave
-                    // result_complex empty; the render path branches on
-                    // result_is_complex, never on a null complex buffer.
                     const auto& hd = desc.real_mat->getDisplayData();
                     if ( hd.size() >= need ) {
                         p.result_real.assign( hd.begin(), hd.begin() + need );
@@ -987,191 +843,151 @@ class GuiApp {
             }
 
             p.is_result = true;
-            p.frozen    = true; // honoured by PanelManager::update (early return)
+            p.frozen    = true;
 
-            // Unbind from the registry. Every consumer guards on validIndex(),
-            // so this alone makes it impossible for the panel to dereference a
-            // detached row — belt and braces with detach()'s null pointers.
             p.selected = -1;
 
-            // The 2D image and the line cut both resample the retained buffer
-            // above, so both survive a stop. The 3D surface still walks the
-            // registry every frame and keeps nothing of its own, so a panel
-            // sitting in 3D falls back to the image.
             if ( p.view_mode == MatrixPanel::ViewMode::Surface3D )
                 p.view_mode = MatrixPanel::ViewMode::Image2D;
-            // Nothing was captured (no valid registry row): the panel has no
-            // data to re-transform, so pin it to its rendered image.
             if ( p.result_N_c == 0 || p.result_N_r == 0 )
                 p.view_mode = MatrixPanel::ViewMode::Image2D;
 
-            // These read LIVE SystemParameters state, which a later run replaces.
-            // The panel keeps its own copy of the box size instead.
             p.result_L_x = (float)sys.p.L_x;
             p.result_L_y = (float)sys.p.L_y;
-            // Same reason as the box size: the PNG filename stamps the run's
-            // time, and the live one belongs to the NEXT run after a relaunch.
             p.result_t   = (double)sys.p.t;
             p.history_region_pick = false;
             p.show_history_region = false;
 
-            // Only the VISIBLE label changes; the "##view_N" suffix is rebuilt
-            // byte-identically from the same panel_id. This is the exact same
-            // retitling the matrix selector already does when the user picks a
-            // different matrix (matrix_panel_window.cpp), and it is why panels
-            // carry saved_dock_id: the window re-appears under the new title and
-            // SetNextWindowDockID puts it back in the node it came from. No
-            // window ID that imgui.ini pins for a NON-panel window is touched.
             p.title = label + " [result]##view_" + std::to_string( p.panel_id );
             frozen_ids.push_back( p.panel_id );
         }
         return frozen_ids;
     }
 
-    // The GUI now drives itself off its CURRENT session instead of being handed
-    // one run's readouts and thread state by the caller. That is not a
-    // convenience: doFrame() can replace the session at its frame boundary, so a
-    // SolverThreadState& captured before the call may refer to a destroyed
-    // object afterwards. Every use below re-reads it through session_.
+    /**
+     * @brief Runs one frame, keeping the UI alive while the worker is paused.
+     * The session is re-read on every use: doFrame() can replace it at its frame boundary, so a
+     * SolverThreadState& captured before the call may refer to a destroyed object. While paused the
+     * loop keeps rendering and sleeping, then releases the worker on resume; with no solver nothing
+     * paces the loop, so a short sleep keeps the Setup workspace from spinning a core.
+     * @return [bool] false when the window was closed.
+     */
     bool update() {
         solver_ctl_.attachThreadState( &session_->threadState() );
 
         if ( !doFrame() ) {
-            // Window closed: release the solver thread so the run mode's loop
-            // can exit and tear the run down.
             auto& st = session_->threadState();
             st.paused.store( false );
             st.pause_cv.notify_all();
             return false;
         }
 
-        // Keep the UI responsive while paused (the worker is blocked on pause_cv).
         while ( solver_ctl_.paused() && surface_.rw.window.isOpen() ) {
             if ( !doFrame() ) break;
             sf::sleep( sf::milliseconds( 16 ) );
         }
 
-        // Unblock the worker on resume (the pause loop's doFrame() is where the
-        // pause gets toggled off).
         if ( surface_.rw.window.isOpen() ) {
             auto& st = session_->threadState();
             st.paused.store( false );
             st.pause_cv.notify_all();
         }
 
-        // Without a solver nothing paces this loop — there is no worker thread
-        // producing frames to keep up with — so it would spin a core flat out on
-        // the Setup workspace.
         if ( !session_->hasSolver() )
             sf::sleep( sf::milliseconds( 8 ) );
 
         return surface_.rw.window.isOpen();
     }
 
+    /**
+     * @brief Whether the run is currently paused.
+     * @return [bool] TODO
+     */
     bool paused() const { return solver_ctl_.paused(); }
 
    private:
-    // The run being displayed. Never null; its solver is optional, and so is its
-    // OWNERSHIP: the boot session belongs to GuiMode::run (which must outlive the
-    // GUI to destroy it last), while every session a Launch creates belongs here.
-    // session_ points at whichever is current, owned_session_ holds the ones this
-    // object made. Assigning owned_session_ is what retires the previous
-    // GUI-created session - see finishLaunch() for the ordering that makes that
-    // safe.
-    SimulationSession*                 session_ = nullptr;
-    std::unique_ptr<SimulationSession> owned_session_;
+    SimulationSession*                 session_ = nullptr; ///< The displayed session; its solver and its ownership are both optional. The boot session belongs to GuiMode::run, sessions a Launch creates belong here.
+    std::unique_ptr<SimulationSession> owned_session_; ///< TODO
 
-    // The parsed `--project` directive + original CLI tokens (for CLI>project
-    // precedence on a later Setup import) the GUI was started with.
-    ProjectDirective              project_directive_;
-    std::vector<std::string>      boot_tokens_;
+    ProjectDirective              project_directive_; ///< parsed `--project` directive
+    std::vector<std::string>      boot_tokens_;       ///< original CLI tokens, for CLI > project precedence
 
-    // Core services
-    ImGuiSurface          surface_; // main OS window + its ImGui/ImPlot contexts
-    SolverControl         solver_ctl_;
-    ColormapStore         colormaps_;
-    MatrixRegistry        matrices_;
-    EnvelopeRegistry      envelopes_;
-    DockLayout            dock_;
-    PopoutManager         popouts_{ surface_, colormaps_ };
+    ImGuiSurface          surface_; ///< main OS window and its ImGui/ImPlot contexts
+    SolverControl         solver_ctl_; ///< TODO
+    ColormapStore         colormaps_; ///< TODO
+    MatrixRegistry        matrices_; ///< TODO
+    EnvelopeRegistry      envelopes_; ///< TODO
+    DockLayout            dock_; ///< TODO
+    PopoutManager         popouts_{ surface_, colormaps_ }; ///< TODO
 
-    // Offscreen frame-to-texture capture surface (Developer -> Screenshot).
-    // Owned here because it needs the main surface + colormaps and must be used
-    // at the GUI's frame boundary; declared after surface_/colormaps_ so it is
-    // destroyed before them (it restores the main context on shutdown).
-    PanelExporter         exporter_{ surface_, colormaps_ };
+    PanelExporter         exporter_{ surface_, colormaps_ }; ///< Offscreen capture surface; declared after surface_/colormaps_ so it is destroyed before them, since shutdown() restores the main context.
 
-    // Shared models
-    PanelManager          panels_;
-    EnvelopeEditorManager env_editors_;
-    TrackedPointSeries    tracked_points_;
-    TrackedCutSeries      tracked_cuts_;
-    TrackedTopologySeries tracked_topologies_;
-    EnvelopeHistorySet    env_histories_;
-    MatrixStatsSeries     matrix_stats_;
-    SnapshotManager       snapshots_;
-    TimelineRecorder      timeline_recorder_;
-    NotificationCenter    notifications_;
+    PanelManager          panels_; ///< TODO
+    EnvelopeEditorManager env_editors_; ///< TODO
+    TrackedPointSeries    tracked_points_; ///< TODO
+    TrackedCutSeries      tracked_cuts_; ///< TODO
+    TrackedTopologySeries tracked_topologies_; ///< TODO
+    EnvelopeHistorySet    env_histories_; ///< TODO
+    MatrixStatsSeries     matrix_stats_; ///< TODO
+    SnapshotManager       snapshots_; ///< TODO
+    TimelineRecorder      timeline_recorder_; ///< TODO
+    NotificationCenter    notifications_; ///< TODO
 
-    // Staged structural edits + launch options for the NEXT run. Owned here
-    // rather than by either window, because both the Setup window and the
-    // Developer window's structural tab edit it.
-    SetupModel            setup_;
+    SetupModel            setup_; ///< Staged structural edits and launch options for the next run; both the Setup window and the Developer window's structural tab edit it.
 
-    // The selectable system definitions (built-ins + loaded external files),
-    // rendered by the Setup window's picker. Process-lifetime: it survives the
-    // session relaunch a system switch performs.
-    System::SystemCatalog catalog_;
+    System::SystemCatalog catalog_; ///< Selectable system definitions (built-ins plus loaded files), rendered by the Setup picker; process-lifetime, since it survives the relaunch a system switch performs.
 
-    // Singleton windows
-    WindowRegistry windows_;
+    WindowRegistry windows_; ///< TODO
 
-    // Aggregated references handed to every render()/sample() call.
-    // Must be initialized after all referenced members above.
-    GuiContext ctx_;
+    GuiContext ctx_; ///< Aggregated references handed to every render()/sample() call; initialised after all the members it references.
 
-    // The default-layout auto-load is a process-level one-shot; see
-    // onSessionLaunched().
-    bool layout_autoloaded_ = false;
+    bool layout_autoloaded_ = false; ///< TODO
 
-    // CLI analysis specs registered into the GUI models once (see
-    // registerCliAnalysis). Prevents duplicates across a relaunch.
-    bool cli_analysis_registered_ = false;
+    bool cli_analysis_registered_ = false; ///< TODO
 
-    // A launch being built on the worker thread (see startLaunch/pollLaunchJob).
-    // At most one at a time; the Setup window disables Launch while it runs.
-    std::unique_ptr<LaunchJob>            launch_job_;
+    std::unique_ptr<LaunchJob>            launch_job_; ///< The launch being built on the worker thread; at most one at a time, and the Setup window disables Launch while it runs.
     std::chrono::steady_clock::time_point launch_t0_{}; ///< when the request was raised
 
-    // Load a layout file, logging any warnings once (shared by init()'s
-    // auto-load and doFrame's pending-load).
+    /**
+     * @brief Loads a layout file, logging any warning once.
+     * Every popped-out window is brought home first: a layout describes the main window's docking
+     * state, so its geometry would otherwise apply to windows that are not submitted here.
+     * @param[in] path [const std::string&] TODO
+     */
     void applyLayout( const std::string& path ) {
-        // A layout describes the main window's docking state, so bring every
-        // popped-out window home first — otherwise the loaded geometry would
-        // apply to windows that are not being submitted here.
         popouts_.shutdown();
         const std::string msg = loadLayout( path, ctx_ );
         if ( !msg.empty() )
             PHOENIX::print::warn( msg );
     }
 
+    /**
+     * @brief Runs one event/update/render frame and pumps every surface.
+     * ImGui's WantCaptureKeyboard is true whenever keyboard navigation is enabled, so the "user is
+     * typing" test for shortcuts is WantTextInput. A pending layout load is applied before NewFrame,
+     * because imgui.ini is consumed there. The worker-live flag is recomputed every frame: otherwise
+     * an edit could wait for a thread that does not exist yet or mutate memory while the worker
+     * iterates. Sampling is skipped without a solver, since appending at a frozen t would push the
+     * envelope histories out of their fixed-size buffers. Popouts are pumped here so they keep
+     * repainting while paused, and a structural reconcile runs parked on this thread because it
+     * reallocates device storage the panel registries must follow.
+     * @return [bool] TODO
+     * @note Stop, launch, screenshot and layout requests are consumed at the boundary at the end of
+     * this function, where no ImGui frame is open on any surface: their handlers destroy or replace
+     * objects that every window holds references into.
+     */
     bool doFrame() {
         while ( const auto event = surface_.rw.window.pollEvent() ) {
             ImGui::SFML::ProcessEvent( surface_.rw.window, *event );
             if ( event->getIf<sf::Event::Closed>() )
                 surface_.rw.window.close();
             if ( const auto* kp = event->getIf<sf::Event::KeyPressed>() ) {
-                // WantCaptureKeyboard is true whenever keyboard nav is enabled
-                // (NavActive), which would swallow every shortcut; the real
-                // "user is typing" signal is WantTextInput.
                 if ( !ImGui::GetIO().WantTextInput )
                     handleShortcut( kp->code, ctx_ );
             }
         }
         if ( !surface_.rw.window.isOpen() ) return false;
 
-        // Apply a pending layout load before NewFrame (imgui.ini is consumed
-        // there; window geometry/docking must be in place first).
         if ( ctx_.pending_load_layout ) {
             applyLayout( *ctx_.pending_load_layout );
             ctx_.pending_load_layout.reset();
@@ -1179,15 +995,8 @@ class GuiApp {
 
         ImGui::SFML::Update( surface_.rw.window, surface_.rw.tick() );
 
-        // Run the shortcuts queued by any surface's event loop (they need an
-        // active ImGui frame and/or a solver pause, so only the main frame can
-        // execute them).
         auto& kb = ctx_.shortcuts;
-        // Snapshots read device matrices, so the shortcut is inert without a
-        // solver — which is the normal state in Setup mode.
         if ( kb.snapshot && session_->hasSolver() ) {
-            // Snapshot take does a device->host read while the solver runs — park
-            // it so the read is consistent and doesn't race the CUDA graph.
             ScopedSolverPause pause( solver_ctl_ );
             snapshots_.take( *session_->solver() );
         }
@@ -1196,28 +1005,16 @@ class GuiApp {
         if ( kb.env_editor ) env_editors_.add( ctx_ );
         kb = {};
 
-        // Read off the CURRENT session rather than being passed in: a Launch
-        // replaces the session at the frame boundary below, and the readouts must
-        // follow it without the caller having to know.
         {
             auto& st   = session_->threadState();
             ctx_.frame = { st.display_t.load(), st.display_elapsed.load(), st.display_iteration.load(),
                            st.display_mirror_serial.load( std::memory_order_acquire ) };
         }
 
-        // Keep SolverControl's "worker live" flag in step. startThread() flips the
-        // session to Running; join() folds a finished thread to Finished. Without
-        // this an edit could either wait 2 s for a thread that is not there yet
-        // (build phase) or mutate memory while the worker is still iterating.
         solver_ctl_.setThreadRunning( session_->hasSolver()
                                       && session_->state() == SimulationSession::State::Running
                                       && !session_->threadFinished() );
 
-        // Update texture data and tracked series (skip when paused).
-        // Also skipped without a solver: there is no new data after a stop, and
-        // sampling anyway would keep appending frames at a frozen t — which for
-        // the envelope histories (no per-t de-duplication) would push the run's
-        // real history out of its fixed-size buffers within seconds.
         if ( !solver_ctl_.paused() && session_->hasSolver() ) {
             panels_.updateAll( ctx_ );
             env_histories_.sample( session_->system(), solver_ctl_ );
@@ -1226,8 +1023,6 @@ class GuiApp {
             tracked_topologies_.sample( ctx_ );
             matrix_stats_.sample( ctx_ );
         } else {
-            // Paused (or stopped): still honour one-shot panel redraws so a
-            // source/colorize change made at a standstill shows immediately.
             panels_.updateDirty( ctx_ );
         }
 
@@ -1249,24 +1044,16 @@ class GuiApp {
 
         surface_.rw.window.clear( sf::Color( 13, 13, 20 ) );
 
-        // Every poppable subwindow renders exactly once per frame: here if it
-        // lives in the main window, or in pumpAll() below if it is popped out.
         const WindowTable table = buildWindowTable( ctx_ );
         windows_.menu_bar.render( ctx_, table );
         for ( const auto& e : table )
             if ( !popouts_.isPoppedOut( e.id ) )
                 e.render( ctx_ );
 
-        // Not in the table: the menu bar is not a window, and the project
-        // dialogs are modal popups with nothing to pop out.
         windows_.projects.render( ctx_ );
 
         renderNotifications( notifications_ );
 
-        // A solver-thread timeline change may have flipped a guard (e.g. a
-        // stochastic_amplitude event). The reconcile reallocates device storage,
-        // so it must run parked on the GUI thread where the panel registries can
-        // be rebuilt in lockstep — never on the solver thread while rendering.
         if ( session_->hasSolver() && session_->solver()->structural_reconcile_requested.load() ) {
             ScopedSolverPause pause( solver_ctl_ );
             Solver& solver = *session_->solver();
@@ -1277,20 +1064,14 @@ class GuiApp {
             }
         }
 
-        // Fire a settled baked-parameter edit as a single re-bake request
-        // (≤1 recompile + graph re-capture after a drag).
         solver_ctl_.pollDebouncedDirty();
 
         ImGui::SFML::Render( surface_.rw.window );
 
-        // Capture a pending layout save after Render so the imgui.ini snapshot
-        // reflects the finished frame's window geometry.
         if ( ctx_.pending_save_layout ) {
             (void)saveLayout( *ctx_.pending_save_layout, ctx_ );
             ctx_.pending_save_layout.reset();
         }
-        // Same boundary for a project save: captureLayout() (above) sees the
-        // finished frame, and the device->host gather parks under the pause.
         if ( ctx_.pending_save_project ) {
             const ProjectSaveRequest req = *ctx_.pending_save_project;
             ctx_.pending_save_project.reset();
@@ -1299,59 +1080,27 @@ class GuiApp {
 
         surface_.rw.window.display();
 
-        // Popouts are pumped here, inside doFrame, for two reasons: their
-        // frames must not interleave with the main surface's, and the paused
-        // loop above calls doFrame — so they keep repainting while paused
-        // instead of appearing hung to the OS.
         popouts_.pumpAll( ctx_, table );
-        popouts_.processRequests(); // window/context creation, outside any frame
+        popouts_.processRequests();
 
-        // Developer -> Screenshot capture: same boundary as the popout pump
-        // (no frame open on any surface), so the offscreen capture contexts can
-        // be switched in and out. Runs before the stop/launch teardown so a
-        // screenshot of a live run is captured with the solver still present.
         runPendingScreenshot();
 
-        // Consume the pending stop request. Here, and nowhere else: this is past
-        // popout pump, so no window is mid-render and no ImGui frame is open on
-        // any surface. onSessionStopped() freezes panels, detaches the registry
-        // and destroys the solver — all of which windows read from — so doing it
-        // inline from the Stop button would tear the ground out from under the
-        // frame that is drawing it. Same boundary discipline the pending layout
-        // save/load use.
-        //
-        // Natural end-of-run funnels through the very same request, so a run
-        // that reaches t_max leaves the GUI in exactly the state an explicit
-        // Stop does: results retained, window open.
         if ( session_->hasSolver() && session_->threadFinished() )
             ctx_.pending_stop = true;
         if ( ctx_.pending_stop ) {
             ctx_.pending_stop = false;
-            if ( session_->hasSolver() ) // ignore a stale request; nothing to stop
+            if ( session_->hasSolver() )
                 onSessionStopped();
         }
 
-        // Poll the launch worker. Its result is adopted HERE, at the same boundary
-        // as the stop: the swap replaces the session (and every SystemParameters
-        // reference a window holds), which is only safe with no ImGui frame open
-        // on any surface. The build itself ran off-thread, so the window stayed
-        // responsive while it happened.
         pollLaunchJob();
 
-        // Consume the pending launch request. Same boundary, and after the stop:
-        // as a stop should act on the already-stopped state. startLaunch() only
-        // kicks off the worker; finishLaunch() performs the swap in a later
-        // pollLaunchJob() once the session is built.
         if ( ctx_.pending_launch ) {
             const std::string runstring = *ctx_.pending_launch;
             ctx_.pending_launch.reset();
             startLaunch( runstring );
         }
 
-        // Consume a pending Setup project import. Same frame boundary as the
-        // launch, and after the stop: a run-now import
-        // raises a pending_launch below, and staging populates the Setup. Nothing
-        // here renders, so replacing the session is safe.
         if ( ctx_.pending_setup_import ) {
             const SetupImportRequest req = *ctx_.pending_setup_import;
             ctx_.pending_setup_import.reset();
@@ -1361,11 +1110,9 @@ class GuiApp {
     }
 };
 
-} // namespace PHOENIX::Gui
+}
 
 namespace PHOENIX {
-
-// PhoenixGUI facade
 
 PhoenixGUI::PhoenixGUI( SimulationSession& session, const ProjectDirective& project,
                         const std::vector<std::string>& boot_tokens )
@@ -1390,8 +1137,6 @@ bool PhoenixGUI::update() {
 }
 
 SimulationSession& PhoenixGUI::activeSession() {
-    // Without a GuiApp (--disableRender) there is nothing that could have
-    // replaced the session, so the boot one is still the active one.
     return impl_ ? impl_->session() : session_;
 }
 
@@ -1399,9 +1144,9 @@ bool PhoenixGUI::is_paused() const {
     return impl_ ? impl_->paused() : false;
 }
 
-} // namespace PHOENIX
+}
 
-#else // !SFML_RENDER
+#else
 
 namespace PHOENIX {
 
@@ -1427,6 +1172,6 @@ bool PhoenixGUI::is_paused() const {
     return false;
 }
 
-} // namespace PHOENIX
+}
 
-#endif // SFML_RENDER
+#endif

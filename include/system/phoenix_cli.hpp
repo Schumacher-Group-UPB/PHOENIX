@@ -2,7 +2,7 @@
 
 /**
  * @file phoenix_cli.hpp
- * @brief The parsed `--project import|export` directive.
+ * @brief Parsing of the `--project` directive, and runstring path stripping.
  */
 
 #include <string>
@@ -13,19 +13,15 @@
 namespace PHOENIX {
 
 /**
- * @brief The parsed `--project import|export|none` directive. One flag, three verbs:
- * ```
- *   import <file> [replay|resume] [exclude <selectors>]     -- resume/replay a save
- *   export [<path>] [profile config-only|config+state|full] -- write at end-of-run
- *   none                                                    -- suppress the end-of-run write
- * ```
- * `replay` is false for the default resume behaviour. `none` is an explicit no-op:
- * since M6.3 the headless default is already "write no project", so `none` exists
- * only so a caller can be unambiguous (and so `toRunstring`/scripts can suppress a
- * previously-configured export deterministically).
+ * @brief The parsed `--project import|export|none` directive.
+ *
+ * `import <file> [replay|resume] [exclude <selectors>]`, `export [<path>]
+ * [profile config-only|config+state|full]`, or `none`.
  */
 struct ProjectDirective {
-    /** @brief The requested verb. */
+    /**
+     * @brief The requested verb.
+     */
     enum class Verb {
         None,   ///< No directive given.
         Import, ///< Load a project.
@@ -34,12 +30,7 @@ struct ProjectDirective {
 
     Verb verb = Verb::None; ///< Parsed verb.
 
-    /**
-     * @brief True when `--project none` was given explicitly. Distinct from
-     * Verb::None-with-no-directive so a caller can tell "no directive" from
-     * "explicitly suppress"; both leave save_on_finish_ false in the headless path.
-     */
-    bool no_export = false;
+    bool no_export = false; ///< True when `--project none` was given explicitly, as opposed to no directive at all.
 
     std::string         file;            ///< Import source path.
     bool                replay  = false; ///< true = recompute from t=0, ignore stored state/matrices.
@@ -50,30 +41,26 @@ struct ProjectDirective {
 };
 
 /**
- * @brief Parse `--project ...` out of `argv`, remove the directive tokens (it is
- *        a run-mode directive, not solver parameters), and fill `directive`.
- *
- * For IMPORT, and unless `exclude` contains "params", the loaded .phoenix's
- * config.runstring is PREPENDED so the real CLI args, which follow, take
- * precedence (CLI > loaded file > defaults). The loaded config's `--path` is
- * dropped during the prepend so no absolute output path leaks into a
- * ported/cluster run.
- *
- * @param argv_in_out  argv with the directive block removed (and, for import,
- *                     with the loaded runstring prepended). argv[0] is the
- *                     program name.
- * @param directive    receives the parsed directive.
- * @param boot_tokens  receives the caller's ORIGINAL CLI tokens (minus the
- *                     directive block, without any import-prepend) so the GUI can
- *                     re-overlay CLI precedence on a project imported later from
- *                     the Setup screen.
- * @param err          receives an error message on failure.
- * @return false on a malformed directive or an unloadable project.
+ * @brief Parse `--project ...` out of @p argv and remove the directive tokens.
+ * The block runs from the verb to the next dash-prefixed token, so only the
+ * verb's own positional arguments are consumed as directive tokens.
+ * @param[in,out] argv_in_out [std::vector<std::string>&] argv with the directive block removed; for an import the loaded
+ * project's runstring is prepended, so the real CLI args that follow take precedence.
+ * @param[in,out] directive [ProjectDirective&] TODO
+ * @param[in,out] boot_tokens [std::vector<std::string>&] Receives the caller's original tokens minus the directive block, so
+ * the GUI can re-overlay CLI precedence on a project imported later.
+ * @param[in,out] err [std::string&] Receives an error message on failure.
+ * @return [bool] false on a malformed directive or an unloadable project.
  */
 bool applyProjectDirective( std::vector<std::string>& argv_in_out, ProjectDirective& directive,
                             std::vector<std::string>& boot_tokens, std::string& err );
 
-/** @brief True when `selector` is listed in the directive's `exclude` set. */
+/**
+ * @brief True when `selector` is listed in the directive's `exclude` set.
+ * @param[in] d [const ProjectDirective&] TODO
+ * @param[in] selector [const std::string&] TODO
+ * @return [bool] TODO
+ */
 inline bool projectExcludes( const ProjectDirective& d, const std::string& selector ) {
     for ( const auto& s : d.exclude )
         if ( s == selector ) return true;
@@ -83,12 +70,16 @@ inline bool projectExcludes( const ProjectDirective& d, const std::string& selec
 /**
  * @brief Remove the output-location directives from a config.runstring.
  *
- * Drops `--path` and its value and every `--config`; line structure is preserved
- * so keyword blocks (`--jit`/`--autotune`) still terminate correctly.
- * This keeps an absolute output path from surviving into a ported/cluster run.
- * Used by the CLI's `--project import` prepend (applyProjectDirective) and by the
- * GUI when it rebuilds a session from a loaded project.
+ * Drops `--path`, `--workspace`, `--outputPath`, `--config` and `--timeline`, each
+ * together with its value. Line structure is preserved so keyword blocks (`--jit`,
+ * `--autotune`) still terminate correctly.
+ * `--path`, `--workspace`, `--outputPath`, `--config` and `--timeline` are
+ * removed with their values so a ported run writes where the importing
+ * invocation says; the line structure is kept for the keyword blocks.
+ * @param[in] runstring [const std::string&] TODO
+ * @return [std::string] TODO
  */
 std::string stripRunstringPaths( const std::string& runstring );
 
-} // namespace PHOENIX
+}
+

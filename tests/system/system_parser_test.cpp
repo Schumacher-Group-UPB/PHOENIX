@@ -1,9 +1,7 @@
-// system_parser_test.cpp — host-only unit tests for the system-file parser.
-// Exercises the grammar end to end: valid minimal/full fixtures,
-// accessor scanning, guard/formula ASTs, and a battery of malformed fixtures
-// whose collected diagnostics are asserted.
-//
-// No CUDA, no Vulkan, no device: the parser is host-only by construction.
+/**
+ * @file system_parser_test.cpp
+ * @brief Pins the system-file grammar and the diagnostics it produces for malformed input.
+ */
 
 #include <cmath>
 #include <cstdio>
@@ -27,15 +25,18 @@ static int g_checks = 0;
         }                                                               \
     } while ( 0 )
 
-// Does any diagnostic message contain `needle`?
+/**
+ * @brief Reports whether any collected diagnostic mentions @p needle.
+ */
 static bool hasMessage( const SystemParseResult& r, const std::string& needle ) {
     for ( const Diagnostic& d : r.diagnostics )
         if ( d.message.find( needle ) != std::string::npos ) return true;
     return false;
 }
 
-// Minimal valid file
-
+/**
+ * @brief Pins the smallest valid file: one parameter, one state matrix, one compute kernel.
+ */
 static void testMinimal() {
     std::printf( "-- unit: minimal system file --\n" );
     const std::string src =
@@ -61,8 +62,7 @@ static void testMinimal() {
     CHECK( r.document.findMatrix( "psi" ) == 0 && r.document.findParameter( "gamma_c" ) == 0, "index lookups" );
 }
 
-// Full fixture (covers every construct the parser supports)
-
+/// A file using every construct the grammar supports.
 static const char* kFullSrc = R"SRC(-- System --
 name : gpscalar
 version : 1
@@ -110,6 +110,9 @@ GUARD_STOCHASTIC : dW != 0 and gamma_c > 0.0
     out(psi_plus)[i] += dW[i];
 )SRC";
 
+/**
+ * @brief Pins the full fixture: attributes, formulas, guards, init layers, SSFM blocks, and the hook.
+ */
 static void testFull() {
     std::printf( "-- unit: full system file --\n" );
     const SystemParseResult r = parseSystemSource( kFullSrc, "gpscalar.system" );
@@ -121,7 +124,6 @@ static void testFull() {
     const SystemDocument& d = r.document;
     CHECK( d.name == "gpscalar" && d.version == "1", "system metadata" );
 
-    // Parameters
     CHECK( d.params.size() == 7, "seven parameters" );
     const ParameterDecl* gc = d.parameter( "gamma_c" );
     CHECK( gc && gc->type.kind == ScalarKind::Numeric && gc->type.primary() == PHOENIX::DSL::VectorType::Float64,
@@ -146,8 +148,6 @@ static void testFull() {
                && mt->derived_formula->op == "/",
            "derived FORMULA parsed to an AST" );
 
-    // Matrices (nine declared + two synthesized pump_plus amp buffers + the
-    // synthesized fft_plus spectrum child).
     CHECK( d.matrices.size() == 12, "twelve matrices" );
     const MatrixDecl* ps = d.matrix( "psi_plus" );
     CHECK( ps && ps->role == MatrixRole::State && ps->output, "psi_plus state + output" );
@@ -176,11 +176,9 @@ static void testFull() {
     const std::vector<int> states = d.stateMatrices();
     CHECK( states.size() == 3 && states[0] == 0 && states[1] == 1 && states[2] == 2, "ordered state list" );
 
-    // Envelopes (one slot per `& envelope` matrix).
     const std::vector<int> envs = d.envelopeMatrices();
     CHECK( envs.size() == 1 && d.matrices[(std::size_t)envs[0]].name == "pump_plus", "one envelope matrix" );
 
-    // Guards
     CHECK( d.guards.size() == 3, "three guards" );
     const GuardDecl* gt = d.guard( "GUARD_TETM" );
     CHECK( gt && gt->expr.kind == ExprAst::Kind::NotEmpty && gt->expr.text == "psi_minus", "not-empty guard" );
@@ -190,7 +188,6 @@ static void testFull() {
     const GuardDecl* gs = d.guard( "GUARD_STOCHASTIC" );
     CHECK( gs && gs->expr.kind == ExprAst::Kind::Binary && gs->expr.op == "and", "and guard" );
 
-    // Kernels
     CHECK( d.kernels.size() == 4, "compute + three SSFM kernels" );
     CHECK( d.hasSsfm(), "SSFM available when all three blocks exist" );
     const KernelBlock* kc = d.kernel( KernelKind::Compute );
@@ -200,7 +197,6 @@ static void testFull() {
         if ( s == "gamma_c" ) scalar_gc = true;
     CHECK( scalar_gc, "compute body references gamma_c" );
 
-    // Summation hook
     CHECK( d.summation.has_value(), "summation hook present" );
     bool hook_dw = false, hook_out = false;
     if ( d.summation ) {
@@ -212,12 +208,12 @@ static void testFull() {
     CHECK( hook_dw && hook_out, "summation hook bindings" );
 }
 
-// Embedded built-in systems
-
+/**
+ * @brief Pins the three embedded systems as parsed by the same parser as external files.
+ */
 static void testBuiltins() {
     std::printf( "-- unit: embedded built-in systems --\n" );
 
-    // Registry
     CHECK( Builtin::names().size() == 3, "three built-in systems" );
     CHECK( Builtin::names()[0] == "gpscalar" && Builtin::names()[1] == "gptetm"
                && Builtin::names()[2] == "nlse2d", "built-in order" );
@@ -228,7 +224,6 @@ static void testBuiltins() {
                && Builtin::text( "nlse2d" ) != nullptr, "text() returns sources" );
     CHECK( Builtin::text( "nope" ) == nullptr, "text() nullptr for unknown" );
 
-    // gpscalar parses with the same parser as external files.
     const SystemParseResult gs = parseSystemSource( Builtin::text( "gpscalar" ), "gpscalar" );
     if ( !gs.ok() ) {
         std::printf( "%s\n", formatDiagnostics( gs.diagnostics, "gpscalar" ).c_str() );
@@ -238,9 +233,6 @@ static void testBuiltins() {
     const SystemDocument& d = gs.document;
     CHECK( d.name == "gpscalar" && d.version == "1", "gpscalar metadata" );
 
-    // Parameters: the scalar-GP physics set, with faithful defaults, plus the
-    // three derived values (m_eff_scaled, one_over_h_bar_s, dt_default). The
-    // TE/TM-only g_pm / delta_LT / minus_i_over_h_bar_s are gptetm's alone.
     CHECK( d.params.size() == 11, "gpscalar has eleven parameters" );
     CHECK( !d.parameter( "g_pm" ) && !d.parameter( "delta_LT" ) && !d.parameter( "minus_i_over_h_bar_s" ),
            "gpscalar declares no TE/TM-only parameter" );
@@ -260,7 +252,6 @@ static void testBuiltins() {
     const ParameterDecl* dw = d.parameter( "stochastic_amplitude" );
     CHECK( dw && dw->default_text == "0.0", "stochastic_amplitude default" );
 
-    // Matrices: scalar-only — no `_minus`, no `_plus` suffix.
     CHECK( d.matrix( "psi_plus" ) == nullptr && d.matrix( "psi_minus" ) == nullptr, "no plus/minus matrices" );
     const MatrixDecl* ps = d.matrix( "psi" );
     CHECK( ps && ps->role == MatrixRole::State && ps->output, "psi state + output" );
@@ -278,7 +269,6 @@ static void testBuiltins() {
     const std::vector<int> states = d.stateMatrices();
     CHECK( states.size() == 2, "two state components (psi, n)" );
 
-    // Envelopes are `& envelope` matrices.
     const MatrixDecl* pulse = d.matrix( "pulse" );
     CHECK( pulse && pulse->envelope && pulse->role == MatrixRole::Input, "pulse is an input envelope matrix" );
     const MatrixDecl* init = d.matrix( "initial_state" );
@@ -286,13 +276,11 @@ static void testBuiltins() {
     CHECK( d.matrix( "pulse_amp" ) && d.matrix( "pulse_amp_next" ), "pulse amp pair synthesized" );
     CHECK( d.matrix( "initial_state_amp" ), "initial_state amp pair synthesized" );
 
-    // Guards: five, no TETM (the scalar system has no twin branch).
     CHECK( d.guards.size() == 5, "five guards" );
     CHECK( d.guard( "PHOENIX_USE_TETM" ) == nullptr, "no TETM guard in the scalar system" );
     const GuardDecl* sto = d.guard( "PHOENIX_USE_STOCHASTIC" );
     CHECK( sto && sto->expr.kind == ExprAst::Kind::Binary && sto->expr.op == ">", "stochastic guard comparison" );
 
-    // Kernels: compute + the SSFM trio (SSFM available), scalar bodies only.
     CHECK( d.kernels.size() == 4 && d.hasSsfm(), "compute + SSFM trio" );
     const KernelBlock* kc = d.kernel( KernelKind::Compute );
     CHECK( kc && kc->body.find( "out(psi)[i] = wf_plus;" ) != std::string::npos, "compute body present" );
@@ -309,7 +297,6 @@ static void testBuiltins() {
         if ( b.name == "psi" ) accessor_ok = true;
     CHECK( accessor_ok, "compute body binds in(psi)" );
 
-    // Summation hook carries the Langevin term.
     CHECK( d.summation.has_value(), "summation hook present" );
     bool hook_dw = false;
     if ( d.summation )
@@ -317,7 +304,6 @@ static void testBuiltins() {
             if ( b.name == "dW" ) hook_dw = true;
     CHECK( hook_dw, "summation hook references dW" );
 
-    // gptetm: the TE/TM twin system — plus/minus state, TETM body, no scalar suffix.
     const SystemParseResult gt = parseSystemSource( Builtin::text( "gptetm" ), "gptetm" );
     if ( !gt.ok() ) {
         std::printf( "%s\n", formatDiagnostics( gt.diagnostics, "gptetm" ).c_str() );
@@ -344,8 +330,6 @@ static void testBuiltins() {
            "gptetm compute body has both twin branches" );
     CHECK( gtk && gtk->body.find( "in_wf_plus" ) == std::string::npos, "gptetm accessor rewrite applied" );
 
-    // nlse2d: one state component with an FFT scratch and the full SSFM trio;
-    // its nonlinear block is derived (`auto`) from the compute block.
     const SystemParseResult nl = parseSystemSource( Builtin::text( "nlse2d" ), "nlse2d" );
     if ( !nl.ok() ) {
         std::printf( "%s\n", formatDiagnostics( nl.diagnostics, "nlse2d" ).c_str() );
@@ -361,13 +345,11 @@ static void testBuiltins() {
            "nlse2d SSFM independent copies the state" );
 }
 
-// Per-kind symbol namespaces
-
+/**
+ * @brief Pins the `& envelope` rules: legal on an input, illegal on a state, never hand-declared.
+ */
 static void testKindNamespaces() {
     std::printf( "-- unit: envelope declaration rules --\n" );
-    // `& envelope` is legal on an input matrix (the slot name is the matrix
-    // name); a duplicate matrix is still rejected, and `& state & envelope` is
-    // a hard error.
     const std::string ok_src =
         "-- Matrices --\n"
         "psi : complex64 & state\n"
@@ -400,8 +382,9 @@ static void testKindNamespaces() {
            "hand-declared synthesized amp rejected" );
 }
 
-// Declarative on-disk naming (`& file_name`), independent of `& output`
-
+/**
+ * @brief Pins `& file_name`: the on-disk name, its fallback to the matrix name, and its rejections.
+ */
 static void testFileNaming() {
     std::printf( "-- unit: file naming --\n" );
     const std::string src =
@@ -426,7 +409,6 @@ static void testFileNaming() {
     const MatrixDecl* aux = r.document.matrix( "aux" );
     CHECK( aux && aux->file_name.empty() && aux->fileName() == "aux", "fileName() falls back to the matrix name" );
 
-    // Duplicate on-disk names are rejected.
     const std::string dup =
         "-- Matrices --\n"
         "a : complex64 & state & output & file_name same\n"
@@ -436,7 +418,6 @@ static void testFileNaming() {
     const SystemParseResult rd = parseSystemSource( dup, "dup.system" );
     CHECK( !rd.ok() && hasMessage( rd, "more than one matrix" ), "duplicate file name rejected" );
 
-    // `& file_name` takes exactly one name.
     const std::string too_many =
         "-- Matrices --\n"
         "a : complex64 & state & file_name one two\n"
@@ -446,8 +427,9 @@ static void testFileNaming() {
     CHECK( !rt.ok() && hasMessage( rt, "needs exactly one file name" ), "& file_name rejects extra tokens" );
 }
 
-// Malformed fixtures
-
+/**
+ * @brief Pins that a malformed source fails and names @p needle in its diagnostics.
+ */
 static void expectError( const char* label, const std::string& src, const std::string& needle ) {
     const SystemParseResult r = parseSystemSource( src, "bad.system" );
     CHECK( !r.ok(), label );
@@ -459,6 +441,9 @@ static void expectError( const char* label, const std::string& src, const std::s
     ++g_checks;
 }
 
+/**
+ * @brief Pins the diagnostics for malformed files, all collected in a single pass.
+ */
 static void testInvalid() {
     std::printf( "-- unit: invalid system files --\n" );
 
@@ -526,7 +511,6 @@ static void testInvalid() {
                  "-- Parameters --\nmatrix : float64 = 1.0\n-- Kernel --\nx\n",
                  "reserved name" );
 
-    // Multiple independent errors must all be collected in one pass.
     const std::string multi =
         "-- Parameters --\n"
         "a : quantum = 1.0\n"
@@ -538,7 +522,6 @@ static void testInvalid() {
     CHECK( !r.ok(), "multi-error file rejected" );
     CHECK( r.diagnostics.size() >= 2, "multiple diagnostics collected in one pass" );
 
-    // Diagnostics carry the offending line number and source text.
     bool line_ok = false;
     for ( const Diagnostic& d : r.diagnostics ) {
         if ( d.message.find( "unknown datatype" ) != std::string::npos ) {
@@ -551,6 +534,9 @@ static void testInvalid() {
     CHECK( rendered.find( "multi.system:" ) != std::string::npos, "diagnostics rendered with the source name" );
 }
 
+/**
+ * @brief Pins the `-- Observables --` section: reducers, attributes, and its diagnostics.
+ */
 static void testObservables() {
     std::printf( "-- unit: -- Observables -- section --\n" );
     const std::string src =
@@ -584,7 +570,6 @@ static void testObservables() {
     const ObservableDecl* lf = d.findObservable( "left" ) >= 0 ? &d.observables[2] : nullptr;
     CHECK( lf && lf->key == "analysis" && lf->every == 3, "analysis key + every" );
 
-    // Errors.
     expectError( "unknown reducer",
                  "-- Matrices --\nm : complex64 & state\n-- Observables --\no : median cabs2(in(m))\n-- Kernel --\nout(m)[i] = in(m)[i];\n",
                  "unknown reducer" );
@@ -599,8 +584,9 @@ static void testObservables() {
                  "already declared as a observable" );
 }
 
-// Typed / complex derived parameters and their declaration-order rules.
-
+/**
+ * @brief Pins typed and complex derived parameters and their declaration-order rules.
+ */
 static void testDerivedFormulas() {
     std::printf( "-- unit: typed and complex derived parameters --\n" );
     const std::string src =
@@ -623,7 +609,6 @@ static void testDerivedFormulas() {
            "typed real formula keeps its declared type" );
     CHECK( k && k->description == "Typed real." && k->unit == "ps",
            "typed formula takes its attributes from a continuation line" );
-    // `-0.5` is the literal negated: (-0.5 * h * h) / dx, left-associative.
     CHECK( k && k->derived_formula->kind == ExprAst::Kind::Binary && k->derived_formula->op == "/",
            "typed formula AST root is the division" );
     const ParameterDecl* c = r.document.parameter( "c" );
@@ -636,6 +621,9 @@ static void testDerivedFormulas() {
            "typed float64 | float32 formula over the SI built-ins" );
 }
 
+/**
+ * @brief Pins the diagnostics a derived formula raises.
+ */
 static void testDerivedFormulaErrors() {
     std::printf( "-- unit: derived-parameter diagnostics --\n" );
     const std::string tail = "-- Matrices --\npsi : complex64 & state\n-- Kernel --\nout(psi)[i] = in(psi)[i];\n";
@@ -673,8 +661,9 @@ static void testDerivedFormulaErrors() {
                  "'dt_default' is the reserved default-timestep parameter" );
 }
 
-// `& init random <flavour> [scale <param>]`.
-
+/**
+ * @brief Pins `& init random <flavour> [scale <parameter>]` and its diagnostics.
+ */
 static void testInitRandomScale() {
     std::printf( "-- unit: init random scale --\n" );
     const std::string ok_src =
@@ -711,9 +700,7 @@ static void testInitRandomScale() {
                  "expected '& init random <flavour> [scale <parameter>]'" );
 }
 
-// Grammar v2: one `&`-separated declaration form, continuation lines and `//`
-// comments.
-
+/// Grammar-v2 fixture: `&`-separated attributes, continuation lines, and `//` comments.
 static const char* kV2Src = R"SRC(// full-line comment before any section
 -- Parameters --
 h     : float64 | float32 = 2.0      // trailing comment
@@ -747,6 +734,9 @@ edge  : max cabs2(in(psi)) * step(coord_x)   // trailing comment
     #endif
 )SRC";
 
+/**
+ * @brief Pins the v2 declaration form: `&`-separated attributes, continuation lines, trailing comments.
+ */
 static void testGrammarV2() {
     std::printf( "-- unit: grammar v2 --\n" );
     const SystemParseResult r = parseSystemSource( kV2Src, "v2.system" );
@@ -754,7 +744,6 @@ static void testGrammarV2() {
     CHECK( r.ok(), "v2 file parses" );
     const SystemDocument& d = r.document;
 
-    // Continuation lines, trailing comments, range via '&'.
     const ParameterDecl* h = d.parameter( "h" );
     CHECK( h && h->default_text == "2.0", "default survives a trailing comment" );
     CHECK( h && h->range && h->range->min == 0.0 && !h->range->min_inclusive && h->range->max == 10.0
@@ -765,20 +754,16 @@ static void testGrammarV2() {
     CHECK( h && h->examples.size() == 2 && h->examples[1] == "--system x h 3", "repeatable example" );
     CHECK( h && h->live && !h->restart && !h->structural, "live" );
 
-    // Set via '&', with a quoted member containing '//'.
     const ParameterDecl* mode = d.parameter( "mode" );
     CHECK( mode && mode->default_text == "x // y", "'//' inside a quoted default kept" );
     CHECK( mode && mode->set.size() == 2 && mode->set[0] == "x // y" && mode->set[1] == "z", "'& set {...}'" );
     CHECK( mode && mode->structural && !mode->live, "structural" );
 
-    // A typed FORMULA with attributes on a continuation line.
     const ParameterDecl* k = d.parameter( "k" );
     CHECK( k && k->derived_formula && k->unit == "ps"
                && k->description == "A typed FORMULA with its attributes on a continuation line.",
            "typed FORMULA + continuation attributes" );
 
-    // Matrices: default after the type, required role, file_name, fft mask,
-    // init layers in order (the default first).
     const MatrixDecl* psi = d.matrix( "psi" );
     CHECK( psi && psi->role == MatrixRole::State && psi->output, "state + output" );
     CHECK( psi && psi->file_name == "wavefunction" && psi->fileName() == "wavefunction", "file_name" );
@@ -797,7 +782,6 @@ static void testGrammarV2() {
     CHECK( aux && aux->group_count == 3 && aux->group && *aux->group == "g" && aux->label == "A & B",
            "count / group / quoted label with '&'" );
 
-    // Observables with '&' attributes (one on a continuation line).
     const int ni = d.findObservable( "norm" );
     const int ei = d.findObservable( "edge" );
     CHECK( ni >= 0 && d.observables[(std::size_t)ni].unit == "1" && d.observables[(std::size_t)ni].key == "scalar",
@@ -806,11 +790,9 @@ static void testGrammarV2() {
                && d.observables[(std::size_t)ei].expression == "cabs2(in(psi)) * step(coord_x)",
            "observable '& key' / '& every' on a continuation line; trailing comment stripped" );
 
-    // Kernel body verbatim, `#if` included.
     const KernelBlock* kc = d.kernel( KernelKind::Compute );
     CHECK( kc && kc->body.find( "#if 1" ) != std::string::npos, "'#' inside a body is kept" );
 
-    // Diagnostics on a continuation line carry that line.
     const SystemParseResult rl = parseSystemSource( "-- Parameters --\n"
                                                     "p : float64 = 1.0\n"
                                                     "  & bogus\n"
@@ -823,8 +805,9 @@ static void testGrammarV2() {
     CHECK( line_ok, "a continuation-line error reports the continuation line" );
 }
 
-// Every removed v1 form is rejected with a diagnostic naming its replacement.
-
+/**
+ * @brief Pins that every removed v1 form is rejected with a diagnostic naming its replacement.
+ */
 static void testRemovedForms() {
     std::printf( "-- unit: removed v1 forms --\n" );
     const std::string kernel = "-- Kernel --\nout(psi)[i] = in(psi)[i];\n";
@@ -879,7 +862,6 @@ static void testRemovedForms() {
                  "# old-style comment\n" + mats + kernel,
                  "'#' is reserved for the kernel preprocessor; use '//' for comments" );
 
-    // Other v2 rules.
     expectError( "continuation with no open declaration",
                  "-- Parameters --\ng : float64 = 1.0\n\n& live\n" + mats + kernel,
                  "continuation line with no declaration to continue" );
@@ -897,6 +879,9 @@ static void testRemovedForms() {
                  "'& normalize' takes no arguments" );
 }
 
+/**
+ * @brief Runs every parser case and returns non-zero on any failed check.
+ */
 int main() {
     testMinimal();
     testFull();
@@ -914,5 +899,3 @@ int main() {
     std::printf( "\n%d checks, %d failures\n", g_checks, g_failures );
     return g_failures == 0 ? 0 : 1;
 }
-
-

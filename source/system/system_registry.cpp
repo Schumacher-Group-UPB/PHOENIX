@@ -1,3 +1,8 @@
+/**
+ * @file system_registry.cpp
+ * @brief System-document plumbing: parameter values, guards and envelope slots.
+ */
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -23,11 +28,21 @@ using PHOENIX::ParamValue;
 using PHOENIX::System::ExprAst;
 using PHOENIX::System::ParameterDecl;
 
+/**
+ * @brief True for the config file's bare `" "` line-separator token.
+ * @param[in] token [const char*] TODO
+ * @return [bool] TODO
+ */
 bool isSeparator( const char* token ) {
     const std::string t( token ? token : "" );
     return t.find_first_not_of( " \t" ) == std::string::npos;
 }
 
+/**
+ * @brief Parses a declared default into the store's value type.
+ * @param[in] d [const ParameterDecl&] TODO
+ * @return [ParamValue] TODO
+ */
 ParamValue parseDeclDefault( const ParameterDecl& d ) {
     switch ( d.type.kind ) {
         case PHOENIX::System::ScalarKind::Bool: {
@@ -43,10 +58,19 @@ ParamValue parseDeclDefault( const ParameterDecl& d ) {
     }
 }
 
-std::string formatValue( const ParamValue& v ); // defined below
+/**
+ * @brief TODO
+ * @param[in] v [const ParamValue&] TODO
+ * @return [std::string] TODO
+ */
+std::string formatValue( const ParamValue& v );
 
-// The declared range / valid-value set drives CLI validation, matching the GUI
-// editor (which uses the same descriptor min/max/choices).
+/**
+ * @brief Checks a value against the declaration's range and allowed set.
+ * @param[in] d [const ParameterDecl&] TODO
+ * @param[in] v [const ParamValue&] TODO
+ * @return [std::string] An empty string when valid, else the message to report.
+ */
 std::string validateDeclValue( const ParameterDecl& d, const ParamValue& v ) {
     if ( d.range ) {
         if ( const auto* r = std::get_if<PHOENIX::Type::real>( &v ) ) {
@@ -75,6 +99,13 @@ std::string validateDeclValue( const ParameterDecl& d, const ParamValue& v ) {
     return {};
 }
 
+/**
+ * @brief Renders a value the way the runstring and error messages spell it.
+ * A complex value is display-only: derived formulas produce them, but they are
+ * never emitted to a runstring.
+ * @param[in] v [const ParamValue&] TODO
+ * @return [std::string] TODO
+ */
 std::string formatValue( const ParamValue& v ) {
     std::ostringstream ss;
     if ( const auto* r = std::get_if<PHOENIX::Type::real>( &v ) ) {
@@ -86,21 +117,18 @@ std::string formatValue( const ParamValue& v ) {
     } else if ( const auto* s = std::get_if<std::string>( &v ) ) {
         ss << *s;
     } else if ( const auto* c = std::get_if<PHOENIX::Type::complex>( &v ) ) {
-        // Derived-only (never emitted to a runstring); `(re, im)` for display.
         ss << std::setprecision( std::numeric_limits<PHOENIX::Type::real>::max_digits10 )
            << "(" << c->real() << ", " << c->imag() << ")";
     }
     return ss.str();
 }
 
-} // namespace
+}
 
 namespace PHOENIX {
 
 void SystemParameters::resolveActiveSystem( int argc, char** argv ) {
     std::string selected;
-    // Last match: an explicit CLI `--system` overrides the one embedded in an
-    // imported project's prepended runstring.
     const int idx = CLIO::findInArgvLast( "--system", argc, argv );
     if ( idx != -1 ) {
         if ( idx + 1 >= argc || !argv[idx + 1] || argv[idx + 1][0] == '\0' )
@@ -128,18 +156,12 @@ void SystemParameters::initializeSystemValues() {
 
 void SystemParameters::applySystemParameterValues( int argc, char** argv ) {
     const System::SystemDocument& doc = System::activeDocument();
-    // The `--system <name> <param> <value> ...` blocks are applied in argv order,
-    // so a later block overrides an earlier one. An explicit CLI block therefore
-    // wins over the block embedded in an imported project's prepended runstring.
     for ( int flag = 0; flag < argc; ++flag ) {
         if ( !argv[flag] || std::string( argv[flag] ) != "--system" ) continue;
         int i = flag + 1;
         if ( i >= argc ) continue;
         const std::string block_name = argv[i] ? argv[i] : "";
         ++i;
-        // A block naming a different system cannot contribute to the active
-        // document (its parameters may not exist here); skip it. An empty name
-        // is tolerated and treated as the active system.
         if ( !block_name.empty() && block_name != system_name &&
              block_name != system_source && block_name != System::activeSystemSourceName() )
             continue;
@@ -147,12 +169,10 @@ void SystemParameters::applySystemParameterValues( int argc, char** argv ) {
         for ( ; i < argc; ) {
             const std::string key = argv[i] ? argv[i] : "";
             if ( isSeparator( argv[i] ) ) { ++i; continue; }
-            if ( !key.empty() && key[0] == '-' ) break; // next flag
+            if ( !key.empty() && key[0] == '-' ) break;
 
             const int pi = doc.findParameter( key );
             if ( pi < 0 ) {
-                // Hard error: an unknown inline parameter must not fall back to
-                // the default silently.
                 throw std::runtime_error( "Unknown system parameter '" + key + "' for system '" + doc.name + "'." );
             }
             const System::ParameterDecl& decl = doc.params[(std::size_t)pi];
@@ -178,9 +198,6 @@ void SystemParameters::evaluateSystemGuards() {
 
     System::GuardEvalContext ctx;
     ctx.parameter = [this]( const std::string& name, double& out ) -> bool {
-        // Declared system values first (a guard compares against its own
-        // parameters), then the built-ins (dx/dV/...) like a derived formula
-        // can. A complex or string value is not comparable.
         ParamValue v;
         const auto it = system_values.find( name );
         if ( it != system_values.end() ) {
@@ -208,15 +225,11 @@ void SystemParameters::evaluateSystemGuards() {
 }
 
 bool SystemParameters::refreshGuards() {
-    // Snapshot BEFORE re-evaluating: evaluateSystemGuards() overwrites the map in
-    // place, so the caller (and this comparison) needs the previous values.
     const std::map<std::string, int> previous = guard_defines;
     evaluateSystemGuards();
 
     if ( previous == guard_defines ) return false;
 
-    // Report only the names that flipped (turning the log into a useful trace of
-    // exactly which feature toggles a live edit activated).
     for ( const auto& [name, value] : guard_defines ) {
         const auto it = previous.find( name );
         if ( it == previous.end() || it->second != value )
@@ -227,17 +240,11 @@ bool SystemParameters::refreshGuards() {
 
 void SystemParameters::buildEnvelopeRegistry( int, char** ) {
     const System::SystemDocument& doc = System::activeDocument();
-    // One slot per `& envelope` matrix, each owning an empty Envelope that
-    // parseEnvelopeSlots() fills from the `--envelope` grammar.
     envelope_registry.build( doc );
 }
 
 void SystemParameters::parseEnvelopeSlots( int argc, char** argv ) {
-    // Group the `--envelope <slot>` blocks by slot. Repeated `--<slot>` markers
-    // in the synthesized argv let Envelope::fromCommandlineArguments accumulate
-    // several blocks for one slot into a single envelope (stacking).
-    // `NAME1+NAME2 ...` populates several slots with the same parameters.
-    std::vector<std::string> order; // first-seen slot order (deterministic)
+    std::vector<std::string> order;
     std::unordered_map<std::string, std::vector<std::string>> blocks;
 
     for ( int i = 1; i < argc; ++i ) {
@@ -248,7 +255,6 @@ void SystemParameters::parseEnvelopeSlots( int argc, char** argv ) {
             throw std::runtime_error( "--envelope requires a declared slot name." );
         const std::string spec = argv[i + 1];
 
-        // Split `a+b+c` into the individual slot names.
         std::vector<std::string> slots;
         std::size_t start = 0;
         while ( start <= spec.size() ) {
@@ -274,9 +280,6 @@ void SystemParameters::parseEnvelopeSlots( int argc, char** argv ) {
             if ( blocks.find( slot ) == blocks.end() ) order.push_back( slot );
         }
 
-        // The block runs to the next `--envelope`; the envelope parser stops at
-        // the first non-keyword (a following flag) anyway, so trailing flags are
-        // harmless. Every slot in `a+b` gets the same block.
         for ( const std::string& slot : slots ) {
             auto& toks = blocks[slot];
             toks.push_back( "--" + slot );
@@ -286,12 +289,12 @@ void SystemParameters::parseEnvelopeSlots( int argc, char** argv ) {
                 toks.push_back( t );
             }
         }
-        ++i; // skip the slot token
+        ++i;
     }
 
     for ( const std::string& slot : order ) {
         std::vector<std::string> storage;
-        storage.push_back( "phoenix" ); // dummy argv[0]
+        storage.push_back( "phoenix" );
         for ( const std::string& t : blocks[slot] ) storage.push_back( t );
 
         std::vector<char*> ptrs;
@@ -299,7 +302,7 @@ void SystemParameters::parseEnvelopeSlots( int argc, char** argv ) {
         for ( std::string& s : storage ) ptrs.push_back( s.data() );
 
         Envelope::setUnitSystem( unitsReady() ? &units() : nullptr );
-        Envelope parsed = Envelope::fromCommandlineArguments( (int)ptrs.size(), ptrs.data(), slot, /*time=*/true );
+        Envelope parsed = Envelope::fromCommandlineArguments( (int)ptrs.size(), ptrs.data(), slot, true );
 
         Envelope* target = envelopeSlot( slot );
         if ( !target )
@@ -321,7 +324,7 @@ std::string SystemParameters::toSystemRunstring() const {
     std::ostringstream ss;
     ss << "--system " << PHOENIX::CLIO::quoteArg( system_name.empty() ? doc.name : system_name );
     for ( const System::ParameterDecl& d : doc.params ) {
-        if ( d.derived_formula ) continue; // recomputed at startup, never emitted
+        if ( d.derived_formula ) continue;
         const auto it = system_values.find( d.name );
         if ( it == system_values.end() ) continue;
         ss << " " << d.name << " " << formatValue( it->second );
@@ -330,4 +333,4 @@ std::string SystemParameters::toSystemRunstring() const {
     return ss.str();
 }
 
-} // namespace PHOENIX
+}

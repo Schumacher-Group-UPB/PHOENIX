@@ -1,3 +1,8 @@
+/**
+ * @file houwen_wray.cpp
+ * @brief Fixed-step van der Houwen/Wray 3rd-order tableau and its solver registration.
+ */
+
 #include "solver/iterator/houwen_wray.cuh"
 #include "solver/solver_factory.hpp"
 
@@ -19,4 +24,4 @@ HouwenWray::HouwenWray( SystemParameters& system ) : Solver( system ) {
 
 REGISTER_SOLVER( "HW", HouwenWray, false, "Houwen-Wray" );
 
-} // namespace PHOENIX
+}

@@ -2,41 +2,52 @@
 
 /**
  * @file fft.hpp
- * @brief Device-side FFT primitives (PHOENIX::Compute::Device::FFT).
+ * @brief Device-side FFT primitives.
  *
- * Backend-neutral abstraction over the device FFT library — cuFFT on CUDA,
- * VkFFT on Vulkan. The concrete backend owns the plan cache (one plan per shape,
- * reused across calls — never per call) and destroys its plans on destruction.
- * Buffers are type-erased (void*): the device buffers' element type follows the
- * runtime device-precision ceiling, so the concrete backend reinterprets the
- * pointers by its stored precision. Transforms run on the default stream,
- * matching every device-FFT call site (SSFM, FFT filter).
+ * The concrete backend owns the plan cache, one plan per shape reused across calls, and destroys
+ * its plans itself. Buffers are type-erased: the backend reinterprets them by its stored precision
+ * ceiling. Transforms run on the default stream.
  */
 
 #include "core/types.hpp"
 
 namespace PHOENIX::Compute::Device {
 
-/** @brief Backend-neutral device FFT. */
+/**
+ * @brief Backend-neutral device FFT.
+ */
 class FFT {
    public:
-    /** @brief Transform direction. */
+    /**
+     * @brief Transform direction.
+     */
     enum class Direction {
         forward, ///< forward transform.
         inverse, ///< inverse transform.
     };
 
-    /** @brief Virtual destructor. */
+    /**
+     * @brief Virtual destructor.
+     */
     virtual ~FFT() = default;
 
-    /** @brief In-place 1D transform over n complex samples. */
+    /**
+     * @brief In-place 1D transform over n complex samples.
+     * @param[in,out] data [void*] TODO
+     * @param[in] n [Type::uint32] TODO
+     * @param[in] dir [Direction] TODO
+     */
     virtual void transform_1d( void* data, Type::uint32 n, Direction dir ) = 0;
 
     /**
-     * @brief 2D transform over an n0 x n1 complex buffer (row-major);
-     * in == out for an in-place transform.
+     * @brief 2D transform over an n0 x n1 row-major buffer; in == out is in-place.
+     * @param[in,out] in [void*] TODO
+     * @param[in,out] out [void*] TODO
+     * @param[in] n0 [Type::uint32] TODO
+     * @param[in] n1 [Type::uint32] TODO
+     * @param[in] dir [Direction] TODO
      */
     virtual void transform_2d( void* in, void* out, Type::uint32 n0, Type::uint32 n1, Direction dir ) = 0;
 };
 
-} // namespace PHOENIX::Compute::Device
+}

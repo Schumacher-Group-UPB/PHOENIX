@@ -17,51 +17,28 @@ class Context;
 namespace PHOENIX {
 
 /**
- * @brief Vulkan Buffer: one device-local VMA allocation plus an on-demand host
- *        mirror.
- *
- * The same two-sided model as BufferCUDA, with the same lazy allocation and the
- * same free-after-sync behaviour driven by the persistence flags.
- *
- * Transfers go through a per-call staging buffer and a blocking one-time
- * submit. That is slower than cudaMemcpy, and acceptable for the bulk callers:
- * Buffer's contract is "blocking, ordered with the backend's default submission
- * context", and matrix host sync / file output / envelope upload are all off
- * the hot path. Matrices cache the device address at allocation time, so the
- * solver never dispatches a MATRIX through Buffer.
- *
- * Small buffers are the exception, and they ARE on the hot path: the solver's
- * named runtime parameters (t / dt / t_max) and the temporal-envelope amplitude
- * vectors are re-uploaded through Buffer::set() on EVERY step. Staging those
- * cost a VkBuffer create+destroy and a full queue round trip per iteration, for
- * twelve bytes. So an allocation at or below kMappedThreshold asks VMA for
- * host-visible device-local memory (ReBAR) and keeps it permanently mapped;
- * copyIn is then a memcpy plus a flush, with no submit and no allocation.
- * eHostAccessAllowTransferInstead keeps that request advisory: when no such
- * memory type exists, VMA hands back ordinary device-local memory and the
- * staging path below is used unchanged.
- *
- * ORDERING INVARIANT for the mapped path: a memcpy into or out of mapped memory
- * carries no synchronization, so the caller must not write while the GPU may
- * still be reading, nor read while the GPU may still be writing.
- * DispatcherVulkan::replayPlan() blocks on the plan's fence before returning, so
- * by the time a step's host-side parameter updates or readbacks run the previous
- * plan has retired. The staged transfer paths are additionally ordered through
- * oneTimeSubmit(); the mapped copyOut() readback of a plan-written buffer is the
- * caller's responsibility (the dispatcher retires the plan first).
+ * @brief Vulkan Buffer: one device-local VMA allocation plus an on-demand host mirror.
+ * VMA owns the allocation and its mapping, released with the handle. Allocations at or below
+ * kMappedThreshold request host-visible device-local memory and stay permanently mapped, so
+ * copyIn is a memcpy plus flush; larger ones stage through a per-call buffer and blocking submit.
+ * A mapped copy carries no synchronisation of its own: the caller must not touch it while the GPU
+ * may still be reading or writing, and replayPlan() retires the plan before returning.
  */
 class BufferVulkan final : public BufferBase {
    public:
     /**
-     * @brief Construct a Vulkan buffer.
-     * @param context  the context the allocation belongs to.
-     * @param bytes    size of the device region in bytes.
-     * @param flags    persistence protocol; at least one side must be persistent.
-     * @param name     diagnostic/memory-accounting label.
+     * @brief Constructs the buffer; at least one persistence side must be set.
+     * @param[in,out] context [VK::Context&] TODO
+     * @param[in] bytes [size_t] TODO
+     * @param[in] flags [BufferPersistence] TODO
+     * @param[in] name [const std::string&] TODO
      */
     BufferVulkan( VK::Context& context, size_t bytes, BufferPersistence flags, const std::string& name );
     /**
-     * @brief Virtual destructor; frees both allocations.
+     * @brief Releases the device allocation and the host mirror.
+     * Teardown must not throw, because a destructor unwinding into an active exception
+     * terminates; allocation failures are already reported through fatal() in
+     * ensureDevice(), so destroy failures are swallowed here.
      */
     ~BufferVulkan() override;
 
@@ -71,83 +48,91 @@ class BufferVulkan final : public BufferBase {
     BufferVulkan( const BufferVulkan& ) = delete;
     /**
      * @brief Non-copyable: owns a device allocation.
+     * @return [BufferVulkan&] TODO
      */
     BufferVulkan& operator=( const BufferVulkan& ) = delete;
 
     /**
-     * @brief Always nullptr. Vulkan has no host-dereferenceable device pointer: a
-     * VkBuffer is a handle, and its contents are only reachable from a shader
-     * or through a transfer command. Neutral code that needs to NAME the
-     * allocation to a kernel uses deviceAddress() instead, which is exactly why
-     * that verb exists on the Buffer interface.
+     * @brief Always nullptr: a VkBuffer is a handle, not a host-dereferenceable pointer.
+     * @return [void*] TODO
      */
     void* devicePtr() override { return nullptr; }
 
     /**
-     * @brief The real VK_KHR_buffer_device_address of the allocation; allocates the
-     * device side on demand. The address is also published to
-     * VK::AllocationRegistry, which is how a consumer that needs the VkBuffer
-     * handle (VkFFT, descriptor writes, vkCmdCopyBuffer) gets back from an
-     * address to the allocation — Vulkan itself offers no such lookup.
+     * @brief The allocation's device address, allocating the device side on demand.
+     * @return [DeviceAddress] TODO
+     * @note The address is published to VK::AllocationRegistry, the only way back from an address
+     * to the VkBuffer handle.
      */
     DeviceAddress deviceAddress() override;
 
-    // hostPtr(), get(), set(), freeHost(), persistentHost/Device() and
-    // sizeBytes() come from BufferBase.
-
     /**
-     * @brief host -> device copy of a byte range (staged submit, or memcpy when mapped).
+     * @brief Host-to-device copy of a byte range: staged submit, or memcpy when mapped.
+     * A mapped allocation is written through the persistent pointer and flushed, which is
+     * cheap enough for the per-step parameter uploads but carries no synchronisation: the
+     * caller must not overlap it with GPU work on the same range. Unmapped allocations
+     * stage through one buffer and a blocking one-time submit.
+     * @param[in] offset [size_t] TODO
+     * @param[in] bytes [size_t] TODO
+     * @param[in] src [const void*] TODO
      */
     void copyIn( size_t offset, size_t bytes, const void* src ) override;
     /**
-     * @brief device -> host copy of a byte range (staged submit, or memcpy when mapped).
+     * @brief Device-to-host copy of a byte range: staged submit, or memcpy when mapped.
+     * A mapped allocation is invalidated and read through the persistent pointer; the
+     * memory was requested host-visible but may be uncached, so the read is not fast. A
+     * mapped read does not retire GPU work the way the staged submit does, so the caller
+     * must have already retired whatever produced the data.
+     * @param[in] offset [size_t] TODO
+     * @param[in] bytes [size_t] TODO
+     * @param[in,out] dst [void*] TODO
      */
     void copyOut( size_t offset, size_t bytes, void* dst ) override;
     /**
-     * @brief Zero the whole device side (no-op when it is not allocated).
+     * @brief Zeros the whole device side; a no-op when it is not allocated.
      */
     void zeroDevice() override;
 
     /**
-     * @brief Release the device allocation and deregister it.
+     * @brief Waits for the device to idle, deregisters the address and frees the allocation.
+     * The address is deregistered before the buffer is destroyed: afterwards the range may
+     * be handed out again, and a stale entry would resolve to a dead handle. The destroy
+     * also releases the mapping VMA owns, so the cached pointer must not outlive it.
      */
     void freeDevice() override;
 
     /**
-     * @brief The underlying handle, for the descriptor/barrier work the dispatcher
-     * will do. Null until the device side is allocated.
+     * @brief The allocation's VkBuffer handle; null until the device side is allocated.
+     * @return [vk::Buffer] TODO
      */
     vk::Buffer handle() const { return device_; }
 
     /**
-     * @brief True when the device allocation landed in host-visible memory and is
-     * permanently mapped, so copyIn/copyOut are a memcpy rather than a staged
-     * submit. Informational for callers; the transfer verbs take the right path
-     * on their own.
+     * @brief True when the allocation is host-visible and permanently mapped.
+     * @return [bool] TODO
      */
     bool hostMapped() const { return mapped_ != nullptr; }
 
    protected:
     /**
-     * @brief Whether the device side is currently allocated. This only reports and
-     * never allocates (unlike ensureDevice()). vk::Buffer's operator bool is
-     * explicit, hence the cast.
+     * @brief Whether the device side is allocated; reports only and never allocates.
+     * @return [bool] TODO
      */
     bool deviceAllocated() const override { return static_cast<bool>( device_ ); }
 
    private:
-    /**
-     * @brief Allocations at or below this size ask for host-visible device-local
-     * memory. Sized to cover the per-step parameter and oscillation vectors
-     * (tens of bytes to a few KB) while never catching a matrix, so the total
-     * claim on a small BAR stays negligible even with many such buffers.
-     */
-    static constexpr size_t kMappedThreshold = 64 * 1024;
+    static constexpr size_t kMappedThreshold = 64 * 1024; ///< Allocation size at or below which host-visible device-local memory is requested.
 
     /**
-     * @brief Allocates the device side if it is not there yet; returns false only when
-     * the buffer is empty (bytes_ == 0). An allocation failure aborts the run
-     * through PHOENIX::fatal rather than returning a half-built buffer.
+     * @brief Allocates the device side if absent and publishes its device address.
+     * `eShaderDeviceAddress` is what makes deviceAddress() legal and the two transfer bits
+     * what make the copy paths legal, so all four usages are unconditional. The request is
+     * advisory for small buffers: `eHostAccessAllowTransferInstead` lets VMA hand back
+     * plain device-local memory with no mapping, which is why the returned pMappedData is
+     * checked against the real memory properties before it is trusted. The address is
+     * registered as soon as the allocation exists, because Vulkan cannot map an address
+     * back to its buffer.
+     * @return [bool] false only when the buffer is empty; an allocation failure aborts the run.
      */
     bool ensureDevice();
 
@@ -156,18 +141,9 @@ class BufferVulkan final : public BufferBase {
     vk::Buffer device_ = nullptr; ///< the VMA buffer handle
     vma::Allocation allocation_ = nullptr; ///< the VMA allocation backing device_
 
-    /**
-     * @brief Persistent mapping of the device allocation, or nullptr when the
-     * allocation is not host-visible (the staging path). Owned by VMA and
-     * released with the allocation, so there is nothing to unmap.
-     */
-    void* mapped_ = nullptr;
+    void* mapped_ = nullptr; ///< persistent VMA mapping, or null on the staging path
 
-    /**
-     * @brief Cached at allocation time. It is also the registry key, so freeDevice()
-     * can deregister without querying a handle it is about to destroy.
-     */
-    vk::DeviceAddress address_ = 0;
+    vk::DeviceAddress address_ = 0; ///< cached allocation address, also the registry key
 };
 
-} // namespace PHOENIX
+}

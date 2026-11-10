@@ -15,10 +15,13 @@ namespace PHOENIX::Gui {
 struct GuiContext;
 
 /**
- * @brief Stable ImGui window id / menu label for a kymograph FFT sub-window
- *        (k-space spatial FFT or f-space spectrogram) of tracked cut @p cut_idx.
- *        Shared by window_dispatch (which registers the entries) and renderFftWindow
- *        (which begins the window under the same id).
+ * @brief Stable ImGui window id / menu label for a kymograph FFT sub-window of tracked
+ * cut @p cut_idx.
+ * @param[in] cut_idx [int] TODO
+ * @param[in] spatial [bool] TODO
+ * @return [std::string] TODO
+ * @note Shared by window_dispatch (which registers the entries) and renderFftWindow
+ * (which begins the window under the same id); never rename.
  */
 inline std::string kymoFftWindowId( int cut_idx, bool spatial ) {
     return spatial ? "Kymo k-FFT##sfft_" + std::to_string( cut_idx )
@@ -26,33 +29,48 @@ inline std::string kymoFftWindowId( int cut_idx, bool spatial ) {
 }
 
 /**
- * @brief "Kymograph" window: space-time heatmaps of tracked line cuts, with
- *        optional k-space (spatial FFT) and spectrogram (temporal FFT) panels.
- *
- * The FFT panels are separate dispatch-table windows (see renderFftWindow) so
+ * @brief "Kymograph" window: space-time heatmaps of tracked line cuts, with optional
+ * k-space (spatial FFT) and spectrogram (temporal FFT) panels.
+ * @note The FFT panels are separate dispatch-table windows (see renderFftWindow), so
  * each can be docked anywhere or popped into its own OS window.
  */
 class TrackedCutsWindow {
    public:
     bool open = false; ///< whether the window is open
 
-    /** @brief Render the Kymograph window body. */
+    /**
+     * @brief Draws the kymograph toolbar, the cut list and one heatmap per cut.
+     * A cut created elsewhere still carries the FftCadence struct default, so the
+     * window's default rate is seeded into it once; after that the per-popout
+     * controls own the values.
+     * @param[in,out] ctx [GuiContext&] TODO
+     */
     void render( GuiContext& ctx );
 
     /**
      * @brief Render one k-space / spectrogram window for tracked cut @p cut_idx.
-     *        Registered as a dispatch-table entry, so it docks and pops out exactly
-     *        like any other window. @p spatial selects the k-FFT (true) vs f-FFT
-     *        (false) panel.
+     * The FFT toggles double as the window-open flags: closing the window clears
+     * the toggle, which drops the dispatch-table entry on the next frame. A changed
+     * display window always recomputes whatever the cadence, so a slow rate cannot
+     * leave the transform showing a window the user has scrolled away from;
+     * fftCadenceDue() advances the last-time stamp itself.
+     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in] cut_idx [int] Index of the cut the popout belongs to.
+     * @param[in] spatial [bool] true selects the k-FFT panel, false the f-FFT panel.
+     * Registered as a dispatch-table entry, so it docks and pops out like any window.
      */
     void renderFftWindow( GuiContext& ctx, int cut_idx, bool spatial );
 
     /**
-     * @brief Display-window depth (frames shown / FFT'd). Distinct from the
-     *        retained-buffer cap on TrackedCutSeries.
+     * @brief Display-window depth (frames shown / FFT'd), distinct from the
+     * retained-buffer cap on TrackedCutSeries.
+     * @return [int] TODO
      */
     int  windowDepth() const { return hist_window_; }
-    /** @brief Set the display-window depth (clamped to a minimum of 10). */
+    /**
+     * @brief Set the display-window depth (clamped to a minimum of 10).
+     * @param[in] w [int] TODO
+     */
     void setWindowDepth( int w ) { hist_window_ = std::max( 10, w ); }
 
    private:
@@ -62,14 +80,12 @@ class TrackedCutsWindow {
     float cut_list_h_           = 0.f; ///< cut-list pane height; 0 = auto-fit to content
     float cut_list_h_effective_ = 0.f; ///< height used last frame (seeds the first drag)
 
-    /** @brief Message from the last Export CSV, faded by exportStatusLine() after ~5 s. */
-    std::string last_export_;
+    std::string last_export_; ///< Message from the last Export CSV, faded by exportStatusLine() after ~5 s.
     float       last_export_age_ = 0.f; ///< seconds since the last export message
 
-    /** @brief Collapsed-toolbar group flags (one per bubble; several may be open). */
-    bool card_history_ = false, card_fft_ = false, card_export_ = false, card_actions_ = false;
+    bool card_history_ = false, card_fft_ = false, card_export_ = false, card_actions_ = false; ///< Collapsed-toolbar group flags (one per bubble; several may be open).
 };
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

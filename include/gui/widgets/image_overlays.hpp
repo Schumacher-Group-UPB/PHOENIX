@@ -21,26 +21,27 @@ namespace PHOENIX::Gui {
 /**
  * @brief Data row -> vertical texture coordinate, for the matrix-image family.
  *
- * THE single place the matrix view's orientation convention lives. Matrix layers
- * (the 2D panel, the envelope preview, the snapshot comparison) upload their
- * texels with data row 0 first (row 0 = physical y = -L/2) and then draw the
- * quad V-flipped, so on screen row 0 is the BOTTOM of the image and +y points
- * up. Every overlay, hit test, region picker and readout therefore has to go
- * through these two helpers:
- *
+ * THE single place the matrix view's orientation convention lives:
  *   screen V (0 = top of the image) = rowToScreenV( row, height )
  *   data row                       = screenVToRow( v, height )
- *
- * (Before the PixelImage refactor from an sf::RenderTexture to a plain
- * sf::Texture these lived implicitly in the render-texture V inversion; keeping
- * them here means the image and the overlays cannot drift again.)
+ * Texels are uploaded with data row 0 first (row 0 = physical y = -L/2) and the quad
+ * is drawn V-flipped, so on screen row 0 is the BOTTOM and +y points up. Every
+ * overlay, hit test, region picker and readout must go through these two helpers.
+ * @param[in] row [int] TODO
+ * @param[in] height [int] TODO
+ * @return [float] TODO
  */
 [[nodiscard]] inline float rowToScreenV( int row, int height ) {
     if ( height <= 0 ) return 0.f;
     return 1.0f - ( (float)row + 0.5f ) / (float)height;
 }
 
-/** @brief Screen V (0 = top of the image) -> data row, clamped to the grid. */
+/**
+ * @brief Screen V (0 = top of the image) -> data row, clamped to the grid.
+ * @param[in] v [float] TODO
+ * @param[in] height [int] TODO
+ * @return [int] TODO
+ */
 [[nodiscard]] inline int screenVToRow( float v, int height ) {
     if ( height <= 0 ) return 0;
     const int r = (int)( ( 1.0f - v ) * (float)height );
@@ -59,6 +60,17 @@ struct MinimapRect {
 /**
  * @brief Minimap (top-right corner): full-texture thumbnail with a viewport
  * rectangle showing the currently visible region.
+ * The thumbnail is V-flipped like the main image, so @p pan_v (a fraction from the top)
+ * maps straight onto its y axis.
+ * @param[in,out] dl [ImDrawList*] TODO
+ * @param[in] tex_id [ImTextureID] TODO
+ * @param[in] img_cursor [ImVec2] TODO
+ * @param[in] img_p1 [ImVec2] TODO
+ * @param[in] img_size [ImVec2] TODO
+ * @param[in] zoom_scale [float] TODO
+ * @param[in] pan_u [float] TODO
+ * @param[in] pan_v [float] TODO
+ * @return [MinimapRect] TODO
  */
 inline MinimapRect drawMinimap( ImDrawList* dl, ImTextureID tex_id,
                                  ImVec2 img_cursor, ImVec2 img_p1, ImVec2 img_size,
@@ -70,14 +82,9 @@ inline MinimapRect drawMinimap( ImDrawList* dl, ImTextureID tex_id,
     const ImVec2 mini_p1( mini_p0.x + mini_dim,         mini_p0.y + mini_dim );
 
     dl->AddRectFilled( mini_p0, mini_p1, IM_COL32( 0, 0, 0, 160 ) );
-    // Full-texture thumbnail. The quad is drawn V-flipped exactly like the main
-    // image, so data row 0 (physical y = -L/2) sits at the BOTTOM here too.
     dl->AddImage( tex_id, mini_p0, mini_p1, ImVec2( 0, 1 ), ImVec2( 1, 0 ) );
     dl->AddRect( mini_p0, mini_p1, IM_COL32( 180, 180, 180, 200 ) );
 
-    // Viewport rectangle showing the currently visible region. Both this
-    // thumbnail and the main image are drawn V-flipped, so pan_v (a fraction
-    // from the TOP of the image) maps straight onto the thumbnail's y axis.
     const ImVec2 vp_p0( mini_p0.x + pan_u * mini_dim,
                         mini_p0.y + pan_v * mini_dim );
     const ImVec2 vp_p1( mini_p0.x + ( pan_u + cur_uv ) * mini_dim,
@@ -88,16 +95,33 @@ inline MinimapRect drawMinimap( ImDrawList* dl, ImTextureID tex_id,
 }
 
 /**
- * @brief Corner minimap for an ImPlot heatmap (the ImPlot analogue of drawMinimap
- * above): a small nested plot in the top-right corner of the parent plot area
- * showing the FULL data extent, with a viewport rectangle over the currently
- * visible axis range. Call AFTER the parent plot's EndPlot/PopColormap, with
- * `data`/`rows`/`cols`/`vmin`/`vmax` and the physical extent of the heatmap.
- * Pass the full extent as the viewport (vp_*) to degenerate into a plain
- * thumbnail. Returns the minimap's screen rect so callers can draw extra
- * markers on top (e.g. the line cut's current position).
+ * @brief Corner minimap for an ImPlot heatmap: a small nested plot in the top-right
+ * corner of the parent plot area showing the full data extent, with a viewport
+ * rectangle over the currently visible axis range.
  *
- * The caller must establish a unique ID scope (ImGui::PushID per plot) so the
+ * Call AFTER the parent plot's EndPlot/PopColormap. Pass the full extent as the
+ * viewport (vp_*) to degenerate into a plain thumbnail. Returns the minimap's screen
+ * rect so callers can draw extra markers on top.
+ * The minimap floats over the parent plot's corner, so the cursor is saved and restored
+ * around it to leave the caller's layout untouched.
+ * @param[in] plot_pos [const ImVec2&] TODO
+ * @param[in] plot_size [const ImVec2&] TODO
+ * @param[in] data [const float*] TODO
+ * @param[in] rows [int] TODO
+ * @param[in] cols [int] TODO
+ * @param[in] vmin [double] TODO
+ * @param[in] vmax [double] TODO
+ * @param[in] cmap [ImPlotColormap] TODO
+ * @param[in] extent_x0 [double] TODO
+ * @param[in] extent_x1 [double] TODO
+ * @param[in] extent_y0 [double] TODO
+ * @param[in] extent_y1 [double] TODO
+ * @param[in] vp_x0 [double] TODO
+ * @param[in] vp_x1 [double] TODO
+ * @param[in] vp_y0 [double] TODO
+ * @param[in] vp_y1 [double] TODO
+ * @return [MinimapRect] TODO
+ * @note The caller must establish a unique ID scope (ImGui::PushID per plot) so the
  * nested "##minimap" plot never collides with a sibling.
  */
 inline MinimapRect drawPlotMinimap( const ImVec2& plot_pos, const ImVec2& plot_size,
@@ -111,8 +135,6 @@ inline MinimapRect drawPlotMinimap( const ImVec2& plot_pos, const ImVec2& plot_s
     const ImVec2 mini_p0( plot_pos.x + plot_size.x - mini_dim - margin,
                           plot_pos.y + margin );
 
-    // The minimap floats over the parent plot's corner, so it must not advance
-    // the caller's layout cursor.
     const ImVec2 cursor_before = ImGui::GetCursorPos();
     ImGui::SetCursorScreenPos( mini_p0 );
     if ( ImPlot::BeginPlot( "##minimap", ImVec2( mini_dim, mini_dim ),
@@ -126,7 +148,6 @@ inline MinimapRect drawPlotMinimap( const ImVec2& plot_pos, const ImVec2& plot_s
                              ImPlotPoint( extent_x0, extent_y0 ),
                              ImPlotPoint( extent_x1, extent_y1 ) );
         ImPlot::PopColormap();
-        // Viewport rectangle: the currently visible axis range, drawn on top.
         const double xs[5] = { vp_x0, vp_x1, vp_x1, vp_x0, vp_x0 };
         const double ys[5] = { vp_y0, vp_y0, vp_y1, vp_y1, vp_y0 };
         ImPlotSpec _s; _s.LineColor = ImVec4( 1.f, 1.f, 1.f, 0.9f ); _s.LineWeight = 1.2f;
@@ -140,6 +161,13 @@ inline MinimapRect drawPlotMinimap( const ImVec2& plot_pos, const ImVec2& plot_s
 /**
  * @brief Thin vertical colorbar on the right edge of the image, annotated with
  * the current min/max values.
+ * @param[in,out] dl [ImDrawList*] TODO
+ * @param[in,out] cp [ColorPalette&] TODO
+ * @param[in] img_cursor [ImVec2] TODO
+ * @param[in] img_p1 [ImVec2] TODO
+ * @param[in] img_size [ImVec2] TODO
+ * @param[in] vmin [double] TODO
+ * @param[in] vmax [double] TODO
  */
 inline void drawColorbar( ImDrawList* dl, ColorPalette& cp,
                            ImVec2 img_cursor, ImVec2 img_p1, ImVec2 img_size,
@@ -180,6 +208,15 @@ inline void drawColorbar( ImDrawList* dl, ColorPalette& cp,
 /**
  * @brief Physical coordinate tick marks along the bottom (x) and left (y) edges,
  * mapped through the current zoom/pan.
+ * @param[in,out] dl [ImDrawList*] TODO
+ * @param[in] img_cursor [ImVec2] TODO
+ * @param[in] img_p1 [ImVec2] TODO
+ * @param[in] img_size [ImVec2] TODO
+ * @param[in] zoom_scale [float] TODO
+ * @param[in] pan_u [float] TODO
+ * @param[in] pan_v [float] TODO
+ * @param[in] L_x [float] TODO
+ * @param[in] L_y [float] TODO
  */
 inline void drawAxisTicks( ImDrawList* dl,
                             ImVec2 img_cursor, ImVec2 img_p1, ImVec2 img_size,
@@ -190,8 +227,6 @@ inline void drawAxisTicks( ImDrawList* dl,
     const int   n_ticks  = 5;
     const float uv_sz    = 1.0f / zoom_scale;
 
-    // Draw one axis of ticks: fractions 0..1 along the edge, mapped through
-    // zoom/pan. `flip` mirrors the row axis (row 0 = top = -L/2).
     const auto drawAxis = [&]( bool horizontal, bool flip, float extent ) {
         for ( int ti = 0; ti <= n_ticks; ++ti ) {
             const float frac  = (float)ti / (float)n_ticks;
@@ -216,18 +251,24 @@ inline void drawAxisTicks( ImDrawList* dl,
         }
     };
 
-    // X axis: ticks along the bottom edge
-    drawAxis( /*horizontal=*/true,  /*flip=*/false, L_x );
-    // Y axis: ticks along the left edge
-    drawAxis( /*horizontal=*/false, /*flip=*/true,  L_y );
+    drawAxis( true,  false, L_x );
+    drawAxis( false, true,  L_y );
 }
 
 /**
  * @brief Physical coordinate tick marks drawn OUTSIDE the image: X ticks below
- * the bottom edge, Y ticks to the left of the left edge, with the numeric
- * labels beyond the ticks. Callers reserve the matching margins with
- * computeLetterboxLayoutInset() so the labels are not clipped; this keeps the
- * data itself free of overlaid axes (the matrix view's preference).
+ * the bottom edge, Y ticks to the left of the left edge, labels beyond the ticks.
+ * @param[in,out] dl [ImDrawList*] TODO
+ * @param[in] img_cursor [ImVec2] TODO
+ * @param[in] img_p1 [ImVec2] TODO
+ * @param[in] img_size [ImVec2] TODO
+ * @param[in] zoom_scale [float] TODO
+ * @param[in] pan_u [float] TODO
+ * @param[in] pan_v [float] TODO
+ * @param[in] L_x [float] TODO
+ * @param[in] L_y [float] TODO
+ * @note Callers reserve the matching margins with computeLetterboxLayoutInset() so the
+ * labels are not clipped.
  */
 inline void drawAxisTicksOutside( ImDrawList* dl,
                                   ImVec2 img_cursor, ImVec2 img_p1, ImVec2 img_size,
@@ -238,7 +279,6 @@ inline void drawAxisTicksOutside( ImDrawList* dl,
     const int   n_ticks  = 5;
     const float uv_sz    = 1.0f / zoom_scale;
 
-    // X axis: ticks hang below the image, labels below the ticks.
     for ( int ti = 0; ti <= n_ticks; ++ti ) {
         const float frac = (float)ti / (float)n_ticks;
         const float vis  = ( frac - pan_u ) / uv_sz;
@@ -251,7 +291,6 @@ inline void drawAxisTicksOutside( ImDrawList* dl,
         dl->AddText( ImVec2( pos - tw * 0.5f, img_p1.y + tick_len + 1.f ), tick_col, lbl );
     }
 
-    // Y axis: ticks stick out left of the image, labels right-aligned beyond.
     for ( int ti = 0; ti <= n_ticks; ++ti ) {
         const float frac = (float)ti / (float)n_ticks;
         const float vis  = ( frac - pan_v ) / uv_sz;
@@ -266,6 +305,6 @@ inline void drawAxisTicksOutside( ImDrawList* dl,
     }
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

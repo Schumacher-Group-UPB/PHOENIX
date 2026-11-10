@@ -1,3 +1,8 @@
+/**
+ * @file setup_window.cpp
+ * @brief Configures, validates and launches the next run.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/windows/setup_window.hpp"
@@ -29,38 +34,50 @@
 #include "gui/core/window_frame.hpp"
 #include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
-#include "gui/widgets/plot_controls.hpp" // dragOrEditInt / dragOrEditDouble
+#include "gui/widgets/plot_controls.hpp"
 #include "gui/windows/window_registry.hpp"
 
 namespace PHOENIX::Gui {
 
 namespace {
 
-// Write a registry parameter in SETUP edit context: no solver exists, so there
-// is nothing to pause and nothing to mark dirty — the value is simply what the
-// next launch will be built from. Everything routed through here has a setter
-// (editableIn's Setup rule), so the null check is belt and braces.
+/**
+ * @brief Writes a registry parameter in Setup edit context.
+ * No solver exists yet, so there is nothing to pause and nothing to mark dirty:
+ * the value is simply what the next launch is built from.
+ * @param[in,out] sys [SystemParameters&] TODO
+ * @param[in] d [const ParameterDescriptor&] TODO
+ * @param[in] v [const ParamValue&] TODO
+ */
 void setInSetup( SystemParameters& sys, const ParameterDescriptor& d, const ParamValue& v ) {
     if ( d.set ) d.set( sys, v );
 }
 
-// Split a staged "a b" value into its two halves (empty -> both empty).
+/**
+ * @brief Splits a staged "a b" value into its two halves.
+ * @param[in] v [const std::string&] TODO
+ * @param[in,out] a [std::string&] Receives the first token, empty when absent.
+ * @param[in,out] b [std::string&] Receives the second token, empty when absent.
+ */
 void splitPair( const std::string& v, std::string& a, std::string& b ) {
     std::istringstream iss( v );
     iss >> a >> b;
 }
 
-// --- form-row layout --------------------------------------------------------
-// Every Setup form row puts its label at the tab's content-left and its control
-// at column 150. segmentedSingle()/segmentedMulti() finish by placing the cursor
-// at the BAR's own left edge and skip the inter-item gap, so any row drawn after
-// one lands its label at column 150 (covered by that row's control) and stacks
-// without vertical padding. formLabel()/formRowEnd() restore the normal flow.
-
-/** @brief The form's left margin in window-local coordinates. */
+/**
+ * @brief The form's left margin in window-local coordinates.
+ * @return [float] TODO
+ */
 float formLeft() { return ImGui::GetCursorStartPos().x; }
 
-/** @brief Draw a row label at the left margin; the control follows at column 150. */
+/**
+ * @brief Draws a row label at the left margin, with the control at column 150.
+ * segmentedSingle() and segmentedMulti() finish by leaving the cursor at the bar's
+ * own left edge and skipping the inter-item gap, so a row drawn straight after one
+ * would put its label at column 150 and stack without padding; formRowEnd()
+ * restores the flow at the end of such a row.
+ * @param[in] label [const char*] TODO
+ */
 void formLabel( const char* label ) {
     ImGui::SetCursorPosX( formLeft() );
     ImGui::AlignTextToFramePadding();
@@ -68,20 +85,33 @@ void formLabel( const char* label ) {
     ImGui::SameLine( 150.f );
 }
 
-/** @brief Call after a row whose last widget was a segmented bar, to restore flow. */
+/**
+ * @brief Restores the normal flow after a row whose last widget was a segmented bar.
+ */
 void formRowEnd() {
     ImGui::SetCursorPos( ImVec2( formLeft(), ImGui::GetCursorPosY() + ImGui::GetStyle().ItemSpacing.y ) );
 }
 
-/** @brief A section separator, forced back to the content-left. */
+/**
+ * @brief A section separator, forced back to the content-left.
+ * @param[in] label [const char*] TODO
+ */
 void sectionHeader( const char* label ) {
     ImGui::SetCursorPosX( formLeft() );
     ImGui::SeparatorText( label );
 }
 
-// Two integer inputs backing one two-value staged flag (--N, --L). The X/Y
-// labels disambiguate the columns; `link`, when true, mirrors one axis onto the
-// other so a single edit changes both. `unit` is appended to the label.
+/**
+ * @brief Draws two integer inputs backing one two-value staged flag.
+ * @param[in] label [const char*] TODO
+ * @param[in] unit [const char*] Appended to the label when non-empty.
+ * @param[in] key [const char*] TODO
+ * @param[in] hint [const char*] TODO
+ * @param[in,out] staged [std::map<std::string, std::string>&] TODO
+ * @param[in,out] link [bool&] When true, editing one axis mirrors the value onto the other.
+ * @param[in] omit_if_zero [bool] Emits an empty staged value for a 0 0 pair instead of "0 0".
+ * @return [bool] true when either input changed.
+ */
 bool stagedInt2Row( const char* label, const char* unit, const char* key, const char* hint,
                     std::map<std::string, std::string>& staged, bool& link,
                     bool omit_if_zero ) {
@@ -130,7 +160,16 @@ bool stagedInt2Row( const char* label, const char* unit, const char* key, const 
     return changed;
 }
 
-// Two combos backing one two-value staged flag (--boundary).
+/**
+ * @brief Two combos backing one two-value staged flag (--boundary).
+ * The per-option tooltip is set on each segment rather than on the row: a single
+ * row hint would only ever show for the last-drawn segment.
+ * @param[in] label [const char*] TODO
+ * @param[in] key [const char*] TODO
+ * @param[in] hint [const char*] TODO
+ * @param[in,out] staged [std::map<std::string, std::string>&] TODO
+ * @return [bool] TODO
+ */
 bool stagedCombo2Row( const char* label, const char* key, const char* hint,
                       std::map<std::string, std::string>& staged ) {
     static const char* kNames[] = { "zero", "periodic" };
@@ -145,8 +184,6 @@ bool stagedCombo2Row( const char* label, const char* key, const char* hint,
     ImGui::SameLine( 150.f );
     const std::string id_a = std::string( "##setup_" ) + key + "_a";
     const std::string id_b = std::string( "##setup_" ) + key + "_b";
-    // Per-option tooltips: the hovered segment's text, not a single row hint
-    // (which would only ever show for the last-drawn segment).
     (void)hint;
     const SegmentItem items[] = { { "zero", Theme::accent(), "Zero (fixed) boundary on this axis." },
                                   { "periodic", Theme::accent(), "Periodic boundary: opposite edges wrap." } };
@@ -167,7 +204,13 @@ bool stagedCombo2Row( const char* label, const char* key, const char* hint,
     return changed;
 }
 
-// One staged structural FLAG ("true" emits it, anything else omits it).
+/**
+ * @brief One staged structural flag: "true" emits it, anything else omits it.
+ * @param[in] label [const char*] TODO
+ * @param[in] key [const char*] TODO
+ * @param[in] hint [const char*] TODO
+ * @param[in,out] staged [std::map<std::string, std::string>&] TODO
+ */
 void stagedFlagRow( const char* label, const char* key, const char* hint,
                     std::map<std::string, std::string>& staged ) {
     std::string& value = staged[key];
@@ -182,15 +225,18 @@ void stagedFlagRow( const char* label, const char* key, const char* hint,
     if ( hint ) attachTooltip( "%s", hint );
 }
 
-// The `--solver` staged value is a single token string (scheme + optional
-// keywords). The Setup window edits it as discrete widgets, so split it into
-// its parts, render, and rebuild when anything changes.
+/**
+ * @brief Batch keyword state of a staged `--solver` value.
+ */
 enum class StagedBatch { Auto, Off, Fixed };
 
+/**
+ * @brief `--solver` staged value split into the parts the Setup window edits.
+ */
 struct StagedSolver {
-    std::string scheme;
-    std::string mode = "sequential";
-    bool        adaptive = false;
+    std::string scheme; ///< TODO
+    std::string mode = "sequential"; ///< TODO
+    bool        adaptive = false; ///< TODO
     double      tolerance = 0.0; ///< 0 = keyword absent (engine default)
     double      dt_min = 0.0, dt_max = 0.0; ///< 0 = keyword absent
     int         blocksize = 0; ///< 0 = auto (fit probe / tuner)
@@ -200,6 +246,11 @@ struct StagedSolver {
     int         batch_steps = 16;                ///< steps per plan when Fixed
 };
 
+/**
+ * @brief Parses a staged `--solver` token string into its parts.
+ * @param[in] value [const std::string&] TODO
+ * @return [StagedSolver] TODO
+ */
 StagedSolver parseStagedSolver( const std::string& value ) {
     StagedSolver s;
     std::vector<std::string> tok;
@@ -233,6 +284,11 @@ StagedSolver parseStagedSolver( const std::string& value ) {
     return s;
 }
 
+/**
+ * @brief Rebuilds the `--solver` token string from its parts.
+ * @param[in] s [const StagedSolver&] TODO
+ * @return [std::string] The staged value; an empty scheme falls back to RK4.
+ */
 std::string buildStagedSolver( const StagedSolver& s ) {
     std::string v = s.scheme.empty() ? "RK4" : s.scheme;
     if ( s.mode != "sequential" ) v += " " + s.mode;
@@ -250,15 +306,27 @@ std::string buildStagedSolver( const StagedSolver& s ) {
     return v;
 }
 
+/**
+ * @brief True when the solver factory reports the scheme as adaptive.
+ * @param[in] scheme [const std::string&] TODO
+ * @return [bool] TODO
+ */
 bool solverIsAdaptive( const std::string& scheme ) {
     const auto solvers = SolverFactory::available_solvers();
     const auto it = solvers.find( scheme );
     return it != solvers.end() && it->second.is_adaptive;
 }
 
-// Solver section: scheme, execution mode, adaptive, the launch shape
-// (blocksize / subgrid / fused tile) and batch, all folded into the staged
-// `--solver` line. Every setting the CLI parses under --solver is editable here.
+/**
+ * @brief Draws the scheme, mode, adaptive and launch-shape rows of `--solver`.
+ * Every keyword the CLI parses under `--solver` is editable here, and the staged
+ * token string is rebuilt only when something changed. The manual fields are
+ * seeded with what "auto" currently resolves to: block size and subgrid survive a
+ * run because the tuner and calculateAuto write them back, while the resolved
+ * fused tile lives on the dispatcher and has to fall back to the largest
+ * fit-probe candidate clamped to the subgrid.
+ * @param[in,out] ctx [GuiContext&] TODO
+ */
 void stagedSolverSection( GuiContext& ctx ) {
     std::string& value = ctx.setup.staged["--solver"];
     StagedSolver s     = parseStagedSolver( value );
@@ -266,11 +334,6 @@ void stagedSolverSection( GuiContext& ctx ) {
 
     auto& sys = ctx.system();
 
-    // The values "auto" currently resolves to, used to seed the manual fields
-    // when a row is flipped from auto to manual. Block size and the auto subgrid
-    // survive a run (the tuner / calculateAuto write them back); the resolved
-    // fused tile lives on the dispatcher, not SystemParameters, so fall back to
-    // the largest fit-probe candidate clamped to the subgrid.
     const int auto_block = sys.block_size > 0 ? (int)sys.block_size : 256;
     int       auto_sub_c = (int)sys.p.subgrids_columns;
     int       auto_sub_r = (int)sys.p.subgrids_rows;
@@ -314,7 +377,6 @@ void stagedSolverSection( GuiContext& ctx ) {
         };
         if ( segmentedSingle( "##setup_solver_mode", items, 3, mode ) ) {
             s.mode = kModes[mode];
-            // The fused tile only exists on the fused path; drop a stale one.
             if ( s.mode == "sequential" ) { s.tile_c = 0; s.tile_r = 0; }
             changed = true;
         }
@@ -343,13 +405,10 @@ void stagedSolverSection( GuiContext& ctx ) {
             formRowEnd();
         }
     } else if ( s.adaptive ) {
-        // The scheme was switched to a fixed-step one while adaptive stayed on.
         s.adaptive = false;
         changed    = true;
     }
 
-    // Threads per kernel block: auto | manual, with the numeric field only for
-    // manual. Switching to manual seeds the field with the value auto resolves to.
     {
         formLabel( "Threads per block" );
         const SegmentItem am_items[] = {
@@ -371,7 +430,6 @@ void stagedSolverSection( GuiContext& ctx ) {
         }
     }
 
-    // Subgrids: auto | manual; manual exposes the C x R split.
     {
         formLabel( "Subgrids" );
         const SegmentItem am_items[] = {
@@ -397,8 +455,6 @@ void stagedSolverSection( GuiContext& ctx ) {
         }
     }
 
-    // Fused tile: only meaningful on the fused/auto path, so the whole row is
-    // hidden for sequential execution.
     const bool fused_mode = ( s.mode == "fused" || s.mode == "auto" );
     if ( fused_mode ) {
         formLabel( "Fused tile" );
@@ -425,7 +481,6 @@ void stagedSolverSection( GuiContext& ctx ) {
         }
     }
 
-    // Batch: how many fixed steps fold into one recorded plan.
     {
         static const SegmentItem batch_items[] = {
             { "auto", Theme::accent(),
@@ -453,7 +508,7 @@ void stagedSolverSection( GuiContext& ctx ) {
     if ( changed ) value = buildStagedSolver( s );
 }
 
-} // namespace
+}
 
 void SetupWindow::setLaunchReport( bool ok, std::vector<std::string> errors, std::vector<std::string> warnings ) {
     report_ok_       = ok;
@@ -465,17 +520,11 @@ void SetupWindow::setLaunchReport( bool ok, std::vector<std::string> errors, std
 void SetupWindow::render( GuiContext& ctx ) {
     ImGui::SetNextWindowSize( ImVec2( 460, 640 ), ImGuiCond_FirstUseEver );
     ImGui::SetNextWindowPos( ImVec2( 10, 10 ), ImGuiCond_FirstUseEver );
-    // Never renamed: users' imgui.ini dock layouts reference this id.
     beginWindow( ctx, "Setup##setup", nullptr );
 
     auto& sys = ctx.system();
     ctx.setup.ensureSeeded( sys );
 
-    // The menu's "Load Project..." folds into this window: bring the Project tab
-    // up (after a stop if the user was running). On the window's first real
-    // (non-screenshot) render force Configure, so a fresh start never lands on
-    // Project; a pending jump still wins. Offscreen screenshot captures force
-    // their own tab, so they must not consume this one-shot.
     const bool want_project    = ctx.goto_setup_project_tab;
     ctx.goto_setup_project_tab = false;
     int force_tab              = -1;
@@ -483,9 +532,6 @@ void SetupWindow::render( GuiContext& ctx ) {
     else if ( !tabs_initialized_ && ctx.screenshot_force_tab < 0 ) force_tab = 0;
     if ( ctx.screenshot_force_tab < 0 ) tabs_initialized_ = true;
 
-    // A finished run's results are still on screen (frozen panels, plots,
-    // tracked series). Say so, because the Setup window reappearing otherwise
-    // reads like the run was discarded.
     if ( ctx.session && ctx.session->state() == SimulationSession::State::Finished ) {
         ImGui::PushStyleColor( ImGuiCol_Text, Theme::success() );
         ImGui::TextWrapped( "The previous run finished. Its panels, plots and tracked series are kept as "
@@ -494,10 +540,6 @@ void SetupWindow::render( GuiContext& ctx ) {
         ImGui::Separator();
     }
 
-    // Two tabs: Configure (system, workspace, grid, device, solver and launch
-    // inline sections) and Project (import + additive export-at-end). The
-    // Project tab can be force-selected from the menu / a boot --project import
-    // via tabBar()'s force index.
     tabBar( ctx, "##setup_tabs", tabs( ctx ), force_tab );
 
     endWindow();
@@ -512,19 +554,12 @@ std::vector<TabPage> SetupWindow::tabs( GuiContext& ctx ) {
 }
 
 void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
-    // --- group bodies (moved verbatim from the former section renderers) ------
     auto body_system = [&]() {
     System::SystemCatalog& cat    = ctx.catalog;
     const std::string      active = ctx.system().system_name;
 
     formLabel( "System" );
 
-    // A row of selector cards instead of a dropdown: built-ins are always
-    // present and few, external files append. Each card shows the document's
-    // friendly title and description (from its -- System -- section). Clicking a
-    // card selects it for the NEXT launch; nothing runs until the Launch button
-    // is pressed (a system switch rebuilds the session, so it must not fire from
-    // the picker).
     constexpr float kCardW = 230.f;
     const float  spacing   = ImGui::GetStyle().ItemSpacing.x;
     const float  start_x   = ImGui::GetCursorPosX();
@@ -540,15 +575,12 @@ void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
 
         const bool is_active   = ( e.selection == active );
         const bool is_selected = ( e.selection == ctx.setup.selected_system ) && !is_active;
-        // Loaded files are marked with a trailing "*"; built-ins stand alone.
         const std::string title = e.label + ( e.builtin ? "" : " *" );
         const std::string id    = title + "##setup_sys_" + std::to_string( ei );
         const std::string tip   = ( e.builtin ? std::string( "Built-in system" ) : ( "Loaded file: " + e.path ) ) +
                                   "\nClick to select for the next launch.";
         if ( selectCard( id.c_str(), e.description.c_str(), is_selected, is_active, Theme::accent(),
                          tip.c_str(), kCardW ) ) {
-            // Clicking the active card clears any staging; clicking a different
-            // one stages it. Either way the switch itself waits for Launch.
             ctx.setup.selected_system = is_active ? active : e.selection;
             ctx.setup.system_error.clear();
         }
@@ -557,7 +589,6 @@ void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
         first           = false;
     }
 
-    // "Load file..." rides the same wrapped row.
     {
         const float bw = ImGui::CalcTextSize( "Load file..." ).x + 2.f * ImGui::GetStyle().FramePadding.x;
         if ( !first && right_edge + spacing + bw <= right_lim ) ImGui::SameLine();
@@ -580,9 +611,6 @@ void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
     const std::string staged     = ctx.setup.selected_system;
     const int         staged_idx = cat.indexOf( staged );
 
-    // `cat.addFile()` above may have reallocated the catalogue's vector, so
-    // `entries` (bound before the button) must not be used past it. Re-fetch
-    // through `cat.entries()` here.
     if ( staged_idx >= 0 && !cat.entries()[(std::size_t)staged_idx].valid ) {
         ImGui::PushStyleColor( ImGuiCol_Text, Theme::danger() );
         ImGui::TextWrapped( "%s", cat.entries()[(std::size_t)staged_idx].error.c_str() );
@@ -594,9 +622,6 @@ void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
         ImGui::PopStyleColor();
     }
 
-    // Selecting a system never starts a run: the switch is applied by Launch
-    // below (composeSystemSwitchRunstring). Here we only report the staged
-    // choice so the row reads clearly.
     if ( staged_idx >= 0 && !staged.empty() && staged != active )
         ImGui::TextDisabled( "Selected: %s - press Launch to switch.", staged.c_str() );
     else
@@ -612,10 +637,6 @@ void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
         workspace_synced_                            = true;
     }
 
-    // Committing the edit: normalise the trailing separator the way
-    // FileHandler::init does, and move BOTH paths. outputPath may legitimately
-    // be moved here because no run exists yet — initializeSolver() gives the
-    // launch its own <workspace>/run_NNN/ afterwards.
     const auto commit = [&]() {
         std::string p( workspace_buf_ );
         if ( p.empty() ) p = "data";
@@ -654,13 +675,11 @@ void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
     const float content_right = formLeft() + ImGui::GetContentRegionAvail().x;
 
     stagedInt2Row( "Grid size", nullptr, "--N", "Grid points Nx Ny, e.g. 400 400.", staged,
-                   grid_link_, /*omit_if_zero=*/false );
+                   grid_link_, false );
     stagedInt2Row( "System size", "\xC2\xB5m", "--L", "Physical size Lx Ly in micrometres, e.g. 40 40.",
-                   staged, system_link_, /*omit_if_zero=*/false );
+                   staged, system_link_, false );
     stagedCombo2Row( "Boundary", "--boundary", "x and y: zero or periodic.", staged );
 
-    // Reset: right-aligned on the boundary row, next to the settings (not on a
-    // line of its own beneath the fields).
     const float bw = ImGui::CalcTextSize( ICON_ROTATE_LEFT ).x + 2.f * ImGui::GetStyle().FramePadding.x;
     ImGui::SameLine();
     ImGui::SetCursorPosX( std::max( content_right - bw, ImGui::GetCursorPosX() ) );
@@ -672,12 +691,9 @@ void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
     auto body_device = [&]() {
     auto& sys = ctx.system();
 
-    // Precision: the DRY single-select segmented bar.
     {
         const ParameterDescriptor* d = ParameterRegistry::findParameter( "--precision" );
         static const char* kPrec[]    = { "fp16", "fp32", "fp64" };
-        // d->tooltip is one string for the whole precision parameter, so repeat it
-        // on every segment: the bar shows the hovered segment's own tooltip.
         const char*        ptip       = ( d && d->tooltip ) ? d->tooltip : nullptr;
         const SegmentItem  items[]    = { { kPrec[0], Theme::accent(), ptip },
                                           { kPrec[1], Theme::accent(), ptip },
@@ -693,8 +709,6 @@ void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
         formRowEnd();
     }
 
-    // Backend: large colour-coded cards (cuda green, vulkan red), each showing
-    // the vendor driver version the backend can report.
     {
         const ParameterDescriptor* d = ParameterRegistry::findParameter( "--backend" );
 
@@ -712,7 +726,6 @@ void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
             if ( name == "cuda" )        color = Theme::success();
             else if ( name == "vulkan" ) color = Theme::danger();
 
-            // Driver version inside the card; fall back to the precision set.
             std::string subtitle;
             if ( Compute::Device::count( name ) <= 0 ) {
                 subtitle = "no device";
@@ -736,7 +749,6 @@ void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
         }
     }
 
-    // Device: the SELECTED backend's devices, as the DRY selector.
     {
         const ParameterDescriptor* d = ParameterRegistry::findParameter( "--gpu" );
         const int                  n = Compute::Device::count( sys.backend );
@@ -753,7 +765,6 @@ void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
             for ( int i = 0; i < n; ++i ) {
                 const auto info = Compute::Device::info( sys.backend, i );
                 labels.push_back( std::to_string( i ) + " - " + info.name );
-                // Each device's own description, shown when its segment is hovered.
                 descs.push_back( info.description.empty() ? info.name : info.description );
                 items.push_back( SegmentItem{ labels.back().c_str(), Theme::accent(),
                                               descs.back().c_str() } );
@@ -775,13 +786,6 @@ void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
     attachTooltip( "Create the solver and stop before the first step, so pumps, envelopes and\n"
                    "views can be set up against a real grid before time advances." );
 
-    // With a staged import the launch config is built on the imported project's
-    // base (CLI>project precedence), not the boot system; otherwise it is the
-    // live configuration. Either way the staged structural edits are merged in.
-    // A system staged in the picker switches only when this Launch fires (the
-    // picker itself never runs): composeSystemSwitchRunstring keeps the general
-    // settings and drops the system-specific lines the new document may not
-    // declare.
     const bool switch_system = !ctx.setup.import_staged && !ctx.setup.selected_system.empty()
                                && ctx.setup.selected_system != sys.system_name;
     const std::string runstring =
@@ -789,9 +793,6 @@ void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
         : switch_system ? composeSystemSwitchRunstring( sys, ctx.setup.selected_system, ctx.setup.staged )
                         : composeLaunchRunstring( sys, ctx.setup.staged );
 
-    // Keep the editable buffer in sync with the composed configuration, unless
-    // the user has edited it: edits win until the reset icon re-syncs. The
-    // buffer keeps spare capacity so it can be typed into.
     const auto syncRunstring = [&]( const std::string& text ) {
         const std::size_t cap = std::max<std::size_t>( text.size() + 2048, 8192 );
         runstring_buf_.assign( cap, '\0' );
@@ -801,15 +802,10 @@ void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
         runstring_cache_ = runstring;
         if ( !runstring_dirty_ ) syncRunstring( runstring_cache_ );
     }
-    // The exact text Launch/Validate/Copy act on: the edited box when dirty,
-    // otherwise the freshly-composed configuration.
     const std::string effective =
         runstring_buf_.empty() ? runstring_cache_ : std::string( runstring_buf_.data() );
 
     if ( ghostButton( "Validate", ImVec2( 110.f, 0.f ) ) ) {
-        // Host-side only, and it constructs nothing that survives: the candidate
-        // SystemParameters prepareLaunch() builds is destroyed when `check` goes
-        // out of scope. No device is touched.
         LaunchCandidate check = prepareLaunch( effective );
         setLaunchReport( check.ok(), std::move( check.errors ), std::move( check.warnings ) );
     }
@@ -817,14 +813,8 @@ void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
 
     ImGui::SameLine();
     {
-        // A launch now builds its session on a worker thread; the window stays
-        // interactive, and Launch is disabled until the result is adopted.
         ScopedDisabled lock( ctx.launch_busy );
         if ( accentButton( ctx.launch_busy ? "Launching..." : "Launch", ImVec2( 110.f, 0.f ) ) ) {
-            // Deferred on purpose: honouring it here would replace the session — and
-            // therefore the SystemParameters this very render call is reading — from
-            // inside the frame that is drawing it. GuiApp consumes it at the same
-            // boundary it consumes pending_stop.
             ctx.pending_launch = effective;
             have_report_       = false;
         }
@@ -878,7 +868,6 @@ void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
         runstring_dirty_ = true;
     };
 
-    // --- inline sections: each group renders in place, in original order -----
     sectionHeader( "System" );
     body_system();
 
@@ -888,8 +877,6 @@ void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
     sectionHeader( "Grid & allocation" );
     body_grid();
 
-    // Device, solver and launch shape are one combined block: precision, backend
-    // and device sit directly above the scheme and its launch shape.
     sectionHeader( "Hardware, solver & launch shape" );
     body_device();
     body_solver();
@@ -899,20 +886,32 @@ void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
 }
 
 namespace {
+
+/**
+ * @brief Copies a path into a fixed-size edit buffer, always NUL-terminated.
+ * @param[in,out] buf [char*] TODO
+ * @param[in] cap [std::size_t] TODO
+ * @param[in] s [const std::string&] TODO
+ */
 void setPathBuf( char* buf, std::size_t cap, const std::string& s ) {
     std::strncpy( buf, s.c_str(), cap - 1 );
     buf[cap - 1] = '\0';
 }
+
+/**
+ * @brief "Nx×Ny" grid label of a project manifest, or empty when it declares none.
+ * @param[in] m [const PhoenixManifest&] TODO
+ * @return [std::string] TODO
+ */
 std::string gridLabel( const PhoenixManifest& m ) {
     if ( m.N.size() < 2 ) return "";
     return std::to_string( m.N[0] ) + "\u00d7" + std::to_string( m.N[1] );
 }
-} // namespace
+
+}
 
 void SetupWindow::renderProjectTab( GuiContext& ctx ) {
-    // --- group bodies (moved verbatim from the former section renderers) ------
     auto body_import = [&]() {
-    // A staged import: show what will change, let the user Launch (or edit).
     if ( ctx.setup.import_staged ) {
         ImGui::TextColored( Theme::success(), "Import staged: %s",
                             ctx.setup.import_directive.file.c_str() );
@@ -924,8 +923,6 @@ void SetupWindow::renderProjectTab( GuiContext& ctx ) {
                 ImGui::BulletText( "%s", l.c_str() );
         }
         if ( ghostButton( "Clear import##setup_clearimport" ) ) {
-            // Clear only the staged import; keep the export-at-end and start-paused
-            // settings.
             ctx.setup.import_staged       = false;
             ctx.setup.imported            = PhoenixLoadData{};
             ctx.setup.import_directive    = ProjectDirective{};
@@ -989,10 +986,10 @@ void SetupWindow::renderProjectTab( GuiContext& ctx ) {
     {
         ScopedDisabled lock( !import_manifest_loaded_ );
         if ( ghostButton( "Import (stage)##setup_import_stage", ImVec2( 150.f, 0.f ) ) )
-            raiseImport( ctx, /*run_now=*/false );
+            raiseImport( ctx, false );
         ImGui::SameLine();
         if ( accentButton( "Import & run now##setup_import_run", ImVec2( 150.f, 0.f ) ) )
-            raiseImport( ctx, /*run_now=*/true );
+            raiseImport( ctx, true );
     }
     attachTooltip( "Import stages the project into this configuration (review the diff).\n"
                    "Import & run now also launches it — paused after the restored state." );
@@ -1016,7 +1013,6 @@ void SetupWindow::renderProjectTab( GuiContext& ctx ) {
     attachTooltip( "Empty = <--path>/<name>.phoenix" );
     };
 
-    // --- inline sections: import review then the additive export-at-end ------
     ImGui::SeparatorText( "Import project" );
     body_import();
 
@@ -1057,7 +1053,6 @@ void SetupWindow::readImportManifestIfChanged() {
     import_restore_snapshots_  = !import_manifest_.snapshots.empty();
 }
 
+}
 
-} // namespace PHOENIX::Gui
-
-#endif // SFML_RENDER
+#endif

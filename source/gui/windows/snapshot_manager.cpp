@@ -1,3 +1,8 @@
+/**
+ * @file snapshot_manager.cpp
+ * @brief Snapshot capture, disk persistence and the full-state restore path.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/windows/snapshot_manager.hpp"
@@ -22,11 +27,16 @@ namespace PHOENIX::Gui {
 
 namespace {
 
-// The snapshot's parameter JSON is one flat object: the general keys whose
-// descriptors expose a KernelParameters field via kernel_member (keyed by CLI
-// key, e.g. "--tstep"), plus the declared non-derived system parameters (keyed
-// by declaration name, e.g. "gamma_c" — the same keys older snapshots used).
-// Derived values are recomputed from the base values, so they are not stored.
+/**
+ * @brief Serialises the captured parameters into the snapshot's flat JSON object.
+ * The object holds the general keys whose descriptors expose a KernelParameters
+ * field (keyed by CLI key) plus the declared non-derived system parameters,
+ * keyed by declaration name — the form older snapshots already used. Derived
+ * values are recomputed from the base values, so they are not stored.
+ * @param[in] params [const SystemParameters::KernelParameters&] TODO
+ * @param[in] system_values [const std::map<std::string, ParamValue>&] TODO
+ * @return [std::string] TODO
+ */
 std::string kernelParamsToJson( const SystemParameters::KernelParameters& params,
                                 const std::map<std::string, ParamValue>& system_values ) {
     nlohmann::json j = nlohmann::json::object();
@@ -42,6 +52,14 @@ std::string kernelParamsToJson( const SystemParameters::KernelParameters& params
     return j.dump();
 }
 
+/**
+ * @brief Restores kernel parameters and system values from a snapshot's JSON.
+ * Only keys the active system declares are adopted, so a snapshot taken under
+ * another system loads without inventing parameters.
+ * @param[in,out] params [SystemParameters::KernelParameters&] TODO
+ * @param[in,out] system_values [std::map<std::string, ParamValue>&] TODO
+ * @param[in] json [const std::string&] TODO
+ */
 void applyKernelParamsFromJson( SystemParameters::KernelParameters& params,
                                 std::map<std::string, ParamValue>& system_values, const std::string& json ) {
     if ( json.empty() ) return;
@@ -52,8 +70,6 @@ void applyKernelParamsFromJson( SystemParameters::KernelParameters& params,
         const auto it = j.find( d.cli_key );
         if ( it != j.end() && it->is_number() ) params.*( d.kernel_member ) = it->get<Type::real>();
     }
-    // Declared system parameters of the ACTIVE system (a key the active system
-    // does not declare is ignored).
     for ( const System::ParameterDecl& d : System::activeDocument().params ) {
         if ( d.derived_formula ) continue;
         const auto it = j.find( d.name );
@@ -64,7 +80,11 @@ void applyKernelParamsFromJson( SystemParameters::KernelParameters& params,
     }
 }
 
-// The declared (non-derived) system parameters of the active system.
+/**
+ * @brief The declared, non-derived system parameters of the active system.
+ * @param[in] sys [const SystemParameters&] TODO
+ * @return [std::map<std::string, ParamValue>] TODO
+ */
 std::map<std::string, ParamValue> captureSystemValues( const SystemParameters& sys ) {
     std::map<std::string, ParamValue> out;
     for ( const System::ParameterDecl& d : System::activeDocument().params ) {
@@ -74,7 +94,14 @@ std::map<std::string, ParamValue> captureSystemValues( const SystemParameters& s
     return out;
 }
 
-// Adopt one matrix component of a live snapshot (empty vector = absent).
+/**
+ * @brief Adopts one matrix component of a live snapshot; an empty vector means absent.
+ * @param[in,out] ph [PhoenixSnapshot&] TODO
+ * @param[in] name [const std::string&] TODO
+ * @param[in] v [const Type::host_vector<Type::complex>&] TODO
+ * @param[in] N_c [Type::uint32] TODO
+ * @param[in] N_r [Type::uint32] TODO
+ */
 void addSnapshotMatrix( PhoenixSnapshot& ph, const std::string& name,
                         const Type::host_vector<Type::complex>& v, Type::uint32 N_c,
                         Type::uint32 N_r ) {
@@ -88,7 +115,7 @@ void addSnapshotMatrix( PhoenixSnapshot& ph, const std::string& name,
     ph.matrices.push_back( std::move( m ) );
 }
 
-} // namespace
+}
 
 PhoenixSnapshot toPhoenixSnapshot( const SnapshotManager::Snapshot& s ) {
     PhoenixSnapshot ph;
@@ -118,15 +145,28 @@ SnapshotManager::Snapshot fromPhoenixSnapshot( const PhoenixSnapshot& ph ) {
 
 namespace {
 
-// Unique-ish file stem for one snapshot component, e.g. "snap_0001_t50_wf_plus".
+/**
+ * @brief File stem for one snapshot component, derived from label and component.
+ * @param[in] label [const std::string&] TODO
+ * @param[in] component [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string snapshotStem( const std::string& label, const std::string& component ) {
     std::string stem;
     for ( char c : label ) stem += ( std::isalnum( (unsigned char)c ) ? c : '_' );
     return "snap_" + stem + "_" + component;
 }
 
-// Writes one complex matrix in the PHOENIX txt format (same header/row layout
-// as FileHandler::outputMatrixToFile) so loadMatrixFromFile round-trips it.
+/**
+ * @brief Writes one complex matrix in the PHOENIX txt format.
+ * The header and the real-then-imaginary row layout match
+ * FileHandler::outputMatrixToFile, so loadMatrixFromFile round-trips the file.
+ * @param[in] path [const std::string&] TODO
+ * @param[in] data [const Type::host_vector<Type::complex>&] TODO
+ * @param[in] N_c [Type::uint32] TODO
+ * @param[in] N_r [Type::uint32] TODO
+ * @param[in] t [double] TODO
+ */
 void writeSnapshotFile( const std::string& path, const Type::host_vector<Type::complex>& data,
                         Type::uint32 N_c, Type::uint32 N_r, double t ) {
     std::ofstream out( path, std::ios::out );
@@ -145,10 +185,18 @@ void writeSnapshotFile( const std::string& path, const Type::host_vector<Type::c
     out.close();
 }
 
-// Async disk save: copies the host vectors then writes them on a background
-// thread so the GUI thread never blocks on disk I/O. One file per state
-// component, keyed by its declared name; the returned `state_paths` map is the
-// same keying.
+/**
+ * @brief Writes every non-empty state component to its own file on a detached thread.
+ * The vectors are copied before the thread starts, so the GUI thread never
+ * blocks on disk I/O. The returned path map is keyed exactly like the state map.
+ * @param[in] dir [const std::string&] TODO
+ * @param[in] label [const std::string&] TODO
+ * @param[in] data [std::map<std::string, Type::host_vector<Type::complex>>] TODO
+ * @param[in] N_c [Type::uint32] TODO
+ * @param[in] N_r [Type::uint32] TODO
+ * @param[in] t [double] TODO
+ * @return [std::map<std::string, std::string>] TODO
+ */
 std::map<std::string, std::string> saveSnapshotAsync(
         const std::string& dir, const std::string& label,
         std::map<std::string, Type::host_vector<Type::complex>> data,
@@ -167,12 +215,16 @@ std::map<std::string, std::string> saveSnapshotAsync(
     return paths;
 }
 
+/**
+ * @brief Deletes the snapshot's files, if it has any.
+ * @param[in] s [const SnapshotManager::Snapshot&] TODO
+ */
 void removeSnapshotFiles( const SnapshotManager::Snapshot& s ) {
     for ( const auto& [name, path] : s.state_paths )
         if ( !path.empty() ) std::filesystem::remove( path );
 }
 
-} // namespace
+}
 
 void SnapshotManager::take( Solver& solver ) {
     auto& sys = solver.system;
@@ -181,8 +233,6 @@ void SnapshotManager::take( Solver& solver ) {
     Snapshot s;
     s.time    = sys.p.t;
     s.label   = "t = " + std::to_string( sys.p.t ) + " ps";
-    // Two snapshots at the same simulation time would collide on label AND
-    // disk stem — disambiguate with an ordinal suffix.
     int dup = 0;
     std::string base = s.label;
     const auto exists = [&]( const std::string& lbl ) {
@@ -192,19 +242,12 @@ void SnapshotManager::take( Solver& solver ) {
     };
     while ( exists( s.label ) ) s.label = base + " (" + std::to_string( ++dup ) + ")";
     s.storage = storage_mode;
-    // Stamp the geometry: restoreSelected() refuses a snapshot whose grid does
-    // not match the live one, which is only reachable because a GUI session can
-    // stop and relaunch with a different --N while the snapshot list survives.
     s.N_c = sys.p.N_c;
     s.N_r = sys.p.N_r;
 
-    // Always capture host-side (device -> host once, stored as host_vector), one
-    // entry per active state component (arbitrary count).
     for ( const MatrixContainer::StateComponent& c : mat.components() )
         s.states[c.name] = c.current->getHostVector();
 
-    // Full-state capture: envelope runstrings + kernel params so a restore
-    // can reconstruct the declared `& envelope` layout and physics.
     for ( const System::EnvelopeSlot& slot : sys.envelope_registry.slots() ) {
         if ( !slot.envelope || slot.envelope->size() == 0 ) continue;
         s.envelopes[slot.name] = slot.envelope->toRunstring( slot.name );
@@ -212,21 +255,16 @@ void SnapshotManager::take( Solver& solver ) {
     s.params = sys.kernel_parameters;
     s.system_values = captureSystemValues( sys );
 
-    // Disk (or Both): async-write to <outputPath>/snapshots/.
     if ( storage_mode == SnapshotStorage::Disk || storage_mode == SnapshotStorage::Both ) {
         std::filesystem::create_directories( sys.filehandler.outputPath + "snapshots" );
         s.state_paths = saveSnapshotAsync( sys.filehandler.outputPath + "snapshots", s.label,
                                            s.states, sys.p.N_c, sys.p.N_r, s.time );
     }
-    // RAM (or Both): keep the host vectors. Pure Disk: drop them (loaded on restore).
     if ( storage_mode == SnapshotStorage::Disk ) s.states.clear();
 
     snapshots.push_back( std::move( s ) );
     selected = (int)snapshots.size() - 1;
 
-    // Configurable cap: drop the oldest snapshot(s) when the cap is exceeded and
-    // notify. The freshly taken snapshot is always the newest, so it can never
-    // be the one trimmed.
     if ( max_snapshots < 1 ) max_snapshots = 1;
     if ( (int)snapshots.size() > max_snapshots ) {
         while ( (int)snapshots.size() > max_snapshots ) {
@@ -277,12 +315,6 @@ void SnapshotManager::restoreSelected( Solver& solver, int reset_flags ) {
     auto& mat = solver.matrix;
     auto& s   = snapshots[selected];
 
-    // Geometry gate. Snapshots outlive their run (Stop keeps the list, and the
-    // next launch may carry a different --N), but their host vectors are sized
-    // for the grid they were taken on. Restoring across a size change could only
-    // be done by resizing or truncating, and either would silently hand back a
-    // state that is not the one that was captured — so refuse instead. A
-    // snapshot with N_c == 0 (unknown grid) is not checked.
     if ( s.N_c != 0 && ( s.N_c != sys.p.N_c || s.N_r != sys.p.N_r ) ) {
         PHOENIX::print::error( "Cannot restore snapshot '" + s.label + "': it was taken on a " +
                              std::to_string( s.N_c ) + "x" + std::to_string( s.N_r ) +
@@ -292,21 +324,11 @@ void SnapshotManager::restoreSelected( Solver& solver, int reset_flags ) {
         return;
     }
 
-    // Disk-only snapshots: load files into the RAM fields before restoring.
     loadToRam( solver, s );
 
     const bool do_params    = ( reset_flags & PHOENIX::SystemParameters::ResetParams ) != 0;
     const bool do_envelopes = ( reset_flags & PHOENIX::SystemParameters::ResetEnvelopes ) != 0;
 
-    // Parameters first: they feed the envelope rebuild below. Unlike "Reset to
-    // Initial", a snapshot restore must adopt the SNAPSHOT's captured values,
-    // not the run-start ones, so s.params / s.system_values are applied directly
-    // instead of resetSimulationState() (which restores initial_*).
-    //
-    // The solver-derived grid geometry is preserved exactly as
-    // resetSimulationState() does: initial_kernel_parameters is snapshotted
-    // before Solver::initialize() derives the halo/subgrid layout, so reverting
-    // those fields would make every kernel read garbage.
     if ( do_params ) {
         const Type::uint32 saved_halo_size       = sys.kernel_parameters.halo_size;
         const Type::uint32 saved_subgrid_N_c     = sys.kernel_parameters.subgrid_N_c;
@@ -326,21 +348,9 @@ void SnapshotManager::restoreSelected( Solver& solver, int reset_flags ) {
         sys.kernel_parameters.subgrid_N2_with_halo = saved_subgrid_N2_halo;
         sys.kernel_parameters.subgrid_row_offset   = saved_subgrid_row_off;
         sys.evaluateDerivedFormulas();
-        // Parity with the old resetSimulationState() path: re-queue the timeline
-        // replay when parameters are restored.
         sys.timeline.resetReplay();
     }
 
-    // Rebuild envelope MATRICES from the restored definitions, into EXISTING
-    // storage. ensureMatrix() grows a slot whose group count changed since the
-    // snapshot; that is the only device reallocation on this path, and the
-    // caller rebuilds the GUI registries afterwards.
-    //
-    // Deliberately NOT initializeMatricesFromSystem(): that reconstructs every
-    // DeviceMatrix, which invalidates the panel/envelope registry pointers (the
-    // GUI holds raw DeviceMatrix*) and frees memory the recorded execution plan
-    // still references. reinitializeEnvelopeMatrices() re-evaluates into the
-    // current storage, exactly like restoreInitial().
     if ( do_envelopes ) {
         for ( const auto& [key, run] : s.envelopes )
             sys.rebuildEnvelope( key, run );
@@ -351,15 +361,8 @@ void SnapshotManager::restoreSelected( Solver& solver, int reset_flags ) {
         reinitializeEnvelopeMatrices( solver );
     }
 
-    // A restore can flip a presence guard (the snapshot's envelopes/parameters
-    // versus the current run's), materializing a state that was gated off.
-    // Reconcile BEFORE the state restore loop so a newly allocated component is
-    // filled from the snapshot rather than left at its default.
     solver.refreshGuardsAndReconcile();
 
-    // Restore the state into BOTH the current and the step buffer, matched by
-    // component name. The buffer copy matters: the next swapBuffers() would
-    // otherwise bring stale propagated data back as the active wavefunction.
     for ( const MatrixContainer::StateComponent& c : mat.components() ) {
         const auto it = s.states.find( c.name );
         if ( it == s.states.end() || it->second.empty() ) continue;
@@ -371,15 +374,6 @@ void SnapshotManager::restoreSelected( Solver& solver, int reset_flags ) {
 }
 
 void SnapshotManager::restoreInitial( Solver& solver, int reset_flags ) {
-    // Truth table for "Reset to Initial":
-    //   ResetMatrices  -> restore wavefunction/reservoir (current + buffers) from
-    //                     initial_state_* / initial_reservoir_*; zero the RK / FFT
-    //                     scratch; pump/pulse/potential/fft_mask UNTOUCHED.
-    //   ResetParams    -> restore kernel_parameters from the startup snapshot.
-    //   ResetEnvelopes -> rebuild pump/pulse/potential/fft_mask matrices (and
-    //                     refresh the initial_state_* / initial_reservoir_* host
-    //                     buffers) from the startup envelope definitions.
-    //   Any flag       -> t = 0 and the execution plan is re-recorded.
     auto& sys = solver.system;
     auto& mat = solver.matrix;
 
@@ -389,30 +383,15 @@ void SnapshotManager::restoreInitial( Solver& solver, int reset_flags ) {
 
     if ( !do_matrices && !do_params && !do_envelopes ) return;
 
-    // 1. Parameters and envelope DEFINITIONS first: a rebuild must use the
-    //    restored values, not the ones the user has been editing at runtime.
     if ( do_params || do_envelopes )
         sys.resetSimulationState( reset_flags & ( PHOENIX::SystemParameters::ResetParams | PHOENIX::SystemParameters::ResetEnvelopes ) );
 
-    // 2. Envelope MATRICES rebuilt from those definitions. Also refreshes the
-    //    initial-state / initial-reservoir host buffers, so a matrix restore that
-    //    follows produces a genuinely fresh start under the current parameters.
     if ( do_envelopes )
         reinitializeEnvelopeMatrices( solver );
 
-    // A reset can flip a guard back to the startup state (parameters and/or
-    // envelopes restored to their launch values), which may allocate or retire
-    // a gated component — reconcile before restoring the state.
     solver.refreshGuardsAndReconcile();
 
-    // 3. Simulation STATE: scratch zeroed, state restored, per declared
-    //    component (arbitrary count).
     if ( do_matrices ) {
-        // Zero SCRATCH matrices first. After an inf/NaN blow-up, stale values in
-        // the RK stage matrices, the error matrix, the FFT working buffers and the
-        // RNG buffers re-infect the first step. Deliberately NOT the envelope
-        // fields: pump/pulse/potential/fft_mask are INPUTS to the step, not state,
-        // and zeroing them would delete the pump the run needs.
         for ( const MatrixContainer::StateComponent& c : mat.components() ) {
             if ( c.kstage ) c.kstage->zeroDevice();
             if ( c.fft ) c.fft->zeroDevice();
@@ -423,9 +402,6 @@ void SnapshotManager::restoreInitial( Solver& solver, int reset_flags ) {
             if ( rf.full ) rf.full->zeroDevice();
         }
 
-        // Restore each state into BOTH the current and the buffer matrices. The
-        // buffer copy matters: the next swapBuffers() would otherwise bring stale
-        // propagated data back as the active wavefunction.
         for ( const MatrixContainer::StateComponent& c : mat.components() ) {
             if ( !c.initial ) continue;
             c.current->setFromHost( *c.initial );
@@ -433,11 +409,9 @@ void SnapshotManager::restoreInitial( Solver& solver, int reset_flags ) {
         }
     }
 
-    // 4. Time and plan re-record.
     sys.p.t = 0.0;
     solver.parameters_are_dirty.store( true );
 
-    // Console summary of what the reset actually touched.
     std::string parts;
     if ( do_matrices )  parts += "matrices";
     if ( do_params )    parts += ( parts.empty() ? "" : ", " ) + std::string( "params" );
@@ -447,18 +421,15 @@ void SnapshotManager::restoreInitial( Solver& solver, int reset_flags ) {
 
 void SnapshotManager::loadToRam( Solver& solver, Snapshot& s ) {
     if ( s.storage != SnapshotStorage::Disk && s.storage != SnapshotStorage::Both )
-        return; // already has RAM data
+        return;
     if ( !s.states.empty() )
-        return; // already loaded
+        return;
 
     auto& fh   = solver.system.filehandler;
     const auto N = (size_t)solver.system.p.N_c * solver.system.p.N_r;
 
     auto loadIfExists = [&]( const std::string& path, Type::host_vector<Type::complex>& out ) {
         if ( path.empty() || !std::filesystem::exists( path ) ) return;
-        // Guard: the file header may declare a different grid than the current
-        // run. loadMatrixFromFile writes up to 2*N_elements — never load into a
-        // buffer sized for a different grid. Verify the header first.
         {
             std::ifstream f( path );
             std::string line;
@@ -470,11 +441,9 @@ void SnapshotManager::loadToRam( Solver& solver, Snapshot& s ) {
             if ( tok.size() < 4 || tok[0] != "#" || tok[1] != "SIZE" ) return;
             const size_t Nc = (size_t)std::atoll( tok[2].c_str() );
             const size_t Nr = (size_t)std::atoll( tok[3].c_str() );
-            // Per-dimension, not just the element count: a 128x256 file has as
-            // many elements as the live 256x128 grid but a different row layout.
             if ( Nc == 0 || Nr == 0 || Nc != (size_t)solver.system.p.N_c ||
                  Nr != (size_t)solver.system.p.N_r )
-                return; // grid mismatch — don't corrupt current state
+                return;
         }
         out.resize( N );
         fh.loadMatrixFromFile( path, out.data() );
@@ -486,6 +455,6 @@ void SnapshotManager::loadToRam( Solver& solver, Snapshot& s ) {
     }
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

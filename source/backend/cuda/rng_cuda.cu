@@ -1,7 +1,12 @@
+/**
+ * @file rng_cuda.cu
+ * @brief The cuRAND engine of the CUDA RNG, plus the dispatch between it and the DSL Philox path.
+ */
+
 #include "backend/cuda/rng_cuda.hpp"
 
 #include <thrust/complex.h>
-#include <thrust/device_ptr.h> // thrust::raw_pointer_cast
+#include <thrust/device_ptr.h>
 
 #include "backend/kernel_runtime.hpp"
 #include "backend/cuda/launch_shape_cuda.hpp"
@@ -10,22 +15,34 @@
 
 namespace PHOENIX {
 
-// cuRAND engine kernels: the native engine's device state is cuRAND state, so
-// these cannot be re-expressed as DSL kernels.
-
 namespace {
 
+/**
+ * @brief Seeds one element of the cuRAND state array.
+ * @param[in] i [int] TODO
+ * @param[in] seed [Type::uint32] TODO
+ * @param[in,out] state [curandState*] TODO
+ * @param[in] N [const Type::uint32] TODO
+ */
 PHOENIX_GLOBAL void initialize_random_number_generator( int i, Type::uint32 seed, curandState* state, const Type::uint32 N ) {
     i = blockIdx.x * blockDim.x + threadIdx.x;
     if ( i >= N ) return;
     curand_init( seed, i, 0, &state[i] );
 }
 
-// cuRAND fill kernels are templated on the DEVICE complex element type (the
-// run's complex ceiling: Complex32 -> thrust::complex<float>, Complex64 ->
-// thrust::complex<double>). A backend's native RNG must offer every type its
-// buffers can carry.
 template <typename C>
+/**
+ * @brief Fills @p buffer with gaussian noise from the cuRAND state.
+ * @tparam C TODO
+ * @param[in] i [int] TODO
+ * @param[in,out] state [curandState*] TODO
+ * @param[in,out] buffer [C*] TODO
+ * @param[in] N [const Type::uint32] TODO
+ * @param[in] real_amp [const Type::real] TODO
+ * @param[in] imag_amp [const Type::real] TODO
+ * @note Templated on the device complex type: a native engine must offer every type its buffers can
+ * carry, so Complex32 resolves to thrust::complex<float> and Complex64 to thrust::complex<double>.
+ */
 PHOENIX_GLOBAL void curand_fill_gaussian( int i, curandState* state, C* buffer, const Type::uint32 N, const Type::real real_amp, const Type::real imag_amp ) {
     i = blockIdx.x * blockDim.x + threadIdx.x;
     if ( i >= N ) return;
@@ -34,6 +51,16 @@ PHOENIX_GLOBAL void curand_fill_gaussian( int i, curandState* state, C* buffer, 
 }
 
 template <typename C>
+/**
+ * @brief Fills @p buffer with uniform noise in [-1, 1) scaled by the amplitudes.
+ * @tparam C TODO
+ * @param[in] i [int] TODO
+ * @param[in,out] state [curandState*] TODO
+ * @param[in,out] buffer [C*] TODO
+ * @param[in] N [const Type::uint32] TODO
+ * @param[in] real_amp [const Type::real] TODO
+ * @param[in] imag_amp [const Type::real] TODO
+ */
 PHOENIX_GLOBAL void curand_fill_uniform( int i, curandState* state, C* buffer, const Type::uint32 N, const Type::real real_amp, const Type::real imag_amp ) {
     i = blockIdx.x * blockDim.x + threadIdx.x;
     if ( i >= N ) return;
@@ -42,10 +69,8 @@ PHOENIX_GLOBAL void curand_fill_uniform( int i, curandState* state, C* buffer, c
     buffer[i]      = C( ( 2.0f * u0 - 1.0f ) * (float)real_amp, ( 2.0f * u1 - 1.0f ) * (float)imag_amp );
 }
 
-} // namespace
+}
 
-// Dispatch a cuRAND fill kernel over `buffer` (a device complex field of type
-// `elem`) at the device precision; fp32 runs the same arithmetic in float.
 void RngCUDA::fillCurandFill( DSL::VectorType elem, curandState* state, void* buffer,
                               Type::uint32 count, Type::real real_amp, Type::real imag_amp, bool gaussian ) {
     const dim3 block( block_size_, 1, 1 );
@@ -97,21 +122,21 @@ void RngCUDA::generateCurand( void* buffer, Type::uint32 count, DSL::VectorType 
 
     switch ( req.type ) {
         case Compute::Device::NoiseType::Random:
-            fillCurandFill( elem, state, buffer, count, real_amp, imag_amp, /*gaussian=*/false );
+            fillCurandFill( elem, state, buffer, count, real_amp, imag_amp, false );
             break;
         case Compute::Device::NoiseType::Correlated: {
             const auto whiteGaussian = [&]( void* dst, Type::real ra, Type::real ia ) {
-                fillCurandFill( elem, state, dst, count, ra, ia, /*gaussian=*/true );
+                fillCurandFill( elem, state, dst, count, ra, ia, true );
             };
             generateCorrelated( buffer, count, elem, real_amp, imag_amp, req, whiteGaussian );
             break;
         }
         default:
-            fillCurandFill( elem, state, buffer, count, real_amp, imag_amp, /*gaussian=*/true );
+            fillCurandFill( elem, state, buffer, count, real_amp, imag_amp, true );
             break;
     }
     step_++;
 }
 
 
-} // namespace PHOENIX
+}

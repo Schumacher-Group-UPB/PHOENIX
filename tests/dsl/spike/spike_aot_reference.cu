@@ -1,7 +1,10 @@
-// spike_aot_reference.cu — self-contained scalar reference for the NVRTC spike
-// (see spike_aot_reference.hpp). The DSL variants are validated against this
-// fixed reference on identical geometry/data. Test-local only; it is NOT part of
-// the solver's kernel path.
+/**
+ * @file spike_aot_reference.cu
+ * @brief Fixed scalar GPE reference kernel for the NVRTC spike comparison.
+ *
+ * Test-local: the spike measures its JIT variants against this, and it is not part
+ * of the solver's kernel path.
+ */
 
 #include "spike_aot_reference.hpp"
 
@@ -14,10 +17,13 @@ namespace PHOENIX::DSL::Spike {
 
 namespace {
 
-// Scalar reference branch (non-reservoir, no features).
-// K1 stage (ch = 0): the thread->padded-index mapping is GENERATE_SUBGRID_INDEX
-// with current_halo = 0.
-__global__ void spike_ref_scalar( int /*i*/, unsigned N_c, unsigned N_r, unsigned halo,
+/**
+ * @brief One scalar subgrid cell of the GPE reference step.
+ * @par Implementation
+ * The K1 stage runs with @c ch = 0, so the thread-to-padded-index mapping is the
+ * subgrid-index form with no current halo.
+ */
+__global__ void spike_ref_scalar( int, unsigned N_c, unsigned N_r, unsigned halo,
                                   const thrust::complex<float>* __restrict__ in,
                                   thrust::complex<float>* __restrict__ out,
                                   float m_eff_scaled, float m2_over_dx2_p_dy2, float one_over_dy2,
@@ -43,8 +49,9 @@ __global__ void spike_ref_scalar( int /*i*/, unsigned N_c, unsigned N_r, unsigne
     out[i] = wf_plus;
 }
 
-} // namespace
+}
 
+/** @brief Launches the reference kernel over the interior cells of @p cfg. */
 void launchAotReference( const AotConfig& cfg, const void* in, void* out, void* stream ) {
     const dim3 block( 256, 1, 1 );
     const dim3 grid( ( cfg.N_c * cfg.N_r + int( block.x ) - 1 ) / int( block.x ), 1, 1 );
@@ -56,4 +63,4 @@ void launchAotReference( const AotConfig& cfg, const void* in, void* out, void* 
         cfg.one_over_h_bar_s, cfg.g_c, cfg.gamma_c );
 }
 
-} // namespace PHOENIX::DSL::Spike
+}

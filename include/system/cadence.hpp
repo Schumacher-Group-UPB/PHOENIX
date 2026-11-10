@@ -2,17 +2,10 @@
 
 /**
  * @file cadence.hpp
- * @brief Unit-aware cadence for the output cycle and the FFT filter
- *        (`--output every <X[unit]>`, `--fft [every <X[unit]>]`).
+ * @brief Unit-aware cadence for the output cycle and the FFT filter.
  *
- * The magnitude and unit are ONE token (`100ps`, `10it`, `0.1ns`). Time units
- * (`fs`/`ps`/`ns`/`us`/`ms`/`s`) are **simulation** time — `every 1s` fires every
- * one second of simulated time, `every 10ps` every 10 ps of simulation time.
- * Wall-clock cadence is requested explicitly with the `walltime` unit/keyword
- * (`every 0.5walltime`, `every 0.5s walltime`, `every 1 walltime`). `it` is
- * integrator iterations.
- *
- * Host-only and backend-neutral; it must stay free of CUDA and solver types.
+ * The magnitude and unit are one token (`100ps`, `10it`). `fs`/`ps`/`ns`/`us`/`ms`/`s`
+ * are simulation time; wall-clock cadence is spelled `walltime`.
  */
 
 #include <sstream>
@@ -23,14 +16,15 @@ namespace PHOENIX {
 
 /**
  * @brief Unit a cadence is measured in.
- *
- * `Picoseconds` is the internal unit for every simulation-time cadence (a
- * `ns`/`ms`/`s` magnitude is scaled to ps at parse time). `Seconds` is the
- * wall-clock cadence, spelled `walltime` on both the CLI and in display.
+ * @note Every simulation-time cadence is stored in `Picoseconds`, scaled at parse time.
  */
 enum class CadenceUnit { Iterations, Picoseconds, Seconds };
 
-/** @brief Canonical lowercase CLI spelling of a cadence unit ("it" | "ps" | "walltime"). */
+/**
+ * @brief Canonical lowercase CLI spelling of a cadence unit ("it" | "ps" | "walltime").
+ * @param[in] u [CadenceUnit] TODO
+ * @return [const char*] TODO
+ */
 inline const char* cadenceUnitName( CadenceUnit u ) {
     switch ( u ) {
         case CadenceUnit::Picoseconds: return "ps";
@@ -41,13 +35,12 @@ inline const char* cadenceUnitName( CadenceUnit u ) {
 }
 
 /**
- * @brief Parse a canonical unit token ("it" | "ps" | "walltime"), plus a few long
- *        forms. Returns false (leaving @p out untouched) for anything else.
- *
- * This is the unit-NAME parser (the GUI combos and the `--outputCadenceUnit`
- * setter). The CLI cadence clause (`--output every <X><unit>`) does its own,
- * richer parse so that `s`/`ms`/... mean simulation time and `walltime` means
- * wall-clock; see system_initialization.cpp.
+ * @brief Parse a canonical unit name ("it" | "ps" | "walltime"), plus a few long forms.
+ * @param[in] s [const std::string&] TODO
+ * @param[in,out] out [CadenceUnit&] Left untouched when @p s is not recognised.
+ * @return [bool] false for an unrecognised token.
+ * @note The CLI cadence clause does its own richer parse, where `s`/`ms`/... mean
+ * simulation time.
  */
 inline bool parseCadenceUnit( const std::string& s, CadenceUnit& out ) {
     if ( s == "it" || s == "iter" || s == "iters" || s == "iteration" || s == "iterations" ) {
@@ -66,24 +59,21 @@ inline bool parseCadenceUnit( const std::string& s, CadenceUnit& out ) {
     return false;
 }
 
-/** @brief True when @p s is a recognized cadence-unit token. */
+/**
+ * @brief True when @p s is a recognized cadence-unit token.
+ * @param[in] s [const std::string&] TODO
+ * @return [bool] TODO
+ */
 inline bool isCadenceUnitToken( const std::string& s ) {
     CadenceUnit u;
     return parseCadenceUnit( s, u );
 }
 
 /**
- * @brief A cadence: a positive magnitude, a unit, an on/off switch, and an
- *        optional "land exactly" flag.
- *
- * `enabled == false` is the "off" state (used by `--fft` by default).
- *
- * `exact` only affects a simulation-time cadence: when set (`--output every 1ps
- * exactly`) the integrator shortens one step so the state lands exactly on each
- * output time. Off by default — the output then fires at the first step at or
- * after the boundary, i.e. "around" the requested interval. `it` cadences are
- * always landed exactly by construction and `walltime` cadences are wall-clock
- * bound, so `exact` is a no-op for both.
+ * @brief A cadence: a positive magnitude, a unit, an on/off switch, and an optional
+ *        "land exactly" flag.
+ * @note `exact` only affects a simulation-time cadence, shortening one step so the state
+ * lands on each output time; `it` and `walltime` cadences already land exactly.
  */
 struct Cadence {
     Type::real value = 1.0;                          ///< magnitude in `unit`
@@ -93,11 +83,16 @@ struct Cadence {
     bool once = false;                               ///< apply at the first due step, then disable
 };
 
-/** @brief Human-readable cadence ("0.5walltime", "10ps", "1it"). Unit is glued to the number. */
+/**
+ * @brief Human-readable cadence ("0.5walltime", "10ps", "1it"). Unit is glued to the number.
+ * @param[in] c [const Cadence&] TODO
+ * @return [std::string] TODO
+ */
 inline std::string formatCadence( const Cadence& c ) {
     std::ostringstream os;
     os << c.value << cadenceUnitName( c.unit );
     return os.str();
 }
 
-} // namespace PHOENIX
+}
+

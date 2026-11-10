@@ -4,11 +4,8 @@
  * @file tagged_device_buffer.hpp
  * @brief A move-only, backend-neutral device buffer carrying an element-type tag.
  *
- * Used for the MatrixContainer FFT/RNG staging buffers and for the DeviceMatrix
- * full-grid staging: the byte size is derived from the tag, so a single storage
- * layout serves every device precision. All transfers go through
- * Buffer::copyIn / copyOut and allocation through the Dispatcher's getBuffer()
- * verb; the persistence flags follow the usual Buffer protocol.
+ * The byte size is derived from the tag, so one storage layout serves every
+ * device precision.
  */
 
 #include "backend/buffer.hpp"
@@ -26,87 +23,96 @@
 namespace PHOENIX {
 
 /**
- * @brief A device buffer whose byte size is derived from a runtime DSL element
- *        type.
+ * @brief A device buffer whose byte size is derived from a runtime DSL element type.
  */
 class TaggedDeviceBuffer {
    public:
-    /** @brief Construct an empty buffer (no allocation). */
+    /**
+     * @brief Construct an empty buffer (no allocation).
+     */
     TaggedDeviceBuffer() = default;
 
-    /** @brief Destroy the buffer and release its allocation. */
+    /**
+     * @brief Destroy the buffer and release its allocation.
+     */
     ~TaggedDeviceBuffer() = default;
 
-    /** @brief Non-copyable: owns a device allocation. */
+    /**
+     * @brief Non-copyable: owns a device allocation.
+     */
     TaggedDeviceBuffer( const TaggedDeviceBuffer& ) = delete;
+    /**
+     * @brief Non-copyable: owns a device allocation.
+     * @return [TaggedDeviceBuffer&] TODO
+     */
     TaggedDeviceBuffer& operator=( const TaggedDeviceBuffer& ) = delete;
 
-    /** @brief Move-only: transfers ownership of the device allocation. */
+    /**
+     * @brief Move-only: transfers ownership of the device allocation.
+     */
     TaggedDeviceBuffer( TaggedDeviceBuffer&& ) noexcept = default;
+    /**
+     * @brief Move-only: transfers ownership of the device allocation.
+     * @return [TaggedDeviceBuffer&] TODO
+     */
     TaggedDeviceBuffer& operator=( TaggedDeviceBuffer&& ) noexcept = default;
 
     /**
-     * @brief Allocate one Buffer of `count * vectorTypeSize(elem)` bytes.
-     *
-     * Must be called once before use.
-     *
-     * @param dispatcher  the active backend's buffer factory.
-     * @param elem        the device element type the byte size is derived from.
-     * @param count       the number of elements.
-     * @param name        the buffer's debug name.
-     * @param flags       the persistence protocol for the allocation.
+     * @brief Allocate one Buffer of `count * vectorTypeSize(elem)` bytes; call once before use.
+     * A persistent-device buffer is forced to allocate here rather than on the first devicePtr():
+     * the solver's first touch lands inside plan recording, where a cudaMalloc during stream
+     * capture crashes the process.
+     * @param[in,out] dispatcher [Dispatcher&] The active backend's buffer factory.
+     * @param[in] elem [DSL::VectorType] The device element type the byte size is derived from.
+     * @param[in] count [size_t] The number of elements.
+     * @param[in] name [const std::string&] The buffer's debug name.
+     * @param[in] flags [BufferPersistence] The persistence protocol for the allocation.
      */
     void construct( Dispatcher& dispatcher, DSL::VectorType elem, size_t count, const std::string& name, BufferPersistence flags ) {
         elem_ = elem;
         count_ = count;
         buffer_ = dispatcher.getBuffer( count * DSL::vectorTypeSize( elem ), flags, name );
-        // Force the device allocation NOW for a persistent-device buffer, rather
-        // than leaving it to the first devicePtr(). Buffers allocate lazily, and
-        // for a buffer the solver only ever touches while building a plan that
-        // first touch lands INSIDE the recording — where an allocation is
-        // illegal (a cudaMalloc during stream capture crashes the process).
-        // DeviceMatrix eagerly allocates its persistent device side for exactly
-        // this reason; TaggedDeviceBuffer must match it.
         if ( flags == BufferPersistence::PersistentDevice || flags == BufferPersistence::PersistentBoth )
             buffer_->devicePtr();
     }
 
-    /** @return the device element type. */
+    /**
+     * @brief TODO
+     * @return [DSL::VectorType] the device element type.
+     */
     DSL::VectorType elem() const {
         return elem_;
     }
 
     /**
-     * @brief Tag the device element type WITHOUT allocating.
-     *
-     * For a declared temporal-envelope slot that is empty at initialization: the
-     * emitted kernel still declares its `<slot>_amp` / `<slot>_amp_next`
-     * bindings, so their element size must match the run's complex ceiling even
-     * before the first upload. Without this the buffer keeps its default fp64
-     * tag (8 bytes) and the KernelArgList cross-check rejects a complex64
-     * binding (16 bytes) — an fp64 run with any unconfigured temporal slot.
-     * A later `ensure()` re-allocates with the real element type and count.
+     * @brief Tag the device element type without allocating.
+     * @param[in] elem [DSL::VectorType] TODO
+     * @note Needed for a declared temporal-envelope slot that is still empty: its `<slot>_amp`
+     * bindings are emitted anyway, so the element size must match the run's complex ceiling or the
+     * KernelArgList cross-check rejects the binding. A later ensure() allocates for real.
      */
     void setElementType( DSL::VectorType elem ) {
         elem_ = elem;
     }
-    /** @return the number of elements. */
+    /**
+     * @brief TODO
+     * @return [size_t] the number of elements.
+     */
     size_t count() const {
         return count_;
     }
-    /** @return the device element size in bytes. */
+    /**
+     * @brief TODO
+     * @return [size_t] the device element size in bytes.
+     */
     size_t elemSize() const {
         return DSL::vectorTypeSize( elem_ );
     }
 
     /**
-     * @brief The device ADDRESS as a void*, for kernel bindings.
-     *
-     * On CUDA this is the device pointer; on Vulkan the buffer device address
-     * (Buffer::devicePtr() is null there). Same reasoning as
-     * DeviceMatrix::rebuildSubgridPointers.
-     *
-     * @return the device address, or nullptr when unallocated.
+     * @brief The device address as a void*, for kernel bindings.
+     * @return [void*] The device address, or nullptr when unallocated.
+     * @note On Vulkan this is the buffer device address, because Buffer::devicePtr() is null there.
      */
     void* devicePtr() {
         return buffer_ ? reinterpret_cast<void*>( buffer_->deviceAddress() ) : nullptr;
@@ -116,24 +122,32 @@ class TaggedDeviceBuffer {
      *
      * Temporal-amplitude buffers are batch-sliced: the kernel block for batched
      * step `b` binds `devicePtr(b * group_count)`.
+     * @param[in] element_offset [size_t] TODO
+     * @return [void*] TODO
      */
     void* devicePtr( size_t element_offset ) {
         if ( !buffer_ ) return nullptr;
         return reinterpret_cast<void*>( buffer_->deviceAddress() + element_offset * elemSize() );
     }
-    /** @return the host pointer of the backing buffer, or nullptr when unallocated. */
+    /**
+     * @brief TODO
+     * @return [void*] the host pointer of the backing buffer, or nullptr when unallocated.
+     */
     void* hostPtr() {
         return buffer_ ? buffer_->hostPtr() : nullptr;
     }
-    /** @return the allocation size in bytes. */
+    /**
+     * @brief TODO
+     * @return [size_t] the allocation size in bytes.
+     */
     size_t sizeBytes() const {
         return count_ * elemSize();
     }
 
     /**
      * @brief device -> host copy of @p byte_count bytes from the buffer start.
-     * @param dst         destination host pointer.
-     * @param byte_count  bytes to copy; 0 copies the whole buffer.
+     * @param[in,out] dst [void*] Destination host pointer.
+     * @param[in] byte_count [size_t] Bytes to copy; 0 copies the whole buffer.
      */
     void toHost( void* dst, size_t byte_count = 0 ) const {
         if ( !buffer_ ) return;
@@ -143,10 +157,8 @@ class TaggedDeviceBuffer {
 
     /**
      * @brief Zero the whole device allocation.
-     *
-     * Used to clear the RNG noise buffer when the stochastic amplitude is turned
-     * off, so a stale noise field can never linger in the buffer that a later
-     * re-enable would read.
+     * @note Used to clear the RNG noise buffer when the stochastic amplitude is turned off, so a
+     * stale noise field cannot linger into a later re-enable.
      */
     void zeroDevice() {
         if ( buffer_ ) buffer_->zeroDevice();
@@ -154,14 +166,11 @@ class TaggedDeviceBuffer {
 
     /**
      * @brief Ensure the buffer matches (@p elem, @p count), re-allocating if not.
-     *
-     * The per-step oscillation uploads call this every step; the type/count
-     * rarely change, so it is normally a no-op.
-     *
-     * @param dispatcher  the active backend's buffer factory.
-     * @param elem        the desired device element type.
-     * @param count       the desired number of elements.
-     * @param name        the buffer's debug name.
+     * @param[in,out] dispatcher [Dispatcher&] The active backend's buffer factory.
+     * @param[in] elem [DSL::VectorType] The desired device element type.
+     * @param[in] count [size_t] The desired number of elements.
+     * @param[in] name [const std::string&] The buffer's debug name.
+     * @note Called every step by the oscillation uploads, where it is normally a no-op.
      */
     void ensure( Dispatcher& dispatcher, DSL::VectorType elem, size_t count, const std::string& name ) {
         if ( buffer_ && elem_ == elem && count_ == count ) return;
@@ -169,17 +178,12 @@ class TaggedDeviceBuffer {
     }
 
     /**
-     * @brief Download @p n complex device elements, widening to host
-     *        `std::complex<double>`.
-     *
-     * `toHost()` copies raw bytes; that is only correct when the device element
-     * already IS `std::complex<double>` (fp64). A tagged FFT spectrum/mask
-     * buffer under fp32/fp16 holds `std::complex<float>`/half-width elements, so
-     * a raw copy would reinterpret pairs of elements as one complex<double>.
-     * This converts per element instead.
-     *
-     * @param dst  host destination for @p n complex values.
-     * @param n    number of elements (device elements == host values).
+     * @brief Download @p n complex device elements, widening to host `std::complex<double>`.
+     * toHost() copies raw bytes, which is correct only when the device element is already
+     * complex<double>; a tagged FFT buffer under fp32/fp16 holds narrower elements, so this
+     * converts per element instead.
+     * @param[in,out] dst [std::complex<double>*] Host destination for @p n complex values.
+     * @param[in] n [size_t] Number of elements (device elements == host values).
      */
     void toHostComplex( std::complex<double>* dst, size_t n ) const {
         if ( !buffer_ || n == 0 ) return;
@@ -195,12 +199,8 @@ class TaggedDeviceBuffer {
 
     /**
      * @brief Download @p n real device elements, widening to host `double`.
-     *
-     * Counterpart of toHostComplex for the real FFT-mask buffers (fp16/fp32/
-     * fp64 device element -> fp64 host).
-     *
-     * @param dst  host destination for @p n real values.
-     * @param n    number of elements (device elements == host values).
+     * @param[in,out] dst [double*] Host destination for @p n real values.
+     * @param[in] n [size_t] Number of elements (device elements == host values).
      */
     void toHostReal( double* dst, size_t n ) const {
         if ( !buffer_ || n == 0 ) return;
@@ -227,8 +227,8 @@ class TaggedDeviceBuffer {
 
     /**
      * @brief host -> device copy of @p byte_count bytes to the buffer start.
-     * @param src         source host pointer.
-     * @param byte_count  bytes to copy; 0 copies the whole buffer.
+     * @param[in] src [const void*] Source host pointer.
+     * @param[in] byte_count [size_t] Bytes to copy; 0 copies the whole buffer.
      */
     void fromHost( const void* src, size_t byte_count = 0 ) {
         if ( !buffer_ ) return;
@@ -237,22 +237,19 @@ class TaggedDeviceBuffer {
     }
 
     /**
-     * @brief Upload @p n host complex<double> values converted to the buffer's
-     *        device element type (complex64 -> direct copy, complex32 -> demote).
-     *
-     * The host is always the fp64 source of truth; the temporal-envelope
-     * amplitude vectors ride this path.
-     *
-     * @param src             host source values.
-     * @param n               number of values.
-     * @param element_offset  element index to write at (batch slice offset).
+     * @brief Upload @p n host complex<double> values converted to the buffer's device element type.
+     * @param[in] src [const std::complex<double>*] Host source values.
+     * @param[in] n [size_t] Number of values.
+     * @param[in] element_offset [size_t] Element index to write at (batch slice offset).
+     * @note The host is always the fp64 source of truth; complex64 copies directly, complex32
+     * demotes.
      */
     void fromHostComplex( const std::complex<double>* src, size_t n, size_t element_offset = 0 ) {
         if ( !buffer_ ) return;
         const size_t byte_offset = element_offset * elemSize();
         if ( elem_ == DSL::VectorType::Complex64 ) {
             buffer_->copyIn( byte_offset, n * sizeof( std::complex<double> ), src );
-        } else { // Complex32
+        } else {
             std::vector<std::complex<float>> staging( n );
             for ( size_t i = 0; i < n; i++ )
                 staging[i] = std::complex<float>( float( src[i].real() ), float( src[i].imag() ) );
@@ -266,4 +263,4 @@ class TaggedDeviceBuffer {
     size_t count_ = 0;                                ///< number of elements
 };
 
-} // namespace PHOENIX
+}

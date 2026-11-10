@@ -4,20 +4,8 @@
  * @file subgrid_geometry.hpp
  * @brief Single source of truth for the subgrid geometry math.
  *
- *   - deriveSubgridGeometry: fill the derived subgrid dimensions from the grid,
- *     the chosen subgrid layout and the halo.
- *   - buildHaloMap: the cross-subgrid halo copy map (4 ints per span:
- *     dir, src_off, dst_off, len), one launch-domain entry per (subgrid, ring).
- *
- * Both are used by Solver::initialize AND the autotuner, which sweeps candidate
- * subgrid layouts and must re-derive geometry + rebuild the halo map per
- * candidate to time the halo-sync kernel representatively.
- *
- *   - buildHaloCopies: the SPAN list expanded into one entry per copied
- *     ELEMENT. This is what the halo_sync kernel consumes; the span form stays
- *     the readable/host-testable description of the exchange.
- *
- * Host-compiler-safe (no CUDA API); nvcc and host TUs may both include it.
+ * Derives the subgrid dimensions, builds the row-span halo map, and expands it
+ * into one entry per copied element. Host-compiler-safe: no CUDA API.
  */
 
 #include <string>
@@ -31,17 +19,16 @@ namespace PHOENIX {
 /**
  * @brief Human-readable error for an invalid subgrid layout (empty = valid).
  *
- * Shared by the CLI (calculateAuto throws) and the GUI validator so the two can
- * never disagree. `N_c`/`N_r` must be positive and exactly divisible by the
- * layout — deriveSubgridGeometry integer-divides, so a remainder silently drops
- * whole rows/columns.
- *
- * @param p  the kernel parameters carrying the grid and subgrid layout.
- * @return   an error message, or the empty string when the layout is valid.
+ * Shared by the CLI and the GUI validator so the two cannot disagree.
+ * @param[in] p [const SystemParameters::KernelParameters&] The kernel parameters carrying the grid and subgrid layout.
+ * @return [std::string] An error message, or the empty string when the layout is valid.
+ * @note `N_c`/`N_r` must be positive and exactly divisible by the layout, since deriveSubgridGeometry
+ * integer-divides and a remainder would silently drop whole rows or columns. Returns empty when
+ * the grid is not known yet.
  */
 inline std::string subgridLayoutError( const SystemParameters::KernelParameters& p ) {
     if ( p.N_c == 0 || p.N_r == 0 )
-        return ""; // grid not known yet (the --help path calls calculateAuto early)
+        return "";
     if ( p.subgrids_columns == 0 || p.subgrids_rows == 0 )
         return "subgrid layout must have at least one subgrid per axis";
     if ( p.N_c % p.subgrids_columns != 0 )
@@ -57,7 +44,7 @@ inline std::string subgridLayoutError( const SystemParameters::KernelParameters&
 
 /**
  * @brief Fill the derived subgrid dimensions from the grid, layout and halo.
- * @param p  the kernel parameters; its derived `subgrid_*` fields are written.
+ * @param[in,out] p [SystemParameters::KernelParameters&] The kernel parameters; its derived `subgrid_*` fields are written.
  */
 inline void deriveSubgridGeometry( SystemParameters::KernelParameters& p ) {
     p.subgrid_N_c = p.N_c / p.subgrids_columns;
@@ -68,19 +55,15 @@ inline void deriveSubgridGeometry( SystemParameters::KernelParameters& p ) {
 }
 
 /**
- * @brief The halo map for a subgrid geometry, as row SPANS.
- *
- * Each entry copies one contiguous run of `len` elements: 4 ints
- * `{dir, src_off, dst_off, len}` where `dir = (dr+1)*3 + (dc+1)` identifies the
- * neighbour and the offsets are in the padded subgrid's linear space. A span is
- * one row of an edge/corner band, so every copy is contiguous in both source and
- * destination. The map is shared by all subgrids; the source subgrid is resolved
- * at run time from (R, C, dr, dc).
- *
- * @param subgrid_N_r  rows per subgrid.
- * @param subgrid_N_c  columns per subgrid.
- * @param halo_size    halo rings per subgrid.
- * @return             the flattened span list.
+ * @brief The halo map for a subgrid geometry, as row spans.
+ * An entry is 4 ints {dir, src_off, dst_off, len}: one padded row of an edge or corner band, so
+ * every copy is contiguous in source and destination. dir = (dr+1)*3 + (dc+1) identifies the
+ * neighbour and the offsets are in the padded subgrid's linear space. The map is shared by all
+ * subgrids; the source subgrid is resolved at run time from (R, C, dr, dc).
+ * @param[in] subgrid_N_r [Type::uint32] Rows per subgrid.
+ * @param[in] subgrid_N_c [Type::uint32] Columns per subgrid.
+ * @param[in] halo_size [Type::uint32] Halo rings per subgrid.
+ * @return [std::vector<int>] The flattened span list.
  */
 inline std::vector<int> buildHaloMap( Type::uint32 subgrid_N_r, Type::uint32 subgrid_N_c, Type::uint32 halo_size ) {
     auto delta = []( int a, int b ) { return a == b ? 1 : 0; };
@@ -106,8 +89,8 @@ inline std::vector<int> buildHaloMap( Type::uint32 subgrid_N_r, Type::uint32 sub
 
             for ( int i = 0; i < rows; i++ ) {
                 halo_map.push_back( dir );
-                halo_map.push_back( int( ( fr0 + i ) * width + fc0 ) ); // src_off
-                halo_map.push_back( int( ( tr0 + i ) * width + tc0 ) ); // dst_off
+                halo_map.push_back( int( ( fr0 + i ) * width + fc0 ) );
+                halo_map.push_back( int( ( tr0 + i ) * width + tc0 ) );
                 halo_map.push_back( len );
             }
         }
@@ -115,32 +98,25 @@ inline std::vector<int> buildHaloMap( Type::uint32 subgrid_N_r, Type::uint32 sub
     return halo_map;
 }
 
-/** @brief Ints per halo-map entry (span form); single source for the kernel
- *         emission, the launch geometry and the test reference. */
-inline constexpr int kHaloMapStride = 4;
+inline constexpr int kHaloMapStride = 4; ///< Ints per halo-map entry (span form); shared by the kernel emission, the launch geometry and the tests.
 
 /**
  * @brief Exact number of span entries a shared halo map holds for this geometry.
- *
- * Derived from buildHaloMap: 2*N_r row-spans for the left/right bands plus
- * 6*halo for the top/bottom bands and the four corners.
- *
- * @param subgrid_N_r  rows per subgrid.
- * @param halo_size    halo rings per subgrid.
- * @return             the span count.
+ * @param[in] subgrid_N_r [Type::uint32] Rows per subgrid.
+ * @param[in] halo_size [Type::uint32] Halo rings per subgrid.
+ * @return [Type::uint32] The span count: 2*N_r for the left/right bands, plus 6*halo for the top/bottom bands
+ * and the four corners.
  */
 inline Type::uint32 haloMapSpanCount( Type::uint32 subgrid_N_r, Type::uint32 halo_size ) {
     return 2 * subgrid_N_r + 6 * halo_size;
 }
 
-/** @brief Ints per halo copy entry (element form); the device-side sibling of
- *         kHaloMapStride. */
-inline constexpr int kHaloCopyStride = 4;
+inline constexpr int kHaloCopyStride = 4; ///< Ints per halo copy entry (element form); the device-side sibling of kHaloMapStride.
 
 /**
- * @brief Elements ONE subgrid's halo exchange copies (the sum of the span lens).
- * @param spans  a flattened span list, as returned by buildHaloMap.
- * @return       the element count.
+ * @brief The number of elements one subgrid's halo exchange copies (the sum of the span lens).
+ * @param[in] spans [const std::vector<int>&] A flattened span list, as returned by buildHaloMap.
+ * @return [Type::uint32] The element count.
  */
 inline Type::uint32 haloMapElementCount( const std::vector<int>& spans ) {
     Type::uint32 n = 0;
@@ -151,12 +127,12 @@ inline Type::uint32 haloMapElementCount( const std::vector<int>& spans ) {
 
 /**
  * @brief Copy-list entry count for a geometry and layout (all subgrids).
- * @param subgrid_N_r  rows per subgrid.
- * @param subgrid_N_c  columns per subgrid.
- * @param halo_size    halo rings per subgrid.
- * @param subgrids_columns  subgrid layout columns.
- * @param subgrids_rows     subgrid layout rows.
- * @return             entries in the buffer halo_map must hold (times kHaloCopyStride).
+ * @param[in] subgrid_N_r [Type::uint32] Rows per subgrid.
+ * @param[in] subgrid_N_c [Type::uint32] Columns per subgrid.
+ * @param[in] halo_size [Type::uint32] Halo rings per subgrid.
+ * @param[in] subgrids_columns [Type::uint32] Subgrid layout columns.
+ * @param[in] subgrids_rows [Type::uint32] Subgrid layout rows.
+ * @return [Type::uint32] Entries in the buffer halo_map must hold (times kHaloCopyStride).
  */
 inline Type::uint32 haloCopyCount( Type::uint32 subgrid_N_r, Type::uint32 subgrid_N_c, Type::uint32 halo_size,
                                    Type::uint32 subgrids_columns, Type::uint32 subgrids_rows ) {
@@ -165,33 +141,17 @@ inline Type::uint32 haloCopyCount( Type::uint32 subgrid_N_r, Type::uint32 subgri
 }
 
 /**
- * @brief The halo map expanded into ONE ENTRY PER COPIED ELEMENT.
- *
- * The span form (buildHaloMap) describes the exchange the way a human reasons
- * about it: one contiguous run per padded row of an edge/corner band, shared by
- * all subgrids. That shape forces the device kernel into "one thread per SPAN,
- * loop over the run", which leaves the GPU almost entirely idle — a halo of a
- * 512^2 subgrid is ~1k spans for ~8k elements, i.e. 1k threads on 48 SMs, each
- * running a serial copy loop.
- *
- * This expansion keeps the exact same semantics but stores one entry per
- * element, so the kernel becomes "one thread per element" with no loop:
- *
- *   entry = { dir, src_off, dst_off, sg }
- *
- * with `dir = (dr+1)*3 + (dc+1)` as in the span form, the offsets already
- * advanced by the element's index within its span, and `sg` the TARGET subgrid
- * (the map is shared, so the same span list is replicated for every subgrid).
- * The kernel still resolves the source subgrid from (sg, dir) and still applies
- * the wall/absorber rules itself — the boundary semantics stay in one place
- * (kernels/dsl/halo_sync.dsl).
- *
- * @param subgrid_N_r  rows per subgrid.
- * @param subgrid_N_c  columns per subgrid.
- * @param halo_size    halo rings per subgrid.
- * @param subgrids_columns  subgrid layout columns.
- * @param subgrids_rows     subgrid layout rows.
- * @return             the flattened copy list.
+ * @brief The halo map expanded into one entry per copied element.
+ * The span form would force the kernel into one thread per span looping over the run, leaving the
+ * GPU mostly idle on a large subgrid. Each entry is {dir, src_off, dst_off, sg}, with the offsets
+ * already advanced by the element's index in its span and `sg` the target subgrid, so the kernel
+ * runs one thread per element with no loop and keeps the boundary rules in one place.
+ * @param[in] subgrid_N_r [Type::uint32] Rows per subgrid.
+ * @param[in] subgrid_N_c [Type::uint32] Columns per subgrid.
+ * @param[in] halo_size [Type::uint32] Halo rings per subgrid.
+ * @param[in] subgrids_columns [Type::uint32] Subgrid layout columns.
+ * @param[in] subgrids_rows [Type::uint32] Subgrid layout rows.
+ * @return [std::vector<int>] The flattened copy list.
  */
 inline std::vector<int> buildHaloCopies( Type::uint32 subgrid_N_r, Type::uint32 subgrid_N_c, Type::uint32 halo_size,
                                          Type::uint32 subgrids_columns, Type::uint32 subgrids_rows ) {
@@ -217,4 +177,4 @@ inline std::vector<int> buildHaloCopies( Type::uint32 subgrid_N_r, Type::uint32 
     return copies;
 }
 
-} // namespace PHOENIX
+}

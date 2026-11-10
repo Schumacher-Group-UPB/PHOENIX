@@ -6,16 +6,11 @@
  * @file launch_runstring.hpp
  * @brief The single serializer for "what the next launch will run".
  *
- * Structural parameters (--N --L --solver --boundary -tetm -dense) deliberately
- * have NO setter in the ParameterRegistry: --config load and timeline replay both
- * walk `d.set` unconditionally, so giving them one would let a config load change
- * the grid under a running solver. They are therefore staged as TEXT and merged
- * into the runstring at launch time instead of being written into a live
- * SystemParameters.
- *
- * Substitution rather than a copied-and-edited SystemParameters is deliberate:
- * toRunstring() stays the one serializer, so the Setup window, the Developer
- * window's structural tab and a config save can never drift apart.
+ * Structural parameters (--N, --L, --solver, --boundary, -tetm, -dense) have no
+ * setter in the ParameterRegistry on purpose: --config load and timeline replay
+ * walk `d.set` unconditionally, so a setter would let a config load change the grid
+ * under a running solver. They are staged as text and merged into the runstring at
+ * launch time instead.
  */
 
 #include <map>
@@ -29,30 +24,53 @@
 namespace PHOENIX {
 class SystemParameters;
 struct ParameterDescriptor;
-} // namespace PHOENIX
+}
 
 namespace PHOENIX::Gui {
 
-/** @brief The two structural entries that are bare flags rather than key + values. */
+/**
+ * @brief Reports whether a structural entry is a bare flag; none are left, so this is always false.
+ * @param[in] key [const std::string&] TODO
+ * @return [bool] TODO
+ */
 bool isStructuralFlagKey( const std::string& key );
 
-/** @brief One staged structural setting as a config line ("" = emit nothing). */
+/**
+ * @brief Renders one staged key/value pair as a runstring line, or nothing when the value is empty.
+ * @param[in] key [const std::string&] TODO
+ * @param[in] value [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string structuralLine( const std::string& key, const std::string& value );
 
 /**
- * @brief The text a staging field starts from. For most keys the descriptor's
- * default_fn already prints a runstring-shaped value ("400 400", "zero zero",
- * "true"), so it is used verbatim. --L is the exception: its default_fn prints
- * the human form "x: 40 y: 40", which is not valid after "--L".
+ * @brief The text a staging field starts from.
+ *
+ * Most descriptors' default_fn already prints a runstring-shaped value ("400 400",
+ * "zero zero", "true") and is used verbatim. --L is the exception: its default_fn
+ * prints the human form "x: 40 y: 40", which is not valid after "--L".
+ * --L is the exception to using default_fn verbatim: the Setup edits the physical
+ * size as whole micrometres, so the seed is "40 40" rather than the
+ * human-readable form the descriptor prints.
+ * @param[in] d [const ParameterDescriptor&] TODO
+ * @param[in,out] sys [SystemParameters&] TODO
+ * @return [std::string] TODO
  */
 std::string stagedStructuralSeed( const ParameterDescriptor& d, SystemParameters& sys );
 
-/** @brief Seed a full staging map (cli_key -> text) from the live values. */
+/**
+ * @brief Seed a full staging map (cli_key -> text) from the live values.
+ * @param[in,out] sys [SystemParameters&] TODO
+ * @return [std::map<std::string, std::string>] TODO
+ */
 std::map<std::string, std::string> seedStagedStructural( SystemParameters& sys );
 
 /**
  * @brief The current SystemParameters' runstring with its structural lines replaced by
  * `staged`. This is what a Launch runs and what the structural tab displays.
+ * @param[in] sys [const SystemParameters&] TODO
+ * @param[in] staged [const std::map<std::string, std::string>&] TODO
+ * @return [std::string] TODO
  */
 std::string composeLaunchRunstring( const SystemParameters& sys,
                                     const std::map<std::string, std::string>& staged );
@@ -61,19 +79,31 @@ std::string composeLaunchRunstring( const SystemParameters& sys,
  * @brief Same as composeLaunchRunstring, but the base is an explicit runstring instead
  * of a live SystemParameters — used when an imported project's config is the base
  * (setup_.import_runstring) rather than the boot configuration.
+ * @param[in] base [const std::string&] TODO
+ * @param[in] staged [const std::map<std::string, std::string>&] TODO
+ * @return [std::string] TODO
  */
 std::string composeLaunchRunstringFromBase( const std::string& base,
                                             const std::map<std::string, std::string>& staged );
 
 /**
- * @brief A next-launch config for switching to a different system definition: the
- * current configuration's GENERAL settings are kept, but every system-specific
- * line is dropped — the inline `--system <params>` block, the declared
- * `--envelope` slots, `-tetm` (derived from the new document) and the
+ * @brief A next-launch config that switches to a different system definition.
+ *
+ * The current configuration's GENERAL settings are kept, but every
+ * system-specific line is dropped: the inline `--system <params>` block, the
+ * declared `--envelope` slots, `-tetm` (derived from the new document) and the
  * output/analysis selectors, which name matrices the new system may not declare.
- * The Setup's staged structural edits (grid/size/subgrids/boundary/dense) are
- * merged in, EXCEPT `-tetm` — the selected system decides its own twin mode.
- * `system_override` is a catalog selection token: a built-in name or a path.
+ * The Setup's staged structural edits are merged in, except `-tetm`, since the
+ * selected system decides its own twin mode.
+ * Lines whose first token names a system-specific resource cannot survive the
+ * switch, because the new document may not declare them, so they are dropped and
+ * the general settings are kept. `--output type`, `--output precision` and
+ * `--output global` are run-wide rather than system-specific and stay. The
+ * staged structural edits are re-applied last so a switch honours the window.
+ * @param[in] sys [const SystemParameters&] TODO
+ * @param[in] system_override [const std::string&] A catalog selection token: a built-in name or a path.
+ * @param[in] staged [const std::map<std::string, std::string>&] TODO
+ * @return [std::string] TODO
  */
 std::string composeSystemSwitchRunstring( const SystemParameters& sys,
                                           const std::string& system_override,
@@ -83,6 +113,10 @@ std::string composeSystemSwitchRunstring( const SystemParameters& sys,
  * @brief Split a runstring into argv-style tokens the same way readConfigFromFile()
  * does (whitespace split, '#' starts a comment, one blank separator token per
  * line so keyword blocks terminate).
+ * Delegating to the shared tokenizer keeps Launch, config load and project import
+ * identical, including the bare blank token that terminates each keyword block.
+ * @param[in] runstring [const std::string&] TODO
+ * @return [std::vector<std::string>] TODO
  */
 std::vector<std::string> tokenizeRunstring( const std::string& runstring );
 
@@ -95,84 +129,90 @@ struct SetupModel {
     std::map<std::string, std::string> staged; ///< cli_key -> staged text.
     bool seeded = false;                       ///< whether staged has been seeded from a run.
 
-    /**
-     * @brief The system staged for the next launch: a SystemCatalog selection token — a
-     * built-in name or a `.system` path. Seeded from the active system; a value
-     * different from it is what the picker's "Switch system" relaunch acts on.
-     */
-    std::string selected_system;
+    std::string selected_system; ///< The system staged for the next launch: a SystemCatalog selection token, built-in name or `.system` path. Seeded from the active system; the picker's "Switch system" relaunch acts on a value different from it.
 
-    /**
-     * @brief Diagnostics from the last failed "Load file..." (shown inline by the
-     * picker; a malformed file never crashes the application).
-     */
-    std::string system_error;
+    std::string system_error; ///< Diagnostics from the last failed "Load file...". Shown inline by the picker; a malformed file never crashes the application.
 
-    /** @brief Explicit "start paused" choice for the next launch. */
-    bool start_paused = false;
+    bool start_paused = false; ///< Explicit "start paused" choice for the next launch.
 
-    /**
-     * @brief "Export project at end": additively write a .phoenix when the launched run
-     * finishes. Never displaces the workspace-folder dump; --config and projects
-     * keep working unchanged.
-     */
-    bool            export_project = false; ///< additively write a .phoenix when the run finishes.
+    bool            export_project = false; ///< "Export project at end": additively writes a .phoenix when the launched run finishes. It never displaces the workspace-folder dump, and --config and projects keep working unchanged.
     std::string     export_path;            ///< "" = default <--path>/<name>.phoenix
     PhoenixProfile  export_profile = PhoenixProfile::Full; ///< how much the exported project embeds.
 
-    /**
-     * @brief A project staged for import into this (pre-launch) configuration. `imported`
-     * holds the matrix/state/layout payload to restore on launch; `import_runstring`
-     * is the precedence-composed config (imported project config overlaid by the
-     * boot CLI args, so CLI > project); the diff is what the Setup review shows.
-     */
-    bool                        import_staged = false; ///< whether a project is staged for import.
+    bool                        import_staged = false; ///< A project staged for import into this pre-launch configuration. `imported` holds the matrix, state and layout payload to restore on launch; `import_runstring` is the precedence-composed config, the imported project's config overlaid by the boot CLI args so CLI wins; `import_diff` is what the Setup review shows.
     PhoenixLoadData             imported;              ///< matrix/state/layout payload to restore on launch.
     ProjectDirective            import_directive;      ///< how the import was requested.
     std::string                 import_runstring;      ///< precedence-composed config for the import.
     std::vector<std::string>    import_diff;           ///< diff shown by the Setup review.
     std::vector<std::string>    import_log;            ///< import diagnostics.
 
-    /** @brief Seed the staged map from the live values if not already seeded. */
+    /**
+     * @brief Seed the staged map from the live values if not already seeded.
+     * The staged system starts at the active one, so the picker only stages a switch
+     * when the user chooses a different entry.
+     * @param[in,out] sys [SystemParameters&] TODO
+     */
     void seedFrom( SystemParameters& sys );
 
-    /** @brief Seed once, if not already seeded. */
+    /**
+     * @brief Seed once, if not already seeded.
+     * @param[in,out] sys [SystemParameters&] TODO
+     */
     void ensureSeeded( SystemParameters& sys ) {
         if ( !seeded ) seedFrom( sys );
     }
 };
 
 /**
- * @brief Compose a next-launch config with CLI > project precedence: the imported
- * project's config.runstring is the base, and `boot_tokens` (the CLI tokens that
- * launched this process, already directive-stripped) are appended so they win.
- * The project's --path is dropped. Used by the GUI's Setup import.
+ * @brief Composes a next-launch config with CLI over project precedence.
+ *
+ * The imported project's config.runstring is the base and `boot_tokens` — the CLI
+ * tokens that launched this process, already directive-stripped — are appended so
+ * they win. The project's --path is dropped.
+ * The project config is the base and the boot tokens are appended on a trailing
+ * line so they win; the project's `--path` is dropped.
+ * @param[in] project_runstring [const std::string&] TODO
+ * @param[in] boot_tokens [const std::vector<std::string>&] TODO
+ * @return [std::string] TODO
  */
 std::string composeImportedRunstring( const std::string& project_runstring,
                                       const std::vector<std::string>& boot_tokens );
 
 /**
- * @brief Result of the HOST-SIDE launch check. Everything here happens before any
- * device call: the tokens are parsed into a real SystemParameters (which is what
- * catches a malformed envelope or an unparseable number) and the resolved values
- * are range-checked. On success the constructed SystemParameters is handed over
- * so the session can adopt it — parsing it twice would print the whole startup
- * banner twice and re-create the workspace directory for nothing.
+ * @brief Result of the host-side launch check.
+ *
+ * Everything happens before any device call: the tokens are parsed into a real
+ * SystemParameters, which catches a malformed envelope or an unparseable number,
+ * and the resolved values are range-checked. On success the constructed
+ * SystemParameters is handed over so the session can adopt it — parsing twice would
+ * print the startup banner twice and re-create the workspace directory for nothing.
  */
 struct LaunchCandidate {
     std::unique_ptr<SystemParameters> system;   ///< null unless every check passed
     std::vector<std::string>          errors;   ///< fatal problems that block the launch.
     std::vector<std::string>          warnings; ///< non-fatal problems to surface to the user.
 
-    /** @brief Whether the launch may proceed (a SystemParameters was built). */
+    /**
+     * @brief Whether the launch may proceed (a SystemParameters was built).
+     * @return [bool] TODO
+     */
     bool ok() const {
         return system != nullptr;
     }
 };
 
-/** @brief Parse and validate a runstring into a launch candidate. */
+/**
+ * @brief Parses a runstring into a candidate configuration and range-checks the result.
+ * Tokens are parsed by a real SystemParameters, which throws rather than exiting,
+ * so a rejected Launch leaves the process running; argv[0] is a placeholder
+ * program name, matching how the session's token constructor builds argv. The
+ * subgrid divisibility checks only bite for an explicit `--solver subgrid`,
+ * because calculateAuto() fills an unset count with a divisor already.
+ * @param[in] runstring [const std::string&] TODO
+ * @return [LaunchCandidate] TODO
+ */
 LaunchCandidate prepareLaunch( const std::string& runstring );
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

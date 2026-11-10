@@ -1,30 +1,12 @@
-// parser_test_main.cpp — DSL parser + skeleton round-trip test (incl. the
-// DeviceArguments param model + KernelArgList).
-//
-// Exercises the hand-written DSL parser end to end:
-//   1. Unit checks (hard PASS/FAIL, exit code): metadata parse, precision
-//      resolution (incl. demotion-floor refusal), textually safe substitution,
-//      bake-literal validation, binding indices, emitted-source structure,
-//      DeviceArguments param model (create/update/read, name -> index,
-//      fp32+fp64 coexistence, sync-to-buffer).
-//   2. Device round-trips (agreement printed, no physics gate):
-//        gp_scalar   DSL -> parser -> emitted Slang -> slangc -> CUDA C++ ->
-//                    NVRTC -> cuLaunchKernel, compared bit-exact vs the spike
-//                    body reference (baked + unbaked scalars)
-//        summation   RK4 tableau -> summation emitter -> same pipeline,
-//                    compared vs a host reference (fp32 + fp64 + complex_dt)
-//        datatype    int64 + float16 scalar params through the Arguments ABI
-//                    (compile + launch check)
-//        arguments   DeviceArguments-backed params (fp32 + fp64 + int32) read
-//                    by a DSL kernel via index accesses; live setParameter +
-//                    sync visible without a re-record (vector-loads)
-//
-// Compile definitions: PHOENIX_SLANGC, PHOENIX_PRELUDE_DIR, PHOENIX_FIXTURES_DIR,
-// PHOENIX_TEST_DIR, PHOENIX_SPIKE_REF_CU (see cmake/target_dsl_parser_test.cmake).
+/**
+ * @file parser_test_main.cpp
+ * @brief End-to-end checks for the DSL parser, emitters and kernel binding.
+ *
+ * Host-only checks cover source parsing, precision resolution, substitution, bake
+ * literals, bindings and the DeviceArguments model; on a CUDA build the device
+ * round-trips run each emitted kernel through slangc and NVRTC.
+ */
 
-// The device round-trips need the CUDA runtime + driver (NVRTC, cuLaunchKernel).
-// They are gated on PHOENIX_BACKEND_CUDA so the host-only unit checks still
-// build and run in a Vulkan-only build.
 #ifdef PHOENIX_BACKEND_CUDA
     #include <cuda.h>
     #include <cuda_runtime_api.h>
@@ -72,8 +54,6 @@ namespace fs = std::filesystem;
     namespace NVRTC = PHOENIX::DSL::NVRTC;
 #endif
 
-// Minimal check harness (hard unit checks -> exit code)
-
 static int g_failures = 0;
 static int g_checks = 0;
 
@@ -101,15 +81,18 @@ static int g_checks = 0;
         }                                                               \
     } while ( 0 )
 
-// File / process helpers
-
+/**
+ * @brief Strips the CMake quoting that compile definitions carry.
+ */
 static std::string unquote( std::string s ) {
     if ( s.size() >= 2 && s.front() == '"' && s.back() == '"' ) s = s.substr( 1, s.size() - 2 );
     return s;
 }
 
+/**
+ * @brief Reads a whole file as text, or returns empty when it is missing.
+ */
 static std::string readFile( const std::string& path ) {
-    // Compile definitions carry CMake `="..."` quotes; strip them.
     std::ifstream f( unquote( path ), std::ios::binary );
     if ( !f ) return {};
     std::ostringstream ss;
@@ -117,8 +100,9 @@ static std::string readFile( const std::string& path ) {
     return ss.str();
 }
 
-// CUDA plumbing (runtime API for memory, driver API for the NVRTC pipeline)
-
+/**
+ * @brief Exits with the CUDA error text when a runtime call fails.
+ */
 static void cudaCheck( cudaError_t r, const char* what ) {
     if ( r != cudaSuccess ) {
         std::fprintf( stderr, "CUDA error %s: %s\n", what, cudaGetErrorString( r ) );
@@ -146,13 +130,14 @@ struct Device {
     }
 };
 
-// Toolchain for the shared JitCompiler: slangc path + prelude dir come from the
-// compile definitions (which carry their own CMake quotes), the arch flag from
-// the runtime device, the scratch dir from PHOENIX_TEST_DIR.
+/**
+ * @brief Builds the JIT toolchain from the compile definitions and the live device.
+ * @par Implementation
+ * The prelude is baked into the emitted source, so @c prelude_dir stays unset.
+ */
 static PHOENIX::DSL::JitToolchain makeToolchain( const Device& dev ) {
     PHOENIX::DSL::JitToolchain t;
     t.slangc = unquote( PHOENIX_SLANGC );
-    // No prelude_dir: the prelude is baked into the emitted source (skeleton.cpp).
     t.work_dir = unquote( PHOENIX_TEST_DIR );
     t.arch_flag = dev.archFlag();
     t.cuda_include = unquote( PHOENIX_CUDA_INCLUDE );
@@ -161,21 +146,22 @@ static PHOENIX::DSL::JitToolchain makeToolchain( const Device& dev ) {
     return t;
 }
 
-// Slang-emitted StructuredBuffer<T> ABI mirror (16 bytes: data ptr + count) —
-// the reusable DSL::SlangBuffer (include/dsl/kernel_args.hpp).
+/**
+ * @brief Slang-emitted @c StructuredBuffer<T> ABI mirror: a data pointer plus a count.
+ */
 using SlangBuffer = PHOENIX::DSL::SlangBuffer;
 
-// complex<float> / complex<double> PODs (layout-identical to the emitted
-// complex<T> structs).
+/**
+ * @brief Complex PODs laid out like the emitted @c complex<T> structs.
+ */
 struct C2 { float re = 0.0f, im = 0.0f; };
 struct D2 { double re = 0.0, im = 0.0; };
 
-// Build the void** launch array for an emitted kernel via the library
-// KernelArgList. Matrix params map to
-// SlangBuffers (resolved by name), the Arguments struct
-// to one SlangBuffer per used vector in canonical order. OwnedArgVectors owns
-// the cudaMalloc'd per-vector device buffers — KernelArgList itself is a view
-// and owns no device memory.
+/**
+ * @brief Owns the device-side argument buffers of one launch plan.
+ * @note KernelArgList is a view over these buffers, so a plan must not outlive its
+ * OwnedArgVectors.
+ */
 struct OwnedArgVectors {
     std::vector<void*> dev;
     ~OwnedArgVectors() {
@@ -184,6 +170,9 @@ struct OwnedArgVectors {
     }
 };
 
+/**
+ * @brief Builds the launch plan for one emitted kernel and allocates its argument buffers.
+ */
 static PHOENIX::DSL::KernelArgList makeLaunchPlan(
     const PHOENIX::DSL::DslKernel& k, const std::map<std::string, void*>& matrix_ptrs, size_t matrix_count,
     const std::map<PHOENIX::DSL::VectorType, std::vector<std::uint8_t>>& args_data, OwnedArgVectors& owned ) {
@@ -209,12 +198,17 @@ static PHOENIX::DSL::KernelArgList makeLaunchPlan(
     return PHOENIX::DSL::KernelArgList::make( k, matrix_resolver, vector_resolver );
 }
 
+/**
+ * @brief Launches one entry point of a compiled module with a 256-thread block.
+ */
 static void launch( const NVRTC::CudaModule& mod, const char* entry, int grid, void** args, CUstream stream = nullptr ) {
     mod.launch( mod.kernel( entry ), dim3( grid ), dim3( 256 ), args, stream );
 }
 
-// Max relative diff over the interior of two complex outputs (padded rows).
 template <typename T>
+/**
+ * @brief Maximum relative difference over the interior of two padded complex outputs.
+ */
 static double maxRelDiffC( const T* a, const T* b, int n, int row_offset ) {
     double m = 0.0;
     for ( int r = 0; r < n; ++r )
@@ -228,8 +222,9 @@ static double maxRelDiffC( const T* a, const T* b, int n, int row_offset ) {
     return m;
 }
 
-// Unit checks (pure host, no CUDA)
-
+/**
+ * @brief Parses valid sources and refuses the malformed ones.
+ */
 static void unitParser() {
     std::printf( "-- unit: parser --\n" );
 
@@ -255,7 +250,6 @@ static void unitParser() {
     CHECK( src.outputs.size() == 1 && src.outputs[0].name == "out_wf", "output matrix" );
     CHECK( src.body.find( "var x = in_wf[i];" ) != std::string::npos, "body stored verbatim" );
 
-    // inout matrix (Input + Output) is allowed and deduped by resolveBindings.
     const std::string inout = "-- Input --\n"
                               "io : complex32 & matrix\n"
                               "-- Output --\n"
@@ -265,7 +259,6 @@ static void unitParser() {
     PHOENIX::DSL::ResolvedBindings rb = PHOENIX::DSL::resolveBindings( PHOENIX::DSL::parseDslSource( inout ), PHOENIX::DSL::EmitConfig{} );
     CHECK( rb.matrices.size() == 1 && rb.matrices[0].readwrite, "inout matrix deduped + readwrite" );
 
-    // Error cases.
     CHECK_THROWS( PHOENIX::DSL::parseDslSource( "-- Input --\nx : float32\n" ), "missing kernel section" );
     CHECK_THROWS( PHOENIX::DSL::parseDslSource( "x : float32\n-- Kernel --\ny\n" ), "declaration outside section" );
     CHECK_THROWS( PHOENIX::DSL::parseDslSource( "-- Input --\nx : complex64 | float32\n-- Kernel --\ny\n" ), "family mix" );
@@ -276,6 +269,12 @@ static void unitParser() {
     CHECK_THROWS( PHOENIX::DSL::parseDslSource( "-- Input --\nx : quantum\n-- Kernel --\ny\n" ), "unknown datatype" );
 }
 
+/**
+ * @brief Resolves a declared type range against a precision ceiling.
+ * @par Implementation
+ * The ceiling is a maximum and the declaration is a floor: when every declared
+ * type exceeds the ceiling, the lowest declared type still wins.
+ */
 static void unitPrecision() {
     std::printf( "-- unit: precision resolution --\n" );
     using namespace PHOENIX::DSL;
@@ -289,9 +288,6 @@ static void unitPrecision() {
            "ints ignore the fp ceiling, pick highest" );
     CHECK( resolveType( { VectorType::Complex64, VectorType::Complex32 }, PrecisionCeiling::FP32 )
                == VectorType::Complex32, "complex follows the ceiling" );
-    // Demotion floor: the ceiling is a MAX, the declaration is a FLOOR. When
-    // every declared type exceeds the ceiling, the lowest declared type wins
-    // (an "always fp64" buffer stays fp64 even under an fp32 ceiling).
     CHECK( resolveType( { VectorType::Float64 }, PrecisionCeiling::FP32 ) == VectorType::Float64,
            "fp64-only clamps to fp64 (declaration floor)" );
     CHECK( resolveType( { VectorType::Float32 }, PrecisionCeiling::FP16 ) == VectorType::Float32,
@@ -302,6 +298,9 @@ static void unitPrecision() {
                == VectorType::Complex32, "complex has no fp16 -> complex32 floor" );
 }
 
+/**
+ * @brief Accepts the literal forms baking may emit and refuses breakout attempts.
+ */
 static void unitBakeLiterals() {
     std::printf( "-- unit: bake-literal validation --\n" );
     using namespace PHOENIX::DSL;
@@ -324,6 +323,11 @@ static void unitBakeLiterals() {
     CHECK( !isValidBakedLiteral( "" ), "empty literal" );
 }
 
+/**
+ * @brief Rewrites scalar references to argument indices and bakes named literals.
+ * @note The emitted Arguments parameter must carry an explicit @c uniform modifier;
+ * Slang otherwise warns E38040.
+ */
 static void unitSubstitution() {
     std::printf( "-- unit: substitution --\n" );
     using namespace PHOENIX::DSL;
@@ -343,7 +347,6 @@ static void unitSubstitution() {
     cfg.geometry = { 8, 8, 1, 0, 10 };
     const DslKernel k = emitKernel( src_text, "t", cfg );
 
-    // Unbaked scalars -> arguments.float32[index] in declaration order.
     int g_c_idx = -1, gamma_idx = -1;
     for ( const Binding& b : k.bindings )
         if ( b.name == "g_c" ) g_c_idx = b.index;
@@ -361,11 +364,8 @@ static void unitSubstitution() {
     CHECK( k.source.find( "cmi_conjugate" ) != std::string::npos, "prelude baked into source" );
     CHECK( k.source.find( "PHOENIX_GEOM_ROW_OFFSET 10" ) != std::string::npos, "geometry baked" );
     CHECK( k.params.size() == 2 && k.params[0].name == "out" && k.params[1].is_arguments, "params order" );
-    // The Arguments struct param must carry the explicit `uniform` modifier:
-    // Slang otherwise warns E38040 (implicit uniform) for this struct.
     CHECK( k.source.find( "uniform Arguments arguments," ) != std::string::npos, "Arguments param explicitly uniform" );
 
-    // Baked scalars keep their name, consume no index, and add a define.
     EmitConfig cfg_baked = cfg;
     cfg_baked.bake_set["g_c"] = "3e-06";
     cfg_baked.bake_set["gamma_c"] = "0.15";
@@ -376,25 +376,23 @@ static void unitSubstitution() {
     CHECK( kb.used_vectors.empty(), "no vectors when all scalars baked" );
     CHECK( kb.source.find( "struct Arguments" ) == std::string::npos, "no Arguments struct when fully baked" );
 
-    // Bake safety: an invalid literal is refused at emit time.
     EmitConfig cfg_bad = cfg;
     cfg_bad.bake_set["g_c"] = "1/*break*/";
     CHECK_THROWS( emitKernel( src_text, "tbad", cfg_bad ), "invalid baked literal refused" );
 
-    // Dot-member accesses are never substituted (arguments.g_c would stay whole).
     const std::string dot_src = "-- Input --\ng_c : float32\n-- Output --\nout : complex32 & matrix\n-- Kernel --\n    out[i] = arguments.g_c + g_c;\n";
     const DslKernel kd = emitKernel( dot_src, "tdot", cfg );
     CHECK( kd.source.find( "arguments.g_c + arguments.float32[0]" ) != std::string::npos,
            "member access untouched, standalone replaced" );
 }
 
+/**
+ * @brief Bakes the #if feature flags ahead of the emitted body.
+ */
 static void unitFlagDefines() {
     std::printf( "-- unit: feature-flag defines --\n" );
     using namespace PHOENIX::DSL;
 
-    // The body selects variants with #if PHOENIX_USE_*; the flags are baked via
-    // EmitConfig.flag_defines so the emitted source carries the baked booleans
-    // ahead of the body. The parser must leave the #if lines untouched.
     const std::string src_text = "-- Input --\n"
                                  "in_wf : complex32 & matrix\n"
                                  "w : float64 | float32\n"
@@ -417,19 +415,19 @@ static void unitFlagDefines() {
     CHECK( k.source.find( "#if PHOENIX_USE_TETM" ) != std::string::npos, "#if block passed through" );
     CHECK( k.source.find( "#else" ) != std::string::npos, "#else passed through" );
     CHECK( k.defines.at( "PHOENIX_USE_TETM" ) == "1", "flag recorded in the bake set" );
-    // The body's scalars are still rewritten (w -> arguments.float32[0]).
     CHECK( k.source.find( "in_wf[i] + arguments.float32[0];" ) != std::string::npos, "unbaked scalar rewritten" );
 
-    // Invalid flag literals are refused like baked scalars.
     EmitConfig cfg_bad = cfg;
     cfg_bad.flag_defines["PHOENIX_USE_TETM"] = "1 /*break*/";
     CHECK_THROWS( emitKernel( src_text, "tflags_bad", cfg_bad ), "invalid flag literal refused" );
 }
 
-// Backend-specialized sections: the target is baked as
-// PHOENIX_TARGET_CUDA/VULKAN and the host-side usage analysis must resolve the
-// same branch the compiler will, so bindings that only a non-selected branch
-// references are marked unused (and dropped from the Arguments struct).
+/**
+ * @brief Drops bindings that only a non-selected backend branch references.
+ * @par Implementation
+ * The target is baked as PHOENIX_TARGET_CUDA/VULKAN, so the host-side usage
+ * analysis resolves the same branch the compiler will.
+ */
 static void unitBackendSections() {
     std::printf( "-- unit: backend-specialized sections --\n" );
     using namespace PHOENIX::DSL;
@@ -461,7 +459,6 @@ static void unitBackendSections() {
         return false;
     };
 
-    // Default target is CUDA: the #if branch wins, #elif/#else are dead.
     const DslKernel kc = emitKernel( src_text, "target_sections", cfg );
     CHECK( kc.source.find( "#define PHOENIX_TARGET_CUDA 1" ) != std::string::npos, "CUDA target define = 1" );
     CHECK( kc.source.find( "#define PHOENIX_TARGET_VULKAN 0" ) != std::string::npos, "Vulkan target define = 0" );
@@ -469,7 +466,6 @@ static void unitBackendSections() {
     CHECK( !usedOf( kc, "in_vk" ), "Vulkan branch binding unused under CUDA" );
     CHECK( !usedOf( kc, "in_common" ), "else branch binding unused under CUDA" );
 
-    // Vulkan target: the #elif branch wins.
     EmitConfig vk = cfg;
     vk.target = DslTarget::Vulkan;
     const DslKernel kv = emitKernel( src_text, "target_sections", vk );
@@ -478,7 +474,6 @@ static void unitBackendSections() {
     CHECK( !usedOf( kv, "in_cuda" ), "CUDA branch binding unused under Vulkan" );
     CHECK( !usedOf( kv, "in_common" ), "else branch binding unused under Vulkan" );
 
-    // #else is taken when every earlier branch is false (unknown symbol = false).
     const std::string else_src = "-- Input --\n"
                                  "in_cuda : complex32 & matrix\n"
                                  "in_vk : complex32 & matrix\n"
@@ -493,11 +488,10 @@ static void unitBackendSections() {
                                  "#else\n"
                                  "    out_wf[i] = in_common[i];\n"
                                  "#endif\n";
-    const DslKernel ke = emitKernel( else_src, "target_else", vk ); // Vulkan: #if false, #elif unknown false
+    const DslKernel ke = emitKernel( else_src, "target_else", vk );
     CHECK( usedOf( ke, "in_common" ), "#else taken when all branches false" );
     CHECK( !usedOf( ke, "in_cuda" ) && !usedOf( ke, "in_vk" ), "unselected branches are dead" );
 
-    // Nested blocks inside a disabled branch stay disabled.
     const std::string nested_src = "-- Input --\n"
                                    "a : complex32 & matrix\n"
                                    "b : complex32 & matrix\n"
@@ -524,6 +518,9 @@ static void unitBackendSections() {
     CHECK( usedOf( knv, "c" ) && !usedOf( knv, "a" ) && !usedOf( knv, "b" ), "nested block dead under Vulkan" );
 }
 
+/**
+ * @brief Emits the summation kernel for the sum, error and complex-dt modes.
+ */
 static void unitSummation() {
     std::printf( "-- unit: summation emitter --\n" );
     using namespace PHOENIX::DSL;
@@ -544,18 +541,15 @@ static void unitSummation() {
 
     CHECK( k.source.find( "var res = w0 * k[i + 0 * stage_stride]" ) != std::string::npos, "sum term 0" );
     CHECK( k.source.find( "w3 * k[i + 3 * stage_stride]" ) != std::string::npos, "sum term 3" );
-    // dt is an unbaked scalar -> arguments.float32[0]; weights stay named (baked defines).
     CHECK( k.source.find( "out[i] = in[i] + arguments.float32[0] * res;" ) != std::string::npos, "real-dt update" );
     CHECK( k.source.find( "#define w0 float(0.16666666666666666lf)" ) != std::string::npos, "weight baked with cast" );
     CHECK( k.source.find( "StructuredBuffer<complex<float>> in" ) != std::string::npos, "input matrix complex32" );
 
-    // complex_dt path uses cmi_conjugate (bitwise the AOT `complex(0,-dt)*res`).
     SummationOptions oc = opts;
     oc.complex_dt = true;
     const DslKernel kc = emitKernel( emitSummationSource( oc ).source, cfg );
     CHECK( kc.source.find( "cmi_conjugate(arguments.float32[0] * res)" ) != std::string::npos, "complex-dt update" );
 
-    // Error mode writes a real buffer (rk_error is real, RW).
     SummationOptions oe = opts;
     oe.mode = SummationMode::Error;
     const DslKernel ke = emitKernel( emitSummationSource( oe ).source, cfg );
@@ -563,8 +557,6 @@ static void unitSummation() {
     CHECK( ke.source.find( "RWStructuredBuffer<float> rk_error" ) != std::string::npos, "error buffer is real RW" );
     CHECK( ke.source.find( "RWStructuredBuffer<complex<float>> rk_error" ) == std::string::npos, "error buffer not complex" );
 
-    // Multi-element: the vectorized body loops over a flat domain index, bakes
-    // PHOENIX_EPT, and the prologue does not declare `i`.
     SummationOptions ov = opts;
     ov.elements_per_thread = kSummationElementsPerThread;
     const SummationSpec specv = emitSummationSource( ov );
@@ -577,18 +569,19 @@ static void unitSummation() {
     CHECK( kv.source.find( "phx_tidx * PHOENIX_EPT" ) != std::string::npos, "vectorized loop over the flat index" );
     CHECK( kv.source.find( "phx_domain" ) != std::string::npos, "domain bound present" );
     CHECK( kv.source.find( "const int i = phx_row_offset" ) == std::string::npos, "vectorized prologue does not declare i" );
-    // The classic (EPT=1) source keeps the single-element prologue and no loop.
     CHECK( k.source.find( "const int i = phx_row_offset" ) != std::string::npos, "classic prologue declares i" );
     CHECK( k.source.find( "PHOENIX_EPT" ) == std::string::npos, "classic source has no EPT define" );
 
     CHECK_THROWS( emitSummationSource( SummationOptions{} ), "no weights refused" );
 }
 
-// The system `-- Summation Hook --` is injected into the single
-// per-component summation kernel. The GP hook must reproduce the reference
-// `dwTerm()` arithmetic exactly, the reservoir read must gate on the baked
-// feature flags, and a per-component slice must not leak another component's
-// statement.
+/**
+ * @brief Applies the system summation hook to the emitted kernel.
+ * @par Implementation
+ * The GP hook reproduces the reference dwTerm() arithmetic exactly, the reservoir
+ * read is gated on the baked feature flags, and a per-component slice must not
+ * leak another component's statement.
+ */
 static void unitSummationHook() {
     std::printf( "-- unit: summation hook (system document -> emitter) --\n" );
     using namespace PHOENIX;
@@ -621,8 +614,6 @@ static void unitSummationHook() {
         cfg.ceiling = PrecisionCeiling::FP32;
         cfg.geometry = { 8, 8, 1, 0, 10 };
         cfg.bake_set = spec.baked_weights;
-        // Bake the hook's scalars so the emitted arithmetic reads with names
-        // (an unbaked scalar is rewritten to `arguments.float32[n]`).
         cfg.bake_set["R"] = "1.0";
         cfg.bake_set["gamma_c"] = "0.15";
         cfg.bake_set["dV"] = "0.01";
@@ -631,8 +622,6 @@ static void unitSummationHook() {
         return emitKernel( spec.source, cfg );
     };
 
-    // Stochastic + reservoir: the exact reference dwTerm() expression, with `dW`
-    // in place of `random_number` and `in(n)` in place of `reservoir_plus`.
     const DslKernel k = emitFor( gp.document, "psi", true, true );
     CHECK( k.source.find( "w_sum * dW[i] * csqrt((R * in_n[i] + gamma_c) / (4.0 * dV))" ) != std::string::npos,
            "hook reproduces the dwTerm arithmetic" );
@@ -640,20 +629,14 @@ static void unitSummationHook() {
     CHECK( k.source.find( "StructuredBuffer<complex<float>> in_n" ) != std::string::npos, "hook declares in_n input" );
     CHECK( usedOf( k, "dW" ) && usedOf( k, "in_n" ), "reservoir+stochastic hook uses dW and in_n" );
 
-    // Stochastic without reservoir: the no-reservoir branch; `in_n` is absent.
     const DslKernel knr = emitFor( gp.document, "psi", false, true );
     CHECK( knr.source.find( "w_sum * dW[i] * sqrt(gamma_c / (4.0 * dV))" ) != std::string::npos,
            "no-reservoir branch injected" );
-    // The `#if` block is retained textually (the downstream compiler resolves
-    // it); the reservoir input is not declared/used when the guard is off.
     CHECK( !usedOf( knr, "in_n" ), "no in_n when the reservoir is off" );
 
-    // Stochastic off: the hook is dead, so no dW binding is declared/used.
     const DslKernel koff = emitFor( gp.document, "psi", true, false );
     CHECK( !usedOf( koff, "dW" ), "no dW when stochastic is off" );
 
-    // gptetm: the per-component slice keeps only its own statement, and the
-    // minus slice reads the MINUS reservoir (a copy-paste bug read n_plus).
     const SystemParseResult te = parseSystemSource( kSystemSource_gptetm, "gptetm" );
     CHECK( te.ok() && te.document.summation.has_value(), "gptetm hook present" );
     if ( te.ok() && te.document.summation ) {
@@ -665,10 +648,9 @@ static void unitSummationHook() {
     }
 }
 
-// DeviceArguments unit checks — host-only, in-memory Buffer.
-
-// In-memory Buffer for the host-side DeviceArguments semantics checks. Mirrors
-// BufferCUDA's persistence behavior but needs no CUDA runtime.
+/**
+ * @brief In-memory Buffer mirroring BufferCUDA's persistence rules, with no CUDA.
+ */
 class FakeBuffer : public PHOENIX::Buffer {
    public:
     FakeBuffer( size_t bytes, PHOENIX::BufferPersistence flags, const std::string& name )
@@ -699,6 +681,9 @@ class FakeBuffer : public PHOENIX::Buffer {
     std::vector<std::uint8_t> dev_, host_;
 };
 
+/**
+ * @brief Exercises create, lookup, set and sync on the param model.
+ */
 static void unitDeviceArguments() {
     std::printf( "-- unit: DeviceArguments param model --\n" );
     using namespace PHOENIX::DSL;
@@ -708,7 +693,6 @@ static void unitDeviceArguments() {
     };
     PHOENIX::DeviceArguments params( fakeFactory );
 
-    // createParameter: per-type indices, names, duplicate rejection.
     CHECK( params.createParameter( "g_c", VectorType::Float32, 3e-6 ) == 0, "float32 param index 0" );
     CHECK( params.createParameter( "gamma", VectorType::Float64, 0.15 ) == 0, "float64 param index 0" );
     CHECK( params.createParameter( "iters", VectorType::Int32, 5 ) == 0, "int32 param index 0" );
@@ -716,7 +700,6 @@ static void unitDeviceArguments() {
     CHECK( params.createParameter( "alpha", VectorType::Complex64, 1.5 ) == 0, "complex64 param index 0" );
     CHECK_THROWS( params.createParameter( "g_c", VectorType::Float32 ), "duplicate param refused" );
 
-    // has / lookup (name -> type + index).
     CHECK( params.has( "g_c" ) && !params.has( "nope" ), "has()" );
     VectorType t;
     PHOENIX::DeviceArguments::Index idx = 999;
@@ -725,7 +708,6 @@ static void unitDeviceArguments() {
     CHECK( params.lookup( "gamma", t, idx ) && t == VectorType::Float64 && idx == 0, "lookup gamma" );
     CHECK( !params.lookup( "nope", t, idx ), "lookup unknown" );
 
-    // get/set round-trips (host mirror authoritative).
     CHECK( params.getParameter( "g_c" ) == 3e-6, "initial g_c" );
     params.setParameter( "g_c", 4e-6 );
     CHECK( params.getParameter( "g_c" ) == 4e-6, "set/get g_c" );
@@ -735,7 +717,6 @@ static void unitDeviceArguments() {
     CHECK_THROWS( params.getParameter( "nope" ), "getParameter unknown refused" );
     CHECK_THROWS( params.setParameter( "nope", 1.0 ), "setParameter unknown refused" );
 
-    // Precision flexibility: fp32 + fp64 + int slots coexist.
     CHECK( params.count( VectorType::Float32 ) == 2, "float32 vector has 2 slots" );
     CHECK( params.count( VectorType::Float64 ) == 1, "float64 vector has 1 slot" );
     CHECK( params.count( VectorType::Int32 ) == 1, "int32 vector has 1 slot" );
@@ -743,7 +724,6 @@ static void unitDeviceArguments() {
     CHECK( params.count( VectorType::Float16 ) == 0, "float16 not stored" );
     CHECK( params.devicePtr( VectorType::Float16 ) == nullptr, "no float16 device buffer" );
 
-    // syncToDevice packs the typed bytes into the (fake) device side.
     params.syncToDevice();
     const float* f32 = static_cast<const float*>( params.devicePtr( VectorType::Float32 ) );
     CHECK( f32 && f32[0] == 4e-6f && f32[1] == 1.5f, "float32 bytes synced (packed as float)" );
@@ -754,12 +734,14 @@ static void unitDeviceArguments() {
     const double* c64 = static_cast<const double*>( params.devicePtr( VectorType::Complex64 ) );
     CHECK( c64 && c64[0] == 1.0 && c64[1] == -2.5, "complex64 re/im synced" );
 
-    // A second sync pushes only the updated values.
     params.setParameter( "omega", 9.0 );
     params.syncToDevice();
     CHECK( static_cast<const float*>( params.devicePtr( VectorType::Float32 ) )[1] == 9.0f, "re-sync picks up the update" );
 }
 
+/**
+ * @brief Checks the disk-cache key and the miss/store/hit cycle.
+ */
 static void unitJitCache() {
     std::printf( "-- unit: JitCache disk cache --\n" );
     using namespace PHOENIX::DSL;
@@ -767,7 +749,6 @@ static void unitJitCache() {
     const std::string dir = ( fs::temp_directory_path()
                               / ( "phoenix_cache_test_" + std::to_string( g_checks ) ) ).string();
 
-    // Deterministic key: identical source+toolchain, differs on either.
     const std::string tag = jitToolchainTag( "cuda", "-arch=sm_86", "RTX 3070 Ti", "12040" );
     const std::string k1 = JitCache::keyFor( "some emitted source", tag );
     CHECK( k1 == JitCache::keyFor( "some emitted source", tag ), "cache key deterministic" );
@@ -779,7 +760,6 @@ static void unitJitCache() {
     CHECK( JitCache::keyFor( "some emitted source", jitToolchainTag( "cuda", "-arch=sm_86", "RTX 3070 Ti", "11000" ) ) != k1,
            "driver is part of the key" );
 
-    // miss -> store -> hit round-trip, plus a corrupt (empty) entry == miss.
     JitCache cache( dir );
     std::string ptx;
     CHECK( !cache.load( k1, ptx ), "cache miss before store" );
@@ -792,9 +772,10 @@ static void unitJitCache() {
     CHECK( true, "cache test cleanup" );
 }
 
-// Device round-trips
 #ifdef PHOENIX_BACKEND_CUDA
-// Emit -> slangc -> NVRTC a DSL source into a module + entry.
+/**
+ * @brief An emitted kernel compiled into a launchable module.
+ */
 struct CompiledKernel {
     std::string cu_source;
     NVRTC::CudaModule module;
@@ -802,10 +783,13 @@ struct CompiledKernel {
     PHOENIX::DSL::DslKernel meta;
 };
 
-// The compile pipeline (slangc -> CUDA C++ -> NVRTC -> CudaModule) is the
-// shared PHOENIX::DSL::JitCompiler; this is the only thin test-side wrapper.
-// `already_cuda` skips the slangc round-trip (build-time emitted CUDA
-// references are compiled by NVRTC directly).
+/**
+ * @brief Compiles an emitted kernel to PTX and a CUDA module.
+ * @param already_cuda The source is already CUDA C++, so slangc is skipped.
+ * @par Implementation
+ * The pipeline is the shared PHOENIX::DSL::JitCompiler; this wrapper only supplies
+ * the toolchain.
+ */
 static CompiledKernel compileKernel( const Device& dev, const PHOENIX::DSL::DslKernel& k,
                                      const std::string& tag, bool already_cuda = false ) {
     PHOENIX::DSL::JitCompiler compiler;
@@ -820,14 +804,12 @@ static CompiledKernel compileKernel( const Device& dev, const PHOENIX::DSL::DslK
     return CompiledKernel{ std::move( res.ptx ), std::move( res.module ), k.entry_name, k };
 }
 
-// Regression gate: the emitted source must also compile to SPIR-V.
-//
-// The Vulkan backend reuses the DSL bodies and the skeleton verbatim — measured
-// to work for every kernel family, with slangc mapping StructuredBuffer params
-// onto descriptor slots in declaration order and the `Ptr<Ptr<T>>` halo param
-// onto a buffer-device-address uniform. This check exists so a future edit to a
-// body or to the skeleton cannot silently break that sharing and fork the two
-// backends. It only compiles — there is no Vulkan device involved.
+/**
+ * @brief Compiles an emitted kernel to SPIR-V, with no Vulkan device involved.
+ * @par Implementation
+ * The Vulkan backend reuses the DSL bodies and skeleton verbatim, so this guards
+ * that shared path against a fork.
+ */
 static void checkSpirV( const Device& dev, const PHOENIX::DSL::DslKernel& k, const std::string& label ) {
     try {
         const PHOENIX::DSL::SlangOutput out =
@@ -839,6 +821,9 @@ static void checkSpirV( const Device& dev, const PHOENIX::DSL::DslKernel& k, con
     }
 }
 
+/**
+ * @brief Compares the emitted gp_scalar kernel with the spike body reference.
+ */
 static void roundTripGpScalar( const Device& dev, const PHOENIX::DSL::DslKernel& k_unbaked,
                                const PHOENIX::DSL::DslKernel& k_baked, int n ) {
     std::printf( "-- device: gp_scalar round-trip (N=%d) --\n", n );
@@ -851,9 +836,8 @@ static void roundTripGpScalar( const Device& dev, const PHOENIX::DSL::DslKernel&
     PHOENIX::DSL::DslKernel ref_meta;
     ref_meta.entry_name = "spike_gp_scalar";
     ref_meta.source = readFile( PHOENIX_SPIKE_REF_CU );
-    CompiledKernel ck_ref = compileKernel( dev, ref_meta, "parser_ref_gp_scalar", /*already_cuda=*/true );
+    CompiledKernel ck_ref = compileKernel( dev, ref_meta, "parser_ref_gp_scalar", true );
 
-    // Device buffers: input, three outputs, params.
     void* in_dev = nullptr;
     void* out_unbaked = nullptr;
     void* out_baked = nullptr;
@@ -875,7 +859,6 @@ static void roundTripGpScalar( const Device& dev, const PHOENIX::DSL::DslKernel&
     cudaCheck( cudaMemcpy( in_dev, host_in.data(), padded * sizeof( C2 ), cudaMemcpyHostToDevice ), "copy in" );
     cudaCheck( cudaMemcpy( params_dev, kParams, 7 * sizeof( float ), cudaMemcpyHostToDevice ), "copy params" );
 
-    // Arguments: the 7 physics constants in declaration order (float32 vector).
     std::map<PHOENIX::DSL::VectorType, std::vector<std::uint8_t>> args;
     {
         std::vector<std::uint8_t> bytes( sizeof( float ) * 7 );
@@ -890,7 +873,6 @@ static void roundTripGpScalar( const Device& dev, const PHOENIX::DSL::DslKernel&
     auto plan_baked = makeLaunchPlan( k_baked, { { "in_wf", in_dev }, { "out_wf", out_baked } }, padded, {}, owned_baked );
     launch( ck_baked.module, ck_baked.entry.c_str(), grid, plan_baked.pointers() );
 
-    // Reference (spike, vector_loads): 3 buffers + 5 geom ints + 7 phys floats.
     int geom[5] = { n, n, halo, 0, n + 2 * halo };
     float phys[7];
     std::memcpy( phys, kParams, sizeof( phys ) );
@@ -922,19 +904,21 @@ static void roundTripGpScalar( const Device& dev, const PHOENIX::DSL::DslKernel&
     cudaFree( params_dev );
 }
 
-// Tolerance for "same math, independently written CUDA" comparisons. Exact bit
-// equality is not achievable across two separately authored formulations even when
-// both go through NVRTC: the compiler is free to contract `a*b + c` into an FMA in
-// one and not the other, which is worth up to ~1 ULP per rounding. fp32 eps is
-// 1.19e-7; 4 ULP leaves headroom for a couple of contraction differences while still
-// catching any real algebraic divergence, which shows up orders of magnitude larger.
+/**
+ * @brief Relative tolerance for comparisons against independently written CUDA.
+ * @par Implementation
+ * 4 ULP of fp32 absorbs the FMA-contraction differences between two authorings of
+ * the same algebra while still catching a real divergence, which is far larger.
+ */
 static constexpr double kAotUlpTol = 4.0 * 1.1920929e-7;
 
-// Hand-written CUDA reference implementing the AOT scalar branch
-// (kernel_gp_compute.cuh gp_scalar, scalar non-reservoir path) bit-for-bit,
-// including GENERATE_SUBGRID_INDEX for an arbitrary current halo `ch`. Checks
-// the DSL skeleton/body at every K-stage halo (ch = halo-Index), which
-// the spike (ch=0 only) never covered.
+/**
+ * @brief Hand-written CUDA reference for the AOT scalar branch at an arbitrary halo.
+ * @par Implementation
+ * Mirrors the AOT @c gp_scalar branch (scalar, non-reservoir) bit-for-bit, including
+ * the subgrid-index mapping for an arbitrary current halo, which the spike's ch = 0
+ * never covered.
+ */
 static const char* kRefScalarCu = R"CUF(struct C2f { float re; float im; };
 extern "C" __global__ void ref_scalar( int /*i*/, int N_c, int N_r, int halo, int ch, int row_offset,
     const C2f* __restrict__ in, C2f* __restrict__ out,
@@ -974,10 +958,13 @@ extern "C" __global__ void ref_scalar( int /*i*/, int N_c, int N_r, int halo, in
 }
 )CUF";
 
-// DSL gp_scalar (fixture, scalar branch) vs the AOT-exact reference at every
-// current-halo stage (ch = halo - Index, i.e. 3,2,1,0 for RK4). Both are
-// NVRTC-compiled so this isolates the DSL body + skeleton addressing from any
-// compiler-codegen difference. Random O(1) data so the math is exercised.
+/**
+ * @brief Compares the emitted gp_scalar kernel with the AOT reference at every stage halo.
+ * @par Implementation
+ * Both sides go through NVRTC, which isolates the DSL body and skeleton addressing
+ * from codegen; the interior is compared at rows/cols halo..halo+n-1, because a
+ * fixed offset of 1 would read poisoned halo memory at ch < halo.
+ */
 static void roundTripGpScalarCh( const Device& dev, int n, int halo ) {
     std::printf( "-- device: gp_scalar vs AOT-exact reference per stage --\n" );
     const int row_offset = n + 2 * halo;
@@ -1003,7 +990,7 @@ static void roundTripGpScalarCh( const Device& dev, int n, int halo ) {
         PHOENIX::DSL::DslKernel ref_meta;
         ref_meta.entry_name = "ref_scalar";
         ref_meta.source = kRefScalarCu;
-        CompiledKernel ref = compileKernel( dev, ref_meta, "ref_scalar_ch" + std::to_string( ch ), /*already_cuda=*/true );
+        CompiledKernel ref = compileKernel( dev, ref_meta, "ref_scalar_ch" + std::to_string( ch ), true );
 
         void* in_dev = nullptr;
         void* out_dsl = nullptr;
@@ -1011,9 +998,6 @@ static void roundTripGpScalarCh( const Device& dev, int n, int halo ) {
         cudaCheck( cudaMalloc( &in_dev, padded * sizeof( C2 ) ), "malloc in" );
         cudaCheck( cudaMalloc( &out_dsl, padded * sizeof( C2 ) ), "malloc out dsl" );
         cudaCheck( cudaMalloc( &out_ref, padded * sizeof( C2 ) ), "malloc out ref" );
-        // Poison with distinct patterns: a cell neither kernel writes must not be able
-        // to compare equal by accident (fresh cudaMalloc often hands back zeroed or
-        // recycled memory, which silently turns an unwritten cell into a pass).
         cudaCheck( cudaMemset( out_dsl, 0x5A, padded * sizeof( C2 ) ), "poison out dsl" );
         cudaCheck( cudaMemset( out_ref, 0x3C, padded * sizeof( C2 ) ), "poison out ref" );
         cudaCheck( cudaMemcpy( in_dev, host_in.data(), padded * sizeof( C2 ), cudaMemcpyHostToDevice ), "copy in" );
@@ -1043,9 +1027,6 @@ static void roundTripGpScalarCh( const Device& dev, int n, int halo ) {
         cudaCheck( cudaMemcpy( hd.data(), out_dsl, padded * sizeof( C2 ), cudaMemcpyDeviceToHost ), "pull dsl" );
         cudaCheck( cudaMemcpy( hr.data(), out_ref, padded * sizeof( C2 ), cudaMemcpyDeviceToHost ), "pull ref" );
 
-        // Compare the true interior (rows/cols halo..halo+n-1). Both kernels write it at
-        // every ch; anything outside is written only for larger ch, so a fixed offset of
-        // 1 (as opposed to `halo`) would compare poisoned memory at ch < halo.
         double max_rel = 0.0;
         for ( int r = 0; r < n; ++r )
             for ( int c = 0; c < n; ++c ) {
@@ -1064,8 +1045,9 @@ static void roundTripGpScalarCh( const Device& dev, int n, int halo ) {
     }
 }
 
-// Hand-written CUDA reference mirroring the `runge_sum_to_input_kw` AOT kernel
-// (right-associative `w0*K0 + (w1*K1 + (w2*K2 + w3*K3))`, `out = in + dt*res`).
+/**
+ * @brief Hand-written CUDA reference for the AOT summation kernel.
+ */
 static const char* kRefSumCu = R"CUF(
 struct C2f { float re; float im; };
 extern "C" __global__ void ref_sum( int /*i*/, int N_c, int N_r, int halo, int ch, int row_offset,
@@ -1085,8 +1067,9 @@ extern "C" __global__ void ref_sum( int /*i*/, int N_c, int N_r, int halo, int c
 }
 )CUF";
 
-// DSL SumToInput (RK4 tableau) vs the AOT-exact reference, per stage. Both
-// NVRTC-compiled; isolates the summation emitter + skeleton from codegen.
+/**
+ * @brief Compares the emitted summation kernel with the AOT reference at every stage.
+ */
 static void roundTripSummationAot( const Device& dev, int n, int halo ) {
     std::printf( "-- device: summation vs AOT-exact reference per stage --\n" );
     const int row_offset = n + 2 * halo;
@@ -1112,7 +1095,7 @@ static void roundTripSummationAot( const Device& dev, int n, int halo ) {
         PHOENIX::DSL::DslKernel ref_meta;
         ref_meta.entry_name = "ref_sum";
         ref_meta.source = kRefSumCu;
-        CompiledKernel ref = compileKernel( dev, ref_meta, "ref_sum_ch" + std::to_string( ch ), /*already_cuda=*/true );
+        CompiledKernel ref = compileKernel( dev, ref_meta, "ref_sum_ch" + std::to_string( ch ), true );
 
         std::srand( 4242 + ch );
         std::vector<C2> hk( 4 * padded ), hin( padded );
@@ -1170,9 +1153,12 @@ static void roundTripSummationAot( const Device& dev, int n, int halo ) {
     }
 }
 
-// Regression guard: the summation emitter maps weight n to K stage n
-// POSITIONALLY, so a caller that wants a later stage pads with leading zeros.
-// Here: weights {0, 0.5} must produce `in + dt*0.5*K1`, reading stage 1 and NOT stage 0.
+/**
+ * @brief Verifies that summation weights map positionally onto K stages.
+ * @par Implementation
+ * A caller wanting a later stage pads with leading zeros: weights {0, 0.5} must
+ * read stage 1 and never stage 0.
+ */
 static void roundTripSummationStageOffset( const Device& dev, int n ) {
     std::printf( "-- device: summation stage selection via leading zeros --\n" );
     const int halo = 1;
@@ -1186,8 +1172,6 @@ static void roundTripSummationStageOffset( const Device& dev, int n ) {
     opts.mode = PHOENIX::DSL::SummationMode::SumToInput;
     const PHOENIX::DSL::SummationSpec spec = PHOENIX::DSL::emitSummationSource( opts );
 
-    // The zero weight must not survive into the emitted body at all -- that is what
-    // makes the leading-zero convention free rather than an extra global load.
     CHECK( spec.source.body.find( "0 * stage_stride" ) == std::string::npos,
            "zero weight is skipped: stage 0 is not loaded" );
     CHECK( spec.source.body.find( "1 * stage_stride" ) != std::string::npos,
@@ -1201,7 +1185,6 @@ static void roundTripSummationStageOffset( const Device& dev, int n ) {
     const PHOENIX::DSL::DslKernel k = PHOENIX::DSL::emitKernel( spec.source, cfg );
     CompiledKernel ck = compileKernel( dev, k, cfg.kernel_name );
 
-    // K0 is poisoned with a value that would wreck the result if it were read.
     std::srand( 9001 );
     std::vector<C2> hk( 2 * padded ), hin( padded );
     for ( size_t j = 0; j < padded; ++j ) hk[j] = C2{ 1e6f, -1e6f };
@@ -1248,6 +1231,9 @@ static void roundTripSummationStageOffset( const Device& dev, int n ) {
     cudaFree( k_dev ); cudaFree( in_dev ); cudaFree( out_dev );
 }
 
+/**
+ * @brief Round-trips the RK4 summation kernel in fp32, fp64, complex-dt and error modes.
+ */
 static void roundTripSummation( const Device& dev, int n ) {
     std::printf( "-- device: summation round-trip (RK4 tableau, N=%d) --\n", n );
     const int halo = 1;
@@ -1293,7 +1279,6 @@ static void roundTripSummation( const Device& dev, int n ) {
         const size_t real_elem = is64 ? sizeof( double ) : sizeof( float );
         const double dt = 0.001;
 
-        // Deterministic host data (interleaved re/im pairs; mirrors C2/D2 layout).
         std::vector<double> hk_re( 4 * padded ), hk_im( 4 * padded ), hin_re( padded ), hin_im( padded );
         std::srand( 4321 );
         for ( size_t s = 0; s < 4; ++s )
@@ -1306,7 +1291,6 @@ static void roundTripSummation( const Device& dev, int n ) {
             hin_im[i] = double( std::rand() % 10001 ) / 5000.0 - 1.0;
         }
 
-        // Pack to the device element width.
         auto pack = [&]( std::vector<std::uint8_t>& bytes, double re, double im ) {
             if ( is64 ) {
                 D2 d{ re, im };
@@ -1328,7 +1312,6 @@ static void roundTripSummation( const Device& dev, int n ) {
         cudaCheck( cudaMemcpy( k_dev, hk_bytes.data(), hk_bytes.size(), cudaMemcpyHostToDevice ), "copy k" );
         std::map<std::string, void*> matrix_ptrs = { { "k", k_dev } };
         if ( is_error ) {
-            // Error mode writes a real rk_error buffer: |dt*sum|^2.
             cudaCheck( cudaMalloc( &out_dev, padded * real_elem ), "malloc err" );
             matrix_ptrs.emplace( "rk_error", out_dev );
         } else {
@@ -1339,7 +1322,6 @@ static void roundTripSummation( const Device& dev, int n ) {
             matrix_ptrs.emplace( "out", out_dev );
         }
 
-        // Arguments: dt in the float32/float64 vector.
         std::map<PHOENIX::DSL::VectorType, std::vector<std::uint8_t>> args;
         {
             std::vector<std::uint8_t> bytes( is64 ? 8 : 4 );
@@ -1355,7 +1337,6 @@ static void roundTripSummation( const Device& dev, int n ) {
         std::vector<std::uint8_t> hout( is_error ? padded * real_elem : padded * elem );
         cudaCheck( cudaMemcpy( hout.data(), out_dev, hout.size(), cudaMemcpyDeviceToHost ), "pull out" );
 
-        // Host reference (double math), compared per interior cell.
         double max_rel = 0.0;
         for ( int r = 0; r < n; ++r )
             for ( int c = 0; c < n; ++c ) {
@@ -1367,11 +1348,11 @@ static void roundTripSummation( const Device& dev, int n ) {
                 }
                 double ref = 0.0;
                 if ( is_error ) {
-                    ref = dt * dt * ( res_re * res_re + res_im * res_im ); // |dt * sum|^2
+                    ref = dt * dt * ( res_re * res_re + res_im * res_im );
                 } else {
                     double ore = hin_re[idx], oim = hin_im[idx];
                     if ( tc.complex_dt ) {
-                        ore += dt * res_im; // -i * (dt * res)
+                        ore += dt * res_im;
                         oim -= dt * res_re;
                     } else {
                         ore += dt * res_re;
@@ -1407,9 +1388,9 @@ static void roundTripSummation( const Device& dev, int n ) {
     }
 }
 
-// Multi-element summation: the vectorized kernel must visit every domain
-// element exactly once and produce the host reference. Both the loop and the
-// index mapping are what is under test here.
+/**
+ * @brief Runs the multi-element summation kernel and checks every domain element.
+ */
 static void roundTripSummationVectorized( const Device& dev, int n ) {
     std::printf( "-- device: vectorized summation (EPT=%d) --\n", PHOENIX::DSL::kSummationElementsPerThread );
     const int halo = 1;
@@ -1485,6 +1466,9 @@ static void roundTripSummationVectorized( const Device& dev, int n ) {
     cudaFree( k_dev ); cudaFree( in_dev ); cudaFree( out_dev );
 }
 
+/**
+ * @brief Launches a kernel taking int64 and float16 scalar arguments.
+ */
 static void roundTripDatatypeSmoke( const Device& dev ) {
     std::printf( "-- device: datatype smoke (int64 + float16 scalars) --\n" );
     const int n = 8;
@@ -1511,7 +1495,7 @@ static void roundTripDatatypeSmoke( const Device& dev ) {
         std::memcpy( b64.data(), &a, sizeof( a ) );
         args[PHOENIX::DSL::VectorType::Int64] = std::move( b64 );
 
-        const std::uint16_t half_15 = 0x3E00; // 1.5h
+        const std::uint16_t half_15 = 0x3E00; ///< half-precision 1.5
         std::vector<std::uint8_t> bh( sizeof( half_15 ) );
         std::memcpy( bh.data(), &half_15, sizeof( half_15 ) );
         args[PHOENIX::DSL::VectorType::Float16] = std::move( bh );
@@ -1534,11 +1518,11 @@ static void roundTripDatatypeSmoke( const Device& dev ) {
     cudaFree( out_dev );
 }
 
-// DeviceArguments device round-trip: real CUDA buffers behind the Buffer
-// factory, DSL kernel reading params via index accesses (vector-loads).
-
-// Minimal cudaMalloc-backed Buffer for the DeviceArguments device round-trip
-// (the test cannot link the main binary's BufferCUDA).
+/**
+ * @brief cudaMalloc-backed Buffer for the DeviceArguments device round-trip.
+ * @note The test cannot link the main binary's BufferCUDA, so this reimplements the
+ * slice of it the round-trip needs.
+ */
 class CudaTestBuffer : public PHOENIX::Buffer {
    public:
     CudaTestBuffer( size_t bytes, PHOENIX::BufferPersistence flags, const std::string& name )
@@ -1565,7 +1549,6 @@ class CudaTestBuffer : public PHOENIX::Buffer {
         if ( !bytes_ || !host_ ) return;
         cudaCheck( cudaMemcpy( devicePtr(), host_, bytes_, cudaMemcpyHostToDevice ), "cudaMemcpy H2D (DeviceArguments buffer)" );
     }
-    // On CUDA the device address is the device pointer value.
     PHOENIX::DeviceAddress deviceAddress() override { return reinterpret_cast<PHOENIX::DeviceAddress>( devicePtr() ); }
     void copyIn( size_t offset, size_t bytes, const void* src ) override {
         if ( !bytes ) return;
@@ -1603,8 +1586,9 @@ class CudaTestBuffer : public PHOENIX::Buffer {
     void* host_ = nullptr;
 };
 
-// True when `out` equals `in` with `re_shift` added to the real part and the
-// imag unchanged, over the interior cells (kernels do not write the halo).
+/**
+ * @brief True when @p out equals @p in with @p re_shift added to the real part.
+ */
 static bool matchesShifted( const std::vector<C2>& out, const std::vector<C2>& in,
                             int n, int row_offset, float re_shift ) {
     for ( int r = 1; r <= n; ++r )
@@ -1615,6 +1599,9 @@ static bool matchesShifted( const std::vector<C2>& out, const std::vector<C2>& i
     return true;
 }
 
+/**
+ * @brief Drives a DSL kernel from DeviceArguments, including a live parameter update.
+ */
 static void roundTripDeviceArguments( const Device& dev ) {
     std::printf( "-- device: DeviceArguments -> DSL kernel round-trip --\n" );
     const int n = 64;
@@ -1630,23 +1617,18 @@ static void roundTripDeviceArguments( const Device& dev ) {
         return std::make_unique<CudaTestBuffer>( bytes, flags, name );
     };
 
-    // fp32 run: a, b on the float32 vector (indices 0, 1); scale on int32.
     PHOENIX::DeviceArguments params_fp32( cudaFactory );
     params_fp32.createParameter( "a", PHOENIX::DSL::VectorType::Float32, 1.0 );
     params_fp32.createParameter( "b", PHOENIX::DSL::VectorType::Float32, 2.0 );
     params_fp32.createParameter( "scale", PHOENIX::DSL::VectorType::Int32, 3 );
     params_fp32.syncToDevice();
 
-    // fp64 run: same names, but `a` lives on the float64 vector (runtime
-    // datatype flexibility) — b/scale on float32/int32 as before.
     PHOENIX::DeviceArguments params_fp64( cudaFactory );
     params_fp64.createParameter( "a", PHOENIX::DSL::VectorType::Float64, 1.5 );
     params_fp64.createParameter( "b", PHOENIX::DSL::VectorType::Float32, 2.0 );
     params_fp64.createParameter( "scale", PHOENIX::DSL::VectorType::Int32, 3 );
     params_fp64.syncToDevice();
 
-    // Metadata: the parser maps a/b to the float vector at 0/1 (fp32 ceiling)
-    // and scale to the int vector at 0 — name -> index through the full stack.
     PHOENIX::DSL::EmitConfig cfg;
     cfg.kernel_name = "arguments";
     cfg.geometry = { n, n, halo, 0, row_offset };
@@ -1693,23 +1675,18 @@ static void roundTripDeviceArguments( const Device& dev ) {
         };
     };
 
-    // fp32 kernel: out = in + (a + b + scale) = in + 6.0.
     auto plan_fp32 = PHOENIX::DSL::KernelArgList::make( k_fp32, matrix_resolver, vector_resolver( params_fp32 ) );
     launch( ck_fp32.module, ck_fp32.entry.c_str(), grid, plan_fp32.pointers() );
     cudaCheck( cudaDeviceSynchronize(), "sync fp32" );
     cudaCheck( cudaMemcpy( host_out.data(), out_dev, padded * sizeof( C2 ), cudaMemcpyDeviceToHost ), "pull fp32" );
     CHECK( matchesShifted( host_out, host_in, n, row_offset, 6.0f ), "fp32 kernel output matches host reference (a+b+scale)" );
 
-    // fp64 kernel: same names but a on float64 -> out = in + 6.5.
     auto plan_fp64 = PHOENIX::DSL::KernelArgList::make( k_fp64, matrix_resolver, vector_resolver( params_fp64 ) );
     launch( ck_fp64.module, ck_fp64.entry.c_str(), grid, plan_fp64.pointers() );
     cudaCheck( cudaDeviceSynchronize(), "sync fp64" );
     cudaCheck( cudaMemcpy( host_out.data(), out_dev, padded * sizeof( C2 ), cudaMemcpyDeviceToHost ), "pull fp64" );
     CHECK( matchesShifted( host_out, host_in, n, row_offset, 6.5f ), "fp64 kernel output matches host reference (float64 param)" );
 
-    // Live update: push new values, re-launch the SAME recorded-arg plan — the
-    // kernel reads through pointer indirection, so no re-record is needed
-    // (vector-loads). out = in + (1.0 + 2.5 + 10) = in + 13.5.
     params_fp32.setParameter( "b", 2.5 );
     params_fp32.setParameter( "scale", 10 );
     params_fp32.syncToDevice();
@@ -1729,20 +1706,18 @@ static void roundTripDeviceArguments( const Device& dev ) {
     cudaFree( out_dev );
 }
 
-// Every utility kernel must emit AND compile through the real pipeline
-// (parser -> emitter -> slangc -> NVRTC). Hard checks: a failed compile is a
-// failure. No device launch (the solver-side A/B lives in the smoke matrix +
-// manual physics comparison).
+/**
+ * @brief Emits and compiles every utility-kernel family through the real pipeline.
+ * @par Implementation
+ * Nothing is launched: this is purely the per-family compile gate, checked for both
+ * the CUDA and the Vulkan target.
+ */
 
 static void emitCompileUtilityKernels( const Device& dev ) {
     std::printf( "-- device: utility-kernel emission + compile --\n" );
     const PHOENIX::DSL::PrecisionCeiling fp32 = PHOENIX::DSL::PrecisionCeiling::FP32;
 
     auto check = [&]( const std::string& name, const PHOENIX::DSL::EmitConfig& cfg ) {
-        // `name` is the .dsl FILE; cfg.kernel_name is the instantiation. Since
-        // the halo / extrema families merged their complex and real variants
-        // into one file, several instantiations share a file — the label names
-        // both so a failure still points at the right one.
         std::string label = "s16 " + name + " (" + cfg.kernel_name + ")";
         const std::string src = readFile( std::string( PHOENIX_KERNELS_DIR ) + "/" + name + ".dsl" );
         if ( src.empty() ) {
@@ -1753,11 +1728,6 @@ static void emitCompileUtilityKernels( const Device& dev ) {
             const PHOENIX::DSL::DslKernel k = PHOENIX::DSL::emitKernel( src, name, cfg );
             (void)compileKernel( dev, k, "s16_" + name );
             CHECK( true, ( label + " emits + compiles" ).c_str() );
-            // The emitted source must also reach SPIR-V — that is
-            // what lets the Vulkan backend share the DSL bodies and the
-            // skeleton with CUDA instead of forking them. The Vulkan TARGET
-            // variant is emitted separately so a backend-specialized body is
-            // checked in the branch Vulkan actually compiles.
             PHOENIX::DSL::EmitConfig vk = cfg;
             vk.target = PHOENIX::DSL::DslTarget::Vulkan;
             const PHOENIX::DSL::DslKernel kv = PHOENIX::DSL::emitKernel( src, name, vk );
@@ -1774,16 +1744,12 @@ static void emitCompileUtilityKernels( const Device& dev ) {
                                                    48, 48, 2, 2, 2 };
     const PHOENIX::DSL::GridGeometry scatter_geom = { 96, 96, 0, 0, 96, 48, 48, 2, 2, 2 };
 
-    // FFT shift / mask (full-grid).
     check( "fft_mask", { .kernel_name = "fft_mask", .ceiling = fp32, .geometry = full } );
     check( "fft_shift", { .kernel_name = "fft_shift", .ceiling = fp32, .geometry = full } );
 
-    // The halo family is ONE source per kernel; the element type comes from the
-    // caller's `$T` alias, so both instantiations must still emit and compile.
     const std::map<std::string, std::string> halo_c = { { "$T", "complex64 | complex32" } };
     const std::map<std::string, std::string> halo_r = { { "$T", "float64 | float32 | float16" } };
 
-    // Halo sync (whole-grid, both element types, both periodicity combos).
     check( "halo_sync",
            { .kernel_name = "halo_sync_complex", .ceiling = fp32, .geometry = halo_geom,
              .flag_defines = { { "PHOENIX_PERIODIC_X", "0" }, { "PHOENIX_PERIODIC_Y", "0" } },
@@ -1793,34 +1759,28 @@ static void emitCompileUtilityKernels( const Device& dev ) {
              .flag_defines = { { "PHOENIX_PERIODIC_X", "1" }, { "PHOENIX_PERIODIC_Y", "1" } },
              .type_aliases = halo_r } );
 
-    // Full grid <-> subgrid scatter/gather.
     check( "halo_to_subgrid", { .kernel_name = "halo_to_subgrid_complex", .ceiling = fp32, .geometry = scatter_geom, .type_aliases = halo_c } );
     check( "halo_to_subgrid", { .kernel_name = "halo_to_subgrid_real", .ceiling = fp32, .geometry = scatter_geom, .type_aliases = halo_r } );
     check( "halo_to_full", { .kernel_name = "halo_to_full_complex", .ceiling = fp32, .geometry = scatter_geom, .type_aliases = halo_c } );
     check( "halo_to_full", { .kernel_name = "halo_to_full_real", .ceiling = fp32, .geometry = scatter_geom, .type_aliases = halo_r } );
-    // The 1x1 / halo-0 display matrices (fft_display_*) must also compile: the
-    // subgrid-halo define is emitted as 0 (the body always references it).
     check( "halo_to_subgrid",
            { .kernel_name = "halo_to_subgrid_complex_h0", .ceiling = fp32, .geometry = { 96, 96, 0, 0, 96, 96, 96, 1, 1, 0 }, .type_aliases = halo_c } );
     check( "halo_to_full",
            { .kernel_name = "halo_to_full_complex_h0", .ceiling = fp32, .geometry = { 96, 96, 0, 0, 96, 96, 96, 1, 1, 0 }, .type_aliases = halo_c } );
 
-    // Reductions (Linear shape, fixed 256 block).
     PHOENIX::DSL::EmitConfig reduce = { .kernel_name = "reduce_blocks_real", .ceiling = fp32, .geometry = linear, .block_size = 256, .kind = PHOENIX::DSL::SkeletonKind::Linear };
     check( "reduce_blocks_real", reduce );
     reduce.flag_defines = { { "PHOENIX_REDUCE_ABS2", "1" } };
-    check( "reduce_blocks_real", reduce ); // abs2 flavor (flag path)
+    check( "reduce_blocks_real", reduce );
     reduce.flag_defines = { { "PHOENIX_REDUCE_ABS", "1" } };
-    check( "reduce_blocks_real", reduce ); // |x| flavor (mean magnitude)
+    check( "reduce_blocks_real", reduce );
     reduce.flag_defines = { { "PHOENIX_REDUCE_ABS2", "1" } };
     check( "reduce_blocks_sum_complex", reduce );
     check( "reduce_blocks_abs2_complex", reduce );
-    check( "reduce_blocks_abs_complex", reduce ); // sum of |z|
+    check( "reduce_blocks_abs_complex", reduce );
     PHOENIX::DSL::EmitConfig finish = { .kernel_name = "reduce_finish_real", .ceiling = fp32, .geometry = linear, .block_size = 256, .kind = PHOENIX::DSL::SkeletonKind::Linear };
     check( "reduce_finish_real", finish );
     check( "reduce_finish_complex", finish );
-    // One source, two instantiations: `$T` is the field, `$P` the flat real
-    // partials buffer (the complex variant deliberately omits float16 there).
     PHOENIX::DSL::EmitConfig extrema_blocks = finish;
     extrema_blocks.kernel_name = "reduce_extrema_blocks_real";
     extrema_blocks.type_aliases = { { "$T", "float64 | float32 | float16" },
@@ -1830,7 +1790,6 @@ static void emitCompileUtilityKernels( const Device& dev ) {
     extrema_blocks.type_aliases = { { "$T", "complex64 | complex32" },
                                     { "$P", "float64 | float32" } };
     check( "reduce_extrema_blocks", extrema_blocks );
-    // Pre-reduction map variants (1=Re, 2=Im, 3=|x|) for both element families.
     for ( int m = 1; m <= 3; ++m ) {
         auto ec = extrema_blocks;
         ec.kernel_name = "reduce_extrema_blocks_complex_map" + std::to_string( m );
@@ -1849,9 +1808,6 @@ static void emitCompileUtilityKernels( const Device& dev ) {
     extrema_finish.bake_set = { { "lo_init", "3.4028234663852886e+38" }, { "hi_init", "-3.4028234663852886e+38" } };
     check( "reduce_extrema_finish", extrema_finish );
 
-    // Fused stats reduction (E1 D-E1-3): one pass-1 kernel emits the 7-channel
-    // partials, one pass-2 kernel folds them. Both element families (the partial
-    // type is `$P`: a complex field never offers float16 there).
     PHOENIX::DSL::EmitConfig stats_blocks = finish;
     stats_blocks.flag_defines = { { "PHOENIX_REDUCE_STRIDED", "0" } };
     stats_blocks.kernel_name = "reduce_stats_blocks_complex";
@@ -1869,7 +1825,6 @@ static void emitCompileUtilityKernels( const Device& dev ) {
     stats_finish.type_aliases = { { "$P", "float64 | float32 | float16" } };
     check( "reduce_stats_finish", stats_finish );
 
-    // Gather: compact region/point/line extraction from a full-grid buffer.
     {
         PHOENIX::DSL::EmitConfig g = { .kernel_name = "gather_region", .ceiling = fp32, .geometry = linear,
                                        .block_size = 256, .kind = PHOENIX::DSL::SkeletonKind::Linear };
@@ -1881,7 +1836,6 @@ static void emitCompileUtilityKernels( const Device& dev ) {
         check( "gather_region", g );
     }
 
-    // Philox RNG + noise kernels (full-grid over the buffer).
     check( "rng_gaussian", { .kernel_name = "rng_gaussian", .ceiling = fp32, .geometry = linear } );
     check( "rng_uniform", { .kernel_name = "rng_uniform", .ceiling = fp32, .geometry = linear } );
     PHOENIX::DSL::EmitConfig conv = { .kernel_name = "noise_convolve", .ceiling = fp32, .geometry = linear };
@@ -1891,10 +1845,6 @@ static void emitCompileUtilityKernels( const Device& dev ) {
     check( "noise_convolve", conv );
     check( "noise_scale", { .kernel_name = "noise_scale", .ceiling = fp32, .geometry = linear } );
 
-    // fp16 matrix buffer: a real buffer declared float64|float32|float16 resolves
-    // to float16 under an fp16 ceiling (host fp64 -> fp16 demotion path) and the
-    // StructuredBuffer<half> body emits + NVRTC-compiles (the scalar-level half
-    // path is proven by datatype_smoke; this covers the matrix-buffer element).
     {
         std::string label = "s18 fp16 matrix buffer";
         const std::string src = readFile( std::string( PHOENIX_FIXTURES_DIR ) + "/fp16_matrix.dsl" );
@@ -1912,10 +1862,6 @@ static void emitCompileUtilityKernels( const Device& dev ) {
         }
     }
 
-    // fp16 full physics body: the real GP computations (reservoir + pump) with a
-    // half-precision pump/potential buffer must emit + compile through the real
-    // pipeline. The bodies come from the embedded system documents, so this also
-    // gates the production path (gpscalar = scalar, gptetm = TE/TM twins).
     {
         using namespace PHOENIX::System;
         const ScalarCatalog& cat = solverScalarCatalog();
@@ -1953,17 +1899,19 @@ static void emitCompileUtilityKernels( const Device& dev ) {
     }
 }
 
-// Halo family A/B: the DSL halo_sync / halo_to_subgrid / halo_to_full kernels
-// vs host references implementing the AOT semantics (kernel_halo.cuh) exactly —
-// pure data movement, so the comparison is bit-exact. Covers a 2x3 subgrid layout
-// with non-periodic and periodic boundaries.
+/**
+ * @brief True when both components of two values are bit-identical.
+ */
 
 static bool sameC2( const C2& a, const C2& b ) {
     return a.re == b.re && a.im == b.im;
 }
 
-// Port of Solver::initializeHaloMap (row-span form: dir/src_off/dst_off/len) —
-// must stay in sync with buildHaloMap; the DSL kernel reads this map unchanged.
+/**
+ * @brief Builds the halo span map in dir/src_off/dst_off/len form.
+ * @note Must stay in sync with the production halo-map builder; the DSL kernel reads
+ * this map unchanged.
+ */
 static std::vector<int> buildHaloMapHost( int subgrid_cols, int subgrid_rows, int halo ) {
     std::vector<int> map;
     const int width = subgrid_cols + 2 * halo;
@@ -1981,8 +1929,8 @@ static std::vector<int> buildHaloMapHost( int subgrid_cols, int subgrid_rows, in
             const int len = fc1 - fc0;
             for ( int i = 0; i < fr1 - fr0; ++i ) {
                 map.push_back( dir );
-                map.push_back( ( fr0 + i ) * width + fc0 ); // src_off
-                map.push_back( ( tr0 + i ) * width + tc0 ); // dst_off
+                map.push_back( ( fr0 + i ) * width + fc0 );
+                map.push_back( ( tr0 + i ) * width + tc0 );
                 map.push_back( len );
             }
         }
@@ -1990,9 +1938,9 @@ static std::vector<int> buildHaloMapHost( int subgrid_cols, int subgrid_rows, in
     return map;
 }
 
-// ---- Host references (exact AOT kernel semantics) ----
-
-// full_grid_to_halo_grid: full grid -> subgrid interiors.
+/**
+ * @brief Copies the full grid into the subgrid interiors.
+ */
 static void refFullGridToHalos( const std::vector<C2>& full, std::vector<std::vector<C2>>& subgrids,
                                 int full_cols, int full_rows, int subgrids_columns, int subgrids_rows,
                                 int subgrid_cols, int subgrid_rows, int halo ) {
@@ -2009,8 +1957,9 @@ static void refFullGridToHalos( const std::vector<C2>& full, std::vector<std::ve
     }
 }
 
-// synchronize_halos: cross-subgrid halo copy (uint32-wrapped neighbour index),
-// span form (dir/src_off/dst_off/len).
+/**
+ * @brief Copies each subgrid's halo from its neighbour, optionally periodic.
+ */
 static void refSyncHalos( std::vector<std::vector<C2>>& subgrids, const std::vector<int>& map,
                           int subgrids_columns, int subgrids_rows, int subgrid_cols, int subgrid_rows,
                           int halo, bool periodic_x, bool periodic_y ) {
@@ -2037,7 +1986,9 @@ static void refSyncHalos( std::vector<std::vector<C2>>& subgrids, const std::vec
     }
 }
 
-// halo_grid_to_full_grid: subgrid interiors -> full grid.
+/**
+ * @brief Gathers the subgrid interiors back into the full grid.
+ */
 static void refHaloGridToFull( const std::vector<std::vector<C2>>& subgrids, std::vector<C2>& full,
                                int full_cols, int full_rows, int subgrids_columns, int subgrids_rows,
                                int subgrid_cols, int subgrid_rows, int halo ) {
@@ -2054,17 +2005,20 @@ static void refHaloGridToFull( const std::vector<std::vector<C2>>& subgrids, std
     }
 }
 
-// Device: the strided (interior-only) reduce must skip the halo padding, so its
-// result equals the host sum over the subgrid interior only. Halos are filled
-// with huge garbage, so a halo-inclusive kernel would fail loudly.
+/**
+ * @brief Reduces the subgrid interiors only, excluding the halo padding.
+ * @par Implementation
+ * The halos are filled with huge garbage, so a halo-inclusive kernel would fail
+ * loudly instead of drifting.
+ */
 static void roundTripStridedReduce( const Device& dev ) {
     std::printf( "-- device: strided interior reduce (excludes halo) --\n" );
     const int subgrid_cols = 4, subgrid_rows = 4, halo = 1;
-    const int W = subgrid_cols + 2 * halo;             // 6
-    const int padded = W * ( subgrid_rows + 2 * halo ); // 36
-    const int count = subgrid_rows * subgrid_cols;      // 16
+    const int W = subgrid_cols + 2 * halo;
+    const int padded = W * ( subgrid_rows + 2 * halo );
+    const int count = subgrid_rows * subgrid_cols;
     const int block = 256;
-    const int num_blocks = ( count + block - 1 ) / block; // 1
+    const int num_blocks = ( count + block - 1 ) / block;
 
     std::vector<C2> host( padded );
     for ( int i = 0; i < padded; ++i ) host[i] = C2{ 1e6f, -1e6f };
@@ -2106,8 +2060,6 @@ static void roundTripStridedReduce( const Device& dev ) {
     cudaCheck( cudaMalloc( &part_dev, num_blocks * sizeof( float ) ), "malloc reduce partials" );
     cudaCheck( cudaMemcpy( data_dev, host.data(), padded * sizeof( C2 ), cudaMemcpyHostToDevice ), "copy reduce data" );
 
-    // The kernel indexes from the interior origin: pass a pointer offset by
-    // halo rows + halo columns (in elements).
     void* interior = reinterpret_cast<void*>( reinterpret_cast<char*>( data_dev ) + ( halo * W + halo ) * sizeof( C2 ) );
 
     OwnedArgVectors owned1, owned2;
@@ -2126,8 +2078,9 @@ static void roundTripStridedReduce( const Device& dev ) {
     cudaFree( part_dev );
 }
 
-// Device: the fused stats reduction must match a host reference and the
-// separate min/max/|z| reductions the old stats path issued (E1 D-E1-3).
+/**
+ * @brief Compares the fused stats reduction with a host reference and the old path.
+ */
 static void roundTripFusedStats( const Device& dev ) {
     std::printf( "-- device: fused stats reduction A/B --\n" );
     const int count = 1024;
@@ -2169,7 +2122,6 @@ static void roundTripFusedStats( const Device& dev ) {
     };
     const std::string kernels_dir = std::string( PHOENIX_KERNELS_DIR ) + "/";
 
-    // New fused path.
     PHOENIX::DSL::EmitConfig bcfg = linearCfg( "reduce_stats_blocks_complex", count );
     bcfg.type_aliases = { { "$T", "complex64 | complex32" }, { "$P", "float64 | float32" } };
     bcfg.flag_defines = { { "PHOENIX_REDUCE_STRIDED", "0" } };
@@ -2193,7 +2145,6 @@ static void roundTripFusedStats( const Device& dev ) {
     float fused[kCh] = {};
     cudaCheck( cudaMemcpy( fused, part_dev, sizeof( fused ), cudaMemcpyDeviceToHost ), "pull fused stats" );
 
-    // Old separate extrema reductions (one shared finish kernel).
     PHOENIX::DSL::EmitConfig ef = linearCfg( "reduce_extrema_finish", num_blocks );
     ef.bake_set = { { "lo_init", "3.4028234663852886e+38" }, { "hi_init", "-3.4028234663852886e+38" } };
     const PHOENIX::DSL::DslKernel kExtFinish = PHOENIX::DSL::emitKernel(
@@ -2226,7 +2177,6 @@ static void roundTripFusedStats( const Device& dev ) {
     const auto [o_im_lo, o_im_hi]     = runExtrema( 2 );
     (void)o_abs2_lo;
 
-    // Old separate |z| sum.
     PHOENIX::DSL::EmitConfig acfg = linearCfg( "reduce_blocks_abs_complex", count );
     acfg.flag_defines = { { "PHOENIX_REDUCE_STRIDED", "0" } };
     const PHOENIX::DSL::DslKernel kAbs = PHOENIX::DSL::emitKernel(
@@ -2267,8 +2217,9 @@ static void roundTripFusedStats( const Device& dev ) {
     cudaFree( part_dev );
 }
 
-// Host-only: the span map must tile the halo ring exactly once for every
-// layout/halo, and its entry count must match haloMapSpanCount's closed form.
+/**
+ * @brief Checks that the span map tiles the halo ring exactly once for every layout.
+ */
 static void unitHaloMapSpans() {
     std::printf( "-- host: halo span map coverage (layouts x halo) --\n" );
     const struct { int cols, rows, halo; } cases[] = {
@@ -2309,23 +2260,27 @@ static void unitHaloMapSpans() {
     }
 }
 
+/**
+ * @brief Compares the halo, scatter and gather kernels with host references.
+ * @par Implementation
+ * Pure data movement, so the comparison is bit-exact. The device map is the
+ * per-element expansion production uploads while the host reference consumes the
+ * span form, so the A/B also proves the expansion.
+ */
 static void roundTripHalo( const Device& dev ) {
     std::printf( "-- device: halo A/B round-trip (2x3 subgrids, periodic + non-periodic) --\n" );
 
     const int full_cols = 12, full_rows = 8;
     const int subgrids_columns = 3, subgrids_rows = 2;
-    const int subgrid_cols = full_cols / subgrids_columns; // 4
-    const int subgrid_rows = full_rows / subgrids_rows;    // 4
+    const int subgrid_cols = full_cols / subgrids_columns;
+    const int subgrid_rows = full_rows / subgrids_rows;
     const int halo = 1;
-    const int W = subgrid_cols + 2 * halo;            // 6
-    const int padded = W * ( subgrid_rows + 2 * halo ); // 36
-    const int full_n = full_cols * full_rows;         // 96
-    const int S = subgrids_columns * subgrids_rows;   // 6
+    const int W = subgrid_cols + 2 * halo;
+    const int padded = W * ( subgrid_rows + 2 * halo );
+    const int full_n = full_cols * full_rows;
+    const int S = subgrids_columns * subgrids_rows;
     const std::vector<int> map = buildHaloMapHost( subgrid_cols, subgrid_rows, halo );
     const int halo_num = (int)map.size() / 4;
-    // The DEVICE map is the per-element expansion the production code uploads;
-    // `map` (the span form) stays the reference's input, so the A/B below proves
-    // the expansion + kernel together still match the span semantics.
     const std::vector<int> copies = PHOENIX::buildHaloCopies( subgrid_rows, subgrid_cols, halo,
                                                               subgrids_columns, subgrids_rows );
     const int copy_num = (int)copies.size() / PHOENIX::kHaloCopyStride;
@@ -2335,8 +2290,6 @@ static void roundTripHalo( const Device& dev ) {
         CHECK( copy_num == span_elems * S, "halo copy list covers every span element of every subgrid" );
     }
 
-    // Inputs: full grid filled with a linear pattern; subgrids filled with a
-    // per-subgrid pattern so any misplaced copy is immediately visible.
     std::vector<C2> full( full_n );
     for ( int i = 0; i < full_n; ++i ) full[i] = C2{ float( i ), float( -i ) };
     auto makeSubgrids = [&]() {
@@ -2346,15 +2299,11 @@ static void roundTripHalo( const Device& dev ) {
         return sg;
     };
 
-    // ---- Phase 1: full grid -> subgrid interiors (halo_to_subgrid) ----
     auto refA = makeSubgrids();
     refFullGridToHalos( full, refA, full_cols, full_rows, subgrids_columns, subgrids_rows, subgrid_cols, subgrid_rows, halo );
 
-    // Emit the DSL kernels (fp32).
     PHOENIX::DSL::EmitConfig cfg;
     cfg.ceiling = PHOENIX::DSL::PrecisionCeiling::FP32;
-    // The halo sources are element-type generic; this round-trip exercises the
-    // complex instantiation.
     cfg.type_aliases = { { "$T", "complex64 | complex32" } };
     cfg.kernel_name = "halo_to_subgrid";
     cfg.geometry = { full_cols, full_rows, 0, 0, full_cols, subgrid_cols, subgrid_rows, subgrids_columns, subgrids_rows, halo };
@@ -2381,7 +2330,6 @@ static void roundTripHalo( const Device& dev ) {
     CompiledKernel ckSyncP = compileKernel( dev, kSyncP, "s16_halo_sync_p" );
     CompiledKernel ckToFull = compileKernel( dev, kToFull, "s16_halo_to_full" );
 
-    // Device buffers: per-subgrid data, the pointer arrays, full grids, halo map.
     std::vector<void*> sub_dev( S ), subB_dev( S );
     for ( int g = 0; g < S; ++g ) {
         cudaCheck( cudaMalloc( &sub_dev[g], padded * sizeof( C2 ) ), "cudaMalloc subgrid A" );
@@ -2394,7 +2342,6 @@ static void roundTripHalo( const Device& dev ) {
     cudaCheck( cudaMalloc( &full_out_dev, full_n * sizeof( C2 ) ), "cudaMalloc full out" );
     cudaCheck( cudaMalloc( &map_dev, copies.size() * sizeof( int ) ), "cudaMalloc halo map" );
 
-    // Phase 1 (toSubgrids) on set B.
     auto devB = makeSubgrids();
     for ( int g = 0; g < S; ++g )
         cudaCheck( cudaMemcpy( subB_dev[g], devB[g].data(), padded * sizeof( C2 ), cudaMemcpyHostToDevice ), "copy subgrid B" );
@@ -2416,9 +2363,7 @@ static void roundTripHalo( const Device& dev ) {
             if ( !sameC2( devB[g][i], refA[g][i] ) ) ++sub_mismatch;
     CHECK( sub_mismatch == 0, "halo_to_subgrid matches full_grid_to_halo_grid bit-exact" );
 
-    // ---- Phase 2: synchronize_halos (non-periodic + periodic) on set B ----
     for ( const bool periodic : { false, true } ) {
-        // Copy set B (interiors filled) back to device, sync, read back.
         for ( int g = 0; g < S; ++g )
             cudaCheck( cudaMemcpy( subB_dev[g], devB[g].data(), padded * sizeof( C2 ), cudaMemcpyHostToDevice ), "re-upload subgrid B" );
         cudaCheck( cudaMemcpy( map_dev, copies.data(), copies.size() * sizeof( int ), cudaMemcpyHostToDevice ), "copy map" );
@@ -2446,10 +2391,7 @@ static void roundTripHalo( const Device& dev ) {
         CHECK( sync_mismatch == 0, sync_msg.c_str() );
     }
 
-    // ---- Phase 3: halo_grid_to_full_grid on the re-uploaded set B ----
     {
-        // devB is the post-toSubgrids (unsynced) host state; re-uploaded to the
-        // device, so toFull gathers the same interiors the reference reads.
         std::vector<C2> ref_full( full_n );
         refHaloGridToFull( devB, ref_full, full_cols, full_rows, subgrids_columns, subgrids_rows, subgrid_cols, subgrid_rows, halo );
 
@@ -2479,19 +2421,15 @@ static void roundTripHalo( const Device& dev ) {
     cudaFree( full_out_dev );
     cudaFree( map_dev );
 }
-#endif // PHOENIX_BACKEND_CUDA
+#endif
 
-// system-document -> DSL kernel binding
-
-// Built-in stencil emitter: every variant's cell set, coefficient text and
-// scalar requirements, plus the generic -> selected resolution, comments/
-// strings, argument parsing and error paths.
+/**
+ * @brief Checks every built-in stencil's cells, weights and error paths.
+ */
 static void unitStencilEmitter() {
     std::printf( "-- unit: built-in stencil emitter --\n" );
     using namespace PHOENIX::DSL;
 
-    // --- 5-cell: the historical text, exactly (this is what a migrated
-    // gpscalar/nlse2d body compiles to). ---
     {
         const StencilExpansion e =
             expandStencilCalls( "var lap = derivative_stencil_2d_5cell(in_psi, i);" );
@@ -2515,7 +2453,6 @@ static void unitStencilEmitter() {
         CHECK( stencilRadius( "derivative_stencil_2d_5cell" ) == 1, "5cell radius" );
     }
 
-    // --- 3x3 isotropic 9-cell: all four corners and the anisotropic weights. ---
     {
         const StencilExpansion e =
             expandStencilCalls( "derivative_stencil_2d_9cell(in_psi, i)" );
@@ -2528,7 +2465,6 @@ static void unitStencilEmitter() {
         CHECK( stencilRadius( "derivative_stencil_2d_9cell" ) == 1, "9cell radius" );
     }
 
-    // --- radius-2 4th-order plus: the +/-2 cells must be present. ---
     {
         const StencilExpansion e =
             expandStencilCalls( "derivative_stencil_2d_9cell_4th(in_psi, i)" );
@@ -2540,7 +2476,6 @@ static void unitStencilEmitter() {
         CHECK( stencilRadius( "derivative_stencil_2d_9cell_4th" ) == 2, "9cell_4th radius" );
     }
 
-    // --- 1D second derivatives along each axis. ---
     {
         const StencilExpansion x3 = expandStencilCalls( "derivative_stencil_1d_x_3cell(in_psi, i)" );
         CHECK( x3.body.find( "in_psi[i + 1]" ) != std::string::npos, "1d x 3cell +x" );
@@ -2555,7 +2490,6 @@ static void unitStencilEmitter() {
         CHECK( y5.body.find( "in_psi[i + 2 * row_stride]" ) != std::string::npos, "1d y 5cell +2y" );
     }
 
-    // --- mixed derivative: all four corners, both groupings, dx and dy. ---
     {
         const StencilExpansion a = expandStencilCalls( "mixed_derivative_2d_dxdy(in_psi, i)" );
         CHECK( a.body.find( "in_psi[i + row_stride + 1]" ) != std::string::npos, "mix ++" );
@@ -2568,7 +2502,6 @@ static void unitStencilEmitter() {
         CHECK( stencilRadius( "mixed_derivative_2d_dxdy" ) == 1, "mixed radius" );
     }
 
-    // --- Hamiltonian wrapper: prefactor applied to the Laplacian. ---
     {
         const StencilExpansion e =
             expandStencilCalls( "hamilton_2d(in_psi, i, m_eff_scaled)", "5cell" );
@@ -2576,7 +2509,6 @@ static void unitStencilEmitter() {
         CHECK( e.body.find( "m_eff_scaled" ) != std::string::npos, "hamilton keeps the prefactor" );
     }
 
-    // --- Generic selection: 5cell / 9cell / 9cell4th. ---
     {
         const StencilExpansion a = expandStencilCalls( "derivative_stencil_2d(in_psi, i)", "5cell" );
         const StencilExpansion b = expandStencilCalls( "derivative_stencil_2d(in_psi, i)", "9cell" );
@@ -2593,7 +2525,6 @@ static void unitStencilEmitter() {
         CHECK_THROWS( expandStencilCalls( "derivative_stencil_2d(in_psi, i)", "nope" ), "unknown selector throws" );
     }
 
-    // --- Comments and string literals are untouched; the real call is not. ---
     {
         const std::string body =
             "// derivative_stencil_2d_5cell(in_psi, i)\n"
@@ -2607,7 +2538,6 @@ static void unitStencilEmitter() {
         CHECK( e.body.find( "var lap = (" ) != std::string::npos, "stencil call expanded" );
     }
 
-    // --- Nested/multi-line argument lists and commas inside calls. ---
     {
         const StencilExpansion e = expandStencilCalls(
             "var lap = derivative_stencil_2d_5cell(\n"
@@ -2618,13 +2548,11 @@ static void unitStencilEmitter() {
                "nested index argument kept" );
     }
 
-    // --- Error paths. ---
     CHECK_THROWS( expandStencilCalls( "derivative_stencil_2d_5cell(in_psi)" ), "wrong arity throws" );
     CHECK_THROWS( expandStencilCalls( "derivative_stencil_2d_5cell(x + 1, i)" ), "non-identifier buffer throws" );
     CHECK_THROWS( expandStencilCalls( "hamilton_2d(in_psi, i)" ), "hamilton arity throws" );
     CHECK_THROWS( expandStencilCalls( "mixed_derivative_2d_dxdy(in_psi)" ), "mixed arity throws" );
 
-    // --- Metadata. ---
     CHECK( isStencilFunction( "hamilton_2d" ) && isStencilFunction( "derivative_stencil_2d" ),
            "generic names are stencil functions" );
     CHECK( !isStencilFunction( "cadd" ), "ordinary helper is not a stencil" );
@@ -2634,11 +2562,12 @@ static void unitStencilEmitter() {
     CHECK( canonicalHamiltonianStencil( "9cell4th" ) == "9cell4th", "selector canonical" );
 }
 
-// The halo is sized by the stencil radius: a radius-r derivative consumes r
-// rings per stage. RK4 therefore needs 8,6,4,2 input rings for r=2 instead of
-// the historical 4,3,2,1 (r=1). This is the contract Solver::initialize() and
-// the dispatcher implement with p.halo_size = k_max*r and
-// currentHaloFor(halo, stage*r).
+/**
+ * @brief Checks that the halo size follows the stencil radius.
+ * @par Implementation
+ * A radius-r derivative consumes r rings per stage, so RK4 needs 8,6,4,2 rings for
+ * r=2 rather than the 4,3,2,1 of r=1.
+ */
 static void unitStencilHalo() {
     std::printf( "-- unit: stencil halo sizing --\n" );
     const int k = 4;
@@ -2659,10 +2588,9 @@ static void unitStencilHalo() {
     CHECK( launch_rings( 2, 1 ) == 6 && launch_rings( 2, 4 ) == 0, "radius 2 launch chain 6,4,2,0" );
 }
 
-
-// The system-document side: the generic names resolve through the selector at
-// codegen, the required halo radius follows the selection, and a stencil in the
-// SSFM blocks / summation hook is rejected (they have no halo / are sliced).
+/**
+ * @brief Resolves generic stencil names through the system document's selector.
+ */
 static void unitStencilBinding() {
     std::printf( "-- unit: stencil system binding --\n" );
     using namespace PHOENIX;
@@ -2719,7 +2647,9 @@ static void unitStencilBinding() {
     CHECK( !parseSystemSource( bad_hook, "stencil_bad_hook" ).ok(), "stencil in summation hook rejected" );
 }
 
-// `-- Kernel SSFM Nonlinear -- auto`: the derived operator-split step.
+/**
+ * @brief Checks the derived SSFM nonlinear step and its rejection rules.
+ */
 static void unitSsfmAuto() {
     std::printf( "-- unit: SSFM 'auto' nonlinear block --\n" );
     using namespace PHOENIX;
@@ -2737,7 +2667,6 @@ static void unitSsfmAuto() {
         return false;
     };
 
-    // nlse2d: one & fft component, so the auto step is an exponential.
     {
         const SystemParseResult r = parseSystemSource( kSystemSource_nlse2d, "nlse2d" );
         CHECK( r.ok(), "nlse2d parses" );
@@ -2763,9 +2692,6 @@ static void unitSsfmAuto() {
         }
     }
 
-    // A source-free two-component system: the wavefunction takes the diagonal
-    // (multiplicative) propagator, the reservoir the Euler branch, and every
-    // hand-written neighbour read is dropped.
     {
         const std::string text =
             "-- Matrices --\n"
@@ -2806,10 +2732,6 @@ static void unitSsfmAuto() {
         }
     }
 
-    // gptetm's SSFM linear step is a HERMITIAN 2x2 rotation: both off-diagonals
-    // must be present (c and conj(c)) and the angle must be real. Using the
-    // same complex symbol twice made the propagator grow in k, which showed up
-    // as a divergence within a handful of steps on a noisy initial condition.
     {
         const SystemParseResult r = parseSystemSource( kSystemSource_gptetm, "gptetm" );
         CHECK( r.ok(), "gptetm parses" );
@@ -2829,7 +2751,6 @@ static void unitSsfmAuto() {
         }
     }
 
-    // `auto` is only legal on the SSFM nonlinear block.
     {
         const std::string compute_auto =
             "-- Matrices --\n"
@@ -2860,7 +2781,6 @@ static void unitSsfmAuto() {
         CHECK( !r2.ok() && diagnosticSays( r2, "'auto' is only valid" ), "'auto' rejected in SSFM Independent" );
     }
 
-    // `auto` needs the compute block to produce an RHS for every state.
     {
         const std::string unassigned =
             "-- Matrices --\n"
@@ -2882,13 +2802,14 @@ static void unitSsfmAuto() {
     }
 }
 
+/**
+ * @brief Binds the embedded system documents to DSL sources and emits them.
+ */
 static void unitDocumentKernel() {
     std::printf( "-- unit: system document kernel binding --\n" );
     using namespace PHOENIX;
     using namespace PHOENIX::System;
 
-    // Accessor rewrite: comments and string literals are untouched, whitespace
-    // around the accessor is tolerated, bare identifiers are not touched.
     {
         const std::string body =
             "// in(psi) stays\n"
@@ -2905,7 +2826,6 @@ static void unitDocumentKernel() {
         CHECK( rw.find( "var index = in_n[i];" ) != std::string::npos, "whitespace in accessor tolerated" );
     }
 
-    // The embedded built-ins parse through the one system parser.
     const SystemParseResult gp = parseSystemSource( kSystemSource_gpscalar, "gpscalar" );
     const SystemParseResult te = parseSystemSource( kSystemSource_gptetm, "gptetm" );
     const SystemParseResult nlse = parseSystemSource( kSystemSource_nlse2d, "nlse2d" );
@@ -2937,7 +2857,6 @@ static void unitDocumentKernel() {
                "compute scalars declared from the catalog" );
         CHECK( !hasScalar( "L_x" ), "unreferenced catalog scalars omitted" );
 
-        // Emit with every feature flag on so each #if block is exercised.
         DSL::EmitConfig cfg;
         cfg.kernel_name = "gpscalar_compute";
         cfg.ceiling = DSL::PrecisionCeiling::FP32;
@@ -2955,7 +2874,6 @@ static void unitDocumentKernel() {
         CHECK( k.source.find( "in_psi[i]" ) != std::string::npos, "accessor body rewritten" );
     }
 
-    // gptetm compute carries the twin accessors and bare twin envelopes.
     if ( const KernelBlock* tc = te.document.kernel( KernelKind::Compute ) ) {
         const DSL::DslSource src = dslSourceFromKernelBlock( te.document, *tc, cat );
         const auto has = []( const std::vector<DSL::DeclaredMatrix>& v, const std::string& n ) {
@@ -2968,15 +2886,9 @@ static void unitDocumentKernel() {
         CHECK( has( src.inputs, "pump_plus" ) && has( src.inputs, "pump_minus" ), "gptetm bare twin pump" );
     }
 
-    // The built-ins declare the full SSFM set (capability gate).
     CHECK( gp.document.hasSsfm() && te.document.hasSsfm() && nlse.document.hasSsfm(),
            "all built-ins declare the three SSFM blocks" );
 
-    // The step verbs iterate the declared state component list.
-    // A 1-component and an N-component system must emit distinct binding sets
-    // (and hence distinct compiled variants). The component count is part of
-    // the KernelRuntime cache key; the emitted source differing is the host-side
-    // proxy for that identity.
     CHECK( gp.document.stateMatrices().size() == 2, "gpscalar has two state components" );
     CHECK( te.document.stateMatrices().size() == 4, "gptetm has four state components" );
     {
@@ -3029,7 +2941,6 @@ static void unitDocumentKernel() {
         }
     }
 
-    // A non-state accessor is a clear parse error.
     {
         const std::string bad =
             "-- Matrices --\n"
@@ -3046,10 +2957,10 @@ static void unitDocumentKernel() {
     }
 }
 
-// A synthetic explicit RK tableau with `s` stages: stage st is built from
-// K1..K(st-1) with equal coefficients, solution weights 1/s. Enough to drive
-// the fused emitter's codegen for any stage count (the physics is irrelevant
-// here; the emitted structure is what is checked).
+/**
+ * @brief Builds a fixed-step explicit RK tableau with @p s stages.
+ * @param s Stage count; the coefficients carry no physics, only the emitted shape.
+ */
 static PHOENIX::SchemeSpec syntheticFixedScheme( int s ) {
     using namespace PHOENIX;
     SchemeSpec spec;
@@ -3063,9 +2974,9 @@ static PHOENIX::SchemeSpec syntheticFixedScheme( int s ) {
     return spec;
 }
 
-// Host-only: the fused emitter produces a body with the expected shared tiles,
-// tile-local index model and fused geometry for every built-in system and a
-// range of stage counts, and rejects adaptive plans.
+/**
+ * @brief Checks the fused RK emitter's tiles, index model and geometry.
+ */
 static void unitFusedEmitter() {
     std::printf( "-- unit: fused RK emitter --\n" );
     using namespace PHOENIX;
@@ -3130,9 +3041,6 @@ static void unitFusedEmitter() {
                 CHECK( f.source.body.find( "phx_li" ) != std::string::npos, ( label + " uses the tile-local index" ).c_str() );
                 CHECK( f.source.body.find( "k1_" ) != std::string::npos, ( label + " has K tiles" ).c_str() );
 
-                // Through the real emitter: the fused skeleton defines and the
-                // groupshared tiles must appear, and the arguments struct must
-                // carry `dt` (the fused update step).
                 DSL::EmitConfig cfg;
                 cfg.kernel_name = "fused_" + std::string( sys.name ) + "_" + std::to_string( s );
                 cfg.ceiling = DSL::PrecisionCeiling::FP32;
@@ -3156,7 +3064,6 @@ static void unitFusedEmitter() {
             }
         }
 
-        // Adaptive plans are rejected by the fused emitter (fixed-step only).
         {
             SchemeSpec a = syntheticFixedScheme( 4 );
             a.adaptive = true;
@@ -3176,9 +3083,6 @@ static void unitFusedEmitter() {
                           ( std::string( sys.name ) + " adaptive fused plan rejected" ).c_str() );
         }
     }
-    // Radius-2 stencil: the tile halo must be stages*radius and each stage's
-    // valid region shrinks by `radius` rings, not one. This is the emitter side
-    // of the RK4 8,6,4,2 input-ring contract.
     {
         const std::string src_text =
             "-- Matrices --\n"
@@ -3199,7 +3103,7 @@ static void unitFusedEmitter() {
                 o.flags = flags;
                 o.subgrid_N_c = 32;
                 o.subgrid_N_r = 32;
-                o.halo = 8; // 4 stages * radius 2
+                o.halo = 8; ///< stages * radius for RK4 at radius 2
                 o.row_offset = 32 + 2 * 8;
                 o.tile_c = 2;
                 o.tile_r = 2;
@@ -3219,8 +3123,6 @@ static void unitFusedEmitter() {
                 CHECK( f.source.body.find( "phx_sy >= 4" ) != std::string::npos, "K2 shrink = 2r" );
                 CHECK( f.source.body.find( "phx_sy >= 6" ) != std::string::npos, "K3 shrink = 3r" );
                 CHECK( f.source.body.find( "phx_sy >= 8" ) != std::string::npos, "K4/final shrink = Sr" );
-                // H < S*r must be refused: the first stage would read outside the
-                // loaded tile (and, in a real run, outside the padded buffer).
                 o.halo = 7;
                 o.row_offset = 32 + 2 * 7;
                 CHECK_THROWS( DSL::emitFusedSource( o ), "radius-2 fused requires halo >= S*r" );
@@ -3230,10 +3132,12 @@ static void unitFusedEmitter() {
 }
 
 #ifdef PHOENIX_BACKEND_CUDA
-// Emit + compile (slangc -> NVRTC) every document kernel family for both
-// built-in systems. This is the per-family compile gate: a body
-// or accessor-resolution change that breaks a family fails here, not at run
-// time. All feature flags are on so every #if block is compiled.
+/**
+ * @brief Emits and compiles every document kernel family for the built-in systems.
+ * @par Implementation
+ * This is the per-family compile gate with every feature flag on, so a body or
+ * accessor-resolution change fails here rather than at run time.
+ */
 static void compileDocumentKernels( const Device& dev ) {
     std::printf( "-- device: system-document kernel emit + compile --\n" );
     using namespace PHOENIX;
@@ -3262,8 +3166,6 @@ static void compileDocumentKernels( const Device& dev ) {
             if ( !block ) continue;
             const DSL::DslSource src = dslSourceFromKernelBlock( r.document, *block, cat );
             const bool ssfm = ( kinds[ki] != KernelKind::Compute );
-            // Both precision ceilings: fp64 is the one that catches untyped
-            // literals smuggled into a generic (cmul_scalar / cexp) call.
             const DSL::PrecisionCeiling ceilings[] = { DSL::PrecisionCeiling::FP32,
                                                        DSL::PrecisionCeiling::FP64 };
             for ( const DSL::PrecisionCeiling ceiling : ceilings ) {
@@ -3289,8 +3191,6 @@ static void compileDocumentKernels( const Device& dev ) {
             }
         }
 
-        // The system summation hook must emit + compile for every
-        // wavefunction component and every reservoir/stochastic combination.
         const std::map<std::string, int> combos[] = {
             { { "PHOENIX_USE_RESERVOIR", 1 }, { "PHOENIX_USE_STOCHASTIC", 1 } },
             { { "PHOENIX_USE_RESERVOIR", 0 }, { "PHOENIX_USE_STOCHASTIC", 1 } },
@@ -3298,7 +3198,7 @@ static void compileDocumentKernels( const Device& dev ) {
         };
         for ( int ci : r.document.stateMatrices() ) {
             const MatrixDecl& m = r.document.matrices[(std::size_t)ci];
-            if ( m.name == "n" || m.name.rfind( "n_", 0 ) == 0 ) continue; // wavefunctions only
+            if ( m.name == "n" || m.name.rfind( "n_", 0 ) == 0 ) continue;
             int combo = 0;
             for ( const auto& guards : combos ) {
                 DSL::SummationOptions opts;
@@ -3328,10 +3228,12 @@ static void compileDocumentKernels( const Device& dev ) {
         }
     }
 }
-// Emit + compile (slangc -> NVRTC) the fused-RK kernel for every state count a
-// fixed-step scheme can produce (2..6 stages) on every built-in system, and
-// verify that an oversized scheme (NSRK78, 13 stages) reports the shared-memory
-// fallback instead of emitting an unbuildable kernel.
+/**
+ * @brief Emits and compiles the fused-RK kernel for every supported stage count.
+ * @par Implementation
+ * An oversized scheme (13 stages) must report the shared-memory fallback instead of
+ * emitting an unbuildable kernel.
+ */
 static void compileFusedKernels( const Device& dev ) {
     std::printf( "-- device: fused-RK kernel emit + compile --\n" );
     using namespace PHOENIX;
@@ -3406,9 +3308,6 @@ static void compileFusedKernels( const Device& dev ) {
             }
         }
 
-        // NSRK78 (13 stages) cannot fit the static groupshared budget; the
-        // emitter must report that (the host then falls back to sequential)
-        // rather than hand the compiler an unbuildable kernel.
         {
             DSL::FusedOptions o;
             buildOpts( 13, 2, o );
@@ -3422,9 +3321,6 @@ static void compileFusedKernels( const Device& dev ) {
         }
     }
 
-    // Radius-2 fused-RK: the tile halo must be stages*radius (8 for RK4) and
-    // each stage's region must shrink by 2 rings. Emit AND compile it, so a
-    // guard/geometry regression fails here rather than at run time.
     {
         const std::string text =
             "-- Matrices --\n"
@@ -3482,13 +3378,13 @@ static void compileFusedKernels( const Device& dev ) {
     }
 }
 
-// Built-in stencil device round-trip: go through the REAL path (system parser ->
-// kernel binding -> emitter -> slangc -> NVRTC), run on a padded grid and compare
-// every computed cell against the analytic derivative of a polynomial. The
-// polynomial is continued into the halo, so the interior-border cells can only
-// match if the kernel reads the correct halo cells (the whole point of a
-// radius-2 stencil's two-ring halo). ch walks the actual stage chain
-// (H - s*radius), so the launch/border geometry of every stage is covered.
+/**
+ * @brief Compares every built-in stencil with the analytic derivative of a polynomial.
+ * @par Implementation
+ * The polynomial is continued into the halo, so border cells only match when the
+ * kernel reads the correct halo cells. Baked fp64 constants carry the @c lf suffix
+ * because Slang's default float literal is fp32.
+ */
 static void roundTripStencils( const Device& dev ) {
     std::printf( "-- device: built-in stencil cell/halo round-trip --\n" );
     using namespace PHOENIX;
@@ -3502,8 +3398,6 @@ static void roundTripStencils( const Device& dev ) {
         if ( s.find( '.' ) == std::string::npos && s.find( 'e' ) == std::string::npos
              && s.find( 'E' ) == std::string::npos )
             s += ".0";
-        // Slang's default float literal is fp32; `lf` keeps the baked fp64
-        // constants exact (the same suffix the summation emitter uses).
         s += "lf";
         return s;
     };
@@ -3514,7 +3408,7 @@ static void roundTripStencils( const Device& dev ) {
         const char* call;
         const char* selector;
         int radius;
-        int order;      // 2 -> quadratic is exact; 4 -> quartic is exact
+        int order;      ///< 2 when a quadratic field is exact, 4 when a quartic is
         Field field;
     };
     const Case cases[] = {
@@ -3564,7 +3458,7 @@ static void roundTripStencils( const Device& dev ) {
         const int row_offset = n + 2 * H;
         const size_t padded = size_t( row_offset ) * row_offset;
         for ( int stage = 1; stage <= 3; ++stage ) {
-            const int ch = H - stage * c.radius; // r=1 -> 2,1,0 ; r=2 -> 4,2,0
+            const int ch = H - stage * c.radius;
 
             DSL::EmitConfig cfg;
             cfg.kernel_name = std::string( "stencil_" ) + c.name + "_s" + std::to_string( stage );
@@ -3614,7 +3508,7 @@ static void roundTripStencils( const Device& dev ) {
             int mismatches = 0;
             double worst = 0.0;
             const int lo = H - ch;
-            const int hi = H + n + ch; // exclusive
+            const int hi = H + n + ch; ///< one past the last interior row/column
             for ( int row = lo; row < hi; ++row ) {
                 for ( int col = lo; col < hi; ++col ) {
                     const double x = double( col - H ) * dx;
@@ -3655,8 +3549,11 @@ static void roundTripStencils( const Device& dev ) {
     }
 }
 
-#endif // PHOENIX_BACKEND_CUDA
+#endif
 
+/**
+ * @brief Runs the host-only unit checks, then the device round-trips on a CUDA build.
+ */
 int main( int argc, char** argv ) {
     setvbuf( stdout, nullptr, _IONBF, 0 );
     (void)argc;
@@ -3686,7 +3583,6 @@ int main( int argc, char** argv ) {
         Device dev;
         dev.init();
 
-        // gp_scalar: read the fixture, emit unbaked + baked (fp32).
         const std::string dsl = readFile( std::string( PHOENIX_FIXTURES_DIR ) + "/gp_scalar.dsl" );
         CHECK( !dsl.empty(), "gp_scalar.dsl readable" );
 
@@ -3724,7 +3620,7 @@ int main( int argc, char** argv ) {
         ++g_failures;
         std::printf( "FAIL: exception: %s\n", e.what() );
     }
-#endif // PHOENIX_BACKEND_CUDA
+#endif
 
     std::printf( "\n%d/%d checks passed.\n", g_checks - g_failures, g_checks );
     if ( g_failures == 0 )

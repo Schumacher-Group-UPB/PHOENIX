@@ -14,15 +14,8 @@ namespace PHOENIX {
 
 /**
  * @brief Persistence flags controlling which side of a buffer survives a sync.
- *
- * A buffer may be transient on either side:
- *   - `persistent_device == false`: the device allocation is freed after a
- *     host->device sync (set()).
- *   - `persistent_host == false`: the host allocation is freed after a
- *     device->host sync (get()).
- *
- * At least one of the two must be true (enforced by the buffer factory); both
- * may be true.
+ * @note `PersistentDevice` frees the host side after get(), `PersistentHost` frees the
+ * device side after set(). At least one flag must be set, which the buffer factory enforces.
  */
 enum class BufferPersistence : int {
     PersistentDevice   = 1,  ///< keep the device side; free the host side after a device->host sync
@@ -31,13 +24,10 @@ enum class BufferPersistence : int {
 };
 
 /**
- * @brief Backend-agnostic memory handle: one contiguous region on the device
- *        plus an optional host side.
- *
- * `get()` copies device -> host (allocating the host side on demand), `set()`
- * copies host -> device (allocating the device side on demand). Matrices built
- * on Buffers cache raw device pointers at allocation time so the solver hot path
- * never dispatches through Buffer.
+ * @brief Backend-agnostic memory handle: one contiguous device region plus an optional
+ * host side.
+ * @note Matrices built on Buffers cache raw device pointers at allocation time, so the
+ * solver hot path never dispatches through Buffer.
  */
 class Buffer {
    public:
@@ -47,138 +37,137 @@ class Buffer {
     virtual ~Buffer() = default;
 
     /**
-     * @brief Raw device pointer.
-     *
-     * May return nullptr when the device side has not been allocated yet;
-     * callers use set()/ensureDevice (via the owning matrix) to guarantee device
-     * residency before relying on the pointer.
-     *
-     * CUDA-shaped by nature: a backend without a flat address space (Vulkan
-     * without buffer_device_address) has no meaningful answer here. Neutral
-     * code that only needs to name the allocation to a kernel uses
-     * deviceAddress() instead.
+     * @brief Raw device pointer, or nullptr when the device side is not allocated yet.
+     * @return [void*] TODO
+     * @note CUDA-shaped: a backend without a flat address space has no meaningful answer
+     * here, and neutral code uses deviceAddress() to name the allocation to a kernel.
      */
     virtual void* devicePtr() = 0;
 
     /**
-     * @brief The allocation's device address (CUDA: the pointer value; Vulkan:
-     *        the VK_KHR_buffer_device_address).
-     *
-     * This is what goes into kernel argument lists, so both backends can share
-     * one argument layout. Allocates the device side on demand, exactly like
-     * devicePtr().
+     * @brief The allocation's device address, allocating the device side on demand.
+     * @return [DeviceAddress] TODO
+     * @note The CUDA pointer value on CUDA, the VK_KHR_buffer_device_address on Vulkan;
+     * this is what kernel argument lists carry.
      */
     virtual DeviceAddress deviceAddress() = 0;
 
     /**
      * @brief Raw host pointer; lazily allocates the host side on first access.
+     * @return [void*] TODO
      */
     virtual void* hostPtr() = 0;
 
     /**
-     * @brief device -> host copy. The host side is (re)allocated on demand; after the
-     * copy the host side is freed unless persistent_host.
+     * @brief device -> host copy. The host side is (re)allocated on demand, then freed
+     * unless persistentHost.
      */
     virtual void get() = 0;
     /**
-     * @brief host -> device copy. The device side is (re)allocated on demand; after
-     * the copy the device side is freed unless persistent_device.
+     * @brief host -> device copy. The device side is (re)allocated on demand, then freed
+     * unless persistentDevice.
      */
     virtual void set() = 0;
 
     /**
      * @brief Whether the host side survives a device->host sync.
+     * @return [bool] TODO
      */
     virtual bool persistentHost() const = 0;
     /**
      * @brief Whether the device side survives a host->device sync.
+     * @return [bool] TODO
      */
     virtual bool persistentDevice() const = 0;
 
     /**
      * @brief Size of the buffer in bytes (the full region, device and host alike).
+     * @return [size_t] TODO
      */
     virtual size_t sizeBytes() const = 0;
 
     /**
-     * @brief Partial host <-> device transfers on the DEVICE side, in bytes,
-     *        without going through the buffer's own host allocation.
-     *
-     * These exist so buffer consumers (DeviceMatrix's precision-converting
-     * staging path, the halo scratch, ...) never call a backend memcpy directly.
-     * Blocking, and ordered with the backend's default submission context.
+     * @brief Partial host -> device transfer on the device side, bypassing the host allocation.
+     * @param[in] offset [size_t] TODO
+     * @param[in] bytes [size_t] TODO
+     * @param[in] src [const void*] TODO
+     * @note Blocking, and ordered with the backend's default submission context.
      */
     virtual void copyIn( size_t offset, size_t bytes, const void* src ) = 0;
     /**
-     * @brief device -> host partial transfer; see copyIn for the contract.
+     * @brief device -> host partial transfer; same contract as copyIn.
+     * @param[in] offset [size_t] TODO
+     * @param[in] bytes [size_t] TODO
+     * @param[in,out] dst [void*] TODO
      */
     virtual void copyOut( size_t offset, size_t bytes, void* dst ) = 0;
 
     /**
-     * @brief Zero the whole device side (no-op when it is not allocated).
+     * @brief Zeroes the whole device side (no-op when it is not allocated).
      */
     virtual void zeroDevice() = 0;
 
     /**
-     * @brief Release the device allocation (no-op when it is not allocated).
+     * @brief Releases the device allocation (no-op when it is not allocated).
      */
     virtual void freeDevice() = 0;
     /**
-     * @brief Release the host allocation (no-op when it is not allocated).
+     * @brief Releases the host allocation (no-op when it is not allocated).
      */
     virtual void freeHost() = 0;
 };
 
 /**
- * @brief Backend-neutral half of a Buffer: the host mirror (plain malloc), the
- *        persistence flags and the two whole-buffer sync verbs.
- *
- * Everything here is expressed in terms of the backend-specific transfer verbs
- * copyIn/copyOut and the one seam deviceAllocated(), so the persistence contract
- * — the "at least one flag must be set" invariant, the bytes_ == 0 guards, the
- * free-after-sync behaviour — exists exactly once and cannot drift between
- * backends.
- *
- * A backend Buffer derives from this and supplies only what is genuinely
- * backend-specific: devicePtr/deviceAddress, copyIn/copyOut, zeroDevice,
- * freeDevice, and deviceAllocated().
+ * @brief Backend-neutral half of a Buffer: host mirror, persistence flags and whole-buffer syncs.
+ * @note A backend Buffer derives from this and supplies only devicePtr/deviceAddress,
+ * copyIn/copyOut, zeroDevice, freeDevice and deviceAllocated(), so the persistence contract
+ * exists once and cannot drift between backends.
  */
 class BufferBase : public Buffer {
    public:
     /**
-     * @brief Construct the neutral half of a buffer.
-     * @param bytes  size of the device/host region in bytes.
-     * @param flags  persistence protocol; at least one side must be persistent.
-     * @param name   label used in diagnostics and memory accounting.
+     * @brief Constructs the neutral half of a buffer of @p bytes with @p flags and @p name.
+     * Rejects a buffer that is transient on both sides, since it would have no home for its
+     * contents. That is a programming error, so it aborts rather than handing back a handle
+     * that cannot hold data.
+     * @param[in] bytes [size_t] TODO
+     * @param[in] flags [BufferPersistence] TODO
+     * @param[in] name [const std::string&] TODO
      */
     BufferBase( size_t bytes, BufferPersistence flags, const std::string& name );
 
     /**
      * @brief Raw host pointer; lazily allocates the host side on first access.
+     * @return [void*] nullptr for a zero-byte buffer, otherwise a region of sizeBytes().
      */
     void* hostPtr() final;
     /**
-     * @brief Release the host allocation (no-op when it is not allocated).
+     * @brief Releases the host allocation (no-op when it is not allocated).
      */
     void freeHost() final;
 
     /**
      * @brief device -> host copy, honouring the persistence flags.
+     * copyOut is blocking, so the host mirror may be freed as soon as this returns.
      */
     void get() final;
     /**
      * @brief host -> device copy, honouring the persistence flags.
+     * copyIn allocates the device side on demand, which is what makes set() usable on a buffer
+     * whose device side was released by a previous get().
      */
     void set() final;
 
     /**
      * @brief Whether the host side survives a device->host sync.
+     * @return [bool] TODO
      */
     bool persistentHost() const final {
         return ( persistence_ == BufferPersistence::PersistentHost || persistence_ == BufferPersistence::PersistentBoth );
     }
     /**
      * @brief Whether the device side survives a host->device sync.
+     * @return [bool] TODO
      */
     bool persistentDevice() const final {
         return ( persistence_ == BufferPersistence::PersistentDevice || persistence_ == BufferPersistence::PersistentBoth );
@@ -186,6 +175,7 @@ class BufferBase : public Buffer {
 
     /**
      * @brief Size of the buffer in bytes (the full region, device and host alike).
+     * @return [size_t] TODO
      */
     size_t sizeBytes() const final {
         return bytes_;
@@ -193,11 +183,10 @@ class BufferBase : public Buffer {
 
    protected:
     /**
-     * @brief "Is the device side allocated RIGHT NOW", without allocating it.
-     *
-     * get()/copyOut must not allocate a device side just to read from it, and
-     * the backends answer this from different members (a void* on CUDA, a
-     * vk::Buffer handle on Vulkan).
+     * @brief Whether the device side is allocated right now, without allocating it.
+     * @return [bool] TODO
+     * @note get() and copyOut must not allocate a device side just to read from it; the
+     * backends answer this from different members.
      */
     virtual bool deviceAllocated() const = 0;
 
@@ -207,4 +196,4 @@ class BufferBase : public Buffer {
     std::string name_; ///< diagnostic/memory-accounting label
 };
 
-} // namespace PHOENIX
+}

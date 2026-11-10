@@ -1,3 +1,8 @@
+/**
+ * @file SSPRK3.cpp
+ * @brief Strong-stability-preserving 3rd-order tableau and its solver registration.
+ */
+
 #include "solver/iterator/ssprk3.cuh"
 #include "solver/solver_factory.hpp"
 
@@ -19,4 +24,4 @@ SSPRK3::SSPRK3( SystemParameters& system ) : Solver( system ) {
 
 REGISTER_SOLVER( "SSPRK3", SSPRK3, false, "Strong Stability Preserving Runge Kutta 3" );
 
-} // namespace PHOENIX
+}

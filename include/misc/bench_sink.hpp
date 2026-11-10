@@ -11,41 +11,49 @@ namespace PHOENIX::Bench {
 
 /**
  * @brief Receives begin/end notifications for each benchmarked kernel launch.
- *
- * The Solver installs itself as the current sink for the duration of one
- * iteration (on the solver thread). launch() below queries this sink so it works
- * in any class (Solver and DeviceMatrix methods), and any other thread (e.g. the
- * GUI) sees no sink — hence zero benchmarking overhead outside the solver step.
+ * @note The Solver installs itself as the sink for the duration of one iteration on the solver
+ * thread, so any other thread sees no sink and pays no benchmarking overhead.
  */
 struct Sink {
-    /** @brief Virtual destructor. */
+    /**
+     * @brief Virtual destructor.
+     */
     virtual ~Sink() = default;
 
-    /** @brief Called immediately before a kernel launch; @p name identifies the kernel. */
+    /**
+     * @brief Called immediately before a kernel launch; @p name identifies the kernel.
+     * @param[in] name [const std::string&] TODO
+     */
     virtual void begin( const std::string& name ) = 0;
 
-    /** @brief Called immediately after the matching launch returns. */
+    /**
+     * @brief Called immediately after the matching launch returns.
+     */
     virtual void end() = 0;
 };
 
-/** @brief Returns a reference to the current thread's sink (nullptr when idle). */
+/**
+ * @brief Returns a reference to the current thread's sink (nullptr when idle).
+ * Thread-local storage keeps benchmarking invisible to and free for other threads.
+ * @return [Sink*&] TODO
+ */
 Sink*& current();
 
-/** @brief Whether a sink is installed on the calling thread. */
+/**
+ * @brief Whether a sink is installed on the calling thread.
+ * @return [bool] TODO
+ */
 inline bool active() {
     return current() != nullptr;
 }
 
+template <class F>
 /**
  * @brief Benchmarks one kernel launch.
- *
- * Runs @p fn with the sink's begin/end around it when benchmarking is active on
- * this thread, and calls it directly otherwise.
- *
- * @param name  kernel name handed to Sink::begin.
- * @param fn    the launch to time.
+ * @tparam F TODO
+ * @param[in] name [const char*] Kernel name handed to Sink::begin.
+ * @param[in] fn [F&&] The launch to time; called directly when benchmarking is inactive.
  */
-template <class F>
 inline void launch( const char* name, F&& fn ) {
     if ( active() ) {
         current()->begin( name );
@@ -56,4 +64,4 @@ inline void launch( const char* name, F&& fn ) {
     }
 }
 
-} // namespace PHOENIX::Bench
+}

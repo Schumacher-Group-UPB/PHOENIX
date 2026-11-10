@@ -1,10 +1,12 @@
-#pragma once
+/**
+ * @file spike_aot_reference.hpp
+ * @brief Fixed scalar GPE reference that the NVRTC spike measures against.
+ *
+ * Built as part of the PHOENIX_dsl_nvrtc_spike executable; it is not part of the
+ * solver's kernel path.
+ */
 
-// Reference for the NVRTC spike. Exposes a single launch of the scalar GPE
-// reference so the spike can compare the JIT variants against a fixed reference
-// on identical geometry/data. The reference is a standalone CUDA kernel
-// (spike_aot_reference.cu) mirroring the production `gp_scalar` scalar branch —
-// test-local only, kept in its own nvcc TU.
+#pragma once
 
 #include <cstdint>
 
@@ -16,7 +18,7 @@ namespace PHOENIX::DSL::Spike {
 struct AotConfig {
     int N_c = 256;            ///< interior subgrid columns
     int N_r = 256;            ///< interior subgrid rows
-    int halo = 1;             ///< halo size (K1 stage -> ch = 0)
+    int halo = 1;             ///< halo rings per side; the K1 stage runs with ch = 0
     float m_eff_scaled = 1.0f;       ///< effective-mass scale factor
     float m2_over_dx2_p_dy2 = -0.5f; ///< on-site Laplacian coefficient
     float one_over_dy2 = 1.0f;       ///< 1 / dy^2
@@ -37,4 +39,4 @@ struct AotConfig {
  */
 void launchAotReference( const AotConfig& cfg, const void* in, void* out, void* stream );
 
-} // namespace PHOENIX::DSL::Spike
+}

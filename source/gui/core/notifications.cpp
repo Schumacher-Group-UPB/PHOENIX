@@ -1,3 +1,8 @@
+/**
+ * @file notifications.cpp
+ * @brief The notification queue and the per-frame toast and modal renderer.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/core/notifications.hpp"
@@ -30,7 +35,6 @@ void renderNotifications( NotificationCenter& center ) {
     static constexpr float kToastLifetime = 6.0f;
     static constexpr float kToastWidth    = 360.0f;
 
-    // Active toasts persist across frames until they expire or are dismissed.
     static std::vector<GuiNotification> toasts;
     static std::vector<GuiNotification> modals;
 
@@ -94,7 +98,7 @@ void renderNotifications( NotificationCenter& center ) {
     }
 
     if ( !modals.empty() ) {
-        static std::string active_key; // opens the popup once per distinct notification
+        static std::string active_key;
         const std::string key = modals.front().title + "\x1f" + modals.front().message;
         if ( key != active_key ) {
             ImGui::OpenPopup( ( modals.front().title + "##notification_modal" ).c_str() );
@@ -109,6 +113,6 @@ void renderNotifications( NotificationCenter& center ) {
     }
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

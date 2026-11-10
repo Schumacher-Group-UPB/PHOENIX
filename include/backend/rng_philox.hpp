@@ -2,18 +2,10 @@
 
 /**
  * @file rng_philox.hpp
- * @brief Backend-neutral counter-based Philox RNG.
+ * @brief Backend-neutral counter-based Philox RNG, expressed in DSL kernels.
  *
- * The whole Philox path is expressed in DSL kernels — the fill, the separable
- * Gaussian convolution for correlated noise, and the rescale — so it is not
- * CUDA-specific in any way and every backend gets it by construction. That is
- * also the point of choosing a counter-based generator: (seed, step) are plain
- * host integers, so the SAME noise stream comes out on every backend, which is
- * what makes cross-backend comparison of stochastic runs meaningful at all.
- *
- * A backend with a native generator (CUDA's cuRAND) subclasses this and
- * overrides generateNoise; the correlated-noise pipeline is shared through
- * generateCorrelated, which takes the white-noise fill as a callable.
+ * A backend with a native generator subclasses this and overrides generateNoise(); the
+ * correlated-noise pipeline is shared through generateCorrelated.
  */
 
 #include <string>
@@ -35,28 +27,33 @@ class Dispatcher;
 
 /**
  * @brief Counter-based Philox RNG, expressed entirely in DSL kernels.
- *
- * Resumable by construction: the (seed, step) pair fully determines the stream,
- * so a saved project can restore the mid-run position exactly. A backend with a
- * native generator subclasses this and overrides generateNoise().
+ * @note The (seed, step) pair fully determines the stream, so a saved project restores the
+ * mid-run position exactly and every backend produces the same noise.
  */
 class RngPhilox : public Compute::Device::RNG {
    public:
     /**
-     * @brief Construct the Philox engine.
-     * @param kernels     the DSL kernel runtime the noise kernels launch through.
-     * @param dispatcher  the dispatcher the scratch buffer is allocated from.
-     * @param block_size  the solver's launch block size.
+     * @brief Constructs the Philox engine around a kernel runtime, dispatcher and block size.
+     * @param[in,out] kernels [KernelRuntime&] TODO
+     * @param[in,out] dispatcher [Dispatcher&] TODO
+     * @param[in] block_size [Type::uint32] TODO
      */
     RngPhilox( KernelRuntime& kernels, Dispatcher& dispatcher, Type::uint32 block_size )
         : kernels_( kernels ), dispatcher_( dispatcher ), block_size_( block_size ) {}
 
     /**
-     * @brief Reset the stream to `seed` and restart the step counter.
+     * @brief Resets the stream to @p seed and restarts the step counter.
+     * @param[in] seed [Type::uint32] TODO
      */
     void reseed( Type::uint32 seed ) override;
     /**
-     * @brief Fill `buffer` with noise (white or correlated) at the requested amplitude.
+     * @brief Fills @p buffer with white or correlated noise at the requested amplitude.
+     * @param[in,out] buffer [void*] TODO
+     * @param[in] count [Type::uint32] TODO
+     * @param[in] elem [DSL::VectorType] TODO
+     * @param[in] real_amp [Type::real] TODO
+     * @param[in] imag_amp [Type::real] TODO
+     * @param[in] req [const Compute::Device::NoiseRequest&] TODO
      */
     void generateNoise( void* buffer, Type::uint32 count, DSL::VectorType elem,
                         Type::real real_amp, Type::real imag_amp,
@@ -64,43 +61,69 @@ class RngPhilox : public Compute::Device::RNG {
 
     /**
      * @brief The current device step counter.
+     * @return [std::uint64_t] TODO
      */
     std::uint64_t deviceStep() const override { return step_; }
     /**
-     * @brief Restore the device step counter (for resuming a saved run).
+     * @brief Restores the device step counter, for resuming a saved run.
+     * @param[in] step [std::uint64_t] TODO
      */
     void setDeviceStep( std::uint64_t step ) override { step_ = static_cast<Type::uint32>( step ); }
 
     /**
      * @brief The current seed.
+     * @return [Type::uint32] TODO
      */
     Type::uint32 seed() const { return seed_; }
     /**
      * @brief The current step counter.
+     * @return [Type::uint32] TODO
      */
     Type::uint32 step() const { return step_; }
 
    protected:
     /**
-     * @brief The Philox fill itself, and the two shared post-processing passes.
+     * @brief Launches one Philox fill over @p buffer with the current seed and counter.
+     * @param[in,out] buffer [void*] TODO
+     * @param[in] count [Type::uint32] TODO
+     * @param[in] real_amp [Type::real] TODO
+     * @param[in] imag_amp [Type::real] TODO
+     * @param[in] prefix [const std::string&] Kernel-name stem used for cache and timing attribution.
+     * @param[in] gaussian [bool] TODO
      */
     void launchPhiloxFill( void* buffer, Type::uint32 count, Type::real real_amp,
                            Type::real imag_amp, const std::string& prefix, bool gaussian );
     /**
-     * @brief One separable Gaussian convolution pass (`axis`: 0 horizontal, 1 vertical).
+     * @brief One separable Gaussian convolution pass; @p axis 0 is horizontal, 1 vertical.
+     * @param[in,out] in [void*] TODO
+     * @param[in,out] out [void*] TODO
+     * @param[in] req [const Compute::Device::NoiseRequest&] TODO
+     * @param[in] sigma [Type::real] TODO
+     * @param[in] axis [int] TODO
+     * @param[in] prefix [const char*] TODO
      */
     void launchNoiseConvolve( void* in, void* out, const Compute::Device::NoiseRequest& req,
                               Type::real sigma, int axis, const char* prefix );
     /**
-     * @brief In-place per-channel rescale of the convolved field.
+     * @brief Scales a noise field by independent real and imaginary factors.
+     * @param[in,out] buffer [void*] TODO
+     * @param[in] count [Type::uint32] TODO
+     * @param[in] real_scale [Type::real] TODO
+     * @param[in] imag_scale [Type::real] TODO
      */
     void launchNoiseScale( void* buffer, Type::uint32 count, Type::real real_scale, Type::real imag_scale );
 
     /**
-     * @brief Correlated noise: white field -> separable Gaussian convolution ->
-     * rescale to the white-noise amplitude. `white(dst, real_amp, imag_amp)`
-     * fills with unit normals and is the ONLY engine-specific part, which is
-     * why it is a parameter rather than a virtual.
+     * @brief Correlated noise: white field, separable Gaussian convolution, rescale.
+     * @tparam WhiteFn TODO
+     * @param[in,out] buffer [void*] TODO
+     * @param[in] count [Type::uint32] TODO
+     * @param[in] elem [DSL::VectorType] TODO
+     * @param[in] real_amp [Type::real] TODO
+     * @param[in] imag_amp [Type::real] TODO
+     * @param[in] req [const Compute::Device::NoiseRequest&] TODO
+     * @param[in] white [WhiteFn&&] Fills the destination with unit normals; the only engine-specific part,
+     * which is why it is a parameter rather than a virtual.
      */
     template <typename WhiteFn>
     void generateCorrelated( void* buffer, Type::uint32 count, DSL::VectorType elem,
@@ -108,7 +131,15 @@ class RngPhilox : public Compute::Device::RNG {
                              const Compute::Device::NoiseRequest& req, WhiteFn&& white );
 
     /**
-     * @brief Philox with the current counters (the default engine's own path).
+     * @brief Fills @p buffer according to the requested noise spectrum and advances the counter.
+     * The Philox kernels resolve their buffer type at the run's precision ceiling, which is exactly
+     * @param[in,out] buffer [void*] TODO
+     * @param[in] count [Type::uint32] TODO
+     * @param[in] elem [DSL::VectorType] TODO
+     * @param[in] real_amp [Type::real] TODO
+     * @param[in] imag_amp [Type::real] TODO
+     * @param[in] req [const Compute::Device::NoiseRequest&] TODO
+     * @p elem, so the void* buffer is bound without a cast.
      */
     void generatePhilox( void* buffer, Type::uint32 count, DSL::VectorType elem,
                          Type::real real_amp, Type::real imag_amp, const Compute::Device::NoiseRequest& req );
@@ -119,24 +150,30 @@ class RngPhilox : public Compute::Device::RNG {
     Type::uint32 seed_ = 0; ///< current seed
     Type::uint32 step_ = 0; ///< current step counter
 
-    /**
-     * @brief Scratch for the horizontal convolution pass; element type follows the
-     * run's complex ceiling.
-     */
-    TaggedDeviceBuffer scratch_;
+    TaggedDeviceBuffer scratch_; ///< Scratch for the horizontal convolution pass; element type follows the run ceiling.
 };
 
-// Defined here rather than in the .cu because both engines instantiate it with
-// their own white-noise fill, and a template definition in a translation unit is
-// invisible to the other.
 template <typename WhiteFn>
+/**
+ * @brief White field -> separable Gaussian convolution -> rescale to @p real_amp / @p imag_amp.
+ * Defined here rather than in a .cu because both engines instantiate it with their own fill,
+ * and a template definition in one translation unit is invisible to the other.
+ * @tparam WhiteFn TODO
+ * @param[in,out] buffer [void*] TODO
+ * @param[in] count [Type::uint32] TODO
+ * @param[in] elem [DSL::VectorType] TODO
+ * @param[in] real_amp [Type::real] TODO
+ * @param[in] imag_amp [Type::real] TODO
+ * @param[in] req [const Compute::Device::NoiseRequest&] TODO
+ * @param[in] white [WhiteFn&&] TODO
+ * @note Correlation lengths below half a pixel fall back to plain Gaussian, matching the host RNG.
+ */
 inline void RngPhilox::generateCorrelated( void* buffer, Type::uint32 count, DSL::VectorType elem,
                                   Type::real real_amp, Type::real imag_amp,
                                   const Compute::Device::NoiseRequest& req, WhiteFn&& white ) {
     const Type::real sx = req.correlation_length / req.dx;
     const Type::real sy = req.correlation_length / req.dy;
 
-    // Sub-pixel correlation: fall back to plain Gaussian (matches the host RNG).
     if ( sx < Type::real( 0.5 ) && sy < Type::real( 0.5 ) ) {
         white( buffer, real_amp, imag_amp );
         return;
@@ -146,16 +183,13 @@ inline void RngPhilox::generateCorrelated( void* buffer, Type::uint32 count, DSL
     const Type::real csy = std::max( Type::real( 0.5 ), sy );
     const Type::real gain = Rng::gaussianKernelGain( csx ) * Rng::gaussianKernelGain( csy );
 
-    // The scratch buffer must match the noise buffer's element type (the DSL
-    // convolve kernels resolve at the run ceiling = elem).
     if ( !scratch_.devicePtr() || scratch_.count() != count || scratch_.elem() != elem )
         scratch_.construct( dispatcher_, elem, count, "rng_scratch", BufferPersistence::PersistentDevice );
 
-    // White unit normals -> separable convolution -> rescale to the amplitude.
     white( buffer, Type::real( 1 ), Type::real( 1 ) );
     launchNoiseConvolve( buffer, scratch_.devicePtr(), req, csx, 0, "noise_conv_h" );
     launchNoiseConvolve( scratch_.devicePtr(), buffer, req, csy, 1, "noise_conv_v" );
     launchNoiseScale( buffer, count, real_amp / gain, imag_amp / gain );
 }
 
-} // namespace PHOENIX
+}

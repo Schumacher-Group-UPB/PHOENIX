@@ -1,4 +1,7 @@
-// CUDA half of the autotuner (include/backend/cuda/autotuner_cuda.hpp).
+/**
+ * @file autotuner_cuda.cu
+ * @brief CUDA realisation of the shared Autotuner: the device block-size limit.
+ */
 
 #include "backend/cuda/autotuner_cuda.hpp"
 
@@ -9,12 +12,9 @@
 namespace PHOENIX {
 
 Type::uint32 AutotunerCUDA::maxThreadsPerBlock() const {
-    // 1024 is the floor for every architecture PHOENIX supports, so it is the
-    // safe answer if the query fails rather than a guess that could admit an
-    // unlaunchable candidate.
     int max_threads = 1024;
     cudaDeviceGetAttribute( &max_threads, cudaDevAttrMaxThreadsPerBlock, solver_.system.cuda_device );
     return Type::uint32( max_threads );
 }
 
-} // namespace PHOENIX
+}

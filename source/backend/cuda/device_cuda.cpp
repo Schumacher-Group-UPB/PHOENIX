@@ -1,8 +1,10 @@
-// CUDA half of the device seam (include/compute/device.hpp).
-// Host-compiled: it uses only the CUDA *runtime* API, which cl.exe/g++ can
-// include and link against directly — no nvcc needed, and no device code here.
-// The `details` entries are facts only the CUDA backend knows how to obtain;
-// the summary just prints whatever the active backend hands it.
+/**
+ * @file device_cuda.cpp
+ * @brief CUDA half of the device seam: enumeration, per-device details and selection.
+ *
+ * Uses only the CUDA runtime API, so it is host-compiled; the detail rows are facts only the CUDA
+ * backend can obtain, and the summary prints whatever the active backend hands it.
+ */
 
 #include "compute/device_backends.hpp"
 
@@ -19,18 +21,25 @@ namespace PHOENIX::Compute::Device::Backends {
 
 namespace {
 
-// Trims a double to a short, stable decimal form. std::to_string would print
-// six trailing zeros on every bandwidth figure.
+/**
+ * @brief Short stable decimal form; std::to_string would print six trailing zeros.
+ * @param[in] v [double] TODO
+ * @return [std::string] TODO
+ */
 std::string num( double v ) {
     std::ostringstream os;
     os << v;
     return os.str();
 }
 
-// Peak theoretical bandwidth in GB/s: 2 (DDR) * clock * bus width / 8.
-// CUDA 13 removed memoryClockRate from cudaDeviceProp, so the same two numbers
-// come from cudaDeviceGetAttribute there (memoryBusWidth still exists, but the
-// attribute keeps both reads in one form).
+/**
+ * @brief Theoretical peak bandwidth in GB/s: 2 (DDR) * clock * bus width / 8.
+ * CUDA 13 removed memoryClockRate from cudaDeviceProp, so the two numbers come from
+ * cudaDeviceGetAttribute there, which also keeps both reads in one form.
+ * @param[in] index [int] TODO
+ * @param[in] prop [const cudaDeviceProp&] TODO
+ * @return [double] TODO
+ */
 double peakBandwidthGBs( int index, const cudaDeviceProp& prop ) {
 #if defined( CUDART_VERSION ) && ( CUDART_VERSION >= 13000 )
     (void)prop;
@@ -44,12 +53,9 @@ double peakBandwidthGBs( int index, const cudaDeviceProp& prop ) {
 #endif
 }
 
-} // namespace
+}
 
 int cudaCount() {
-    // Never touch the runtime when it could not be loaded: on a Windows binary
-    // with delay-loaded CUDA imports this keeps device enumeration from
-    // triggering a load-time failure.
     if ( !CUDA::runtimeAvailable() ) return 0;
     int n = 0;
     if ( cudaGetDeviceCount( &n ) != cudaSuccess ) return 0;
@@ -68,9 +74,6 @@ Info cudaInfo( int index ) {
 
     Info out{ prop.name, buf, {} };
 
-    // Driver / runtime CUDA versions, formatted "major.minor". The driver line
-    // mirrors what the Vulkan backend reports as "Driver Version", so the GUI's
-    // backend card shows one for either API.
     int driver = 0, runtime = 0;
     if ( cudaDriverGetVersion( &driver ) == cudaSuccess && driver > 0 ) {
         char dbuf[32];
@@ -83,8 +86,6 @@ Info cudaInfo( int index ) {
         out.details.emplace_back( "Runtime Version", rbuf );
     }
 
-    // Datasheet peak, not a measured figure: the benchmark reports its own
-    // measured-copy bandwidth separately and labels it as such.
     out.details.emplace_back( "Memory bandwidth (datasheet, GB/s)", num( peakBandwidthGBs( index, prop ) ) );
     out.details.emplace_back( "Total Global Memory (GB)", num( double( prop.totalGlobalMem ) / 1024.0 / 1024.0 / 1024.0 ) );
     out.details.emplace_back( "Total L2 Memory (MB)", num( double( prop.l2CacheSize ) / 1024.0 / 1024.0 ) );
@@ -95,20 +96,14 @@ int cudaSelected( int hint_index ) {
     if ( !CUDA::runtimeAvailable() ) return -1;
     const int n = cudaCount();
     if ( n <= 0 ) return -1;
-    // CUDA honours the requested index verbatim (there is no capability that
-    // could disqualify a device the way Vulkan's bufferDeviceAddress can); an
-    // out-of-range request falls back to device 0, matching cudaSetDevice's
-    // effective behaviour after the solver's own clamp.
     return ( hint_index >= 0 && hint_index < n ) ? hint_index : 0;
 }
 
-// Make `hint_index` the current device for the process. The --gpu validator
-// (system_initialization.cpp) has already clamped the index.
 void cudaSelect( int hint_index ) {
     if ( !CUDA::runtimeAvailable() ) return;
     if ( hint_index >= 0 ) cudaSetDevice( hint_index );
 }
 
-} // namespace PHOENIX::Compute::Device::Backends
+}
 
-#endif // PHOENIX_BACKEND_CUDA
+#endif

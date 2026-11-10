@@ -1,3 +1,8 @@
+/**
+ * @file parser.cpp
+ * @brief Hand-written parser for the DSL kernel metadata block.
+ */
+
 #include "dsl/parser.hpp"
 
 #include <algorithm>
@@ -10,14 +15,20 @@ namespace PHOENIX::DSL {
 
 namespace {
 
-// A source line plus its raw extent in the original text (for slicing the
-// verbatim body). raw_len excludes the trailing '\n'.
+/**
+ * @brief One source line plus its raw extent, used to slice the verbatim body.
+ */
 struct Line {
-    std::string text;
-    std::size_t offset = 0;
-    std::size_t raw_len = 0;
+    std::string text; ///< TODO
+    std::size_t offset = 0; ///< TODO
+    std::size_t raw_len = 0; ///< length in the original text, excluding the newline
 };
 
+/**
+ * @brief Copy of @p s without leading or trailing whitespace.
+ * @param[in] s [std::string] TODO
+ * @return [std::string] TODO
+ */
 std::string trim( std::string s ) {
     auto not_space = []( unsigned char c ) { return !std::isspace( c ); };
     s.erase( s.begin(), std::find_if( s.begin(), s.end(), not_space ) );
@@ -25,6 +36,11 @@ std::string trim( std::string s ) {
     return s;
 }
 
+/**
+ * @brief Splits @p text into lines, stripping any carriage return.
+ * @param[in] text [const std::string&] TODO
+ * @return [std::vector<Line>] TODO
+ */
 std::vector<Line> splitLines( const std::string& text ) {
     std::vector<Line> out;
     std::size_t start = 0;
@@ -47,11 +63,21 @@ std::vector<Line> splitLines( const std::string& text ) {
     return out;
 }
 
+/**
+ * @brief True for a blank line, a directive or a `//` comment.
+ * @param[in] line [const std::string&] TODO
+ * @return [bool] TODO
+ */
 bool isCommentOrBlank( const std::string& line ) {
     const std::string t = trim( line );
     return t.empty() || t[0] == '#' || t.rfind( "//", 0 ) == 0;
 }
 
+/**
+ * @brief True when @p s is a valid C identifier.
+ * @param[in] s [const std::string&] TODO
+ * @return [bool] TODO
+ */
 bool isIdentifier( const std::string& s ) {
     if ( s.empty() ) return false;
     if ( !( std::isalpha( static_cast<unsigned char>( s[0] ) ) || s[0] == '_' ) ) return false;
@@ -60,13 +86,23 @@ bool isIdentifier( const std::string& s ) {
     return true;
 }
 
-// Names the skeleton/emitter own; user declarations may not shadow them.
+/**
+ * @brief True for a name the skeleton or emitters own; users may not shadow them.
+ * @param[in] s [const std::string&] TODO
+ * @return [bool] TODO
+ */
 bool isReserved( const std::string& s ) {
     return s == "arguments" || s == "i" || s == "row_stride" || s == "stage_stride" ||
            s == "local_tid" || s == "group_id" ||
            s == "tid" || s == "complex" || s == "Arguments";
 }
 
+/**
+ * @brief Recognises a `-- Section --` marker and returns its lower-cased name.
+ * @param[in] line [const std::string&] TODO
+ * @param[in,out] section_out [std::string&] TODO
+ * @return [bool] TODO
+ */
 bool isSectionMarker( const std::string& line, std::string& section_out ) {
     const std::string t = trim( line );
     if ( t.size() < 4 || t.rfind( "--", 0 ) != 0 || t.substr( t.size() - 2 ) != "--" ) return false;
@@ -75,11 +111,27 @@ bool isSectionMarker( const std::string& line, std::string& section_out ) {
     return true;
 }
 
+/**
+ * @brief TODO
+ */
 enum class Section { None, Input, Output, Shared };
 
-// Parse one declaration line: `name : type | type ... [& matrix[ * ]]`.
-// The type position may be an alias token `$NAME` resolved from `aliases`.
-// `in_output_section` gates scalar declarations (scalars are inputs only).
+/**
+ * @brief Parses one `name : type | type ... [& matrix[ * ]]` declaration line.
+ * An alias is substituted after the `& matrix` suffix has been stripped and before the
+ * type list is split, so the family-homogeneity and highest-first checks see the
+ * resolved types and every other rule applies unchanged. Aliases never nest.
+ * @param[in] line [const std::string&] TODO
+ * @param[in] line_no [int] TODO
+ * @param[in] source_name [const std::string&] TODO
+ * @param[in] in_output_section [bool] Gates scalar declarations, which are input-only.
+ * @param[in] aliases [const std::map<std::string, std::string>*] Optional alias table; a type position of `$NAME` is expanded from it.
+ * @param[in,out] name_out [std::string&] TODO
+ * @param[in,out] types_out [std::vector<VectorType>&] TODO
+ * @param[in,out] matrix_out [bool&] TODO
+ * @param[in,out] pointer_array_out [bool&] TODO
+ * @throws std::runtime_error TODO
+ */
 void parseDeclaration( const std::string& line, int line_no, const std::string& source_name,
                        bool in_output_section, const std::map<std::string, std::string>* aliases,
                        std::string& name_out,
@@ -113,11 +165,6 @@ void parseDeclaration( const std::string& line, int line_no, const std::string& 
     if ( rhs.empty() )
         throw std::runtime_error( source_name + ":" + std::to_string( line_no ) + ": no datatype given for '" + name + "'" );
 
-    // Type alias: the whole type position is `$NAME`, standing for a type-list
-    // text supplied by EmitConfig::type_aliases. Substituted here — after the
-    // '& matrix' suffix has been stripped, before the '|' tokenizer — so the
-    // family-homogeneity and highest-first checks below see the resolved list
-    // and every existing rule applies unchanged.
     if ( rhs[0] == '$' ) {
         const std::string* expansion = nullptr;
         if ( aliases ) {
@@ -166,7 +213,7 @@ void parseDeclaration( const std::string& line, int line_no, const std::string& 
     pointer_array_out = pointer_array;
 }
 
-} // namespace
+}
 
 DslSource parseDslSource( const std::string& text, const std::string& name,
                           const std::map<std::string, std::string>* aliases ) {
@@ -174,8 +221,6 @@ DslSource parseDslSource( const std::string& text, const std::string& name,
     const std::string src = name.empty() ? "<dsl>" : name;
     Section section = Section::None;
 
-    // Reject duplicate names and scalar/matrix kind collisions. A matrix may
-    // appear in both Input and Output (inout); anything else must be unique.
     enum class Kind { Scalar, Shared, MatrixIn, MatrixOut };
     std::map<std::string, Kind> seen;
 
@@ -238,7 +283,7 @@ DslSource parseDslSource( const std::string& text, const std::string& name,
             const auto it = seen.find( decl_name );
             if ( it != seen.end() ) {
                 if ( it->second == Kind::MatrixOut ) report_dup();
-                it->second = Kind::MatrixOut; // inout matrix
+                it->second = Kind::MatrixOut;
             } else {
                 seen[decl_name] = Kind::MatrixOut;
             }
@@ -249,4 +294,4 @@ DslSource parseDslSource( const std::string& text, const std::string& name,
     throw std::runtime_error( src + ": missing '-- Kernel --' section" );
 }
 
-} // namespace PHOENIX::DSL
+}

@@ -1,6 +1,7 @@
-// timeline_recorder_test.cpp — host-only test for the GUI TimelineRecorder's
-// gesture coalescing (one event per slider drag) and the ChangeTimeline replay
-// cursor. No SFML window: the recorder is a plain header over ChangeTimeline.
+/**
+ * @file timeline_recorder_test.cpp
+ * @brief Pins gesture coalescing in the timeline recorder and the change-timeline replay cursor.
+ */
 
 #define SFML_RENDER
 
@@ -23,13 +24,15 @@ static int g_checks = 0;
         }                                                               \
     } while ( 0 )
 
+/**
+ * @brief Pins that a whole slider drag collapses into one event holding its final value.
+ */
 static void testDragCoalescesToOneEvent() {
     std::printf( "-- unit: drag coalescing --\n" );
     ChangeTimeline tl;
     Gui::TimelineRecorder rec( tl );
     rec.recording = true;
 
-    // A drag: the first frame appends, the rest update the same event in place.
     rec.beginOrContinueGesture( EventCategory::Parameter, "--tstep", "0.1", 10, 5.0 );
     rec.beginOrContinueGesture( EventCategory::Parameter, "--tstep", "0.2", 11, 5.0 );
     rec.beginOrContinueGesture( EventCategory::Parameter, "--tstep", "0.3", 12, 5.0 );
@@ -39,36 +42,34 @@ static void testDragCoalescesToOneEvent() {
     CHECK( tl.events[0].value == "0.3", "the event holds the final value" );
     CHECK( tl.events[0].applied, "a live-recorded event is marked applied" );
 
-    // A second, separate drag of the same key is a new event.
     rec.beginOrContinueGesture( EventCategory::Parameter, "--tstep", "0.4", 20, 6.0 );
     rec.endGesture( "--tstep" );
     CHECK( tl.eventCount() == 2, "a second gesture is a second event" );
 
-    // Interleaving a different key does not merge into the wrong event.
     rec.beginOrContinueGesture( EventCategory::Parameter, "--tmax", "9", 21, 6.0 );
     rec.endGesture( "--tmax" );
     CHECK( tl.eventCount() == 3, "a different key appends" );
     CHECK( tl.events.back().key == "--tmax", "the new event is the other key" );
 }
 
+/**
+ * @brief Pins that discrete records append, close any open gesture, and stay replayable in order.
+ */
 static void testDiscreteRecordAndReplay() {
     std::printf( "-- unit: discrete record + replay --\n" );
     ChangeTimeline tl;
     Gui::TimelineRecorder rec( tl );
     rec.recording = true;
 
-    // Discrete edits (Apply Now, envelope apply, snapshot) always append.
     rec.record( EventCategory::Parameter, "--tmax", "100", 0, 0.0 );
     rec.record( EventCategory::Parameter, "--tmax", "200", 0, 0.0 );
     CHECK( tl.eventCount() == 2, "discrete records append" );
 
-    // A discrete record ends any open gesture.
     rec.beginOrContinueGesture( EventCategory::Parameter, "--tstep", "0.1", 1, 0.0 );
     rec.record( EventCategory::Envelope, "pump", "load", 1, 0.0 );
     rec.beginOrContinueGesture( EventCategory::Parameter, "--tstep", "0.9", 2, 0.0 );
     CHECK( tl.eventCount() == 5, "record() closes the coalescing gesture" );
 
-    // Replay cursor + applied flags.
     tl.resetReplay();
     CHECK( tl.peek().has_value() && !tl.peek()->applied, "resetReplay re-arms events" );
     const auto first = tl.peek();
@@ -79,6 +80,9 @@ static void testDiscreteRecordAndReplay() {
     CHECK( tl.nextEventIndex() == 1, "cursor advances" );
 }
 
+/**
+ * @brief Runs both recorder cases and returns non-zero on any failed check.
+ */
 int main() {
     testDragCoalescesToOneEvent();
     testDiscreteRecordAndReplay();

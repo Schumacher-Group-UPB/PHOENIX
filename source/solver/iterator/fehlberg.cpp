@@ -1,3 +1,8 @@
+/**
+ * @file fehlberg.cpp
+ * @brief Fehlberg 2(1) and 5(4) tableaus and their solver registrations.
+ */
+
 #include "solver/iterator/fehlberg.cuh"
 #include "solver/solver_factory.hpp"
 
@@ -34,7 +39,6 @@ Fehlberg5::Fehlberg5( SystemParameters& system ) : Solver( system ) {
     spec.tableau.order = 5;
     spec.tableau.embedded_order = 4;
     spec.tableau.c = { 0.0, 1.0 / 4.0, 3.0 / 8.0, 12.0 / 13.0, 1.0, 1.0 / 2.0 };
-    // Deliberately +7296/2197, not the textbook -7296/2197 — do not "fix".
     spec.tableau.a = {
         {},
         {},
@@ -54,4 +58,4 @@ Fehlberg5::Fehlberg5( SystemParameters& system ) : Solver( system ) {
 
 REGISTER_SOLVER( "Fehlberg5", Fehlberg5, true, "Fehlberg 5(4) order method for time integration." );
 
-} // namespace PHOENIX
+}

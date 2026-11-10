@@ -1,0 +1,54 @@
+# Doxygen configuration for the PHOENIX C/C++ sources.
+# The documentation standard lives in okf/conventions/documentation.md.
+# Generate with `python tools/doc_lint.py` first: it reports the same issues in
+# a fraction of the time and does not need Doxygen installed.
+
+PROJECT_NAME           = PHOENIX
+PROJECT_BRIEF          = "Solver for the nonlinear 2D Schrodinger equation"
+OUTPUT_DIRECTORY       = build/doxygen
+CREATE_SUBDIRS         = NO
+ALLOW_UNICODE_NAMES    = YES
+OUTPUT_LANGUAGE        = English
+BRIEF_MEMBER_DESC      = YES
+REPEAT_BRIEF           = NO
+ALWAYS_DETAILED_SEC   = NO
+FULL_PATH_NAMES        = YES
+STRIP_FROM_PATH        = include source
+JAVADOC_AUTOBRIEF      = NO
+QT_AUTOBRIEF           = NO
+MULTILINE_CPP_IS_BRIEF = NO
+INHERIT_DOCS           = YES
+SEPARATE_MEMBER_PAGES  = NO
+TAB_SIZE               = 4
+OPTIMIZE_OUTPUT_FOR_C  = NO
+MARKDOWN_SUPPORT       = YES
+AUTOLINK_SUPPORT       = YES
+BUILTIN_STL_SUPPORT    = YES
+EXTRACT_ALL            = NO
+EXTRACT_LOCAL_CLASSES  = YES
+EXTRACT_STATIC         = YES
+EXTRACT_ANON_NSPACES   = YES
+HIDE_UNDOC_MEMBERS     = NO
+HIDE_UNDOC_CLASSES     = NO
+CASE_SENSE_NAMES       = YES
+QUIET                  = YES
+WARNINGS               = YES
+WARN_IF_UNDOCUMENTED   = YES
+WARN_IF_DOC_ERROR      = YES
+WARN_NO_PARAMDOC       = YES
+WARN_AS_ERROR          = NO
+INPUT                  = include source
+FILE_PATTERNS          = *.hpp *.h *.cuh *.cpp *.cu *.mm
+RECURSIVE              = YES
+EXCLUDE                = build tests resources okf
+EXCLUDE_PATTERNS       = */third_party/* */.git/*
+SOURCE_BROWSER         = YES
+INLINE_SOURCES         = NO
+REFERENCED_BY_RELATION = NO
+REFERENCES_RELATION    = NO
+GENERATE_HTML          = YES
+GENERATE_LATEX         = NO
+GENERATE_XML           = YES
+XML_OUTPUT             = xml
+HTML_OUTPUT            = html
+HAVE_DOT               = NO

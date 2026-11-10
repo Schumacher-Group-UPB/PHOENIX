@@ -11,96 +11,129 @@
  * @file timeit.hpp
  * @brief Per-kernel timing instrumentation.
  *
- * The store is written by the solver thread (addTime) and read by the GUI and
- * the exporter, which must use the thread-safe snapshot().
+ * Written by the solver thread, read through the thread-safe snapshot().
  */
 
-/** @brief Process-wide per-kernel timing store. */
+/**
+ * @brief Process-wide per-kernel timing store.
+ */
 namespace PHOENIX::TimeIt {
 
-/** @brief Last recorded duration for @p name, or 0 when it has no samples. */
+/**
+ * @brief Last recorded duration for @p name, or 0 when it has no samples.
+ * @param[in] name [std::string] TODO
+ * @return [double] TODO
+ */
 double get( std::string name );
 
-/** @brief Sum of all recorded durations (NOT wall time — see addTime call sites). */
+/**
+ * @brief Sum of all recorded durations (NOT wall time — see addTime call sites).
+ * @return [double] TODO
+ */
 double totalRuntime();
 
 /**
- * @brief Publish the steady-state wall elapsed time for the run.
- *
- * Written by the solver thread on every output step, after the first step's
- * preparation has been excluded. This is the authoritative "wall clock" the
- * progress rate, the summary and the exporters read; it is a stored value, so
- * it stays frozen once the solver thread stops (unlike reading a live clock).
+ * @brief Publishes the steady-state wall elapsed time for the run.
+ * @param[in] seconds [double] TODO
+ * @note Stored rather than read live, so it stays frozen once the solver thread stops.
  */
 void setWallElapsed( double seconds );
 
-/** @brief Published steady-state wall elapsed time, or 0 before the first write. */
+/**
+ * @brief Published steady-state wall elapsed time, or 0 before the first write.
+ * @return [double] TODO
+ */
 double wallElapsed();
 
 /**
- * @brief Publish the one-time preparation cost of the run.
- *
- * The first output step, which absorbs first-use JIT compilation and warm-up.
- * Reported separately from, and excluded from, the steady-state wall elapsed.
+ * @brief Publishes the one-time preparation cost of the run.
+ * @param[in] seconds [double] TODO
+ * @note The first output step, which absorbs first-use JIT compilation and warm-up, and is
+ * excluded from the steady-state wall elapsed.
  */
 void setPreparation( double seconds );
 
-/** @brief Published preparation cost, or 0 before the first write. */
+/**
+ * @brief Published preparation cost, or 0 before the first write.
+ * @return [double] TODO
+ */
 double preparationSeconds();
 
 /**
- * @brief Publish the simulation time at which the steady-state window begins.
- *
- * Together with @ref wallElapsed this lets the summary report a rate over the
- * steady window only (the first output step is preparation).
+ * @brief Stores the simulation time at the start of the steady-state window.
+ * @param[in] sim_time [double] TODO
  */
 void setWallStartSim( double sim_time );
 
-/** @brief Simulation time at the steady-state origin, or 0 before the first write. */
+/**
+ * @brief Simulation time at the steady-state origin, or 0 before the first write.
+ * @return [double] TODO
+ */
 double wallStartSim();
 
 /**
- * @brief Publish the iteration count at which the steady-state window begins.
- *
- * The first output step's iterations are preparation, not part of the steady
- * window, so a rate over that window must subtract this from the run's total.
+ * @brief Publishes the iteration count at which the steady-state window begins.
+ * @param[in] iteration [std::size_t] TODO
  */
 void setWallStartIter( std::size_t iteration );
 
-/** @brief Iteration count at the steady-state origin, or 0 before the first write. */
+/**
+ * @brief Iteration count at the steady-state origin, or 0 before the first write.
+ * @return [std::size_t] TODO
+ */
 std::size_t wallStartIter();
 
-/** @brief Writes the per-sample series as a whitespace-separated table to @p file. */
+/**
+ * @brief Writes the per-sample series as a whitespace-separated table to @p file.
+ * A run that sampled nothing has an empty map, so only the header is written.
+ * Kernels may also be added mid-run, leaving later entries shorter than the
+ * first; those samples are padded with zeros instead of being read out of range.
+ * @param[in,out] file [std::ofstream&] TODO
+ */
 void toFile( std::ofstream& file );
 
-/** @brief Records one sample of @p duration seconds under @p name. */
+/**
+ * @brief Appends one duration to the series and to the running total.
+ * @param[in] name [const std::string&] TODO
+ * @param[in] duration [double] TODO
+ */
 void addTime( const std::string& name, double duration );
 
-/** @brief Drops all samples. */
+/**
+ * @brief Drops the samples, the totals and the wall-clock window marks.
+ */
 void clear();
 
 /**
- * @brief Total bytes of per-sample data currently stored (used by the benchmark
- * cache-size cap). Roughly sizeof(double) per stored sample.
+ * @brief Total bytes of per-sample data stored, roughly sizeof(double) per sample.
+ * @return [size_t] TODO
  */
 size_t memoryBytes();
 
 /**
- * @brief Thread-safe copy of the per-kernel sample series; use this for any read on
- * a thread other than the one calling addTime.
+ * @brief Thread-safe copy of the per-kernel sample series; use this off the addTime thread.
+ * @return [std::map<std::string, std::vector<double>>] TODO
  */
 std::map<std::string, std::vector<double>> snapshot();
 
 /**
- * @brief Live-series accessors — only safe from the thread that calls addTime
- * (single instrumentation thread). Prefer snapshot() for cross-thread reads.
+ * @brief Live-series accessors; safe only from the thread that calls addTime.
+ * @return [std::map<std::string, std::vector<double>>&] TODO
+ * @warning Intended for the thread that calls addTime.
  */
 std::map<std::string, std::vector<double>>& getTimes();
+/**
+ * @brief Live-series accessors; safe only from the thread that calls addTime.
+ * @return [std::map<std::string, double>&] TODO
+ * @warning Intended for the thread that calls addTime.
+ */
 std::map<std::string, double>& getTimesTotal();
 
-} // namespace PHOENIX::TimeIt
+}
 
-/** @brief Times one evaluation of @p func, recording the elapsed seconds under @p name. */
+/**
+ * @brief Times one evaluation of @p func, recording the elapsed seconds under @p name.
+ */
 #define TimeThis( func, name )                                                                                                           \
     {                                                                                                                                    \
         auto _timethis_start = std::chrono::high_resolution_clock::now();                                                                \

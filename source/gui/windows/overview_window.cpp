@@ -1,3 +1,8 @@
+/**
+ * @file overview_window.cpp
+ * @brief Overview window: envelope histories and per-panel / per-matrix min-max cards.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/windows/overview_window.hpp"
@@ -39,24 +44,35 @@ namespace {
  * the Capacity bubble / MatrixStatsEntry::kMaxHist).
  */
 struct WindowPreset {
-    const char* label;
-    int         samples;
+    const char* label; ///< TODO
+    int         samples; ///< TODO
 };
 
 constexpr WindowPreset kWindowPresets[] = {
     { "All", 0 },      { "8192", 8192 }, { "4096", 4096 }, { "2048", 2048 },
     { "1024", 1024 },  { "512", 512 },   { "256", 256 },   { "128", 128 },
-};
-constexpr int kWindowPresetCount = IM_ARRAYSIZE( kWindowPresets );
+}; ///< TODO
+constexpr int kWindowPresetCount = IM_ARRAYSIZE( kWindowPresets ); ///< TODO
 
-/** @brief Resolve a preset index to a concrete sample count for @p cap capacity. */
+/**
+ * @brief Resolve a preset index to a concrete sample count for @p cap capacity.
+ * @param[in] sel [int] TODO
+ * @param[in] cap [int] TODO
+ * @return [int] TODO
+ */
 int windowSamples( int sel, int cap ) {
     const int c = std::max( 10, cap );
     const int i = std::clamp( sel, 0, kWindowPresetCount - 1 );
     return kWindowPresets[i].samples > 0 ? std::min( kWindowPresets[i].samples, c ) : c;
 }
 
-/** @brief One-line "Window" combo; returns true when the selection changed. */
+/**
+ * @brief One-line "Window" combo; returns true when the selection changed.
+ * @param[in] id [const char*] TODO
+ * @param[in,out] sel [int&] TODO
+ * @param[in] cap [int] TODO
+ * @return [bool] TODO
+ */
 bool windowCombo( const char* id, int& sel, int cap ) {
     bool changed = false;
     ImGui::SetNextItemWidth( 110.f );
@@ -76,16 +92,16 @@ bool windowCombo( const char* id, int& sel, int cap ) {
 }
 
 /**
- * @brief Widen a value range so a (near-)constant series is drawn as a flat line
- * through the MIDDLE of the card instead of being pinned to an edge.
- *
- * This is what used to make the envelope cards look empty: every envelope sat at
- * exactly 1.0, the range collapsed to ~1e-30 and ImPlot drew the curve on the
- * frame.
+ * @brief Widen a value range so a near-constant series is drawn as a flat line.
+ * Without a floor the range of a series that sits at one value collapses to
+ * ~1e-30 and ImPlot pins the curve to the frame edge, which reads as an empty
+ * card. The minimum span is 20 % of the magnitude, so the line lands mid-card.
+ * @param[in,out] lo [double&] TODO
+ * @param[in,out] hi [double&] TODO
  */
 void padValueRange( double& lo, double& hi ) {
     const double mag      = std::max( std::abs( lo ), std::abs( hi ) );
-    const double min_span = std::max( 1e-6, 0.20 * mag ); // at least ±10 % of the magnitude
+    const double min_span = std::max( 1e-6, 0.20 * mag );
     const double span     = hi - lo;
     if ( !( span > 1e-12 * std::max( 1.0, mag ) ) ) {
         const double c = 0.5 * ( lo + hi );
@@ -104,7 +120,12 @@ void padValueRange( double& lo, double& hi ) {
     hi += pad;
 }
 
-/** @brief Case-insensitive substring match for the tab filter boxes. */
+/**
+ * @brief Case-insensitive substring match for the tab filter boxes.
+ * @param[in] filter [const char*] TODO
+ * @param[in] label [const std::string&] TODO
+ * @return [bool] TODO
+ */
 bool labelMatches( const char* filter, const std::string& label ) {
     if ( !filter || !*filter ) return true;
     std::string f( filter ), l( label );
@@ -119,6 +140,8 @@ bool labelMatches( const char* filter, const std::string& label ) {
 /**
  * @brief Right-align @p text on the current line (or start a new line if there is
  * no room), optionally coloured. Used for the per-card readouts.
+ * @param[in] text [const std::string&] TODO
+ * @param[in] col [const ImVec4*] TODO
  */
 void rightAligned( const std::string& text, const ImVec4* col = nullptr ) {
     const float w = ImGui::CalcTextSize( text.c_str() ).x;
@@ -130,7 +153,10 @@ void rightAligned( const std::string& text, const ImVec4* col = nullptr ) {
     if ( col ) ImGui::PopStyleColor();
 }
 
-/** @brief Thin coloured accent bar in front of a card title. */
+/**
+ * @brief Thin coloured accent bar in front of a card title.
+ * @param[in] col [const ImVec4&] TODO
+ */
 void cardAccent( const ImVec4& col ) {
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     const float  h  = ImGui::GetTextLineHeight();
@@ -143,10 +169,11 @@ void cardAccent( const ImVec4& col ) {
 
 /**
  * @brief Index of a CompBits flag inside standardComponents().
- *
- * CompBits are BIT FLAGS (CompAbs == 1, CompRe == 4, ...), while the component
- * table is a dense array in that bit order — `table[CompIm]` would silently read
- * past the end. Always go through this mapping.
+ * CompBits are bit flags (CompAbs == 1, CompRe == 4, ...) while the component
+ * table is a dense array in that bit order, so indexing the table with a flag
+ * would silently read past its end. Every lookup goes through this mapping.
+ * @param[in] bit [unsigned] TODO
+ * @return [int] TODO
  */
 int compIndex( unsigned bit ) {
     switch ( bit ) {
@@ -160,14 +187,11 @@ int compIndex( unsigned bit ) {
     }
 }
 
-} // namespace
+}
 
 void EnvelopeHistorySet::build( SystemParameters& sys ) {
     histories.clear();
 
-    // One history per declared temporal envelope slot. The label is the slot
-    // name; the amplitude vector is read back from the system's envelope
-    // registry in sample().
     const auto& reg = sys.envelope_registry;
     for ( int i : reg.temporalSlots() ) {
         EnvelopeHistory h;
@@ -179,11 +203,6 @@ void EnvelopeHistorySet::build( SystemParameters& sys ) {
 void EnvelopeHistorySet::sample( SystemParameters& sys, SolverControl& ctl ) {
     const float t = (float)sys.p.t;
 
-    // temporal_envelope is rewritten by the solver thread every iteration
-    // (updateTemporal). Resizing only happens under ScopedSolverPause (apply/
-    // startup), so guarding the read with the display mutex prevents torn reads.
-    // Non-blocking: a solver publishing a frame must not freeze the GUI, and a
-    // skipped sample is harmless (the next frame records the next point).
     std::unique_lock<std::mutex> lock;
     if ( !ctl.lockDisplay( lock ) ) return;
 
@@ -225,11 +244,6 @@ void MatrixStatsSeries::rebuild( GuiContext& ctx ) {
     entries.clear();
     auto* eng = ctx.analysisEngine();
 
-    // Register a device-reducible stats channel per registry row, but only for
-    // the matrices the Overview actually displays while it is open; matrices the
-    // solver cannot reduce on device keep engine_idx = -1 and fall back to the
-    // display mirror in sample(). registered_ stays false while the window is
-    // closed, so the first open re-registers (sample()).
     registered_ = ( eng && ctx.windows.overview.open );
     if ( registered_ ) {
         ScopedSolverPause pause( ctx.solver_ctl );
@@ -258,15 +272,11 @@ void MatrixStatsSeries::rebuild( GuiContext& ctx ) {
 
 void MatrixStatsSeries::sample( GuiContext& ctx ) {
     if ( entries.empty() ) return;
-    // Only the Overview shows these stats: skip the mirror copies/scan entirely
-    // while it is closed (E1 subplan 05).
     if ( !ctx.windows.overview.open ) return;
-    // First frame after opening (or after a launch with it closed): register the
-    // device stats channels for the displayed matrices now.
     if ( !registered_ && ctx.analysisEngine() ) rebuild( ctx );
 
     std::unique_lock<std::mutex> lock;
-    if ( !ctx.solver_ctl.lockDisplay( lock ) ) return; // solver is publishing; retry next frame
+    if ( !ctx.solver_ctl.lockDisplay( lock ) ) return;
     auto* eng  = ctx.analysisEngine();
     const float t = (float)ctx.system().p.t;
     const bool mirror_scan = ( ++counter_ % kSampleEvery == 0 );
@@ -275,11 +285,9 @@ void MatrixStatsSeries::sample( GuiContext& ctx ) {
     for ( int i = 0; i < n; i++ ) {
         auto& e = entries[i];
 
-        // Preferred source: the shared store, sampled on the `stats` channel.
         if ( eng && e.engine_idx >= 0 ) {
             if ( const PHOENIX::Analysis::MatrixStatsSeries* s = eng->statsAt( e.engine_idx ) ) {
                 if ( !s->times.empty() ) {
-                    // Skip the copy when the store has not appended since last frame.
                     const std::uint64_t v = eng->statsVersion( e.engine_idx );
                     if ( v == e.engine_version ) continue;
                     e.engine_version = v;
@@ -296,7 +304,6 @@ void MatrixStatsSeries::sample( GuiContext& ctx ) {
             }
         }
 
-        // Fallback: strided scan of the display mirror (bounded cadence).
         if ( !mirror_scan ) continue;
         const auto& desc = ctx.matrices[i];
         if ( !desc.available ) continue;
@@ -331,8 +338,6 @@ void MatrixStatsSeries::sample( GuiContext& ctx ) {
 void OverviewWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
 
-    // Large enough for a stack of cards; still FirstUseEver, so a saved layout
-    // wins and the user's own size is remembered by imgui.ini.
     ImGui::SetNextWindowSize( ImVec2( 900, 700 ), ImGuiCond_FirstUseEver );
     beginWindow( ctx, "Overview##ovw", &open );
 
@@ -343,7 +348,6 @@ void OverviewWindow::render( GuiContext& ctx ) {
 
 std::vector<TabPage> OverviewWindow::tabs( GuiContext& ctx ) {
     (void)ctx;
-    // Labels keep their "##id" suffixes so the ImGui tab item IDs are unchanged.
     return {
         { "Envelopes##ovw_env", [this]( GuiContext& c ) { renderEnvelopes( c ); } },
         { "Panels##ovw_pan",    [this]( GuiContext& c ) { renderPanels( c ); } },
@@ -362,7 +366,6 @@ void OverviewWindow::renderEnvelopes( GuiContext& ctx ) {
     const int win = windowSamples( env_window_sel_, cap );
     for ( auto& h : histories ) h.hist_window = win;
 
-    // --- pinned toolbar: one row of groups, nothing floats over the data -----
     beginToolbarGroup( "Window" );
     (void)windowCombo( "##ovw_env_win", env_window_sel_, cap );
     attachTooltip( "Samples shown per envelope. All = the full retained buffer." );
@@ -372,8 +375,6 @@ void OverviewWindow::renderEnvelopes( GuiContext& ctx ) {
     beginToolbarGroup( "Components" );
     {
         const auto comps = standardComponents();
-        // Base segments on the first three canonical components; translate to
-        // the CompBits the rest of the GUI uses (|z|, Re, Im).
         unsigned local = 0;
         if ( env_mask_ & CompAbs ) local |= 1u << 0;
         if ( env_mask_ & CompRe )  local |= 1u << 1;
@@ -407,8 +408,6 @@ void OverviewWindow::renderEnvelopes( GuiContext& ctx ) {
     ImGui::InputTextWithHint( "##ovw_env_filter", "Search envelopes...", env_filter_, sizeof( env_filter_ ) );
     endToolbarGroup();
 
-    // Capacity stays a one-click bubble: it is a buffer-sizing control, not a
-    // per-frame view option.
     toolbarBubbleBarBegin( ToolbarExpandMode::InlineOriginal );
     if ( !card_cap_ ) {
         if ( toolbarBubble( ICON_DATABASE, "Capacity##bb_ovw_cap" ) ) card_cap_ = true;
@@ -427,8 +426,6 @@ void OverviewWindow::renderEnvelopes( GuiContext& ctx ) {
         }
         ImGui::TextDisabled( "%s", bufferMemoryText( samples_used, bytes, std::max( 10, cap ) ).c_str() );
 
-        // Shrink under the display lock — a paused solver otherwise keeps the
-        // oversized deques until the next sample() push.
         if ( cap_changed && cap < old_cap ) {
             auto lock = ctx.solver_ctl.displayLock();
             ctx.env_histories.trimTo( cap );
@@ -437,15 +434,12 @@ void OverviewWindow::renderEnvelopes( GuiContext& ctx ) {
     }
     toolbarBubbleBarEnd();
 
-    // --- scrolling list of cards --------------------------------------------
     const float list_max  = std::max( 60.f, ImGui::GetContentRegionAvail().y - 8.f );
     float       list_pane = ( list_h_ > 0.f ) ? list_h_ : list_max;
-    if ( draggableSplitterV( "##ovw_env_split", list_pane, 60.f, list_max, /*pane_below=*/true ) )
+    if ( draggableSplitterV( "##ovw_env_split", list_pane, 60.f, list_max, true ) )
         list_h_ = list_pane;
     ImGui::BeginChild( "##ovw_env_list", ImVec2( 0.f, list_pane ), ImGuiChildFlags_None );
 
-    // Canonical component colours (|z|, Re, Im) so the legend text and the
-    // envelope curves can never drift from the shared component table.
     const auto comps   = standardComponents();
     const bool show_abs = ( env_mask_ & CompAbs ) != 0;
     const bool show_re  = ( env_mask_ & CompRe ) != 0;
@@ -457,8 +451,6 @@ void OverviewWindow::renderEnvelopes( GuiContext& ctx ) {
         return;
     }
 
-    // Build the visible cards first: the shared-Y option needs every card's
-    // range before anything is drawn.
     struct EnvCard {
         const EnvelopeHistory* h = nullptr;
         std::vector<float>     t, abs_v, re_v, im_v;
@@ -483,7 +475,6 @@ void OverviewWindow::renderEnvelopes( GuiContext& ctx ) {
         c.im_v.assign(  h.values_im.begin() + off, h.values_im.end() );
         c.t.assign(     h.times.begin()     + off, h.times.end()     );
 
-        // Normalize scales by the card's own |z| maximum (never 0).
         if ( env_normalize_ ) {
             const float m = std::max( 1e-30f, *std::max_element( c.abs_v.begin(), c.abs_v.end() ) );
             for ( float& v : c.abs_v ) v /= m;
@@ -585,7 +576,6 @@ void OverviewWindow::renderEnvelopes( GuiContext& ctx ) {
 }
 
 void OverviewWindow::renderPanels( GuiContext& ctx ) {
-    // --- pinned toolbar ------------------------------------------------------
     beginToolbarGroup( "Window" );
     (void)windowCombo( "##ovw_pan_win", panel_window_sel_, MatrixPanel::kMaxHist );
     attachTooltip( "History samples shown for every panel." );
@@ -600,11 +590,11 @@ void OverviewWindow::renderPanels( GuiContext& ctx ) {
 
     const float list_max  = std::max( 60.f, ImGui::GetContentRegionAvail().y - 8.f );
     float       list_pane = ( list_h_ > 0.f ) ? list_h_ : list_max;
-    if ( draggableSplitterV( "##ovw_pan_split", list_pane, 60.f, list_max, /*pane_below=*/true ) )
+    if ( draggableSplitterV( "##ovw_pan_split", list_pane, 60.f, list_max, true ) )
         list_h_ = list_pane;
     ImGui::BeginChild( "##ovw_pan_list", ImVec2( 0.f, list_pane ), ImGuiChildFlags_None );
 
-    const auto comps = standardComponents(); // canonical series colours (|z|)
+    const auto comps = standardComponents();
     const ImVec4 dim_col = Theme::textDim();
 
     int shown = 0;
@@ -670,14 +660,11 @@ void OverviewWindow::renderMatrices( GuiContext& ctx ) {
         return;
     }
 
-    // --- pinned toolbar ------------------------------------------------------
     beginToolbarGroup( "History" );
     (void)toggleChip( "Show histories##ovw_hist", show_matrix_history_, Theme::accent() );
     attachTooltip( "Draw a max-|z| history mini-plot under each matrix card" );
     if ( show_matrix_history_ ) {
         ImGui::SameLine();
-        // inlineInt needs an int field, but the layout field stays float; edit a
-        // copy and write it back, clamping to [16, kMaxHist].
         int window_samples = (int)matrix_hist_window_;
         if ( inlineInt( "Window", "##ovw_mwin", &window_samples, 16,
                         (int)MatrixStatsEntry::kMaxHist, 160.f, "window %d" ) )
@@ -694,7 +681,7 @@ void OverviewWindow::renderMatrices( GuiContext& ctx ) {
 
     const float list_max  = std::max( 60.f, ImGui::GetContentRegionAvail().y - 8.f );
     float       list_pane = ( list_h_ > 0.f ) ? list_h_ : list_max;
-    if ( draggableSplitterV( "##ovw_mat_split", list_pane, 60.f, list_max, /*pane_below=*/true ) )
+    if ( draggableSplitterV( "##ovw_mat_split", list_pane, 60.f, list_max, true ) )
         list_h_ = list_pane;
     ImGui::BeginChild( "##ovw_mat_list", ImVec2( 0.f, list_pane ), ImGuiChildFlags_None );
 
@@ -731,7 +718,6 @@ void OverviewWindow::renderMatrices( GuiContext& ctx ) {
                 rightAligned( head, &dim_col );
             }
 
-            // 2x3 metric grid: readable at a glance, unlike the old single line.
             if ( ImGui::BeginTable( "##mtx_metrics", 3,
                                     ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoSavedSettings ) ) {
                 const auto cell = []( const char* label, const char* value ) {
@@ -784,6 +770,6 @@ void OverviewWindow::renderMatrices( GuiContext& ctx ) {
     ImGui::EndChild();
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

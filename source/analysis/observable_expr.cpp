@@ -1,3 +1,8 @@
+/**
+ * @file observable_expr.cpp
+ * @brief Lexer, recursive-descent parser and evaluator for observable expressions.
+ */
+
 #include "analysis/observable_expr.hpp"
 
 #include <cctype>
@@ -11,31 +16,53 @@ namespace PHOENIX::Analysis {
 
 namespace {
 
+/**
+ * @brief TODO
+ */
 using C = std::complex<double>;
 
+/**
+ * @brief One node of the parsed expression tree.
+ */
 struct Node {
-    enum class Kind { Num, Ident, Call, Unary, Binary } kind = Kind::Num;
-    double                       num = 0.0;
-    std::string                  name; ///< Ident or Call
-    char                         op = 0; ///< Unary / Binary
-    std::vector<Node>            kids;
+    /**
+     * @brief TODO
+     */
+    enum class Kind { Num, Ident, Call, Unary, Binary } kind = Kind::Num; ///< TODO
+    double                       num = 0.0; ///< TODO
+    std::string                  name; ///< Identifier or call target.
+    char                         op = 0; ///< Unary or binary operator.
+    std::vector<Node>            kids; ///< TODO
 };
 
-// ---------------------------------------------------------------------------
-// Lexer
-// ---------------------------------------------------------------------------
-
+/**
+ * @brief One lexical token.
+ */
 struct Token {
-    enum class Kind { End, Num, Ident, Op } kind = Kind::End;
-    double      num = 0.0;
-    std::string text;
-    char        op = 0;
+    /**
+     * @brief TODO
+     */
+    enum class Kind { End, Num, Ident, Op } kind = Kind::End; ///< TODO
+    double      num = 0.0; ///< TODO
+    std::string text; ///< TODO
+    char        op = 0; ///< TODO
 };
 
+/**
+ * @brief Splits an expression into numbers, identifiers and single-character operators.
+ */
 class Lexer {
    public:
+    /**
+     * @brief TODO
+     * @param[in] s [const std::string&] TODO
+     */
     explicit Lexer( const std::string& s ) : s_( s ) {}
 
+    /**
+     * @brief Returns the next token, or an End token at the end of the input.
+     * @return [Token] TODO
+     */
     Token next() {
         while ( i_ < s_.size() && std::isspace( (unsigned char)s_[i_] ) ) ++i_;
         Token t;
@@ -67,18 +94,26 @@ class Lexer {
     }
 
    private:
-    const std::string& s_;
-    std::size_t        i_ = 0;
+    const std::string& s_; ///< TODO
+    std::size_t        i_ = 0; ///< TODO
 };
 
-// ---------------------------------------------------------------------------
-// Recursive-descent parser
-// ---------------------------------------------------------------------------
-
+/**
+ * @brief Recursive-descent parser that builds a Node tree from the token stream.
+ */
 class ExprParser {
    public:
+    /**
+     * @brief TODO
+     * @param[in] s [const std::string&] TODO
+     */
     explicit ExprParser( const std::string& s ) : lex_( s ) { advance(); }
 
+    /**
+     * @brief Parses the whole input and rejects trailing tokens.
+     * @throws std::runtime_error TODO
+     * @return [Node] TODO
+     */
     Node parse() {
         Node n = parseAdd();
         if ( tok_.kind != Token::Kind::End ) throw std::runtime_error( "unexpected token '" + tokText() + "'" );
@@ -86,9 +121,13 @@ class ExprParser {
     }
 
    private:
-    Lexer lex_;
-    Token tok_;
+    Lexer lex_; ///< TODO
+    Token tok_; ///< TODO
 
+    /**
+     * @brief TODO
+     * @return [std::string] TODO
+     */
     std::string tokText() const {
         if ( tok_.kind == Token::Kind::Ident ) return tok_.text;
         if ( tok_.kind == Token::Kind::Op ) return std::string( 1, tok_.op );
@@ -96,9 +135,21 @@ class ExprParser {
         return "<end>";
     }
 
+    /**
+     * @brief TODO
+     */
     void advance() { tok_ = lex_.next(); }
+    /**
+     * @brief TODO
+     * @param[in] c [char] TODO
+     * @return [bool] TODO
+     */
     bool isOp( char c ) const { return tok_.kind == Token::Kind::Op && tok_.op == c; }
 
+    /**
+     * @brief TODO
+     * @return [Node] TODO
+     */
     Node parseAdd() {
         Node n = parseMul();
         while ( isOp( '+' ) || isOp( '-' ) ) {
@@ -114,6 +165,10 @@ class ExprParser {
         return n;
     }
 
+    /**
+     * @brief TODO
+     * @return [Node] TODO
+     */
     Node parseMul() {
         Node n = parsePow();
         while ( isOp( '*' ) || isOp( '/' ) ) {
@@ -129,6 +184,10 @@ class ExprParser {
         return n;
     }
 
+    /**
+     * @brief TODO
+     * @return [Node] TODO
+     */
     Node parsePow() {
         Node base = parseUnary();
         if ( isOp( '^' ) ) {
@@ -137,12 +196,16 @@ class ExprParser {
             r.kind = Node::Kind::Binary;
             r.op   = '^';
             r.kids.push_back( std::move( base ) );
-            r.kids.push_back( parsePow() ); // right-associative
+            r.kids.push_back( parsePow() );
             return r;
         }
         return base;
     }
 
+    /**
+     * @brief TODO
+     * @return [Node] TODO
+     */
     Node parseUnary() {
         if ( isOp( '-' ) ) {
             advance();
@@ -156,6 +219,11 @@ class ExprParser {
         return parsePrimary();
     }
 
+    /**
+     * @brief TODO
+     * @throws std::runtime_error TODO
+     * @return [Node] TODO
+     */
     Node parsePrimary() {
         if ( tok_.kind == Token::Kind::Num ) {
             Node n;
@@ -199,16 +267,22 @@ class ExprParser {
     }
 };
 
-// ---------------------------------------------------------------------------
-// Evaluation
-// ---------------------------------------------------------------------------
-
+/**
+ * @brief Column, row, physical coordinates and name resolution for one evaluation.
+ */
 struct EvalState {
-    const ObservableContext& ctx;
-    int                      col, row;
-    double                   cx, cy;
+    const ObservableContext& ctx; ///< TODO
+    int                      col, row; ///< TODO
+    double                   cx, cy; ///< TODO
 };
 
+/**
+ * @brief Evaluates one node, resolving identifiers against the context.
+ * Unknown identifiers fall back to the scalar lookup, unknown calls and division
+ * by zero both yield zero rather than throwing.
+ * @param[in] n [const Node&] TODO
+ * @param[in] st [const EvalState&] TODO
+ */
 C evalNode( const Node& n, const EvalState& st ) {
     switch ( n.kind ) {
         case Node::Kind::Num: return C( n.num, 0.0 );
@@ -238,7 +312,6 @@ C evalNode( const Node& n, const EvalState& st ) {
         }
         case Node::Kind::Call: {
             const std::string& f = n.name;
-            // in(<matrix>) / accessor: the argument is an identifier naming a matrix.
             if ( f == "in" || f == "out" ) {
                 if ( n.kids.size() == 1 && n.kids[0].kind == Node::Kind::Ident )
                     return st.ctx.matrixValue( n.kids[0].name, st.col, st.row );
@@ -281,30 +354,36 @@ C evalNode( const Node& n, const EvalState& st ) {
     return C( 0.0, 0.0 );
 }
 
+/**
+ * @brief Collects the identifiers referenced by a tree, in encounter order.
+ * @param[in] n [const Node&] TODO
+ * @param[in,out] out [std::vector<std::string>&] TODO
+ * @note Call names are function names, so only their arguments are collected.
+ */
 void collectIdentifiers( const Node& n, std::vector<std::string>& out ) {
     if ( n.kind == Node::Kind::Ident ) {
         for ( const std::string& s : out )
             if ( s == n.name ) return;
         out.push_back( n.name );
     }
-    // Call names are functions, not identifiers; only their arguments matter.
     for ( const Node& k : n.kids ) collectIdentifiers( k, out );
 }
 
-} // namespace
+}
 
-// ---------------------------------------------------------------------------
-
+/**
+ * @brief Type-erased tree and identifier list behind an ObservableExpr.
+ */
 struct ObservableExpr::Impl {
-    Node                     root;
-    std::vector<std::string> identifiers;
-    bool                     valid = false;
+    Node                     root; ///< TODO
+    std::vector<std::string> identifiers; ///< TODO
+    bool                     valid = false; ///< TODO
 };
 
 ObservableExpr::ObservableExpr() : impl_( std::make_unique<Impl>() ) {}
 ObservableExpr::~ObservableExpr() = default;
 ObservableExpr::ObservableExpr( ObservableExpr&& ) noexcept = default;
-ObservableExpr& ObservableExpr::operator=( ObservableExpr&& ) noexcept = default;
+ObservableExpr& ObservableExpr::operator=( ObservableExpr&& ) noexcept = default; ///< TODO
 
 bool ObservableExpr::parse( const std::string& text, ObservableExpr& out, std::string& error ) {
     out = ObservableExpr();
@@ -334,4 +413,4 @@ std::complex<double> ObservableExpr::eval( const ObservableContext& ctx, int col
     return evalNode( impl_->root, st );
 }
 
-} // namespace PHOENIX::Analysis
+}

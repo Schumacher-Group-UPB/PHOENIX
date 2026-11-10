@@ -26,23 +26,19 @@ struct RenderWindow {
     int              fps       = 0; ///< instantaneous frames per second.
 
     /**
-     * @brief Create the OS window and apply the app icon.
-     *
-     * vsync=false is used by popout windows: N vsynced windows pumped in
-     * sequence on one thread would serialize into N*16ms per frame, so the
-     * secondary windows use a framerate limit instead.
-     *
-     * @param width  window width in pixels.
-     * @param height window height in pixels.
-     * @param title  window title.
-     * @param vsync  enable vertical sync (else a 60 fps limit).
+     * @brief Creates the OS window and applies the app icon.
+     * Every OS window — the main surface and each popped-out panel — is created
+     * here, so the icon is applied in this one place. Popouts pass vsync=false: N
+     * vsynced windows pumped in sequence on one thread would serialize into
+     * N*16 ms per frame, so they use a framerate limit instead.
+     * @param[in] width [unsigned] TODO
+     * @param[in] height [unsigned] TODO
+     * @param[in] title [const char*] TODO
+     * @param[in] vsync [bool] Enable vertical sync; otherwise the window is capped at 60 fps.
      */
     void create( unsigned width, unsigned height, const char* title, bool vsync = true ) {
         window.create( sf::VideoMode( { width, height } ), title,
                        sf::Style::Default, sf::State::Windowed, sf::ContextSettings( 0, 0, 1, 2, 0 ) );
-        // The embedded logo becomes this window's icon. Every OS window — the
-        // main surface and each popped-out panel — goes through create(), so a
-        // single call here covers them all.
         applyAppIcon( window );
         if ( vsync )
             window.setVerticalSyncEnabled( true );
@@ -51,8 +47,8 @@ struct RenderWindow {
     }
 
     /**
-     * @brief Restart the frame clock and refresh frametime/fps.
-     * @return the elapsed time since the previous tick.
+     * @brief Restarts the frame clock and refreshes frametime and fps.
+     * @return [sf::Time] The time elapsed since the previous tick.
      */
     sf::Time tick() {
         const sf::Time dt = clock.restart();
@@ -62,6 +58,6 @@ struct RenderWindow {
     }
 };
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

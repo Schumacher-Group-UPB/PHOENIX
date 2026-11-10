@@ -1,3 +1,8 @@
+/**
+ * @file plot_controls.cpp
+ * @brief Shared plot controls, the drag-or-edit primitives and the file-export helpers.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/widgets/plot_controls.hpp"
@@ -16,44 +21,44 @@
 #include <vector>
 
 #include "imgui.h"
-#include "imgui_internal.h" // SeparatorEx / ImGuiSeparatorFlags_Vertical (not exposed in imgui.h)
+#include "imgui_internal.h"
 #include "implot.h"
 
-#include "system/system_parameters.hpp" // sys.filehandler (exportDir forwarder)
-#include "gui/core/colormap_store.hpp"  // ColormapStore::combo
-#include "gui/core/theme_palette.hpp"   // Theme:: colours (no hardcoded literals)
-#include "gui/widgets/controls.hpp"     // chip / segmented / inline-field library
+#include "system/system_parameters.hpp"
+#include "gui/core/colormap_store.hpp"
+#include "gui/core/theme_palette.hpp"
+#include "gui/widgets/controls.hpp"
 
 namespace PHOENIX::Gui {
 
 namespace {
 
-// History-buffer control clamps. Shared by historyWindowRow (window + capacity)
-// and bufferCapRow (capacity only) so a buffer whose cap is edited outside a
-// display-window row gets the same lower clamps. There is no upper ceiling.
-constexpr int kMinHistoryWindow  = 10; // lower clamp for window AND capacity
-constexpr int kMinMaxDiv2        = 16; // floor for the ÷2 button
+constexpr int kMinHistoryWindow  = 10; ///< Lower clamps for the history buffer controls; there is no upper ceiling. Shared by historyWindowRow() (window and capacity) and bufferCapRow() (capacity only), so a capacity edited outside a display-window row gets the same floor.
+constexpr int kMinMaxDiv2        = 16; ///< floor for the ÷2 button
 
-// Single-letter label for the compact variant, in CompBits order.
+/**
+ * @brief Single-letter label for the compact variant, in CompBits order.
+ * @param[in] idx [int] TODO
+ * @return [const char*] TODO
+ */
 const char* componentShortLabel( int idx ) {
     static const char* s_short[] = { "a", "\xc2\xb2", "R", "I", "\xcf\x86", "z" };
     return s_short[ std::clamp( idx, 0, (int)std::size( s_short ) - 1 ) ];
 }
 
-// "drag to change · double-click to edit" tooltip attached to every
-// dragOrEdit* widget.
+/**
+ * @brief "drag to change · double-click to edit" tooltip attached to every dragOrEdit* widget.
+ */
 void attachDragTooltip() {
     attachTooltip( "drag to change (hold Shift for fine) \xc2\xb7 double-click to edit" );
 }
 
 /**
  * @brief Progressive drag sensitivity multiplier for the dragOrEdit* widgets.
- *
- * ImGui charges a fixed "speed" per pixel, which makes small parameters jump and
- * large ones crawl. Scale that speed by how far the mouse has travelled from the
- * press point: 1x for a nudge, up to ~100x for a long sweep. Holding Shift
- * divides it by ten for precise work. Returns 1 when not dragging, so it is inert
- * for every other widget.
+ * ImGui charges a fixed speed per pixel, which makes small parameters jump and large ones crawl, so
+ * the speed is scaled by the distance travelled from the press point: 1x for a nudge, up to ~100x
+ * for a long sweep, and a tenth of that while Shift is held. Returns 1 when not dragging.
+ * @return [float] TODO
  */
 float dragSensitivityScale() {
     if ( !ImGui::IsMouseDown( ImGuiMouseButton_Left ) ) return 1.0f;
@@ -64,12 +69,9 @@ float dragSensitivityScale() {
     return scale;
 }
 
-} // namespace
+}
 
 bool autoscaleButtons( const char* id, AxisFollow& f ) {
-    // Both axis follows are independent, so they use the library's multi-select
-    // segmented bar (the same pattern the matrix line-cut toolbar uses), tinted
-    // with the theme accent. Was two hand-tinted toggle buttons.
     const SegmentItem items[] = { { "Auto X", Theme::accent() }, { "Auto Y", Theme::accent() } };
     unsigned          mask    = ( f.x ? 1u : 0u ) | ( f.y ? 2u : 0u );
     const bool        changed = segmentedMulti( id, items, 2, mask );
@@ -92,17 +94,15 @@ void breakFollowOnInteraction( AxisFollow& f ) {
                              ImGui::IsMouseDragging( ImGuiMouseButton_Left ) ||
                              ImGui::IsMouseDragging( ImGuiMouseButton_Right );
     if ( !interacting ) {
-        // A double-click on the plot body resets the view (ImPlot behaviour);
-        // re-arm both axes to match, so follow resumes with the reset.
         if ( ImGui::IsMouseDoubleClicked( ImGuiMouseButton_Left ) && ImPlot::IsPlotHovered() )
             f.x = f.y = true;
         return;
     }
     const bool hx = ImPlot::IsAxisHovered( ImAxis_X1 );
     const bool hy = ImPlot::IsAxisHovered( ImAxis_Y1 );
-    if ( hx && !hy )        f.x = false;           // X-axis region only
-    else if ( hy && !hx )   f.y = false;           // Y-axis region only
-    else if ( ImPlot::IsPlotHovered() ) f.x = f.y = false; // 2-D body pan/zoom
+    if ( hx && !hy )        f.x = false;
+    else if ( hy && !hx )   f.y = false;
+    else if ( ImPlot::IsPlotHovered() ) f.x = f.y = false;
 }
 
 bool scaleControlsRow( const char* id, const ColormapStore& colormaps, ScaleControls& s,
@@ -142,7 +142,7 @@ bool scaleControlsRow( const char* id, const ColormapStore& colormaps, ScaleCont
 
 bool bufferCapRow( int& cap ) {
     cap = std::max( cap, kMinHistoryWindow );
-    const int kMaxCapacity = std::numeric_limits<int>::max(); // no hard ceiling; int is the only bound
+    const int kMaxCapacity = std::numeric_limits<int>::max();
 
     bool changed = false;
 
@@ -151,7 +151,7 @@ bool bufferCapRow( int& cap ) {
                    "When full the OLDEST entry is dropped (FIFO) - memory is the only practical bound." );
     ImGui::SameLine();
     ImGui::SetNextItemWidth( 70.f );
-    changed |= dragOrEditInt( "##max", &cap, 0.f, kMinHistoryWindow, kMaxCapacity ); // lower clamp, no ceiling
+    changed |= dragOrEditInt( "##max", &cap, 0.f, kMinHistoryWindow, kMaxCapacity );
 
     ImGui::SameLine();
     {
@@ -171,7 +171,6 @@ bool bufferCapRow( int& cap ) {
     return changed;
 }
 
-// "<used>/<cap> elements · ≈ <size>" memory text for a ring-buffer readout.
 std::string bufferMemoryText( std::size_t elements, std::size_t bytes, int cap ) {
     char buf[96];
     if ( cap > 0 )
@@ -204,8 +203,6 @@ bool historyWindowRow( const char* id, HistoryWindowControl& h, float slider_wid
     ImGui::SameLine();
     changed |= bufferCapRow( h.max );
 
-    // If the user was at "All" (window == old max) and grew or shrank the
-    // buffer, keep them at "All" — the intuitive behaviour when doubling.
     if ( h.max != old_max ) {
         changed = true;
         if ( h.window >= old_max ) h.window = h.max;
@@ -227,8 +224,6 @@ bool fftCadenceRow( const char* id, FftCadence& c ) {
     ImGui::SameLine();
     if ( inlineFloat( "Recompute", "##ivl", &c.interval_s, 130.f, "%.2fs" ) )
         changed = true;
-    // Compact drag field replaces the slider: clamp to the interval that was
-    // previously the slider's range.
     c.interval_s = std::clamp( c.interval_s, 0.05f, 10.0f );
 
     ImGui::PopID();
@@ -246,20 +241,26 @@ bool fftCadenceDue( const FftCadence& c, FftTimePoint& last, bool force ) {
 
 std::span<const CompInfo> standardComponents() {
     static const CompInfo s_comps[] = {
-        { "|z|",          { 1.00f, 1.00f, 1.00f, 1.f } }, // CompAbs
-        { "|z|\xc2\xb2",  { 0.75f, 0.75f, 0.75f, 1.f } }, // CompAbs2
-        { "Re",           { 0.30f, 1.00f, 0.30f, 1.f } }, // CompRe
-        { "Im",           { 1.00f, 0.50f, 0.10f, 1.f } }, // CompIm
-        { "arg",          { 0.40f, 0.80f, 1.00f, 1.f } }, // CompArg
-        { "z",            { 1.00f, 0.80f, 0.20f, 1.f } }, // CompZ (complex FFT input)
+        { "|z|",          { 1.00f, 1.00f, 1.00f, 1.f } },
+        { "|z|\xc2\xb2",  { 0.75f, 0.75f, 0.75f, 1.f } },
+        { "Re",           { 0.30f, 1.00f, 0.30f, 1.f } },
+        { "Im",           { 1.00f, 0.50f, 0.10f, 1.f } },
+        { "arg",          { 0.40f, 0.80f, 1.00f, 1.f } },
+        { "z",            { 1.00f, 0.80f, 0.20f, 1.f } },
     };
     return s_comps;
 }
 
-// The component toggles are a multi-select whose entries carry the standard
-// curve colours, which is exactly the library's segmented bar. Bit order is
-// preserved: item i is bit (1<<i), and disallowed entries are hidden by passing
-// allowed_mask through, so the mask argument keeps its documented meaning.
+/**
+ * @brief Multi-select segmented bar whose entries carry the standard curve colours.
+ * Bit order is preserved: item @p i is bit (1 << @p i), and disallowed entries are hidden by passing
+ * @param[in] id [const char*] TODO
+ * @param[in,out] mask [unsigned&] TODO
+ * @param[in] allowed_mask [unsigned] TODO
+ * @param[in] compact [bool] TODO
+ * @return [bool] TODO
+ * @p allowed_mask through, so the mask keeps the meaning documented for CompBits.
+ */
 bool componentSegmentedRow( const char* id, unsigned& mask, unsigned allowed_mask,
                             bool compact ) {
     const auto comps = standardComponents();
@@ -289,53 +290,71 @@ bool componentToggleRowCompact( const char* id, unsigned& mask, unsigned allowed
 
 namespace {
 
-// Last measured outer width of each toolbar group, keyed by the group label's
-// window-scoped ImGui id. The old wrap test used a caption-width guess, which
-// was far smaller than a group's real width and so wrapped too late; measuring
-// the group after it is drawn lets the NEXT row wrap before it overflows.
+/**
+ * @brief Last measured outer width of each toolbar group, keyed by its window-scoped id.
+ * Measuring the group after it is drawn lets the next row wrap before it overflows; a caption-width
+ * guess was far smaller than a group's real width and so wrapped too late.
+ * @return [std::unordered_map<ImGuiID, float>&] TODO
+ */
 std::unordered_map<ImGuiID, float>& toolbarGroupWidths() {
     static std::unordered_map<ImGuiID, float> s_widths;
     return s_widths;
 }
 
-// Group ids pushed by beginToolbarGroup and popped by endToolbarGroup (calls
-// are strictly nested), so end can file the measured width under the right key.
+/**
+ * @brief Ids pushed by beginToolbarGroup() and popped by endToolbarGroup(), strictly nested.
+ * @return [std::vector<ImGuiID>&] TODO
+ */
 std::vector<ImGuiID>& toolbarGroupStack() {
     static std::vector<ImGuiID> s_stack;
     return s_stack;
 }
 
-// Screen-space layout state for a row of multi-line groups (caption + controls).
-// ImGui's line-based SameLine() cannot align such groups: after a multi-line
-// group it resolves to the group's LAST line, not its top, so every group after
-// a separator drifts one line lower. These fields let the helpers place each
-// group explicitly instead of relying on CursorPosPrevLine.
+/**
+ * @brief Screen-space layout state for a row of multi-line toolbar groups.
+ * ImGui's line-based SameLine() resolves to a multi-line group's LAST line, so every group after a
+ * separator would drift one line lower; these fields place each group explicitly instead.
+ */
 struct ToolbarRowState {
     float row_top_y    = 0.0f;  ///< screen Y of the current row's caption top
     float row_bottom_y = 0.0f;  ///< screen Y of the deepest group bottom so far
     float last_right_x = 0.0f;  ///< screen X of the last placed group's right edge
-    bool  placed       = false;  ///< true when a separator already positioned the group
+    bool  placed       = false; ///< true when a separator already positioned the group
 };
+
+/**
+ * @brief The layout state of the toolbar row currently being built.
+ * @return [ToolbarRowState&] TODO
+ */
 ToolbarRowState& toolbarRow() {
     static ToolbarRowState s_state;
     return s_state;
 }
 
-// First-frame estimate, used until a group has been measured once. Deliberately
-// generous (caption + a couple of controls) so an unmeasured group errs toward
-// wrapping early rather than clipping.
+/**
+ * @brief First-frame width estimate, used until a group has been measured once.
+ * Deliberately generous (caption plus a couple of controls), so an unmeasured group errs toward
+ * wrapping early rather than clipping.
+ * @param[in] label [const char*] TODO
+ * @return [float] TODO
+ */
 float toolbarGroupEstimate( const char* label ) {
     return ImGui::CalcTextSize( label ? label : "" ).x + 120.f;
 }
 
-// Measured width of a group, or the fallback estimate before it has been drawn.
+/**
+ * @brief Measured width of a group, or the fallback estimate before it has been drawn.
+ * @param[in] label [const char*] TODO
+ * @param[in] key [ImGuiID] TODO
+ * @return [float] TODO
+ */
 float toolbarGroupWidth( const char* label, ImGuiID key ) {
     auto& widths = toolbarGroupWidths();
     auto  it     = widths.find( key );
     return ( it != widths.end() ) ? it->second : toolbarGroupEstimate( label );
 }
 
-} // namespace
+}
 
 void toolbarGroupBreakIfNeeded( float estimated_width ) {
     if ( ImGui::GetContentRegionAvail().x < estimated_width )
@@ -344,9 +363,6 @@ void toolbarGroupBreakIfNeeded( float estimated_width ) {
 
 void beginToolbarGroup( const char* label ) {
     ToolbarRowState& row = toolbarRow();
-    // The first group of a row (no separator already positioned it) defines the
-    // row top. Wrapping is owned by toolbarSeparator(next_label), which runs
-    // before this and left the cursor on the next row's first line.
     if ( !row.placed )
         row.row_top_y = ImGui::GetCursorScreenPos().y;
     row.placed = false;
@@ -355,8 +371,6 @@ void beginToolbarGroup( const char* label ) {
     ImGui::BeginGroup();
     if ( label && label[0] ) {
         const ImVec2 base = ImGui::GetCursorPos();
-        // Caption uses TextDisabled at normal size (the project has no small
-        // font helper); the controls sit on one line beneath it.
         ImGui::TextDisabled( "%s", label );
         ImGui::SetCursorPos( ImVec2( base.x, base.y + ImGui::GetTextLineHeightWithSpacing() ) );
     }
@@ -365,15 +379,11 @@ void beginToolbarGroup( const char* label ) {
 void endToolbarGroup() {
     ImGui::EndGroup();
     ToolbarRowState& row = toolbarRow();
-    // File this group's actual outer width for next frame's wrap decision.
     if ( !toolbarGroupStack().empty() ) {
         const ImGuiID key = toolbarGroupStack().back();
         toolbarGroupStack().pop_back();
         toolbarGroupWidths()[key] = ImGui::GetItemRectSize().x;
     }
-    // Record where the group ended so the separator can span it and the next
-    // group can be placed to its right. EndGroup leaves the cursor on the line
-    // BELOW the group, at the row's left edge — exactly where a wrap belongs.
     const ImVec2 group_max = ImGui::GetItemRectMax();
     row.last_right_x = group_max.x;
     row.row_bottom_y = std::max( row.row_bottom_y, group_max.y );
@@ -381,8 +391,6 @@ void endToolbarGroup() {
 
 bool draggableSplitterV( const char* id, float& pane_h, float min_h, float max_h, bool pane_below ) {
     const float thickness = 6.f;
-    // Clamped: ImGui asserts on a zero-size item and the content width is 0 for a
-    // frame when the host pane is squeezed shut.
     ImGui::InvisibleButton( id ? id : "##vsplit",
                             ImVec2( std::max( 1.f, ImGui::GetContentRegionAvail().x ), thickness ) );
     const bool active = ImGui::IsItemActive();
@@ -405,9 +413,6 @@ void toolbarSeparator( const char* next_label ) {
     ToolbarRowState& row = toolbarRow();
     const float      spacing = ImGui::GetStyle().ItemSpacing.x;
 
-    // Remaining width to the right of the last group. After endToolbarGroup the
-    // cursor sits at the row's left edge, so recover the last group's right edge
-    // from the content-region width.
     const float line_start_x = ImGui::GetCursorScreenPos().x;
     const float avail_right  = ImGui::GetContentRegionAvail().x - ( row.last_right_x - line_start_x );
 
@@ -415,15 +420,12 @@ void toolbarSeparator( const char* next_label ) {
         const ImGuiID key = ImGui::GetID( next_label );
         const float   w   = toolbarGroupWidth( next_label, key );
         if ( avail_right < w + spacing ) {
-            // Wrap: EndGroup already advanced the cursor to the next row's top.
             row.row_bottom_y = 0.0f;
             row.placed       = false;
             return;
         }
     }
 
-    // Same row: draw a vertical divider to the right of the last group, then
-    // place the next group after it, top-aligned with the row.
     const float sep_x      = row.last_right_x + spacing;
     const float row_bottom = std::max( row.row_bottom_y, row.row_top_y );
     ImGui::GetWindowDrawList()->AddLine( ImVec2( sep_x, row.row_top_y ),
@@ -498,7 +500,7 @@ bool tableComboRow( const char* label, const char* id, const char* const* items,
 
 bool tableRadioRow( const char* label, const char* id, const char* const* names,
                     int count, int& idx, unsigned disabled_mask ) {
-    (void)id; // radio buttons derive their ids from their text labels
+    (void)id;
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex( 0 );
     ImGui::TextUnformatted( label );
@@ -512,8 +514,12 @@ std::string exportDir( const PHOENIX::SystemParameters& sys, ExportKind kind ) {
 
 namespace {
 
-// Replace every byte that is not a legal Windows filename guard with '_'.
-// stripImGuiId() runs first so the "##id" suffix cannot leak into the name.
+/**
+ * @brief Replaces every byte outside [A-Za-z0-9+._-] with '_' for use in a filename.
+ * stripImGuiId() runs first so a "##id" suffix can never leak into the name.
+ * @param[in] s [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string sanitiseFileComponent( const std::string& s ) {
     std::string out = stripImGuiId( s );
     for ( char& c : out ) {
@@ -524,7 +530,7 @@ std::string sanitiseFileComponent( const std::string& s ) {
     return out;
 }
 
-} // namespace
+}
 
 std::string exportFileName( const std::string& window, const std::string& matrix,
                             double t, const char* kind, const char* ext ) {
@@ -565,8 +571,11 @@ void exportStatusLine( std::string& msg, float& age ) {
 
 namespace {
 
-// RFC-4180 field escaping: quote only when the field contains a separator,
-// quote, newline or carriage return; embedded quotes are doubled.
+/**
+ * @brief RFC-4180 field escaping: quotes only when the field holds a separator, quote or newline.
+ * @param[in] s [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string csvField( const std::string& s ) {
     const bool quote = s.find_first_of( ",\"\n\r" ) != std::string::npos;
     if ( !quote ) return s;
@@ -581,7 +590,7 @@ std::string csvField( const std::string& s ) {
     return out;
 }
 
-} // namespace
+}
 
 bool writeCsvFile( const std::string& path,
                    const std::vector<std::string>& header,
@@ -602,6 +611,6 @@ bool writeCsvFile( const std::string& path,
     return f.good();
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

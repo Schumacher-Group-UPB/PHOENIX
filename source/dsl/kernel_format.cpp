@@ -1,11 +1,13 @@
+/**
+ * @file kernel_format.cpp
+ * @brief Catalog-to-Slang type mapping and precision ranking.
+ */
+
 #include "dsl/kernel_format.hpp"
 
 #include <cstdint>
 
 namespace PHOENIX::DSL {
-
-// vectorTypeName / vectorMemberName are header-only inline (kernel_format.hpp);
-// the always-built main binary (DeviceArguments) needs them with PHOENIX_DSL=OFF.
 
 std::string slangElementType( VectorType t ) {
     switch ( t ) {
@@ -30,8 +32,6 @@ bool vectorTypeFromString( const std::string& s, VectorType& out ) {
 }
 
 int vectorRank( VectorType t ) {
-    // A single rank scale shared by real, int and complex (rank is comparable
-    // within a family; int precision is not subject to the fp ceiling).
     switch ( t ) {
         case VectorType::Int32: return 0;
         case VectorType::Int64: return 1;
@@ -69,4 +69,4 @@ const char* precisionCeilingName( PrecisionCeiling c ) {
     return "?";
 }
 
-} // namespace PHOENIX::DSL
+}

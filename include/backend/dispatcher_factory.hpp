@@ -2,13 +2,7 @@
 
 /**
  * @file dispatcher_factory.hpp
- * @brief The one place that maps a `--backend` selection onto a concrete
- *        Dispatcher.
- *
- * Every backend is behind its own PHOENIX_BACKEND_* compile definition and
- * appears both here and in BackendRegistry::all() (include/backend/backend.hpp)
- * — those two lists must stay in sync, which is why the factory validates
- * against the registry instead of keeping its own idea of what exists.
+ * @brief Maps a `--backend` selection onto a concrete Dispatcher.
  */
 
 #include <memory>
@@ -20,11 +14,16 @@ class Dispatcher;
 class Solver;
 
 /**
- * @brief Creates the dispatcher for `backend` (a BackendRegistry key, e.g. "cuda").
- * An empty name selects BackendRegistry::defaultBackend(). Throws
- * std::runtime_error with the available-backend list when the name is unknown
- * or its backend was not compiled in.
+ * @brief Creates the dispatcher for @p backend, a BackendRegistry key such as "cuda".
+ * The registry check runs first so an unknown name and a known-but-not-compiled backend produce
+ * the same message. On a multi-backend build an unloadable CUDA runtime falls back to Vulkan
+ * only for an implicit (empty) selection; it is the gate before any CUDA import is touched.
+ * @param[in] backend [const std::string&] TODO
+ * @param[in,out] solver [Solver&] TODO
+ * @throws std::runtime_error TODO
+ * @return [std::unique_ptr<Dispatcher>] TODO
+ * @note An empty name selects BackendRegistry::defaultBackend().
  */
 std::unique_ptr<Dispatcher> makeDispatcher( const std::string& backend, Solver& solver );
 
-} // namespace PHOENIX
+}

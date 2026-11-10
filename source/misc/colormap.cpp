@@ -1,3 +1,8 @@
+/**
+ * @file colormap.cpp
+ * @brief Loads TXT and gnuplot palettes and expands them into a lookup table.
+ */
+
 #include <fstream>
 #include <cmath>
 #include <iostream>
@@ -64,7 +69,6 @@ void ColorPalette::readColorPaletteFromGnuplotDOTPAL( std::string filepath, int 
                 startfound = true;
                 i = 19;
             }
-            // Assuming Hex Colors
             if ( startfound ) {
                 int pos = str.find( "#" );
                 if ( pos > 0 && pos < 1E4 ) {
@@ -74,7 +78,6 @@ void ColorPalette::readColorPaletteFromGnuplotDOTPAL( std::string filepath, int 
                     int b = (int)std::strtol( str.substr( 4, 2 ).c_str(), NULL, 16 );
                     input_colors.push_back( Color( r, g, b ) );
                 }
-                // Assuming 0-1 RGB range colors
                 else {
                     color.clear();
                     while ( i < str.size() && str.at( i ) == ' ' ) i++;

@@ -1,0 +1,235 @@
+---
+type: Architecture
+title: Integrators
+description: The data-driven Runge-Kutta scheme set, its tableau and step plans, the SSFM exception, and how --solver selects one.
+resource: include/solver/iterator/step_plan.hpp
+tags: [integrators, runge-kutta, tableau, ssfm, solver-selection]
+status: stable
+generated: { by: agent:phoenix-docs/1.0, at: 2026-11-10T00:00:00Z }
+---
+
+# What
+
+An *iterator* is a concrete `Solver` subclass that replaces the body of
+`step(bool variable_time_step)`. All but one are Runge-Kutta schemes described by
+data rather than hand-written stage sequences: a `ButcherTableau`
+(`include/solver/iterator/butcher_tableau.hpp`), a small `SchemeSpec`
+(`step_plan.hpp`), and a generated `StepPlan` that an `ExecutionStrategy` runs.
+`SSFM` (Split-Step Fourier) has no tableau and overrides `step()` outright.
+
+The schemes themselves drive the backend; how their launches are recorded and
+destroyed is [the solver](/architecture/solver.md), and the CLI clause that picks
+one is [the command line](/usage/cli.md).
+
+# How
+
+## The data model
+
+`RKTableau` holds `order`, `embedded_order`, the node times `c`, the stage rows
+`a` (with `a[stage]` the row that builds stage `stage`, 1-based), the solution
+weights `b` and the optional embedded weights `b_hat`. `errorRow()` returns
+`b - b_hat`, which is the adaptive error estimate; `format()` renders the aligned
+tableau printed in the start-up banner, so the displayed coefficients are the ones
+that run.
+
+`SchemeSpec` adds the policy the tableau cannot express:
+
+| Field | Meaning |
+| --- | --- |
+| `tableau` | The coefficients |
+| `shape` | `None`, `ExtraStage`, `NoExtraStage` — how an embedded pair places its error stage |
+| `adaptive` | True for an embedded pair |
+| `adaptive_power` | The exponent `adaptTimeStep` scales by: `1/(order+1)` in practice |
+| `fixed_stages`, `fixed_weights` | Optional override of the fixed-step solution row |
+
+`solutionStages()` returns the row length (`stages - 1` for `ExtraStage`),
+`maxStage()` returns the highest K index the scheme dispatches, and
+`solutionWeights()` falls back to `RKTableau::firstN(b, solutionStages())`.
+
+## Generating a plan
+
+`buildPlan(spec, adaptive)` produces a `StepPlan`: a `vector<StageAction>` over
+four verbs.
+
+| Verb | Effect |
+| --- | --- |
+| `CalculateK` | Evaluate the RHS into k-stage `index` at abscissa `w`, reading `Current` for stage 1 and `Buffer` otherwise |
+| `IntermediateSum` | `buffer = current + dt * Σ weights·k` for the next stage |
+| `FinalSum` | `current += dt * Σ weights·k`, completing the step |
+| `Error` | Accumulate the embedded error estimate |
+
+The fixed sequence is: for `i` in `1..S-1`, `CalculateK{i}` then
+`IntermediateSum{i}`; then `CalculateK{S}`; then `FinalSum{S}` with the solution
+weights. The adaptive sequences extend that prefix:
+
+- `NoExtraStage` (Cash-Karp, Fehlberg, NSRK78): the fixed prefix, then
+  `IntermediateSum{S}`, then `Error{errorRow()}`.
+- `ExtraStage` (Dormand-Prince, Bogacki-Shampine): the fixed prefix, then
+  `IntermediateSum{S}` with the solution weights, `CalculateK{maxStage}`,
+  `Error{errorRow()}`, and the same `IntermediateSum{S}` again.
+
+`buildPlan` throws `std::invalid_argument` for a malformed tableau or a scheme
+needing more than `kMaxStagesSupported = 16` stages, so an unsupported scheme
+fails at construction instead of mis-launching.
+
+`configureScheme()` (in `source/solver/iterator/integrator.cpp`) is the single
+consumer: it stores the tableau, records `is_adaptive_` and `adaptive_power_`,
+builds both plans and pre-renders the banner. The plans are built once in the
+constructor and never touched again, so replaying a step costs nothing.
+
+## Executing a plan
+
+`Solver::step()` (`source/solver/iterator/integrator.cpp`) is shared by every
+tableau scheme:
+
+```cpp
+if ( !adaptive ) {
+    dispatcher().solverSequence( true, [this] {
+        execution_strategy_->executeStep( fixed_plan_, false );
+    } );
+    return;
+}
+bool accept = false;
+do {
+    dispatcher().solverSequence( false, [this] {
+        execution_strategy_->executeStep( adaptive_plan_, true );
+    } );
+    accept = adaptTimeStep( adaptive_power_, false );
+    if ( accept ) swapBuffers();
+} while ( !accept );
+```
+
+`adaptive` is `variable_time_step && is_adaptive_`, so a fixed-step run of an
+embedded pair still takes the plain branch. `adaptTimeStep()` compares
+`rk_error` normalized by the wavefunction norm against the tolerance, rescales
+`dt` by `(tol/2 / error)^power` clamped to `[dt_min, dt_max]`, rejects the step
+when the error is too large, and pushes the new `dt` to the device.
+
+`ExecutionStrategy` (`include/solver/execution_strategy.hpp`) is the seam between
+the plan and the backend. `GlobalIntermediateStrategy` calls
+`dispatchPlan(dispatcher, plan)` (`include/backend/step_dispatch.hpp`), the
+runtime-index bridge that turns each `StageAction` into a call to the dispatcher's
+`calculateK<Index>`, `intermediateSumK<Index>` or `finalSumK<Index>` verb, which
+read and write the global-memory K-stage matrices.
+`FusedTiledStrategy` runs a whole fixed-step plan as one tiled kernel per subgrid
+and falls back to the sequential path for an adaptive plan, or when no tile fits
+the backend's `fusedSharedMemoryBudget()`. Both cases print a one-time warning;
+the no-fit verdict is cached on the dispatcher and the adaptive check is
+process-global, so neither repeats per step.
+`makeExecutionStrategy(mode, dispatcher)` maps `sequential`/`fused` (and `auto`,
+already resolved by then) to one of them.
+
+Because the strategy is called only while the plan **records** — once per subgrid
+— the virtual dispatch costs nothing per iteration.
+
+## What an iterator must declare
+
+A concrete iterator's constructor sets exactly these before calling
+`configureScheme()`:
+
+- `name_` and `description_` — the `--solver` key's human form and the banner
+  text;
+- `k_max_` — the highest K stage the scheme uses. It sizes the K-stage matrix
+  groups, so it must cover `SchemeSpec::maxStage()`;
+- `halo_size_` — the halo rings the subgrids carry. Each dispatched stage index
+  consumes one ring, so it must be at least that same highest stage;
+  `Solver::initialize()` rejects `halo_size_ < k_max_`, and
+  `currentHaloFor()` throws at dispatch time when a stage exceeds it;
+- the `SchemeSpec` (tableau + shape + adaptivity).
+
+The solver then derives the real device halo as
+`max(halo_size_, k_max_ * stencil_radius)` from the system's built-in stencil
+calls, so a radius-2 `9cell4th` Laplacian doubles the rings without the iterator
+knowing.
+
+## The scheme set
+
+| `--solver` key | Class | Stages (`k_max_`) | Order | Kind |
+| --- | --- | --- | --- | --- |
+| `RK4` | `RungeKutta4` | 4 | 4 | fixed |
+| `RK3` | `RungeKutta3` | 3 | 3 | fixed |
+| `Heun2` / `Heun3` | `Heun2`, `Heun3` | 2 / 3 | 2 / 3 | fixed |
+| `MP` | `MidPoint` | 3 | 2 | fixed |
+| `Ralston` / `Ralston3` / `Ralston4` | `Ralston`, `Ralston3`, `Ralston4` | 2 / 3 / 4 | 2 / 3 / 4 | fixed |
+| `Rule38` | `Rule38` | 4 | 3 | fixed |
+| `SSPRK3` | `SSPRK3` | 3 | 3 | fixed |
+| `HW` | `HouwenWray` | 3 | 3 | fixed |
+| `Nystroem` | `Nystroem` | 6 | 5 | fixed |
+| `Newton` | `Newton` | 1 | 1 | fixed, single stage |
+| `DP45` | `DormandPrince45` | 7 | 5(4) | embedded, extra stage |
+| `DP85` | `DormandPrince85` | 12 | 8(5) | embedded |
+| `BoSha` | `BogackiShampine` | 4 | 3(2) | embedded, extra stage |
+| `CashKarp` | `CashKarp` | 6 | 5(4) | embedded |
+| `Fehlberg2` / `Fehlberg5` | `Fehlberg2`, `Fehlberg5` | 3 / 6 | 2(1) / 5(4) | embedded |
+| `NSRK78` | `NSRK78` | 13 | 8(7) | embedded |
+| `SSFM` | `SSFM` | 0 | — | operator splitting |
+
+## SSFM
+
+`SSFM::step()` (`source/solver/iterator/split_step_fourier_method.cpp`) does not
+use a plan at all. It takes launch parameters for the full grid and, per step:
+
+1. forward-FFT every declared state component that has an FFT scratch buffer;
+2. launch the `LinearFourier` kernel (the exact half step in k space);
+3. inverse-FFT;
+4. launch the `Nonlinear` kernel (full step, current → buffer);
+5. forward-FFT, launch `LinearFourier` again, inverse-FFT;
+6. launch the `Independent` kernel (pulses, stochastic term, reservoir swap,
+   buffer → current).
+
+The three bodies come from the system document's `-- Kernel SSFM * --` blocks and
+are bound per component as `in_<name>` / `out_<name>`. `k_max_` and `halo_size_`
+are 0, `batchesFixedSteps()` returns false, and the banner reads "Not a
+Runge-Kutta method".
+
+## Selection
+
+Every scheme registers itself at static-initialization time with
+
+```cpp
+REGISTER_SOLVER( "DP45", DormandPrince45, true, "Dormand–Prince 5(4) ..." );
+```
+
+which fills `SolverFactory::register_solver()` (key → description, adaptivity,
+creator) and mirrors the metadata into `IteratorInfoRegistry` so host-only
+code can list schemes without device headers.
+`SolverFactory::create(system)` then instantiates `system.iterator`
+(`source/session/simulation_session.cpp`), with three gates:
+
+- `fused` and `auto` collapse to `sequential` for `SSFM` and for an embedded pair
+  whose adaptive stepping is actually on; the note naming the reason is printed
+  when the mode was explicitly `fused` (`auto` resolves silently);
+- `--solver SSFM` throws when the active document's `hasSsfm()` is false, listing
+  the available keys;
+- `--solver SSFM` with a non-periodic boundary warns that the spectral step wraps
+  and ignores the wall.
+
+`available_solvers()` is the same registry minus an unavailable `SSFM`, and is
+what the start-up banner and `--help` enumerate.
+
+## Adding a scheme
+
+Write a `.cuh` declaring the subclass, a `.cpp` setting `name_`, `description_`,
+`k_max_`, `halo_size_` and a `SchemeSpec`, call `configureScheme(spec)`, and end
+the file with `REGISTER_SOLVER(...)`. Nothing else needs editing: the plan, the
+banner, `--solver` parsing and the help listing all derive from that.
+
+# Why
+
+Schemes are data because the alternative — one hand-unrolled stage sequence per
+method — is where sign errors and off-by-one stage indices live, and because the
+same tableau has to serve both the fixed and the embedded-adaptive step. Keeping
+`k_max_`/`halo_size_` an explicit declaration is what lets the solver size the
+K-stage matrices and the halo map before any plan exists; the runtime check in
+`currentHaloFor()` exists because that declaration cannot be verified statically.
+
+# Examples
+
+```bash
+PHOENIX --system gpscalar --solver RK4 sequential --time 10 --output final psi
+PHOENIX --system gpscalar --solver BoSha adaptive tol 1e-5 --time 10 --output final psi
+PHOENIX --system nlse2d --solver SSFM --boundary periodic --time 10 --output final psi
+```
+
+The adaptive retry loop's effect on `dt`, together with the batching rules that
+can switch it off, is in [the solver](/architecture/solver.md).

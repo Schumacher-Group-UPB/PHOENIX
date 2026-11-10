@@ -14,34 +14,43 @@
 
 namespace PHOENIX {
 class SystemParameters;
-} // namespace PHOENIX
+}
 
 namespace PHOENIX::Gui {
 
 struct GuiContext;
 
 /**
- * @brief Owns the interactive dt-schedule editor.
+ * @brief Owns the interactive dt-schedule editor: a piecewise-constant timestep, where
+ * each trigger time (ps) switches the solver to the paired dt (ps).
  *
- * The schedule is a piecewise-constant timestep: at each trigger time (ps) the
- * solver switches to the paired dt (ps). This window draws it as a staircase on
- * a time axis with draggable handles, plus a synchronized row table, and commits
- * through the same registry descriptor / apply path as the Parameters window
- * (`--dt-adaptive`).
- *
- * The solver cursor into the schedule is monotonic, so triggers already behind
- * the current simulation time cannot take effect this run; they are drawn greyed
- * rather than hidden, and the shaded band left of the current time makes that
- * bound visible.
+ * Draws the schedule as a staircase with draggable handles plus a synchronized row
+ * table, and commits through the same registry descriptor / apply path as the
+ * Parameters window (`--dt-adaptive`).
+ * @note The solver cursor into the schedule is monotonic, so triggers already behind
+ * the current simulation time cannot take effect this run. They are drawn greyed
+ * rather than hidden, with a shaded band left of the current time.
  */
 class DtScheduleWindow {
    public:
     bool open = false; ///< whether the window is open
 
-    /** @brief Render the dt Schedule window body. */
+    /**
+     * @brief Draws the action bar, the schedule plot and the trigger table.
+     * The buffer is reseeded on every fresh open, since the live value can change
+     * while the window is closed (config load, Revert to Default). The plot rebinds
+     * ImPlot's click-to-fit to middle-double-click so left-double-click can add a
+     * point, and restores the binding unconditionally after the plot. Triggers left
+     * of the cursor are shown greyed: the solver's cursor is monotonic, so they
+     * cannot take effect this run.
+     * @param[in,out] ctx [GuiContext&] TODO
+     */
     void render( GuiContext& ctx );
 
    private:
+    /**
+     * @brief TODO
+     */
     using Entry = std::pair<Type::real, Type::real>; ///< (trigger ps, dt ps)
 
     std::vector<Entry> edit_; ///< edit buffer (kept sorted on commit)
@@ -50,18 +59,26 @@ class DtScheduleWindow {
     bool fit_next_ = false;   ///< reset the plot axes on the next frame
     int  selected_ = -1;      ///< index of the selected point, or -1
 
-    // Context-menu state (persists across frames while the popup is open).
-    double ctx_x_        = 0.0; ///< popup anchor time (ps)
-    double ctx_y_        = 0.0; ///< popup anchor dt (ps)
-    int    ctx_hover_pt_ = -1;  ///< point under the cursor at popup time, or -1
+    double ctx_x_        = 0.0; ///< context-menu anchor time (ps)
+    double ctx_y_        = 0.0; ///< context-menu anchor dt (ps)
+    int    ctx_hover_pt_ = -1;  ///< point under the cursor when the popup opened, or -1
 
-    /** @brief (Re)seed edit_ from the live schedule and sort it. */
+    /**
+     * @brief (Re)seed edit_ from the live schedule and sort it.
+     * @param[in,out] sys [SystemParameters&] TODO
+     */
     void loadFromSystem( SystemParameters& sys );
 
-    /** @brief Sort edit_ by (trigger, dt) and commit it through the registry. */
+    /**
+     * @brief Sort edit_ by (trigger, dt) and commit it through the registry.
+     * Uses the Parameters window's apply path: the registry setter under a solver
+     * pause (a no-op when no solver runs), a debounced dirty marker so a drag does
+     * not recompile per frame, then one timeline event.
+     * @param[in,out] ctx [GuiContext&] TODO
+     */
     void commit( GuiContext& ctx );
 };
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

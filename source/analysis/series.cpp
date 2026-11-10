@@ -1,3 +1,8 @@
+/**
+ * @file series.cpp
+ * @brief Time-series accumulation for tracked-point and tracked-cut readouts.
+ */
+
 #include "analysis/series.hpp"
 
 #include <algorithm>
@@ -34,7 +39,7 @@ void PointSeries::componentSamples( unsigned comp, int n, std::vector<float>& re
             im_out.push_back( values_im[i] );
         }
         complex_input = true;
-    } else { // SER_ABS | default
+    } else {
         fill( values_abs );
     }
 }
@@ -51,4 +56,4 @@ int CutSeries::windowFrames( int hist_window, int* offset ) const {
     return n;
 }
 
-} // namespace PHOENIX::Analysis
+}

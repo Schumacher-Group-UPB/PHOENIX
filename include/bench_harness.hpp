@@ -2,25 +2,12 @@
 
 /**
  * @file bench_harness.hpp
- * @brief Informal benchmark harness: runs a config matrix (one full runstring
- *        per line of a spec file) back-to-back with steady-state timing
- *        (warmup + recorded reps, median per-step wall time) and emits a compact
- *        comparison report (console table + appendable CSV under `baselines/`).
+ * @brief Informal benchmark harness: runs a config matrix back-to-back with
+ * steady-state timing and emits a compact comparison report.
  *
- * The appendable summary is `benchmark_harness_v2.csv`: schema v2 added
- * `spec_index` (the config's position in the spec file) and `config` (the
- * per-run runstring as written). The version lives in the file name, so an
- * older v1 file is never appended to with a different column set. An empty
- * per-kernel breakdown is written as an EMPTY cell (and printed as `n/a`), never
- * as a fake 0.000.
- *
- * No acceptance thresholds — results are informational. The per-kernel
- * breakdown reuses the BenchmarkExport aggregation, so the harness stays thin:
- * it drives the solver, times each step, and reduces the existing TimeIt
- * instrumentation.
- *
- * The implementation lives in source/bench_harness.cpp; it drives Solver
- * (solver.hpp is host-compiler safe).
+ * Each line of the spec file is one full runstring. Timing uses warmup plus recorded
+ * reps and a median per-step wall time; the report is a console table plus an
+ * appendable CSV under `baselines/`.
  */
 
 #include <string>
@@ -33,14 +20,16 @@ namespace PHOENIX::BenchHarness {
 
 /**
  * @brief Runs every config in system.harness.spec, one solver run per line, and
- *        appends the summary CSV to the resolved results dir.
- *
- * The results dir is system.harness.path, or
+ * appends the summary CSV to the resolved results dir.
+ * The results directory is the configured `out` path, or the data folder's benchmarks/ subfolder,
+ * and the per-config scratch tree lives under it. A config's SystemParameters and FileHandler are
+ * destroyed inside runOneConfig, so the scratch directory is removable once that returns.
+ * @param[in] system [const SystemParameters&] the parsed run configuration.
+ * @return [int] 0 on success; 1 when the spec or the output directory cannot be used, or no config
+ * completed.
+ * @note The results dir is system.harness.path, or
  * `<system.filehandler.outputPath>/benchmarks/` when empty.
- *
- * @param system  the parsed run configuration.
- * @return a process exit code.
  */
 int run( const SystemParameters& system );
 
-} // namespace PHOENIX::BenchHarness
+}

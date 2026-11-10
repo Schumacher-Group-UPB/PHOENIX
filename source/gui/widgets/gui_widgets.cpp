@@ -1,3 +1,8 @@
+/**
+ * @file gui_widgets.cpp
+ * @brief Shared ImGui building blocks: buttons, parameter editors and modal boxes.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/widgets/gui_widgets.hpp"
@@ -20,21 +25,32 @@
 namespace PHOENIX::Gui {
 
 namespace {
-// Per-descriptor edit buffers: hold an out-of-range value typed by the user so
-// the red validation border persists until the input is corrected (ImGui editors
-// otherwise snap back to the last committed value on the next frame).
-std::unordered_map<std::string, PHOENIX::ParamValue> g_param_edits;
 
-// Validation tint for an out-of-range edit: the theme's danger colour, kept
-// translucent so the field's text stays readable. Was a hardcoded literal.
+std::unordered_map<std::string, PHOENIX::ParamValue> g_param_edits; ///< Per-descriptor edit buffers. Holds an out-of-range value the user typed so the red validation border persists until the input is corrected: an ImGui editor otherwise snaps back to the last committed value on the next frame.
+
+/**
+ * @brief Validation tint for an out-of-range edit, translucent so the field text stays readable.
+ * @return [ImVec4] TODO
+ */
 ImVec4 invalidColor() { return Theme::withAlpha( Theme::danger(), 0.55f ); }
 
+/**
+ * @brief Whether @p v lies inside the descriptor's declared bounds.
+ * @param[in] d [const PHOENIX::ParameterDescriptor&] TODO
+ * @param[in] v [Type::real] TODO
+ * @return [bool] TODO
+ */
 bool inRealRange( const PHOENIX::ParameterDescriptor& d, Type::real v ) {
     if ( d.min && v < *d.min ) return false;
     if ( d.max && v > *d.max ) return false;
     return true;
 }
 
+/**
+ * @brief Renders the descriptor's bounds for the invalid-edit tooltip.
+ * @param[in] d [const PHOENIX::ParameterDescriptor&] TODO
+ * @return [std::string] TODO
+ */
 std::string rangeString( const PHOENIX::ParameterDescriptor& d ) {
     if ( d.min && d.max ) {
         char buf[96];
@@ -46,10 +62,13 @@ std::string rangeString( const PHOENIX::ParameterDescriptor& d ) {
     return "";
 }
 
-// Parameters that keep a plain typed input even though drag-or-edit is the
-// default for numeric fields (see the exclusion list in plot_controls.hpp):
-// dragging is meaningless or dangerous for exact structural values, restart
-// directives, enum-like integers (rendered as combos anyway) and the RNG seed.
+/**
+ * @brief Whether a parameter keeps a plain typed input instead of drag-or-edit.
+ * Dragging is meaningless or dangerous for exact structural values, restart directives, enum-like
+ * integers (rendered as combos anyway) and the RNG seed.
+ * @param[in] d [const PHOENIX::ParameterDescriptor&] TODO
+ * @return [bool] TODO
+ */
 bool keepsPlainInput( const PHOENIX::ParameterDescriptor& d ) {
     if ( d.structural || d.requires_restart ) return true;
     if ( d.choices && d.choices[0] != '\0' ) return true;
@@ -57,16 +76,24 @@ bool keepsPlainInput( const PHOENIX::ParameterDescriptor& d ) {
     return false;
 }
 
-// Starting drag speed from a value's order of magnitude: 1% of its leading
-// digit per pixel, so sub-unit values do not jump.
+/**
+ * @brief Starting drag speed for a value: 1% of its leading digit per pixel.
+ * @param[in] v [double] TODO
+ * @return [float] TODO
+ */
 float magnitudeDragSpeed( double v ) {
     const double m = std::fabs( v ) > 1e-12 ? std::fabs( v ) : 1e-12;
     return (float)( std::pow( 10.0, std::floor( std::log10( m ) ) ) * 0.01 );
 }
 
-// Per-parameter starting drag speed (value change per pixel, before the shared
-// acceleration ramp). Order: explicit descriptor step -> finite declared span
-// -> the live value's order of magnitude, so sub-unit parameters stop jumping.
+/**
+ * @brief Per-parameter starting drag speed, before the shared acceleration ramp.
+ * Explicit descriptor step first, then a finite declared span, then the live value's order of
+ * magnitude, so sub-unit parameters do not jump.
+ * @param[in] d [const PHOENIX::ParameterDescriptor&] TODO
+ * @param[in] v [double] TODO
+ * @return [float] TODO
+ */
 float paramDragSpeed( const PHOENIX::ParameterDescriptor& d, double v ) {
     if ( d.step > 0 ) return (float)d.step;
     if ( d.min && d.max ) {
@@ -76,7 +103,11 @@ float paramDragSpeed( const PHOENIX::ParameterDescriptor& d, double v ) {
     return magnitudeDragSpeed( v );
 }
 
-// Split a descriptor "v1 v2 ..." choices string into a stable C-string array.
+/**
+ * @brief Splits a "v1 v2 ..." choices string into a cached C-string array.
+ * @param[in] choices [const char*] TODO
+ * @return [const std::vector<const char*>&] TODO
+ */
 const std::vector<const char*>& choicesList( const char* choices ) {
     static std::unordered_map<std::string, std::vector<std::string>> storage;
     static std::vector<const char*> out;
@@ -90,7 +121,7 @@ const std::vector<const char*>& choicesList( const char* choices ) {
     for ( auto& s : strings ) out.push_back( s.c_str() );
     return out;
 }
-} // namespace
+}
 
 void attachTooltip( const char* fmt, ... ) {
     if ( !ImGui::IsItemHovered() ) return;
@@ -121,23 +152,15 @@ CadenceEdit cadenceEditor( const char* id, const PHOENIX::Cadence& cur, bool act
     CadenceEdit       out;
     out.value = cur;
 
-    // Accent frame border while this cadence is an explicit channel override.
-    // The default theme sets no frame border, so both the colour and the border
-    // size must be pushed for the tint to be visible.
     if ( active ) {
         ImGui::PushStyleColor( ImGuiCol_Border, Theme::withAlpha( Theme::accent(), 0.95f ) );
         ImGui::PushStyleVar( ImGuiStyleVar_FrameBorderSize, 1.5f );
     }
 
     ImGui::SetNextItemWidth( 110.f );
-    // Drag-or-edit: drag to change, double-click to type (same primitive the
-    // parameter table uses). Bound on the returned copy, not the live system.
-    // Iterations are a whole count of at least one; time-based cadences may not
-    // fall below one timestep (which is also what keeps them positive).
     if ( out.value.unit == PHOENIX::CadenceUnit::Iterations ) {
         int iv = (int)std::lround( (double)out.value.value );
         if ( iv < 1 ) iv = 1;
-        // One iteration per pixel at the ramp's 1x start.
         if ( dragOrEditInt( ( "##val" + base ).c_str(), &iv, 1.0f, 1,
                             std::numeric_limits<int>::max() ) ) {
             out.value.value = (Type::real)iv;
@@ -145,8 +168,6 @@ CadenceEdit cadenceEditor( const char* id, const PHOENIX::Cadence& cur, bool act
         }
     } else {
         double v = (double)out.value.value;
-        // Clamp to at least the current timestep magnitude, which also keeps the
-        // cadence from ever going negative.
         const double minv = (double)dt_ps > 0.0 ? (double)dt_ps : 0.0;
         if ( dragOrEditDouble( ( "##val" + base ).c_str(), &v, magnitudeDragSpeed( v ),
                                minv, std::numeric_limits<double>::max(), "%.6g" ) ) {
@@ -167,7 +188,6 @@ CadenceEdit cadenceEditor( const char* id, const PHOENIX::Cadence& cur, bool act
         out.value.unit = u == 1 ? PHOENIX::CadenceUnit::Picoseconds
                        : u == 2 ? PHOENIX::CadenceUnit::Seconds
                                 : PHOENIX::CadenceUnit::Iterations;
-        // Switching to iterations rounds the magnitude to a whole count.
         if ( out.value.unit == PHOENIX::CadenceUnit::Iterations )
             out.value.value = (Type::real)std::max( 1.0, std::round( (double)out.value.value ) );
         out.changed = true;
@@ -179,9 +199,6 @@ CadenceEdit cadenceEditor( const char* id, const PHOENIX::Cadence& cur, bool act
 bool labeledFloat( const char* label, const char* id, float& v, const char* format ) {
     ImGui::TextUnformatted( label );
     ImGui::SetNextItemWidth( -1.f );
-    // Delegates to the drag-or-edit primitive so call sites get
-    // drag-to-change and double-click-to-type.
-    // Unbounded, auto speed.
     return dragOrEditFloat( id, &v, 0.f, 0.f, 0.f, format );
 }
 
@@ -204,7 +221,14 @@ bool toggleButton( const char* label_off, const char* label_on, bool& state, ImV
 }
 
 namespace {
-// Shared tinted-button implementation for accentButton/dangerButton.
+
+/**
+ * @brief Shared tinted-button body for accentButton() and dangerButton().
+ * @param[in] label [const char*] TODO
+ * @param[in] size [const ImVec2&] TODO
+ * @param[in] base [ImVec4] TODO
+ * @return [bool] TODO
+ */
 bool tintedButton( const char* label, const ImVec2& size, ImVec4 base ) {
     ImGui::PushStyleColor( ImGuiCol_Button,        ImVec4( base.x, base.y, base.z, 0.85f ) );
     ImGui::PushStyleColor( ImGuiCol_ButtonHovered, ImVec4( base.x * 1.20f, base.y * 1.20f, base.z * 1.20f, 0.95f ) );
@@ -213,11 +237,9 @@ bool tintedButton( const char* label, const ImVec2& size, ImVec4 base ) {
     ImGui::PopStyleColor( 3 );
     return clicked;
 }
-} // namespace
+}
 
 bool accentButton( const char* label, const ImVec2& size ) {
-    // The primary action now follows the active theme's accent instead of a
-    // hardcoded green, so it tracks the compiled-in / selected theme.
     return tintedButton( label, size, Theme::accent() );
 }
 
@@ -226,9 +248,6 @@ bool dangerButton( const char* label, const ImVec2& size ) {
 }
 
 bool toggleSwitch( const char* id, bool& v ) {
-    // Thin forwarder to the shared, theme-aware switch (gui/widgets/controls.hpp).
-    // The old hardcoded green is gone: the ON fill now follows the active theme's
-    // accent, so the switch tracks whichever theme is compiled in.
     return switchControl( id, v );
 }
 
@@ -277,12 +296,9 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
     if ( deactivated ) *deactivated = false;
     if ( !d.get ) return std::nullopt;
 
-    // Gesture flags for the widget drawn below (drag/typed fields only).
     bool item_active = false;
     bool item_deactivated = false;
 
-    // The widget renders WITHOUT a visible label ("##…"); the caller draws the
-    // display name first so long labels are never clipped by the editor width.
     const std::string id = std::string( "##" ) + ( d.display_name ? d.display_name : "" );
     const auto buffer_it = g_param_edits.find( id );
 
@@ -300,9 +316,6 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
                 ImGui::SetNextItemWidth( -1.f );
                 edited = ImGui::InputDouble( id.c_str(), &v, 0.0, 0.0, "%.6g" );
             } else {
-                // Drag-or-edit with the registry's [min, max] as the widget
-                // clamp; validation below still runs for unbounded ranges. The
-                // starting speed is per-parameter (see paramDragSpeed).
                 const bool bounded = d.min && d.max;
                 ImGui::SetNextItemWidth( -1.f );
                 edited = dragOrEditDouble( id.c_str(), &v, paramDragSpeed( d, v ),
@@ -380,10 +393,6 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
         }
         case ParamType::Bool: {
             bool v = std::get<bool>( staged ? *staged : d.get( sys ) );
-            // Every boolean parameter now renders as the themed ON/OFF switch
-            // (the "##name" id doubles as the switch's id; the caller draws the
-            // display name). d.use_toggle no longer changes the widget, only the
-            // legacy call sites did.
             const bool changed = toggleSwitch( id.c_str(), v );
             if ( changed ) return ParamValue{ v };
             break;
@@ -391,12 +400,6 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
         case ParamType::String: {
             const std::string cur = std::get<std::string>( staged ? *staged : d.get( sys ) );
 
-            // An enumerated string parameter (--precision, ...) must never be a
-            // free-text box: its setter rejects anything off the list and falls
-            // back silently, so a typo only surfaces at launch. Same structure
-            // as the Int case above, except the current value is matched
-            // literally — the choices ARE the values here, not decimal
-            // renderings of them.
             if ( d.choices && d.choices[0] != '\0' ) {
                 const auto& opts = choicesList( d.choices );
                 int sel = -1;
@@ -423,8 +426,6 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
 }
 
 bool renderMessageBox( const char* id, const char* message, const char* ok_label ) {
-    // A fixed content width prevents TextWrapped from collapsing to a handful of
-    // characters per line inside an AlwaysAutoResize modal.
     ImGui::SetNextWindowContentSize( ImVec2( 420, 0 ) );
     if ( !ImGui::BeginPopupModal( id, nullptr, ImGuiWindowFlags_AlwaysAutoResize ) )
         return false;
@@ -459,6 +460,6 @@ ConfirmResult renderConfirmBox( const char* id, const char* message ) {
     return ConfirmResult::Open;
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

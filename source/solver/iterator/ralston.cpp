@@ -1,3 +1,8 @@
+/**
+ * @file ralston.cpp
+ * @brief Fixed-step Ralston 2nd-, 3rd- and 4th-order tableaus and their registrations.
+ */
+
 #include "solver/iterator/ralston.cuh"
 #include "solver/solver_factory.hpp"
 
@@ -36,7 +41,6 @@ Ralston3::Ralston3( SystemParameters& system ) : Solver( system ) {
 REGISTER_SOLVER( "Ralston3", Ralston3, false, "Ralston 3rd order method for time integration." );
 
 Ralston4::Ralston4( SystemParameters& system ) : Solver( system ) {
-    // Four stages (calculateK<1..4>, four final weights), so k_max/halo must be 4.
     k_max_ = 4;
     halo_size_ = 4;
     name_ = "Ralston 4";
@@ -58,4 +62,4 @@ Ralston4::Ralston4( SystemParameters& system ) : Solver( system ) {
 
 REGISTER_SOLVER( "Ralston4", Ralston4, false, "Ralston 4th order method for time integration." );
 
-} // namespace PHOENIX
+}

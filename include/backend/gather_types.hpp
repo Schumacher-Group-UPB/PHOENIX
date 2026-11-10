@@ -4,14 +4,7 @@
  * @file gather_types.hpp
  * @brief Backend-neutral request vocabulary for the batched sample gather.
  *
- * A tick's point/cut/window reads are expressed as a flat list of GatherRequest
- * values; packGatherRequests() validates them and lays them out inside ONE
- * staging buffer, so Dispatcher::gatherSamples() can issue the gather kernels
- * and a SINGLE device->host readback for the whole list.
- *
- * Host-compiler safe and device-free: nothing here reaches a backend header, so
- * the packing logic is unit-testable without a GPU (the point of keeping it out
- * of dispatcher.hpp).
+ * Host-only and device-free, so the packing logic is testable without a GPU.
  */
 
 #include <cstddef>
@@ -36,31 +29,26 @@ struct BatchRegion {
 };
 
 /**
- * @brief One gather job: a region of one full-grid source, written at a byte
- *        offset inside the shared staging buffer.
- *
- * `dst_offset` is assigned by packGatherRequests(); callers leave it at 0.
+ * @brief One gather job: a region of one full-grid source, written at a byte offset
+ * inside the shared staging buffer.
+ * @note `dst_offset` is assigned by packGatherRequests(); callers leave it at 0.
  */
 struct GatherRequest {
     void*        src_full = nullptr; ///< device address of the full-grid source
     std::uint32_t full_w = 0;        ///< source full-grid dimensions (row stride = full_w)
-    std::uint32_t full_h = 0;
+    std::uint32_t full_h = 0; ///< TODO
     BatchRegion   region;            ///< the region to gather
     std::size_t   dst_offset = 0;    ///< byte offset into the staging buffer (planner output)
     DSL::VectorType elem = DSL::VectorType::Complex32; ///< device element type
 };
 
 /**
- * @brief Assign byte offsets to @p requests in order and return the total
- *        staging-buffer size, or 0 when any request is invalid.
- *
- * A request is invalid when its source is null, its extent is empty, or its
- * region runs past the source bounds. The bounds check is what keeps a bad GUI
- * coordinate from reading out of the staging buffer; on 0 the caller must drop
- * the whole batch (the offsets are left untouched, so its state stays consistent).
- *
- * Pure host logic — no device access — which is why the request-combining rules
- * live here rather than in the Dispatcher.
+ * @brief Assigns byte offsets to @p requests in order and returns the staging size.
+ * @param[in,out] requests [std::vector<GatherRequest>&] TODO
+ * @return [std::size_t] 0 when any request is invalid (null source, empty extent or a region past the
+ * source bounds); the caller must then drop the whole batch, and no offset is changed.
+ * @note Pure host logic: the bounds check is what keeps a bad GUI coordinate from reading
+ * outside the buffer.
  */
 inline std::size_t packGatherRequests( std::vector<GatherRequest>& requests ) {
     for ( const GatherRequest& r : requests ) {
@@ -80,4 +68,4 @@ inline std::size_t packGatherRequests( std::vector<GatherRequest>& requests ) {
     return offset;
 }
 
-} // namespace PHOENIX
+}

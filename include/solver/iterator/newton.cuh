@@ -1,21 +1,24 @@
 #pragma once
-#include "solver/solver.hpp"
 
 /**
  * @file newton.cuh
  * @brief Fixed-step first-order (Euler/Newton) Runge-Kutta stepper.
  */
 
+#include "solver/solver.hpp"
+
 namespace PHOENIX {
 
-/** @brief Fixed-step first-order (Euler) stepper. */
+/**
+ * @brief Fixed-step first-order (Euler) stepper.
+ */
 class Newton : public Solver {
    public:
     /**
-     * @brief Construct the stepper.
-     * @param system  the run's parameters.
+     * @brief Constructs the stepper; @p system carries the run's parameters.
+     * @param[in,out] system [SystemParameters&] TODO
      */
     Newton( SystemParameters& system );
 };
 
-} // namespace PHOENIX
+}

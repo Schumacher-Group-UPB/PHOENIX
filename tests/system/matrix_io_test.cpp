@@ -1,9 +1,7 @@
-// matrix_io_test.cpp — host-only unit tests for the shared matrix I/O hub
-// (include/misc/matrix_io.hpp): the txt/npy/ash serialize+parse round-trip for
-// real and complex data, binary-mode file integrity, the header probe, and the
-// rejection of the retired MATLAB container.
-//
-// No CUDA, no Vulkan, no device.
+/**
+ * @file matrix_io_test.cpp
+ * @brief Pins the matrix I/O hub's round-trips, magics, header probe, and format tokens.
+ */
 
 #include <cmath>
 #include <cstdio>
@@ -28,24 +26,34 @@ static int g_checks = 0;
         }                                                               \
     } while ( 0 )
 
+/**
+ * @brief Returns the scratch directory the file-backed cases write into.
+ */
 static std::filesystem::path testDir() {
     const auto dir = std::filesystem::temp_directory_path() / "phoenix_matrix_io_test";
     std::filesystem::create_directories( dir );
     return dir;
 }
 
+/**
+ * @brief Builds a 2x3 complex matrix whose payload bytes include the text-mode newline values.
+ * @par Implementation
+ * The chosen values put 0x0A and 0x0D in the little-endian IEEE payload, so a text-mode
+ * write corrupts the file and the test notices.
+ */
 static MatrixData makeComplex() {
     MatrixData m;
     m.complex = true;
     m.rows    = 2;
     m.cols    = 3;
-    // Values chosen so the little-endian IEEE bytes of the payload exercise
-    // 0x0A / 0x0D byte values (the Windows text-mode newline bytes).
     m.cdata = { { 1.0000000000000002, 0.1 }, { -2.5, 0.2 }, { 0.3, -3.25 },
                 { 4.0, 0.4 },              { -5.5, 0.5 }, { 0.6, 6.75 } };
     return m;
 }
 
+/**
+ * @brief Builds a 2x3 real matrix for the round-trip cases.
+ */
 static MatrixData makeReal() {
     MatrixData m;
     m.complex = false;
@@ -55,6 +63,9 @@ static MatrixData makeReal() {
     return m;
 }
 
+/**
+ * @brief Compares two complex vectors element-wise.
+ */
 static bool equalComplex( const std::vector<Type::complex>& a, const std::vector<Type::complex>& b ) {
     if ( a.size() != b.size() ) return false;
     for ( std::size_t i = 0; i < a.size(); ++i )
@@ -62,6 +73,9 @@ static bool equalComplex( const std::vector<Type::complex>& a, const std::vector
     return true;
 }
 
+/**
+ * @brief Compares two real vectors element-wise.
+ */
 static bool equalReal( const std::vector<Type::real>& a, const std::vector<Type::real>& b ) {
     if ( a.size() != b.size() ) return false;
     for ( std::size_t i = 0; i < a.size(); ++i )
@@ -69,6 +83,9 @@ static bool equalReal( const std::vector<Type::real>& a, const std::vector<Type:
     return true;
 }
 
+/**
+ * @brief Pins that every format round-trips real and complex matrices in memory.
+ */
 static void testInMemory() {
     std::printf( "-- unit: in-memory round-trip --\n" );
     const MatrixFormat formats[] = { MatrixFormat::Txt, MatrixFormat::Npy, MatrixFormat::Ash };
@@ -95,6 +112,9 @@ static void testInMemory() {
     }
 }
 
+/**
+ * @brief Pins the npy and ash magic prefixes and that either parser accepts either container.
+ */
 static void testMagics() {
     std::printf( "-- unit: binary magics --\n" );
     const MatrixData m = makeComplex();
@@ -102,7 +122,6 @@ static void testMagics() {
     const auto       ash = serializeMatrix( MatrixFormat::Ash, m, -1, {} );
     CHECK( npy.size() > 6 && npy[0] == (char)0x93 && npy[1] == 'N' && npy[5] == 'Y', "npy magic" );
     CHECK( ash.size() > 8 && ash[0] == (char)0x93 && ash[1] == 'P' && ash[7] == 'X', "ash magic" );
-    // Both containers decode through either parser.
     MatrixData a, b;
     std::string err;
     CHECK( parseMatrix( MatrixFormat::Npy, ash, a, err ), "ash accepted by parseMatrix(npy)" );
@@ -110,6 +129,9 @@ static void testMagics() {
     CHECK( equalComplex( a.cdata, m.cdata ) && equalComplex( b.cdata, m.cdata ), "cross-magic values" );
 }
 
+/**
+ * @brief Pins that file round-trips survive binary-mode I/O for both dtypes.
+ */
 static void testFileRoundTrip() {
     std::printf( "-- unit: file round-trip (binary-mode integrity) --\n" );
     const auto dir = testDir();
@@ -134,6 +156,9 @@ static void testFileRoundTrip() {
     }
 }
 
+/**
+ * @brief Pins that the header probe reports shape and complexity without reading the payload.
+ */
 static void testProbe() {
     std::printf( "-- unit: header probe --\n" );
     const auto dir = testDir();
@@ -151,6 +176,9 @@ static void testProbe() {
     }
 }
 
+/**
+ * @brief Pins the accepted format tokens and the rejection of the retired MATLAB container.
+ */
 static void testFormatNames() {
     std::printf( "-- unit: format tokens --\n" );
     MatrixFormat f;
@@ -163,9 +191,11 @@ static void testFormatNames() {
     CHECK( !parseFormatToken( "", f ), "empty rejected" );
 }
 
+/**
+ * @brief Pins that the accessor and pointer serializers are byte-identical to the MatrixData forms.
+ */
 static void testFastSerializers() {
     std::printf( "-- unit: fast serializers --\n" );
-    // The accessor form must be byte-identical to the MatrixData form.
     const MatrixData c = makeComplex();
     const auto       c_md = serializeTextMatrix( c, -1, "LX 2 LY 2 DX 1 DY 1 TIME 0" );
     const auto       c_direct = serializeTextMatrixComplex(
@@ -179,7 +209,6 @@ static void testFastSerializers() {
         r.rows, r.cols, -1, {}, [&]( std::size_t i, std::size_t j ) { return r.rdata[i * r.cols + j]; } );
     CHECK( r_md == r_direct, "real text accessor == MatrixData" );
 
-    // serialize_binary_ptr() is byte-identical to serialize_binary().
     CHECK( serialize_binary_ptr( c.cdata.data(), c.rows, c.cols, "PHOENIX" ) ==
                serialize_binary( c.cdata, c.rows, c.cols, "PHOENIX" ),
            "complex binary ptr == vector" );
@@ -188,6 +217,9 @@ static void testFastSerializers() {
            "real binary ptr == vector" );
 }
 
+/**
+ * @brief Pins that the text and binary containers decode to the same values.
+ */
 static void testBinaryTextEquivalence() {
     std::printf( "-- unit: binary<->text value equivalence --\n" );
     const MatrixData src = makeComplex();
@@ -201,6 +233,9 @@ static void testBinaryTextEquivalence() {
     }
 }
 
+/**
+ * @brief Pins that the text format round-trips denormals, signed zero, and edge magnitudes exactly.
+ */
 static void testPrecisionRoundTrip() {
     std::printf( "-- unit: full-precision text round-trip --\n" );
     MatrixData m;
@@ -215,6 +250,9 @@ static void testPrecisionRoundTrip() {
     CHECK( equalReal( back.rdata, m.rdata ), "full precision round-trips exactly" );
 }
 
+/**
+ * @brief Runs every matrix I/O case and returns non-zero on any failed check.
+ */
 int main() {
     testInMemory();
     testMagics();

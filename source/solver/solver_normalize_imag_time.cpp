@@ -1,3 +1,7 @@
+/**
+ * @file solver_normalize_imag_time.cpp
+ * @brief Norm renormalization for imaginary-time propagation.
+ */
 
 #include "core/types.hpp"
 #include <cmath>
@@ -5,9 +9,6 @@
 #include "solver/solver.hpp"
 
 void PHOENIX::Solver::normalizeImaginaryTimePropagation() {
-    // The normalization targets are the declared state components annotated
-    // `& normalize` (GP marks the wavefunction and the reservoir); the
-    // annotation decides which components participate.
     for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
         if ( !c.normalize ) continue;
 

@@ -1,3 +1,8 @@
+/**
+ * @file envelope_preview.cpp
+ * @brief The editor's right column: preview controls, temporal plot and spatial drag canvas.
+ */
+
 #ifdef SFML_RENDER
 
 #include <algorithm>
@@ -74,8 +79,6 @@ void EnvelopeEditorManager::renderPreviewColumn( GuiContext& ctx, EnvelopeEditor
                 ImGui::SameLine();
                 if ( inlineDouble( "max", "##envpmax", &p.manual_max, 70.f, "%.2e" ) ) p.preview_dirty = true;
             }
-            // Preview time over [0, t_max]: drives the temporal weighting (when
-            // `Time` is on) AND any spatial movement.
             {
                 const float tmax = (float)( sys.t_max > 0.0 ? sys.t_max : 1.0 );
                 if ( p.preview_follow_sim ) p.preview_time = (float)sys.p.t;
@@ -125,37 +128,45 @@ void EnvelopeEditorManager::renderPreviewColumn( GuiContext& ctx, EnvelopeEditor
         renderTemporalPlot( ctx, p );
     }
 
-    ImGui::EndChild(); // right column
+    ImGui::EndChild();
 }
 
 namespace {
 
-// Complex temporal envelope value of a component at time tk. A constant
-// temporal component is a flat line at 1+0i; the other types evaluate their
-// analytic form directly (the same functions Envelope::updateTemporal uses).
+/**
+ * @brief Evaluates one temporal component at @p tk.
+ * Uses the same analytic functions as Envelope::updateTemporal so the plot cannot
+ * disagree with the solver; a constant component contributes a flat 1+0i.
+ * @param[in] t [const TemporalComponentEdit&] TODO
+ * @param[in] tk [float] TODO
+ * @return [Type::complex] TODO
+ */
 Type::complex temporalValueAt( const TemporalComponentEdit& t, float tk ) {
     switch ( t.type_idx ) {
         case 1: return Type::complex{ (Type::real)gaussian_envelope( (Type::real)tk, (Type::real)t.t0, (Type::real)t.sigma, (Type::real)t.freq ), 0.0 };
         case 2: return gaussian_complex_oscillator( (Type::real)tk, (Type::real)t.t0, (Type::real)t.sigma, (Type::real)t.freq );
         case 3: return Type::complex{ (Type::real)gaussian_oscillator( (Type::real)tk, (Type::real)t.t0, (Type::real)t.sigma, (Type::real)t.freq ), 0.0 };
-        default: return Type::complex{ 1.0, 0.0 }; // constant
+        default: return Type::complex{ 1.0, 0.0 };
     }
 }
 
-// A layer's amplitude is the host sum of its temporal components.
+/**
+ * @brief Sums a layer's temporal components at @p tk, which is its amplitude in the host evaluation.
+ * @param[in] comp [const SpatialComponentEdit&] TODO
+ * @param[in] tk [float] TODO
+ * @return [Type::complex] TODO
+ */
 Type::complex componentTemporalValueAt( const SpatialComponentEdit& comp, float tk ) {
     Type::complex acc{ 0.0, 0.0 };
     for ( const auto& t : comp.temporals ) acc += temporalValueAt( t, tk );
     return acc;
 }
 
-} // namespace
+}
 
 void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorPanel& p ) {
     auto& sys = ctx.system();
 
-    // Every enabled non-noise layer participates, constant-temporal ones too
-    // (they plot as a flat line at 1.0 instead of being silently dropped).
     std::vector<int> visible;
     for ( int ci = 0; ci < (int)p.components.size(); ci++ ) {
         const auto& comp = p.components[ci];
@@ -168,7 +179,7 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
         for ( int ci : visible ) {
             const auto& comp = p.components[ci];
             for ( const auto& t : comp.temporals ) {
-                if ( t.type_idx == 0 ) continue; // constant has no extent
+                if ( t.type_idx == 0 ) continue;
                 const float abs_s = std::abs( t.sigma ) < 1e-9f ? 1.f : std::abs( t.sigma );
                 const float lo = t.t0 - 4.f * abs_s;
                 const float hi = t.t0 + 4.f * abs_s;
@@ -196,8 +207,6 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
         ImPlot::SetupAxisLimits( ImAxis_X1, t_lo, t_hi, ImPlotCond_Always );
         ImPlot::SetupAxisLimits( ImAxis_Y1, -1.15, 1.15, ImPlotCond_Always );
 
-        // Superposition: complex sum of every visible component's temporal
-        // envelope, matching what the simulation stacks group by group.
         std::vector<float> xs( N_plot ), s_re( N_plot ), s_im( N_plot ), s_abs( N_plot );
         for ( int k = 0; k < N_plot; k++ ) {
             const float tk = t_lo + ( t_hi - t_lo ) * k / float( N_plot - 1 );
@@ -240,8 +249,6 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
                 ImPlot::PlotLine( lbl, xs.data(), yim.data(), N_plot, _s );
             }
 
-            // Only draw drag handles when this component is selected. They edit
-            // the layer's first temporal component (the primary one).
             if ( ci == p.selected_component && !comp.locked && !comp.temporals.empty() ) {
                 auto& t         = comp.temporals.front();
                 double t0_d     = (double)t.t0;
@@ -252,7 +259,6 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
                 if ( changed ) {
                     const double shift = t0_d - (double)t.t0;
                     t.t0 = (float)t0_d;
-                    // Keep sigma_lo/hi relative to t0
                     sigma_lo += shift; sigma_hi += shift;
                     p.preview_dirty = true;
                 }
@@ -273,7 +279,6 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
             }
         }
 
-        // Superposition overlay (drawn last so it reads on top of the components)
         if ( p.temporal_show_superpos ) {
             if ( p.temporal_show_abs ) {
                 ImPlotSpec _s; _s.LineColor = ImVec4( 1.f, 1.f, 1.f, 1.f ); _s.LineWeight = 2.f;
@@ -289,7 +294,6 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
             }
         }
 
-        // Current simulation time indicator (red, non-draggable)
         double t_now_d = (double)cur_t;
         { ImPlotSpec _s; _s.LineColor = ImVec4( 1.f, 0.2f, 0.2f, 0.9f ); _s.LineWeight = 1.5f;
           ImPlot::PlotInfLines( "t_now", &t_now_d, 1, _s ); }
@@ -311,7 +315,6 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
     const ImVec2 img_size = layout.img_size;
 
     const float uv_size = 1.0f / p.zoom_scale;
-    // SFML Y-flip: pan_v=0 → top of image → SFML GL v=1; same as MatrixPanel
     const ImVec2 uv0( p.pan_u,            1.0f - p.pan_v            );
     const ImVec2 uv1( p.pan_u + uv_size,  1.0f - p.pan_v - uv_size );
 
@@ -334,7 +337,6 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
         dl->AddRectFilled( img_cursor, img_p1, ImGui::GetColorU32( Theme::windowBg() ) );
     }
 
-    // InvisibleButton covers full layout space; interaction restricted to image bounds
     ImGui::InvisibleButton( "##canvas", ImVec2( full_w, full_h ) );
     const bool canvas_hovered = ImGui::IsItemHovered();
     const bool canvas_active  = ImGui::IsItemActive();
@@ -343,14 +345,11 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
     const bool   in_image = mp.x >= img_cursor.x && mp.x <= img_p1.x
                          && mp.y >= img_cursor.y && mp.y <= img_p1.y;
 
-    // Suppress panning while a component drag is active so the two interactions are exclusive.
     applyZoomPanInteraction( p.zoom_scale, p.pan_u, p.pan_v,
                              img_cursor, img_size,
                              canvas_hovered, canvas_active, in_image,
-                             /*allow_pan=*/ p.drag_mode == EnvelopeEditorPanel::DragMode::None );
+                             p.drag_mode == EnvelopeEditorPanel::DragMode::None );
 
-    // Coordinate helpers. V counts from the top of the drawn image; the quad is
-    // V-flipped so physical +y points up (data row 0 = -L/2 at the bottom).
     const float L_x = (float)sys.p.L_x, L_y = (float)sys.p.L_y;
     auto physToScreen = [&]( float phx, float phy ) -> ImVec2 {
         float u = ( phx + L_x * 0.5f ) / L_x;
@@ -367,7 +366,6 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
     {
         ImVec2 mouse = ImGui::GetIO().MousePos;
 
-        // Drag start - only when clicking inside the image (not the letterbox)
         if ( canvas_hovered && in_image && ImGui::IsMouseClicked( ImGuiMouseButton_Left )
              && p.drag_mode == EnvelopeEditorPanel::DragMode::None ) {
             const float hit_r = 10.f;
@@ -377,7 +375,7 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
             };
             for ( int ci = (int)p.components.size() - 1; ci >= 0; ci-- ) {
                 auto& comp = p.components[ci];
-                if ( comp.locked ) continue; // locked components cannot be dragged
+                if ( comp.locked ) continue;
                 ImVec2 center = physToScreen( comp.x, comp.y );
                 ImVec2 hx     = physToScreen( comp.x + comp.width_x, comp.y );
                 ImVec2 hy     = physToScreen( comp.x, comp.y + comp.width_y );
@@ -404,12 +402,10 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
             }
         }
 
-        // During drag - Y-flip: moving screen-down = physical-y decrease
         if ( p.drag_mode != EnvelopeEditorPanel::DragMode::None
              && p.drag_component >= 0 && p.drag_component < (int)p.components.size() ) {
             if ( ImGui::IsMouseDown( ImGuiMouseButton_Left ) ) {
                 auto& comp = p.components[p.drag_component];
-                // dx_phys: right=+; dy_phys: up=+ (the image is y-up, so screen down = -y)
                 float dx_phys = ( mouse.x - p.drag_start_mouse.x ) / ( p.zoom_scale * img_size.x ) * L_x;
                 float dy_phys = -( mouse.y - p.drag_start_mouse.y ) / ( p.zoom_scale * img_size.y ) * L_y;
                 if ( p.drag_mode == EnvelopeEditorPanel::DragMode::Move ) {
@@ -418,7 +414,6 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
                 } else if ( p.drag_mode == EnvelopeEditorPanel::DragMode::ResizeX ) {
                     comp.width_x = std::max( 0.01f, p.drag_start_wx + dx_phys );
                 } else if ( p.drag_mode == EnvelopeEditorPanel::DragMode::ResizeY ) {
-                    // Handle is at (x, y+wy); moving it up = increasing wy
                     comp.width_y = std::max( 0.01f, p.drag_start_wy + dy_phys );
                 }
                 p.preview_dirty = true;
@@ -456,7 +451,6 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
 
         const bool is_sel    = ( ci == p.selected_component );
         const bool is_locked = comp.locked;
-        // Locked: grey out handles to signal they can't be dragged
         ImU32 col_circle = is_locked ? ImGui::GetColorU32( Theme::withAlpha( Theme::textDim(), 130.f / 255.f ) )
                          : ( is_sel ? ImGui::GetColorU32( Theme::withAlpha( Theme::warning(), 200.f / 255.f ) )
                                     : ImGui::GetColorU32( Theme::withAlpha( Theme::accent(),  140.f / 255.f ) ) );
@@ -477,6 +471,6 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
                      p.zoom_scale, p.pan_u, p.pan_v );
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

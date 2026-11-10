@@ -2,13 +2,7 @@
 
 /**
  * @file csv.hpp
- * @brief Small, GUI-independent CSV / file-path helpers for PHOENIX::Analysis.
- *
- * The headless analysis engine must be able to write the same tables the GUI's
- * exports (Time Evolution, Kymograph, Overview) produce, without any GUI
- * dependency, so the writing primitives are here. They are pure host-side
- * std::filesystem/std::fstream code with no ImGui, no solver and no
- * DeviceMatrix dependency.
+ * @brief GUI-independent CSV and path helpers for the analysis writers.
  */
 
 #include <string>
@@ -17,27 +11,32 @@
 namespace PHOENIX::Analysis {
 
 /**
- * @brief Replace every byte that is not a legal Windows filename character with '_'
- * and strip an ImGui "##id" suffix, so a label like "Psi+ @ (100, 50)##tev"
- * becomes a safe file component. Mirrors Gui::sanitiseFileComponent exactly.
+ * @brief Makes @p s safe as one filename component and strips an ImGui "##id" suffix.
+ * @param[in] s [const std::string&] TODO
+ * @return [std::string] TODO
+ * @note Mirrors Gui::sanitiseFileComponent; the two must stay byte-identical.
  */
 std::string sanitiseFileComponent( const std::string& s );
 
 /**
- * @brief "<dir>/<name>" with collision avoidance: if the target exists, "_2", "_3", …
- * is inserted before the extension, so two exports at the same simulation time
- * never silently overwrite one another. Mirrors Gui::uniqueExportPath.
+ * @brief Appends a numeric suffix until the candidate path is free.
+ * @param[in] dir [const std::string&] TODO
+ * @param[in] fname [const std::string&] TODO
+ * @return [std::string] TODO
+ * @note Mirrors Gui::uniqueExportPath; the two must stay byte-identical.
  */
 std::string uniqueExportPath( const std::string& dir, const std::string& fname );
 
 /**
- * @brief Write a CSV table (`header` then one line per `rows` entry) to `path`.
- * RFC-4180 quoting: a field is wrapped in quotes when it contains a comma,
- * quote, newline or CR; embedded quotes are doubled. Returns false when the
- * file cannot be opened. Mirrors Gui::writeCsvFile.
+ * @brief Writes @p header and one CSV line per entry of @p rows, quoting per RFC 4180.
+ * @param[in] path [const std::string&] TODO
+ * @param[in] header [const std::vector<std::string>&] TODO
+ * @param[in] rows [const std::vector<std::vector<std::string>>&] TODO
+ * @return [bool] false when @p path cannot be opened.
+ * @note Mirrors Gui::writeCsvFile; the two must stay byte-identical.
  */
 bool writeCsvFile( const std::string& path,
                    const std::vector<std::string>& header,
                    const std::vector<std::vector<std::string>>& rows );
 
-} // namespace PHOENIX::Analysis
+}

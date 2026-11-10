@@ -1,9 +1,10 @@
-// envelope_emitter_test.cpp — host-only unit tests for the DSL envelope
-// emitter (dsl/envelope_emitter.hpp): the generated helper, the body rewrite,
-// the input/scalar surgery, and that an EMPTY env_slots leaves the emitted
-// source untouched (the pure-cached path).
-//
-// No CUDA, no Vulkan, no device.
+/**
+ * @file envelope_emitter_test.cpp
+ * @brief Host-only unit tests for the DSL envelope emitter.
+ *
+ * Covers the generated helper, the body rewrite, the input and scalar surgery,
+ * and that an empty @c env_slots leaves the emitted source untouched.
+ */
 
 #include <cstdio>
 #include <stdexcept>
@@ -26,11 +27,12 @@ static int g_checks = 0;
         }                                                               \
     } while ( 0 )
 
+/** @brief True when @p hay contains @p needle. */
 static bool has( const std::string& hay, const std::string& needle ) {
     return hay.find( needle ) != std::string::npos;
 }
 
-// One gaussian layer, a ring + charge + momentum to exercise the math.
+/** @brief One gaussian layer with ring, charge and momentum terms. */
 static EnvSlotSpec makeSpec() {
     EnvSlotSpec s;
     s.slot = "pump";
@@ -49,16 +51,17 @@ static EnvSlotSpec makeSpec() {
     t.m = 2;
     t.k0_x = 0.3;
     t.k0_y = -0.1;
-    t.behavior = 1; // add
-    t.move.kind = 1; // linear
+    t.behavior = 1; ///< add
+    t.move.kind = 1; ///< linear
     t.move.p1 = 1.5;
     t.move.p2 = -0.25;
     layer.terms.push_back( t );
-    layer.inline_layer = true; // device-computed slot
+    layer.inline_layer = true; ///< device-computed slot
     s.layers.push_back( layer );
     return s;
 }
 
+/** @brief Geometry whose stage stride matches the padded 40x40 subgrid. */
 static EnvGeometry makeGeo() {
     EnvGeometry g;
     g.L_x = 20;
@@ -73,6 +76,7 @@ static EnvGeometry makeGeo() {
     return g;
 }
 
+/** @brief Source with one envelope input, one amplitude input and a rewritable body. */
 static DslSource makeSource() {
     DslSource src;
     src.inputs.push_back( { "pump", { VectorType::Float64, VectorType::Float32 }, false } );
@@ -83,6 +87,7 @@ static DslSource makeSource() {
     return src;
 }
 
+/** @brief Checks the generated helper's signature and its expanded arithmetic. */
 static void testHelperText() {
     std::printf( "-- unit: generated helper --\n" );
     const std::string fn = emitEnvelopeFunction( makeSpec(), makeGeo(), VectorType::Float64 );
@@ -95,7 +100,6 @@ static void testHelperText() {
     CHECK( has( fn, "return creal(v)" ), "real slot returns the real part" );
     CHECK( !has( fn, "phx_env_origin" ), "the helper takes the origin as scalars, not the buffer" );
 
-    // A complex slot returns the complex value directly and uses the complex type.
     EnvSlotSpec cs = makeSpec();
     cs.elem = VectorType::Complex64;
     const std::string cf = emitEnvelopeFunction( cs, makeGeo(), VectorType::Complex64 );
@@ -103,6 +107,7 @@ static void testHelperText() {
     CHECK( has( cf, "return v;" ), "complex slot returns the value" );
 }
 
+/** @brief Checks the body rewrite and the input and scalar surgery. */
 static void testInjection() {
     std::printf( "-- unit: body rewrite + input surgery --\n" );
     DslSource src = makeSource();
@@ -131,11 +136,11 @@ static void testInjection() {
     CHECK( has_t, "the time scalar is declared" );
 }
 
+/** @brief Checks that an inline slot emits the helper and a cached slot does not. */
 static void testEmitKernelInlineAndCached() {
     std::printf( "-- unit: emitKernel inline vs cached --\n" );
     const DslSource src = makeSource();
 
-    // Inline: helper + origin param present.
     EmitConfig cfg;
     cfg.kernel_name = "k_inline";
     cfg.ceiling = PrecisionCeiling::FP64;
@@ -151,7 +156,6 @@ static void testEmitKernelInlineAndCached() {
         if ( p.name == kEnvelopeOriginBinding ) origin_param = true;
     CHECK( origin_param, "origin is a kernel parameter" );
 
-    // Cached: byte-identical to the same emission without env_slots, no helper.
     EmitConfig cached = cfg;
     cached.kernel_name = "k_cached";
     cached.env_slots.clear();
@@ -160,11 +164,11 @@ static void testEmitKernelInlineAndCached() {
     CHECK( !has( cached_k.source, "phx_env_" ), "cached kernel has no generated helper" );
     CHECK( has( cached_k.source, "pump[i + k * stage_stride]" ), "cached kernel keeps the matrix read" );
 
-    // Determinism: the same inline config emits the same source.
     const DslKernel again = emitKernel( src, cfg );
     CHECK( inline_k.source == again.source, "inline emission is deterministic" );
 }
 
+/** @brief Checks the helper emitted for a custom multi-point move. */
 static void testCustomMoveHelper() {
     std::printf( "-- unit: custom-move helper --\n" );
     EnvSlotSpec s = makeSpec();
@@ -181,23 +185,23 @@ static void testCustomMoveHelper() {
     CHECK( has( fn, "rx = cx - double(1) - mox" ), "relative x uses the moved offset" );
 }
 
+/** @brief Checks a slot with one cached and one device-computed layer. */
 static void testHybrid() {
     std::printf( "-- unit: hybrid slot --\n" );
-    EnvSlotSpec s = makeSpec();               // layer 0: moving, inline
+    EnvSlotSpec s = makeSpec();               ///< layer 0: moving, inline
     EnvLayerSpec stat = s.layers[0];
-    stat.terms[0].move = EnvMoveSpec{};       // static
+    stat.terms[0].move = EnvMoveSpec{};       ///< static
     stat.inline_layer = false;
     s.layers[0].inline_layer = true;
-    s.layers.insert( s.layers.begin(), stat ); // layer 0 = static, layer 1 = moving
+    s.layers.insert( s.layers.begin(), stat ); ///< layer 0 static, layer 1 moving
 
-    const std::string fn = emitEnvelopeFunction( s, makeGeo(), VectorType::Float64, /*with_cache=*/true,
+    const std::string fn = emitEnvelopeFunction( s, makeGeo(), VectorType::Float64, true,
                                                  EnvLayerFilter::All );
     CHECK( has( fn, "StructuredBuffer<double> pump" ), "hybrid helper takes the cache buffer" );
     CHECK( has( fn, "if (k == 0) return pump[idx];" ), "cached layer reads the matrix" );
     CHECK( has( fn, "if (k == 1)" ), "moving layer is computed inline" );
 
-    // The fill helper emits only the cached layer, with no cache parameter.
-    const std::string fill = emitEnvelopeFunction( s, makeGeo(), VectorType::Float64, /*with_cache=*/false,
+    const std::string fill = emitEnvelopeFunction( s, makeGeo(), VectorType::Float64, false,
                                                    EnvLayerFilter::CachedOnly );
     CHECK( !has( fill, "StructuredBuffer" ), "fill helper has no cache parameter" );
     CHECK( !has( fill, "t * " ) && has( fill, "if (k == 0)" ), "fill helper emits the cached layer only" );
@@ -218,42 +222,43 @@ static void testHybrid() {
     CHECK( pump_param, "hybrid keeps the matrix as a kernel parameter" );
 }
 
+/**
+ * @brief Checks the term-combining rules of the behaviour chain.
+ * @par Implementation
+ * The first term seeds the accumulator directly: combining with the unseeded
+ * @c v made the multiply and adaptive behaviours silent no-ops.
+ */
 static void testBehaviourChain() {
     std::printf( "-- unit: behaviour chain emission --\n" );
-    // A single first term is a direct assignment; it must never combine with the
-    // unseeded `v` (which is what made multiply/adaptive no-ops).
     EnvSlotSpec s = makeSpec();
-    s.layers[0].terms[0].behavior = 1; // add
+    s.layers[0].terms[0].behavior = 1; ///< add
     std::string fn = emitEnvelopeFunction( s, makeGeo(), VectorType::Float64 );
     CHECK( has( fn, "v = ct;" ), "the first term assigns v directly (seeds the accumulator)" );
     CHECK( !has( fn, "v = cadd(v, ct);" ), "the first term never combines with the unseeded buffer" );
 
-    // First-term adaptive must not read v before it is seeded.
-    s.layers[0].terms[0].behavior = 8 | 1; // adaptive+add
+    s.layers[0].terms[0].behavior = 8 | 1; ///< adaptive + add
     fn = emitEnvelopeFunction( s, makeGeo(), VectorType::Float64 );
     CHECK( !has( fn, "cmul_scalar(v," ), "the first adaptive term does not read the unseeded buffer" );
     CHECK( has( fn, "v = ct;" ), "the first adaptive term seeds the layer" );
 
-    // A second term with a COMBINED mask multiplies instead of falling through.
     EnvSlotSpec two = makeSpec();
-    two.layers[0].terms[0].behavior = 1; // add
+    two.layers[0].terms[0].behavior = 1; ///< add
     EnvTermSpec mul = two.layers[0].terms[0];
-    mul.behavior = 2 | 16; // multiply+complex
+    mul.behavior = 2 | 16; ///< multiply + complex
     two.layers[0].terms.push_back( mul );
     fn = emitEnvelopeFunction( two, makeGeo(), VectorType::Float64 );
     CHECK( has( fn, "v = cmul(v, ct);" ), "multiply+complex multiplies instead of falling through" );
 
-    // A later `add` combines with the seeded value.
     two.layers[0].terms[1].behavior = 1;
     fn = emitEnvelopeFunction( two, makeGeo(), VectorType::Float64 );
     CHECK( has( fn, "v = cadd(v, ct);" ), "a later add combines with the seeded value" );
 
-    // A bare adaptive/complex later term combines as add (no silent no-op).
     two.layers[0].terms[1].behavior = 8 | 16;
     fn = emitEnvelopeFunction( two, makeGeo(), VectorType::Float64 );
     CHECK( has( fn, "v = cadd(v, ct);" ), "a bare adaptive+complex term combines as add" );
 }
 
+/** @brief Runs every unit and returns non-zero on any failure. */
 int main() {
     std::setvbuf( stdout, nullptr, _IONBF, 0 );
     try {

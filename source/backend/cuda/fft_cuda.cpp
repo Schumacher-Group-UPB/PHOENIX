@@ -1,3 +1,8 @@
+/**
+ * @file fft_cuda.cpp
+ * @brief cuFFT implementation of the device-FFT abstraction.
+ */
+
 #include "backend/cuda/fft_cuda.hpp"
 
 #include <iostream>
@@ -9,15 +14,15 @@ namespace PHOENIX {
 
 namespace {
 
-// cuFFT errors are a distinct result channel — the CUDA runtime error checks do
-// not report them, so translate the result here.
-//
-// cuFFT 12 (CUDA 13) does not define CUFFT_INCOMPLETE_PARAMETER_LIST,
-// CUFFT_PARSE_ERROR or CUFFT_LICENSE_ERROR, so naming them unconditionally
-// makes this file fail to compile against a CUDA 13 toolkit. They are guarded
-// rather than dropped so the strings stay available on the 11.x/12.x toolchains
-// that return them; on cuFFT 12+ the `default` fallback is unreachable, because
-// those results cannot occur.
+/**
+ * @brief Name of one cuFFT result code.
+ * cuFFT errors are a separate result channel that the CUDA runtime checks never report. cuFFT 12
+ * (CUDA 13) no longer defines three of these codes, so they are guarded rather than dropped: naming
+ * them unconditionally would fail to compile against CUDA 13, and the `default` arm is unreachable
+ * there because those results cannot occur.
+ * @param[in] result [cufftResult] TODO
+ * @return [const char*] TODO
+ */
 const char* cufftErrorString( cufftResult result ) {
     switch ( result ) {
         case CUFFT_SUCCESS: return "CUFFT_SUCCESS";
@@ -43,23 +48,45 @@ const char* cufftErrorString( cufftResult result ) {
     }
 }
 
+/**
+ * @brief Aborts the run when @p result is not CUFFT_SUCCESS.
+ * @param[in] result [cufftResult] TODO
+ * @param[in] what [const char*] TODO
+ */
 void checkCufft( cufftResult result, const char* what ) {
     if ( result != CUFFT_SUCCESS )
         fatal( std::string( what ) + ": " + cufftErrorString( result ) );
 }
 
+/**
+ * @brief The plan type for @p ceiling; complex has no fp16 form, so fp16 still runs C2C.
+ * @param[in] ceiling [DSL::PrecisionCeiling] TODO
+ * @return [cufftType] TODO
+ */
 cufftType fftPlanType( DSL::PrecisionCeiling ceiling ) {
-    // Complex has no fp16 in the DSL catalog, so a fp16 ceiling still runs C2C.
     return ceiling == DSL::PrecisionCeiling::FP64 ? CUFFT_Z2Z : CUFFT_C2C;
 }
 
+/**
+ * @brief The cuFFT sign flag for a transform direction.
+ * @param[in] dir [Compute::Device::FFT::Direction] TODO
+ * @return [int] TODO
+ */
 int cufftSign( Compute::Device::FFT::Direction dir ) {
     return dir == Compute::Device::FFT::Direction::inverse ? CUFFT_INVERSE : CUFFT_FORWARD;
 }
 
-// Lookup-or-create a cached plan. A failed creation aborts (checkCufft), so the
-// cache only ever holds live plans. Shared by the 1D and 2D paths.
 template <typename Key, typename Create>
+/**
+ * @brief Returns the cached plan for @p key, creating it on a miss.
+ * @tparam Key TODO
+ * @tparam Create TODO
+ * @param[in,out] cache [std::map<Key, cufftHandle>&] TODO
+ * @param[in] key [const Key&] TODO
+ * @param[in] create [Create&&] TODO
+ * @return [cufftHandle] TODO
+ * @note A failed creation aborts, so the cache only ever holds live plans.
+ */
 cufftHandle getOrCreatePlan( std::map<Key, cufftHandle>& cache, const Key& key, Create&& create ) {
     if ( const auto it = cache.find( key ); it != cache.end() )
         return it->second;
@@ -70,10 +97,17 @@ cufftHandle getOrCreatePlan( std::map<Key, cufftHandle>& cache, const Key& key, 
     return plan;
 }
 
-// Precision-dispatched transform execution; in == out for an in-place transform.
+/**
+ * @brief Runs @p plan at the ceiling's precision; @p in aliases @p out for an in-place transform.
+ * @param[in] plan [cufftHandle] TODO
+ * @param[in,out] in [void*] TODO
+ * @param[in,out] out [void*] TODO
+ * @param[in] sign [int] TODO
+ * @param[in] ceiling [DSL::PrecisionCeiling] TODO
+ */
 void execute( cufftHandle plan, void* in, void* out, int sign,
               DSL::PrecisionCeiling ceiling ) {
-    if ( plan == 0 ) // unreachable on a successful creation; defensive only
+    if ( plan == 0 )
         return;
     if ( ceiling == DSL::PrecisionCeiling::FP64 )
         checkCufft( cufftExecZ2Z( plan, reinterpret_cast<cufftDoubleComplex*>( in ), reinterpret_cast<cufftDoubleComplex*>( out ), sign ), "FFT Exec" );
@@ -81,7 +115,7 @@ void execute( cufftHandle plan, void* in, void* out, int sign,
         checkCufft( cufftExecC2C( plan, reinterpret_cast<cufftComplex*>( in ), reinterpret_cast<cufftComplex*>( out ), sign ), "FFT Exec" );
 }
 
-} // namespace
+}
 
 FFTCUDA::~FFTCUDA() {
     for ( auto& [ key, plan ] : plans_1d_ )
@@ -112,4 +146,4 @@ cufftHandle FFTCUDA::getPlan2D( int n0, int n1 ) {
     return getOrCreatePlan( plans_2d_, key, [ this, n0, n1 ]( cufftHandle* plan ) { return cufftPlan2d( plan, n0, n1, fftPlanType( ceiling_ ) ); } );
 }
 
-} // namespace PHOENIX
+}

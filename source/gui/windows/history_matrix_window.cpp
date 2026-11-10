@@ -1,3 +1,8 @@
+/**
+ * @file history_matrix_window.cpp
+ * @brief The History Matrix tab container and its Record tab controls.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/windows/history_matrix_window.hpp"
@@ -20,6 +25,10 @@ namespace PHOENIX::Gui {
 
 namespace {
 
+/**
+ * @brief Label of one history parameter, with its tooltip on hover.
+ * @param[in] d [const ParameterDescriptor&] TODO
+ */
 void renderHistoryLabel( const ParameterDescriptor& d ) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted( d.display_name );
@@ -27,7 +36,7 @@ void renderHistoryLabel( const ParameterDescriptor& d ) {
         ImGui::SetTooltip( "%s", d.tooltip );
 }
 
-} // namespace
+}
 
 void HistoryMatrixWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
@@ -37,10 +46,6 @@ void HistoryMatrixWindow::render( GuiContext& ctx ) {
     ImGui::SetNextWindowSize( ImVec2( 660, 700 ), ImGuiCond_FirstUseEver );
     beginWindow( ctx, "History Matrix##histmat", &open );
 
-    // The container window keeps the id "History Matrix##histmat" unchanged
-    // (users' imgui.ini dock layouts reference it); the tabs make the content
-    // obvious. request_browse_ (set by the Record tab's jump button) is passed
-    // as the force index.
     tabBar( ctx, "##histtabs", tabs( ctx ), request_browse_ ? 1 : -1 );
     request_browse_ = false;
 
@@ -52,13 +57,9 @@ std::vector<TabPage> HistoryMatrixWindow::tabs( GuiContext& ctx ) {
     return {
         { "Record", [this]( GuiContext& c ) { renderRecordTab( c ); } },
         { "Browse", [this]( GuiContext& c ) {
-            // Refresh the index whenever the user opens the Browse tab, so a
-            // freshly recorded history set appears without hunting for the
-            // "Browse recorded frames" button. (request_browse_, set by that
-            // button on the Record tab, already triggers a rescan too.)
             if ( ImGui::IsItemClicked() )
                 viewer_.requestRescan();
-            viewer_.renderBody( c ); // only runs while this tab is visible
+            viewer_.renderBody( c );
         } },
     };
 }
@@ -66,8 +67,6 @@ std::vector<TabPage> HistoryMatrixWindow::tabs( GuiContext& ctx ) {
 void HistoryMatrixWindow::renderRecordTab( GuiContext& ctx ) {
     auto& sys = ctx.system();
 
-    // One-click jump to the browser: switches to the Browse tab and re-scans
-    // the output directory so freshly recorded frames show up.
     if ( ghostButton( ICON_EXPAND "  Browse recorded frames##histbrowse" ) ) {
         request_browse_ = true;
         viewer_.requestRescan();
@@ -77,8 +76,6 @@ void HistoryMatrixWindow::renderRecordTab( GuiContext& ctx ) {
 
     const ParamEditContext edit_ctx = ctx.paramEditContext();
 
-    // Curated display order: enable toggle, region, subsample, time gate. The
-    // write cadence is the `history` output channel, edited in the Control window.
     static const char* kOrder[] = {
         "--historyMatrix",
         "--historyStartX", "--historyStartY", "--historyEndX", "--historyEndY",
@@ -112,8 +109,6 @@ void HistoryMatrixWindow::renderRecordTab( GuiContext& ctx ) {
             }
         }
 
-        // Active-history spinner next to the enable toggle: spins while the
-        // simulation time is inside the configured output window.
         if ( std::strcmp( key, "--historyMatrix" ) == 0 ) {
             const bool in_window = sys.p.t >= sys.output_history_start_time &&
                                    ( sys.output_history_end_time <= 0.0 || sys.p.t <= sys.output_history_end_time );
@@ -127,7 +122,6 @@ void HistoryMatrixWindow::renderRecordTab( GuiContext& ctx ) {
             }
         }
 
-        // After the region end rows: one-click reset to the full grid.
         if ( std::strcmp( key, "--historyEndY" ) == 0 ) {
             if ( ghostButton( "Reset History Matrix Region##hist" ) ) {
                 ScopedSolverPause pause( ctx.solver_ctl );
@@ -142,6 +136,6 @@ void HistoryMatrixWindow::renderRecordTab( GuiContext& ctx ) {
     }
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

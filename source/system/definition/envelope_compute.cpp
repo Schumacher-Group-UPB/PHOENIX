@@ -1,3 +1,8 @@
+/**
+ * @file envelope_compute.cpp
+ * @brief Serialises live envelopes into the plain-data specs the DSL emitter renders.
+ */
+
 #include "system/definition/envelope_compute.hpp"
 
 #include "system/definition/active_system.hpp"
@@ -24,12 +29,8 @@ bool envelopeComputeSpec( const Envelope& env, const std::string& slot,
                           DSL::PrecisionCeiling ceiling, DSL::EnvSlotSpec& out ) {
     if ( env.groupSize() <= 0 )
         return false;
-    // An operator chain is host-evaluated (per-term temporal factors); the
-    // generated helper only implements the additive layer model.
     if ( env.isChain() )
         return false;
-    // A file-loaded term needs the cache matrix on the host; the generated
-    // helper cannot reproduce it, so the slot stays on the host/cached path.
     for ( const std::string& p : env.load_path )
         if ( !p.empty() ) return false;
 
@@ -77,11 +78,6 @@ bool envelopeComputeSpec( const Envelope& env, const std::string& slot,
         out.layers[std::size_t( g )].terms.push_back( std::move( t ) );
     }
 
-    // Per-layer inline decision. Explicit `device` inlines everything; explicit
-    // `cached` reads everything (a moving layer is then frozen at t=0); `auto`
-    // inlines exactly the moving layers and caches the static ones — the hybrid.
-    // Use the RESOLVED mode: `cached` on a moving slot resolves to device, so its
-    // moving layers are inlined instead of being frozen.
     const Envelope::ComputeMode cm = env.resolvedComputeMode();
     const bool all_inline = env.compute_mode == Envelope::ComputeMode::Device;
     for ( DSL::EnvLayerSpec& layer : out.layers ) {
@@ -104,8 +100,6 @@ std::vector<DSL::EnvSlotSpec> inlineEnvelopeSpecs( const SystemParameters& sys,
         if ( !m ) continue;
         DSL::EnvSlotSpec spec;
         if ( !envelopeComputeSpec( *s.envelope, s.name, m->types, sys.precision, spec ) ) continue;
-        // Adaptive override: layers the detector has found stationary are read
-        // from the (filled) matrix instead of being recomputed inline.
         if ( forced ) {
             const auto it = forced->find( s.name );
             if ( it != forced->end() )
@@ -115,10 +109,10 @@ std::vector<DSL::EnvSlotSpec> inlineEnvelopeSpecs( const SystemParameters& sys,
         bool any_inline = false;
         for ( const DSL::EnvLayerSpec& l : spec.layers )
             if ( l.inline_layer ) any_inline = true;
-        if ( !any_inline ) continue; // fully cached now: not an inline slot at all
+        if ( !any_inline ) continue;
         specs.push_back( std::move( spec ) );
     }
     return specs;
 }
 
-} // namespace PHOENIX::System
+}

@@ -1,3 +1,8 @@
+/**
+ * @file benchmark_export.cpp
+ * @brief Collects the timing and cost stores into the benchmark export files.
+ */
+
 #include "misc/benchmark_export.hpp"
 
 #include <algorithm>
@@ -17,9 +22,15 @@
 #include "misc/kernel_cost.hpp"
 
 #ifndef PHOENIX_VERSION
+    /**
+     * @brief TODO
+     */
     #define PHOENIX_VERSION "unknown"
 #endif
 #ifndef GIT_COMMIT
+    /**
+     * @brief TODO
+     */
     #define GIT_COMMIT "unknown"
 #endif
 
@@ -27,6 +38,11 @@ namespace PHOENIX::BenchmarkExport {
 
 namespace {
 
+/**
+ * @brief Converts a time point to broken-down UTC.
+ * @param[in] t [std::time_t] Seconds since the epoch.
+ * @return [std::tm] UTC calendar time.
+ */
 std::tm utcNow( std::time_t t ) {
     std::tm utc{};
 #ifdef _WIN32
@@ -37,6 +53,10 @@ std::tm utcNow( std::time_t t ) {
     return utc;
 }
 
+/**
+ * @brief ISO 8601 UTC timestamp of the current instant.
+ * @return [std::string] Timestamp with second resolution, e.g. "2026-11-10T14:03:00Z".
+ */
 std::string iso8601Timestamp() {
     const std::time_t t = std::chrono::system_clock::to_time_t( std::chrono::system_clock::now() );
     const std::tm utc  = utcNow( t );
@@ -45,11 +65,12 @@ std::string iso8601Timestamp() {
     return buf;
 }
 
-// globMatch lives with the other CLI helpers in misc/commandline_io.hpp; the
-// --debug kernels name filter uses the same one.
+/**
+ * @brief Kernel-name glob matching shared with the CLI keyword filters.
+ */
 using PHOENIX::CLIO::globMatch;
 
-} // namespace
+}
 
 std::string makeRunId() {
     const std::time_t t = std::chrono::system_clock::to_time_t( std::chrono::system_clock::now() );
@@ -69,29 +90,13 @@ Metadata collectMetadata( const SystemParameters& system ) {
     m.N_c              = (int)system.p.N_c;
     m.N_r              = (int)system.p.N_r;
     m.preparation_s    = TimeIt::preparationSeconds();
-    // True when `--benchmark peak` supplied the roofline bandwidth instead of the
-    // startup copy probe; the exports then label the basis datasheet/override.
     m.peak_is_override = system.benchmark.peak_gbs > 0.0;
-    // The rate the user is shown (control window, printCMD): iterations over the
-    // steady-state wall window. The first output step (first-use JIT compile +
-    // warm-up) is excluded and reported as preparation_s.
-    //
-    // In a normal solver run TimeIt::wallElapsed() is published on every output
-    // step. A driver that runs the solver without the harness loop -- the
-    // --harness config matrix -- has no such timer, so it falls back to
-    // totalRuntime() and then overrides this field with its own per-step
-    // measurement (see bench_harness.cpp).
+
     const double wall = TimeIt::wallElapsed() > 0.0 ? TimeIt::wallElapsed() : TimeIt::totalRuntime();
-    // Exclude the first output step's iterations: they are preparation, not part
-    // of the wall window the rate is measured over.
     const double steady_iters = double( system.iteration ) - double( TimeIt::wallStartIter() );
     if ( wall > 0.0 && steady_iters > 0.0 )
         m.measured_it_s = steady_iters / wall;
 
-    // The GPU name through the backend seam: the backend knows which device is
-    // actually in use (the --gpu index may have been clamped) and how to
-    // describe it — CUDA and Vulkan report different facts, and neither the
-    // harness nor the export writer should care which.
     const int device = Compute::Device::selected( system.backend, system.cuda_device );
     const auto dev   = Compute::Device::info( system.backend, device );
     m.gpu_name = dev.name.empty() ? "Unknown device" : dev.name;
@@ -99,20 +104,15 @@ Metadata collectMetadata( const SystemParameters& system ) {
 }
 
 std::vector<KernelStats> aggregateKernels( const AggregateOptions& opts ) {
-    // Thread-safe copy: the solver thread appends to the TimeIt store while the
-    // GUI/export code aggregates — never iterate the live store directly.
     const auto all = TimeIt::snapshot();
 
     std::vector<KernelStats> stats;
     for ( const auto& [key, vec] : all ) {
         if ( vec.empty() ) continue;
-        if ( key == "Main-Loop" ) continue; // GUI/outer-loop timer, not a kernel
+        if ( key == "Main-Loop" ) continue;
         if ( !opts.filter.empty() && !globMatch( opts.filter, key ) ) continue;
 
         const int n_total = (int)vec.size();
-        // Never discard the LAST sample: with fewer samples than `warmup` (a
-        // short run), keeping at least the final one is what makes a breakdown
-        // exist at all — the old slice could leave n <= 0 and drop the kernel.
         const int start = std::min( opts.warmup, std::max( 0, n_total - 1 ) );
         int n = n_total - start;
         if ( opts.max_samples > 0 ) n = std::min( n, opts.max_samples );
@@ -140,7 +140,6 @@ std::vector<KernelStats> aggregateKernels( const AggregateOptions& opts ) {
         }
         k.std_us = n > 1 ? std::sqrt( var / ( n - 1 ) ) : 0.0;
 
-        // Median over the same warmup-sliced window (nth_element, O(n)).
         std::vector<double> med( vec.begin() + off, vec.begin() + off + n );
         const auto mid = med.begin() + n / 2;
         std::nth_element( med.begin(), mid, med.end() );
@@ -153,9 +152,6 @@ std::vector<KernelStats> aggregateKernels( const AggregateOptions& opts ) {
         stats.push_back( k );
     }
 
-    // Attach the cost model. Separate store, same keys — a kernel that ran but
-    // was never costed (or vice versa) simply keeps its zeros rather than
-    // dropping out of the table.
     const auto costs = KernelCostStore::snapshot();
     for ( KernelStats& k : stats ) {
         const auto it = costs.find( k.name );
@@ -176,18 +172,12 @@ Roofline computeRoofline( const std::vector<KernelStats>& stats, double measured
     r.peak_gbs = KernelCostStore::peakBandwidthGBs();
     if ( stats.empty() ) return r;
 
-    // launches_per_step comes from the timing drain, which is the only place
-    // that sees a whole step. Sample counts cannot stand in for it: the plan's
-    // kernels are read every --benchmark every steps while the eager ones are
-    // read on the steps they run, so their call counts are not comparable.
     for ( const auto& k : stats ) {
-        if ( k.launches_per_step == 0 ) continue; // never drained; no per-step meaning
+        if ( k.launches_per_step == 0 ) continue;
         r.bytes_per_step += std::uint64_t( k.bytes() ) * k.launches_per_step;
-        r.step_us += k.mean_us; // already the per-step sum for this label
+        r.step_us += k.mean_us;
     }
 
-    // Summed kernel means are an UPPER bound on the step (kernels overlap), and
-    // they also move with the sampling cadence. The caller's rate does neither.
     r.measured_it_s = measured_it_s;
     if ( r.measured_it_s <= 0.0 && r.step_us > 0.0 ) r.measured_it_s = 1.0e6 / r.step_us;
 
@@ -200,7 +190,6 @@ Roofline computeRoofline( const std::vector<KernelStats>& stats, double measured
 bool exportToJson( const std::string& path, const Metadata& meta, const std::vector<KernelStats>& kernels ) {
     nlohmann::json doc;
 
-    // Fixed insertion order => stable key order for diffing.
     doc["metadata"]["git_commit"]      = meta.git_commit;
     doc["metadata"]["precision"]       = meta.precision;
     doc["metadata"]["grid"]["N"]       = { meta.N_c, meta.N_r };
@@ -221,9 +210,6 @@ bool exportToJson( const std::string& path, const Metadata& meta, const std::vec
             { "min_us",   k.min_us },
             { "max_us",   k.max_us },
             { "total_us", k.total_us },
-            // Cost model. `bytes` is COMPULSORY traffic (see KernelCostStore),
-            // so achieved_gbs is a floor on the real bandwidth, and the op
-            // counts are static/pre-optimizer per-thread figures.
             { "cost", {
                 { "read_bytes",   k.read_bytes },
                 { "write_bytes",  k.write_bytes },
@@ -250,9 +236,6 @@ bool exportToJson( const std::string& path, const Metadata& meta, const std::vec
         { "theoretical_it_s",   rl.theoretical_it_s },
         { "measured_it_s",      rl.measured_it_s },
         { "efficiency",         rl.efficiency },
-        // Said in the data, not just in the docs: theoretical_it_s assumes the
-        // compulsory-traffic floor, so it is an upper bound and efficiency is
-        // "fraction of the ideal achieved", not a hardware utilisation figure.
         { "note", "theoretical_it_s assumes compulsory traffic at measured_peak_gbs; it is an upper bound" }
     };
 
@@ -266,11 +249,6 @@ bool exportToCsv( const std::string& path, const std::vector<KernelStats>& kerne
     std::ofstream f( path );
     if ( !f.is_open() ) return false;
 
-    // Cost columns are APPENDED: the original seven keep their positions so old
-    // diffs, the harness's append-mode CSV and any external script still line up.
-    // `pct_of_measured_peak` says which bandwidth is the denominator: the
-    // MEASURED copy figure (or an explicit --benchmark peak override), never the
-    // datasheet number printed by the device report.
     f << "kernel,calls,mean_us,median_us,min_us,max_us,total_us,"
          "read_bytes,write_bytes,achieved_gbs,pct_of_measured_peak,loads,stores,fp_ops\n";
     f << std::fixed << std::setprecision( 3 );
@@ -279,8 +257,6 @@ bool exportToCsv( const std::string& path, const std::vector<KernelStats>& kerne
         const double achieved = k.achievedGBs();
         f << csvEscape( k.name ) << "," << k.calls << "," << k.mean_us << "," << k.median_us << "," << k.min_us << ","
           << k.max_us << "," << k.total_us << "," << k.read_bytes << "," << k.write_bytes << "," << achieved << ",";
-        // Left BLANK when no bandwidth was measured: an unmeasurable
-        // percentage and a genuinely zero one must not read the same.
         if ( peak > 0.0 ) f << ( achieved / peak * 100.0 );
         f << "," << k.loads << "," << k.stores << "," << k.fp_ops << "\n";
     }
@@ -288,7 +264,6 @@ bool exportToCsv( const std::string& path, const std::vector<KernelStats>& kerne
 }
 
 bool exportSeriesCsv( const std::string& path, const std::string& filter ) {
-    // Thread-safe copy (see aggregateKernels).
     const auto all = TimeIt::snapshot();
     std::ofstream f( path );
     if ( !f.is_open() ) return false;
@@ -383,13 +358,9 @@ std::string textSummary( const Metadata& meta, const std::vector<KernelStats>& k
             ss << "  iterations/s  ideal/actual: " << std::setprecision( 0 ) << rl.theoretical_it_s
                << " / " << rl.measured_it_s << "   (" << std::setprecision( 1 )
                << ( rl.efficiency * 100.0 ) << "% of ideal)\n";
-            // The caveat belongs next to the number, not in a manual: the
-            // ideal assumes compulsory traffic, so it is an upper bound and
-            // the percentage is not a hardware-utilisation figure.
             ss << "  (ideal assumes one pass over each buffer at the measured bandwidth; it is an upper bound)\n";
         }
 
-        // The kernels furthest from the roof: where optimisation actually pays.
         if ( rl.peak_gbs > 0.0 ) {
             std::vector<const KernelStats*> worst;
             for ( const auto& k : kernels )
@@ -409,4 +380,4 @@ std::string textSummary( const Metadata& meta, const std::vector<KernelStats>& k
     return ss.str();
 }
 
-} // namespace PHOENIX::BenchmarkExport
+}

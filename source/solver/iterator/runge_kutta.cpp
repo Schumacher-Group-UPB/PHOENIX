@@ -1,3 +1,8 @@
+/**
+ * @file runge_kutta.cpp
+ * @brief Classic fixed-step Runge-Kutta 3rd- and 4th-order tableaus and their registrations.
+ */
+
 #include "solver/iterator/runge_kutta.cuh"
 #include "solver/solver_factory.hpp"
 
@@ -35,4 +40,4 @@ RungeKutta4::RungeKutta4( SystemParameters& system ) : Solver( system ) {
 
 REGISTER_SOLVER( "RK4", RungeKutta4, false, "Runge-Kutta 4" );
 
-} // namespace PHOENIX
+}

@@ -1,3 +1,8 @@
+/**
+ * @file buffer_vulkan.cpp
+ * @brief Vulkan buffer allocation, host transfer and device-address publication.
+ */
+
 #include "backend/vulkan/buffer_vulkan.hpp"
 
 #include <cstdlib>
@@ -13,11 +18,19 @@ namespace PHOENIX {
 
 namespace {
 
-// A host-visible, mapped scratch allocation used for one transfer and thrown
-// away. Kept as a local RAII helper rather than a second Buffer subclass:
-// staging is an implementation detail of the transfer, not a PHOENIX buffer,
-// and it must never appear in the persistence/lazy-allocation protocol.
+/**
+ * @brief One host-visible mapped allocation, released on scope exit.
+ * Kept local to the transfer rather than made a second Buffer subclass: staging is
+ * an implementation detail and must never enter the lazy-allocation protocol.
+ */
 struct Staging {
+    /**
+     * @brief Allocates @p bytes of mapped staging memory for one transfer.
+     * @param[in,out] context [VK::Context&] TODO
+     * @param[in] bytes [size_t] TODO
+     * @param[in] usage [vk::BufferUsageFlags] TODO
+     * @param[in] for_readback [bool] TODO
+     */
     Staging( VK::Context& context, size_t bytes, vk::BufferUsageFlags usage, bool for_readback ) : context_( context ) {
         const vk::BufferCreateInfo buffer_info{
             .size = bytes,
@@ -30,36 +43,42 @@ struct Staging {
             .usage = vma::MemoryUsage::eAuto,
         };
         vma::AllocationInfo info{};
-        // VMA-Hpp returns (allocation, buffer), in that order.
         std::tie( allocation_, buffer ) = context_.allocator().createBuffer( buffer_info, allocation_info, info );
         mapped = info.pMappedData;
     }
 
+    /**
+     * @brief Releases the staging allocation.
+     */
     ~Staging() {
         if ( buffer && allocation_ ) context_.allocator().destroyBuffer( buffer, allocation_ );
     }
 
+    /**
+     * @brief Allocates @p bytes of mapped staging memory for one transfer.
+     */
     Staging( const Staging& ) = delete;
+    /**
+     * @brief Allocates @p bytes of mapped staging memory for one transfer.
+     * @return [Staging&] TODO
+     */
     Staging& operator=( const Staging& ) = delete;
 
-    vk::Buffer buffer = nullptr;
-    void* mapped = nullptr;
+    vk::Buffer buffer = nullptr; ///< TODO
+    void* mapped = nullptr; ///< TODO
 
    private:
-    VK::Context& context_;
-    vma::Allocation allocation_ = nullptr;
+    VK::Context& context_; ///< TODO
+    vma::Allocation allocation_ = nullptr; ///< TODO
 };
 
-} // namespace
+}
 
 BufferVulkan::BufferVulkan( VK::Context& context, size_t bytes, BufferPersistence flags, const std::string& name )
     : BufferBase( bytes, flags, name ), context_( context ) {
 }
 
 BufferVulkan::~BufferVulkan() {
-    // Teardown must not throw (a destructor unwinding into an active exception
-    // terminates). Vulkan reports allocation failures through fatal() in
-    // ensureDevice(); destroy failures from vulkan-hpp are swallowed here.
     try {
         freeDevice();
     } catch ( const std::exception& ) {
@@ -73,19 +92,10 @@ bool BufferVulkan::ensureDevice() {
 
     const vk::BufferCreateInfo buffer_info{
         .size = bytes_,
-        // eShaderDeviceAddress is what makes deviceAddress() legal; the two
-        // transfer bits are what makes get()/set()/copy*() legal. Every PHOENIX
-        // buffer needs all four, so there is no usage parameter to get wrong.
         .usage = vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eTransferSrc | vk::BufferUsageFlagBits::eTransferDst |
                  vk::BufferUsageFlagBits::eShaderDeviceAddress,
         .sharingMode = vk::SharingMode::eExclusive,
     };
-    // Small buffers are re-uploaded every step (see the header): ask for
-    // host-visible device-local memory and a permanent mapping so their
-    // copyIn is a memcpy instead of a staged, blocking submit.
-    // eHostAccessAllowTransferInstead makes the request advisory — if no such
-    // memory type exists, VMA returns plain device-local memory, pMappedData
-    // comes back null, and the staging path below is used unchanged.
     const bool want_mapped = bytes_ <= kMappedThreshold;
     vma::AllocationCreateInfo allocation_info{ .usage = vma::MemoryUsage::eAutoPreferDevice };
     if ( want_mapped )
@@ -94,11 +104,8 @@ bool BufferVulkan::ensureDevice() {
                                 vma::AllocationCreateFlagBits::eHostAccessAllowTransferInstead;
 
     try {
-        // VMA-Hpp returns (allocation, buffer), in that order.
         vma::AllocationInfo info{};
         std::tie( allocation_, device_ ) = context_.allocator().createBuffer( buffer_info, allocation_info, info );
-        // Only trust the mapping when the memory really is host-visible: with
-        // eHostAccessAllowTransferInstead VMA is free to ignore the request.
         if ( want_mapped && info.pMappedData ) {
             const vk::MemoryPropertyFlags props = context_.allocator().getAllocationMemoryProperties( allocation_ );
             if ( props & vk::MemoryPropertyFlagBits::eHostVisible )
@@ -111,10 +118,6 @@ bool BufferVulkan::ensureDevice() {
         fatal( "BufferVulkan '" + name_ + "': allocation failed (" + std::to_string( bytes_ ) + " bytes): " + e.what() );
     }
 
-    // Publish {address -> handle} the moment the allocation exists. Consumers
-    // that only ever see a device address (Compute::Device::FFT takes a void*,
-    // the DSL kernels take an address) cannot recover the VkBuffer any other
-    // way: Vulkan has no address -> buffer query. See vk_allocation_registry.hpp.
     const vk::BufferDeviceAddressInfo address_info{ .buffer = device_ };
     address_ = context_.device().getBufferAddress( address_info );
     VK::AllocationRegistry::instance().add( address_, bytes_, device_ );
@@ -130,19 +133,13 @@ void BufferVulkan::copyIn( size_t offset, size_t bytes, const void* src ) {
     if ( bytes == 0 ) return;
     if ( not ensureDevice() ) return;
 
-    // Host-visible allocation: write straight through the persistent mapping.
-    // No staging buffer, no command buffer, no queue round trip — which is the
-    // whole point for the per-step parameter uploads. See the ORDERING
-    // INVARIANT in the header: this carries no synchronization of its own.
     if ( mapped_ ) {
         std::memcpy( static_cast<unsigned char*>( mapped_ ) + offset, src, bytes );
-        // Required for non-coherent memory and free for coherent memory (VMA
-        // checks the property and skips the flush itself).
         context_.allocator().flushAllocation( allocation_, offset, bytes );
         return;
     }
 
-    Staging staging( context_, bytes, vk::BufferUsageFlagBits::eTransferSrc, /*for_readback=*/false );
+    Staging staging( context_, bytes, vk::BufferUsageFlagBits::eTransferSrc, false );
     std::memcpy( staging.mapped, src, bytes );
 
     context_.oneTimeSubmit( [&]( const vk::raii::CommandBuffer& command_buffer ) {
@@ -155,19 +152,13 @@ void BufferVulkan::copyOut( size_t offset, size_t bytes, void* dst ) {
     if ( bytes == 0 ) return;
     if ( not device_ ) return;
 
-    // Host-visible allocation: read back through the mapping. The memory was
-    // requested as sequential-write, so it may well be uncached and this read
-    // slow — acceptable, because only sub-kMappedThreshold buffers get here and
-    // the alternative is a full staged round trip. Callers must have retired the
-    // GPU work that produced the data; the staging path below did that
-    // implicitly via oneTimeSubmit, this one does not.
     if ( mapped_ ) {
         context_.allocator().invalidateAllocation( allocation_, offset, bytes );
         std::memcpy( dst, static_cast<const unsigned char*>( mapped_ ) + offset, bytes );
         return;
     }
 
-    Staging staging( context_, bytes, vk::BufferUsageFlagBits::eTransferDst, /*for_readback=*/true );
+    Staging staging( context_, bytes, vk::BufferUsageFlagBits::eTransferDst, true );
 
     context_.oneTimeSubmit( [&]( const vk::raii::CommandBuffer& command_buffer ) {
         const vk::BufferCopy region{ .srcOffset = offset, .dstOffset = 0, .size = bytes };
@@ -186,23 +177,14 @@ void BufferVulkan::zeroDevice() {
 
 void BufferVulkan::freeDevice() {
     if ( device_ ) {
-        // A pending transfer would be reading this allocation; oneTimeSubmit is
-        // blocking, so nothing can still be in flight here — but the device
-        // must be idle for the JIT's asynchronous plan submissions too, which
-        // is why this waits rather than assuming.
         context_.device().waitIdle();
-        // Deregister BEFORE destroying: after this point the address may be
-        // handed out again to a different allocation, and a stale entry would
-        // resolve to a destroyed VkBuffer.
         VK::AllocationRegistry::instance().remove( address_ );
         context_.allocator().destroyBuffer( device_, allocation_ );
         device_ = nullptr;
         allocation_ = nullptr;
         address_ = 0;
-        // Owned by VMA and released with the allocation; there is no unmap to
-        // do, but the pointer must not outlive it.
         mapped_ = nullptr;
     }
 }
 
-} // namespace PHOENIX
+}

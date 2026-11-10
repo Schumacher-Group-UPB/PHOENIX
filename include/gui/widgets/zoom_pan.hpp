@@ -13,11 +13,21 @@
 namespace PHOENIX::Gui {
 
 /**
- * @brief Apply scroll-wheel zoom, left-drag pan, and double-click reset to a
- * zoom/pan state.  img_cursor/img_size describe the drawn image region in
- * screen space.  is_hovered / is_active / in_image come from the
- * InvisibleButton that covers the canvas.
- * @param allow_pan set to false to suppress panning (e.g. when a component drag is active).
+ * @brief Apply scroll-wheel zoom, left-drag pan and double-click reset to a
+ * zoom/pan state. @p img_cursor / @p img_size describe the drawn image region in
+ * screen space; @p is_hovered / @p is_active / @p in_image come from the
+ * InvisibleButton covering the canvas.
+ * Panning is skipped on the initial click frame so it cannot steal the click from a
+ * handler, and zoom is clamped to [1, 64].
+ * @param[in,out] zoom_scale [float&] TODO
+ * @param[in,out] pan_u [float&] TODO
+ * @param[in,out] pan_v [float&] TODO
+ * @param[in] img_cursor [ImVec2] TODO
+ * @param[in] img_size [ImVec2] TODO
+ * @param[in] is_hovered [bool] TODO
+ * @param[in] is_active [bool] TODO
+ * @param[in] in_image [bool] TODO
+ * @param[in] allow_pan [bool] false suppresses panning, e.g. while a component drag is active.
  */
 inline void applyZoomPanInteraction( float& zoom_scale, float& pan_u, float& pan_v,
                                       ImVec2 img_cursor, ImVec2 img_size,
@@ -41,8 +51,6 @@ inline void applyZoomPanInteraction( float& zoom_scale, float& pan_u, float& pan
         }
     }
 
-    // Left-drag pan (skip on the initial click frame to avoid conflict with click handlers;
-    // also suppressed when allow_pan=false, e.g. while a component drag is active)
     if ( allow_pan && is_active && in_image && zoom_scale > 1.001f && !ImGui::IsMouseClicked( ImGuiMouseButton_Left )
          && img_size.x > 0.f && img_size.y > 0.f ) {
         const ImVec2 delta  = ImGui::GetIO().MouseDelta;
@@ -68,7 +76,14 @@ struct LetterboxLayout {
     ImVec2 img_size;      ///< final on-screen image size
 };
 
-/** @brief Compute the letterbox placement for a W×H image in @p avail. */
+/**
+ * @brief Compute the letterbox placement for a W×H image in @p avail.
+ * @param[in] avail [ImVec2] TODO
+ * @param[in] img_w [int] TODO
+ * @param[in] img_h [int] TODO
+ * @param[in] square_aspect [bool] TODO
+ * @return [LetterboxLayout] TODO
+ */
 inline LetterboxLayout computeLetterboxLayout( ImVec2 avail, int img_w, int img_h, bool square_aspect ) {
     LetterboxLayout out{ { 0.f, 0.f }, avail };
     if ( !square_aspect || img_w <= 0 || img_h <= 0 ) return out;
@@ -80,8 +95,15 @@ inline LetterboxLayout computeLetterboxLayout( ImVec2 avail, int img_w, int img_
 
 /**
  * @brief As computeLetterboxLayout(), but reserves a left and bottom margin for
- * axis ticks/labels drawn OUTSIDE the image. The returned cursor_offset already
- * includes margin_l, so callers place the image at cursor + cursor_offset.
+ * axis ticks and labels drawn OUTSIDE the image. The returned cursor_offset already
+ * includes @p margin_l.
+ * @param[in] avail [ImVec2] TODO
+ * @param[in] img_w [int] TODO
+ * @param[in] img_h [int] TODO
+ * @param[in] square_aspect [bool] TODO
+ * @param[in] margin_l [float] TODO
+ * @param[in] margin_b [float] TODO
+ * @return [LetterboxLayout] TODO
  */
 inline LetterboxLayout computeLetterboxLayoutInset( ImVec2 avail, int img_w, int img_h,
                                                     bool square_aspect,
@@ -93,6 +115,6 @@ inline LetterboxLayout computeLetterboxLayoutInset( ImVec2 avail, int img_w, int
     return out;
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

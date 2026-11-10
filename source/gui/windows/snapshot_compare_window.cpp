@@ -1,3 +1,8 @@
+/**
+ * @file snapshot_compare_window.cpp
+ * @brief Side-by-side comparison of two state fields and their difference.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/windows/snapshot_compare_window.hpp"
@@ -31,14 +36,18 @@ namespace PHOENIX::Gui {
 
 namespace {
 
-// One snapshot's field vector by its declared state-component name (nullptr
-// when absent).
+/**
+ * @brief Field vector of one snapshot by declared state-component name.
+ * @param[in] s [const SnapshotManager::Snapshot&] TODO
+ * @param[in] field [const std::string&] TODO
+ * @return [const Type::host_vector<Type::complex>*] nullptr when the snapshot does not carry that component.
+ */
 const Type::host_vector<Type::complex>* snapshotField( const SnapshotManager::Snapshot& s,
                                                        const std::string& field ) {
     return s.state( field );
 }
 
-} // namespace
+}
 
 std::vector<SnapshotCompareWindow::FieldEntry> SnapshotCompareWindow::buildFieldEntries() const {
     std::vector<FieldEntry> out;
@@ -52,10 +61,8 @@ std::vector<SnapshotCompareWindow::FieldEntry> SnapshotCompareWindow::buildField
 
 void SnapshotCompareWindow::openCompareSnapshot( GuiContext& ctx, int snapshot_index ) {
     side_a_ = { SourceType::Snapshot, snapshot_index };
-    // Default the right side to the live state when a solver exists; otherwise
-    // leave it empty so the user picks intentionally.
     side_b_    = ctx.hasSolver() ? Side{ SourceType::Live, -1 } : Side{ SourceType::None, -1 };
-    field_.clear(); // empty => first declared state component
+    field_.clear();
     dirty_     = true;
     open       = true;
 }
@@ -94,9 +101,6 @@ bool SnapshotCompareWindow::resolveSide( GuiContext& ctx, const Side& s, const s
     }
 
     if ( s.type == SourceType::Live ) {
-        // Probe the live solver under a pause so the download is one consistent
-        // state, never a torn mid-iteration copy. The ScopedSolverPause resumes
-        // the solver when it drove the pause itself.
         Solver* solver = ctx.solverOrNull();
         if ( !solver ) return false;
         const SnapshotManager::Snapshot snap = [&]() {
@@ -191,19 +195,13 @@ void SnapshotCompareWindow::rebuild( GuiContext& ctx ) {
         makeBlit( img_b_, b_disp_, mode, b_raw_min_, b_raw_max_ );
     }
 
-    // Difference + metrics need equal grids. The difference IMAGE is built from
-    // the downsampled display fields (same downsample for A and B, so indices
-    // align); the METRICS always use the FULL fields.
     if ( has_a_ && has_b_ && a_N_ == b_N_ && a_Nr_ == b_Nr_ && a_N_ > 0 ) {
         if ( normalize_ ) {
-            // Relative difference: scale the delta by the larger amplitude so it
-            // reads as a relative change (the colorbar still labels absolute
-            // scaled values).
             double max_pow = 0.0;
             for ( size_t i = 0; i < a_disp_.size(); ++i )
                 max_pow = std::max( max_pow, std::max( Math::abs2( a_disp_[i] ), Math::abs2( b_disp_[i] ) ) );
             if ( max_pow > 0.0 ) {
-                const double s = std::sqrt( max_pow ); // amplitude, not amplitude²
+                const double s = std::sqrt( max_pow );
                 Type::host_vector<Type::complex> an, bn;
                 an.reserve( a_disp_.size() );
                 bn.reserve( b_disp_.size() );
@@ -218,7 +216,7 @@ void SnapshotCompareWindow::rebuild( GuiContext& ctx ) {
         }
         has_delta_ = !delta_disp_.empty();
         if ( has_delta_ ) {
-            delta_dw_ = a_dw_; delta_dh_ = a_dh_; // same downsample as the A/B fields
+            delta_dw_ = a_dw_; delta_dh_ = a_dh_;
             img_delta_.init( delta_dw_, delta_dh_ );
             makeBlit( img_delta_, delta_disp_, deltaDisplayMode(), delta_raw_min_, delta_raw_max_ );
         }
@@ -226,17 +224,10 @@ void SnapshotCompareWindow::rebuild( GuiContext& ctx ) {
         auto&     sys = ctx.system();
         const double dx = sys.p.L_x / (double)a_N_;
         const double dy = sys.p.L_y / (double)a_Nr_;
-        // The energy approximation is a GP functional: only offer it when the
-        // active system declares the parameters it needs. An arbitrary system
-        // gets the difference/overlap metrics but no energy row.
         const System::SystemDocument& doc = System::activeDocument();
         const bool has_energy = doc.findParameter( "h_bar_s" ) >= 0
                              && doc.findParameter( "m_eff" )   >= 0
                              && doc.findParameter( "g_c" )     >= 0;
-        // The energy functional works in the solver's scaled units: h_bar_s,
-        // m_eff and g_c are the declared system values the kernels integrate
-        // with (deliberately not the SI built-in `h_bar`, which the old code
-        // passed alongside the scaled mass).
         const auto sysReal = [&]( const char* name ) {
             const ParamValue v = sys.systemValue( name );
             const auto* r = std::get_if<Type::real>( &v );
@@ -250,7 +241,6 @@ void SnapshotCompareWindow::rebuild( GuiContext& ctx ) {
 }
 
 bool SnapshotCompareWindow::renderSourceCombo( GuiContext& ctx, const char* id, Side& side ) {
-    // Build the flat item list with stable string storage for the combo scope.
     std::vector<std::string> names;
     std::vector<SourceType>  types;
     std::vector<int>         idxs;
@@ -307,7 +297,6 @@ void SnapshotCompareWindow::renderFieldCanvas( GuiContext& ctx, PixelImage& img,
     if ( !img.tex ) { ImGui::Dummy( avail ); return; }
 
     const float   full_h  = std::max( 10.f, avail.y );
-    // Reserve outside-the-image space for the axis ticks/labels when shown.
     const float   axis_margin_l = show_axis_ticks_ ? 46.f : 0.f;
     const float   axis_margin_b = show_axis_ticks_ ? 22.f : 0.f;
     const auto    layout  = computeLetterboxLayoutInset( avail, img.width, img.height, square_aspect_,
@@ -324,7 +313,6 @@ void SnapshotCompareWindow::renderFieldCanvas( GuiContext& ctx, PixelImage& img,
         dl->AddRectFilled( cursor0, ImVec2( cursor0.x + avail.x, cursor0.y + avail.y ),
                            ImGui::GetColorU32( ImGuiCol_WindowBg ) );
 
-    // ImGui asserts on a zero-size item; a squeezed pane can report avail.x == 0.
     ImGui::InvisibleButton( "##canvas", ImVec2( std::max( 1.f, avail.x ), full_h ) );
     const bool is_hovered = ImGui::IsItemHovered();
     const bool is_active  = ImGui::IsItemActive();
@@ -337,7 +325,7 @@ void SnapshotCompareWindow::renderFieldCanvas( GuiContext& ctx, PixelImage& img,
 
     if ( interactive )
         applyZoomPanInteraction( zoom_, pan_u_, pan_v_, img_cursor, layout.img_size,
-                                 is_hovered, is_active, in_image, /*allow_pan=*/true );
+                                 is_hovered, is_active, in_image, true );
 
     if ( show_colorbar_ ) {
         auto& cp = ctx.colormaps.resolve( colormap_idx_, isPhase( mode ) );
@@ -370,9 +358,6 @@ void SnapshotCompareWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
 
     ImGui::SetNextWindowSize( ImVec2( 780.f, 660.f ), ImGuiCond_FirstUseEver );
-    // NoScrollWithMouse: the three canvases each consume the mouse-wheel for
-    // zoom, so the window must not also scroll on wheel — a wheel-over-a-plot
-    // zoom is the intent. Rolling the panel uses the scrollbar.
     if ( !beginWindow( ctx, "Snapshot Compare##snapcmp", &open, ImGuiWindowFlags_NoScrollWithMouse ) ) {
         endWindow();
         return;
@@ -380,15 +365,9 @@ void SnapshotCompareWindow::render( GuiContext& ctx ) {
 
     bool changed = false;
 
-    // All controls are gathered first, then ONE rebuild is run at the end.
-    // Sources / Display / Live refresh / Difference are the setting groups; the
-    // read-only Metrics table and the plots below stay inline.
-
-    // Live-source auto-refresh, mirroring the FftCadence convention.
     const bool has_live   = ( side_a_.type == SourceType::Live ) || ( side_b_.type == SourceType::Live );
     const bool has_solver = ctx.hasSolver();
 
-    // --- group bodies -------------------------------------------------------
     auto body_sources = [&]() {
         changed |= renderSourceCombo( ctx, "##cmp_srca", side_a_ );
         changed |= renderSourceCombo( ctx, "##cmp_srcb", side_b_ );
@@ -466,14 +445,14 @@ void SnapshotCompareWindow::render( GuiContext& ctx ) {
                 ImVec2( row.x + 2.f * kSpinR + ImGui::GetStyle().ItemSpacing.x, row.y ) );
 
             if ( toggleChip( "Live refresh##cmplive", live_refresh_, Theme::accent() ) ) {
-                if ( live_refresh_ ) refresh_last_ = FftClock::now(); // avoid an instant fire
+                if ( live_refresh_ ) refresh_last_ = FftClock::now();
             }
             attachTooltip( "Automatically re-sample a Live source under a solver pause. Stored "
                            "snapshots are static and re-read only on a source change." );
         }
 
         ImGui::SameLine();
-        if ( fftCadenceRow( "##cmprefresh_cad", refresh_cadence_ ) ) { /* cadence is pure UI */ }
+        if ( fftCadenceRow( "##cmprefresh_cad", refresh_cadence_ ) ) { }
         attachTooltip( "Refresh cadence for a Live source: every rendered frame, or on an "
                        "interval (seconds)." );
     };
@@ -509,12 +488,8 @@ void SnapshotCompareWindow::render( GuiContext& ctx ) {
     ImGui::SeparatorText( "Difference" );
     body_difference();
 
-    // The cadence gate is a background auto-refresh, independent of the controls
-    // above: the live-refresh toggle in the Live refresh group must keep firing
-    // even when the user is not looking at it. Mirrors the tracked_cuts FFT
-    // pattern (row in the controls, gate in the hot path).
     if ( live_refresh_ && has_live && has_solver &&
-         fftCadenceDue( refresh_cadence_, refresh_last_, /*force=*/false ) )
+         fftCadenceDue( refresh_cadence_, refresh_last_, false ) )
         dirty_ = true;
 
     if ( dirty_ || changed ) {
@@ -522,9 +497,6 @@ void SnapshotCompareWindow::render( GuiContext& ctx ) {
         dirty_ = false;
     }
 
-    // Capture the plot area once so the three canvases get deterministic
-    // extents (GetContentRegionAvail shrinks as widgets consume space, which
-    // would otherwise starve a later column).
     const ImVec2 plot_region = ImGui::GetContentRegionAvail();
 
     {
@@ -532,7 +504,6 @@ void SnapshotCompareWindow::render( GuiContext& ctx ) {
         const float canvas_h = std::max( 80.f, plot_region.y * plot_split_ );
         const ImVec2 sub( third_w, canvas_h );
 
-        // Header row: three labels on one line, so the canvases below align.
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted( "A" );
         ImGui::SameLine();
@@ -546,14 +517,13 @@ void SnapshotCompareWindow::render( GuiContext& ctx ) {
         ImGui::SameLine();
         ImGui::TextDisabled( "[%zu x %zu]", b_N_, b_Nr_ );
         ImGui::SameLine();
-        ImGui::TextUnformatted( "\xCE\x94" ); // Δ
+        ImGui::TextUnformatted( "\xCE\x94" );
         ImGui::SameLine();
         if ( has_delta_ )
             ImGui::TextDisabled( "max %.3e", delta_raw_max_ );
         else
             ImGui::TextDisabled( "n/a" );
 
-        // Canvas row: A, B, Δ side by side (linked zoom/pan shares one state).
         ImGui::PushID( 1 );
         renderFieldCanvas( ctx, img_a_, sub, true, a_disp_, a_raw_min_, a_raw_max_,
                            (DisplayMode)display_mode_ );
@@ -577,8 +547,6 @@ void SnapshotCompareWindow::render( GuiContext& ctx ) {
                                 "and metrics require equal grids.",
                                 a_N_, a_Nr_, b_N_, b_Nr_ );
 
-        // Draggable divider between the plots and the metrics row. Dragging it
-        // scales the plot region (plot_split_); the metrics take the rest.
         ImGui::InvisibleButton( "##cmp_splitter", ImVec2( -1.f, 8.f ) );
         if ( ImGui::IsItemActive() && plot_region.y > 0.f )
             plot_split_ -= ImGui::GetIO().MouseDelta.y / plot_region.y;
@@ -633,6 +601,6 @@ void SnapshotCompareWindow::render( GuiContext& ctx ) {
     endWindow();
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

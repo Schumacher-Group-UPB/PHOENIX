@@ -1,3 +1,8 @@
+/**
+ * @file tracked_points.cpp
+ * @brief Sampling and lifetime of the tracked-point time series.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/windows/tracked_points.hpp"
@@ -18,8 +23,6 @@ void TrackedPointSeries::add( TrackedPoint tp, GuiContext* ctx, int engine_idx )
         (float)( points.size() % 8 ) / 8.0f, 0.85f, 1.0f, r, g, b );
     tp.color = ImVec4( r, g, b, 1.f );
 
-    // GUI-created points register a fresh store entity; CLI-seeded ones bind to
-    // the entity the session already built from the same spec (same order).
     if ( ctx && engine_idx < 0 ) {
         if ( auto* eng = ctx->analysisEngine() ) {
             PHOENIX::Analysis::PointTrackSpec spec;
@@ -28,8 +31,6 @@ void TrackedPointSeries::add( TrackedPoint tp, GuiContext* ctx, int engine_idx )
             spec.row         = tp.row;
             spec.tag         = tp.label;
             spec.hist_window = max_hist;
-            // Park the solver and take the display lock so the store vector is
-            // not mutated while the worker samples it.
             ScopedSolverPause pause( ctx->solver_ctl );
             auto              lk = ctx->solver_ctl.displayLock();
             engine_idx = eng->addPoint( spec );
@@ -44,17 +45,14 @@ void TrackedPointSeries::sample( GuiContext& ctx ) {
 
     auto* eng  = ctx.analysisEngine();
     std::unique_lock<std::mutex> lock;
-    if ( !ctx.solver_ctl.lockDisplay( lock ) ) return; // solver publishing; retry next frame
+    if ( !ctx.solver_ctl.lockDisplay( lock ) ) return;
     const int cap = std::max( 10, max_hist );
 
     for ( auto& tp : points ) {
         if ( !tp.enabled ) continue;
 
-        // Preferred source: the shared store, sampled on the `points` channel.
         if ( const PHOENIX::Analysis::PointSeries* s = eng ? eng->pointAt( tp.engine_idx ) : nullptr ) {
             if ( s->times.empty() ) continue;
-            // Skip the whole-history copy when the store has not appended since
-            // the last frame (E1 D-E1-7).
             const std::uint64_t v = eng->pointVersion( tp.engine_idx );
             if ( v == tp.engine_version ) continue;
             tp.engine_version = v;
@@ -72,7 +70,6 @@ void TrackedPointSeries::sample( GuiContext& ctx ) {
             continue;
         }
 
-        // Fallback (no store entity, e.g. no solver): the display mirror.
         const float t = (float)ctx.system().p.t;
         const int   W = (int)ctx.system().p.N_c;
         const int   H = (int)ctx.system().p.N_r;
@@ -112,8 +109,6 @@ void TrackedPointSeries::setMaxHist( GuiContext& ctx, int new_max ) {
     new_max = std::max( 10, new_max );
     max_hist = new_max;
 
-    // Propagate the cap to the store so the backend actually retains that many
-    // samples; take the display lock so it is not mutated while being sampled.
     if ( auto* eng = ctx.analysisEngine() ) {
         auto lk = ctx.solver_ctl.displayLock();
         for ( const auto& tp : points )
@@ -128,6 +123,6 @@ void TrackedPointSeries::setMaxHist( GuiContext& ctx, int new_max ) {
     }
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

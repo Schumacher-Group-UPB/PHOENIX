@@ -1,3 +1,8 @@
+/**
+ * @file mode_window.cpp
+ * @brief Mode-projection window: reference sourcing, add flow and overlap plots.
+ */
+
 #include "gui/windows/mode_window.hpp"
 
 #ifdef SFML_RENDER
@@ -31,16 +36,26 @@ namespace PHOENIX::Gui {
 
 namespace {
 
-const char* kSources[] = { "Matrix file", "Built envelope", "Snapshot", "Live state", "History frame" };
-constexpr int kMaxPlotSamples = 4000;
+const char* kSources[] = { "Matrix file", "Built envelope", "Snapshot", "Live state", "History frame" }; ///< TODO
+constexpr int kMaxPlotSamples = 4000; ///< TODO
 
+/**
+ * @brief Copies the newest @p cap samples of @p src into @p out.
+ * @param[in] src [const std::vector<double>&] TODO
+ * @param[in] cap [int] TODO
+ * @param[in,out] out [std::vector<double>&] TODO
+ */
 void tailFloats( const std::vector<double>& src, int cap, std::vector<double>& out ) {
     const int n = (int)src.size();
     const int start = std::max( 0, n - cap );
     out.assign( src.begin() + start, src.end() );
 }
 
-/** @brief Unique state-component keys a snapshot holds (RAM or disk). */
+/**
+ * @brief Unique state-component keys a snapshot holds (RAM or disk).
+ * @param[in] s [const SnapshotManager::Snapshot&] TODO
+ * @return [std::vector<std::string>] TODO
+ */
 std::vector<std::string> snapshotKeys( const SnapshotManager::Snapshot& s ) {
     std::set<std::string> keys;
     for ( const auto& kv : s.states )      keys.insert( kv.first );
@@ -48,7 +63,7 @@ std::vector<std::string> snapshotKeys( const SnapshotManager::Snapshot& s ) {
     return std::vector<std::string>( keys.begin(), keys.end() );
 }
 
-} // namespace
+}
 
 void ModeWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
@@ -62,7 +77,6 @@ void ModeWindow::render( GuiContext& ctx ) {
         return;
     }
 
-    // --- Source group body (moved verbatim from renderSourceInputs) ----------
     auto body_source = [&]() {
     auto* eng = ctx.analysisEngine();
     if ( !eng ) { ImGui::TextDisabled( "No analysis engine." ); return; }
@@ -106,7 +120,6 @@ void ModeWindow::render( GuiContext& ctx ) {
             ctx.env_editors.add( ctx );
         }
         ImGui::TextDisabled( "Build in the envelope editor, then Save as mode reference." );
-        // Consume a reference saved by a reference-mode editor panel.
         if ( !ctx.saved_mode_reference.empty() ) {
             std::snprintf( ref_path_, sizeof( ref_path_ ), "%s", ctx.saved_mode_reference.c_str() );
             ctx.saved_mode_reference.clear();
@@ -201,7 +214,6 @@ void ModeWindow::render( GuiContext& ctx ) {
     if ( !status_.empty() )
         ImGui::TextWrapped( "%s", status_.c_str() );
 
-    // Reference preview (thumbnail) for any source.
     if ( !preview_valid_ ) {
         if ( source_ == 0 || source_ == 1 ) {
             const std::string key = "file:" + std::string( ref_path_ );
@@ -248,16 +260,13 @@ void ModeWindow::render( GuiContext& ctx ) {
     }
     };
 
-    // The track list and results below are data/plots, not settings, so they
-    // stay inline and are deliberately not part of the Source group.
     ImGui::SeparatorText( "Source" );
     body_source();
 
     renderList( ctx );
 
-    // Draggable splitter between the list and the (resizable) results pane.
     const float split_max = std::max( 80.f, ImGui::GetWindowHeight() - 120.f );
-    (void)draggableSplitterV( "##mode_split", results_h_, 80.f, split_max, /*pane_below=*/true );
+    (void)draggableSplitterV( "##mode_split", results_h_, 80.f, split_max, true );
 
     ImGui::BeginChild( "##mode_results", ImVec2( 0.f, results_h_ ), false );
     renderResults( ctx );
@@ -420,6 +429,6 @@ bool ModeWindow::buildReference( GuiContext& ctx, PHOENIX::Output::MatrixData& o
     }
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

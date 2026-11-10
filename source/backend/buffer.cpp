@@ -1,3 +1,8 @@
+/**
+ * @file buffer.cpp
+ * @brief The backend-neutral half of a Buffer: host mirror, persistence flags and whole-buffer syncs.
+ */
+
 #include "backend/buffer.hpp"
 
 #include <cstdlib>
@@ -8,10 +13,6 @@
 namespace PHOENIX {
 
 BufferBase::BufferBase( size_t bytes, BufferPersistence flags, const std::string& name ) : bytes_( bytes ), persistence_( flags ), name_( name ) {
-    // At least one persistence flag must be set. Checked here, once, for every
-    // backend: a buffer that is transient on both sides has no home for its
-    // contents. A programming error, and aborting is consistent with every other
-    // unrecoverable failure in the backend.
     if ( not persistentHost() and not persistentDevice() )
         fatal( "Buffer '" + name_ + "': at least one of persistent_host / persistent_device must be set." );
 }
@@ -37,8 +38,6 @@ void BufferBase::get() {
     if ( bytes_ == 0 ) return;
     if ( not deviceAllocated() ) return;
     void* h = hostPtr();
-    // Blocking copy: the host side may be freed right after, so it must not be
-    // read/written asynchronously after this call returns.
     copyOut( 0, bytes_, h );
     if ( not persistentHost() ) freeHost();
 }
@@ -46,10 +45,8 @@ void BufferBase::get() {
 void BufferBase::set() {
     if ( bytes_ == 0 ) return;
     if ( not host_ ) return;
-    // copyIn allocates the device side on demand, which is exactly the
-    // "device side is (re)allocated on demand" half of set()'s contract.
     copyIn( 0, bytes_, host_ );
     if ( not persistentDevice() ) freeDevice();
 }
 
-} // namespace PHOENIX
+}

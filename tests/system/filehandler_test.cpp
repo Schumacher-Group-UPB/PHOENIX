@@ -1,14 +1,7 @@
-// filehandler_test.cpp — host-only tests for FileHandler's asynchronous matrix
-// writer and its failure reporting.
-//
-// The regression this guards: the `files` map was read/written unguarded from
-// the write workers while the main thread opened its `scalar` / `times` tables.
-// A lost map node handed the writer a default-constructed, unopened stream, so
-// the run left a 0-byte `.npy` behind, printed "File 'psi_fft' is not open" and
-// still exited 0. Example 4 (`mc_018`, `mc_019`) and example 2 (`scan_021`,
-// `scan_024`) shipped exactly such files.
-//
-// No CUDA, no Vulkan, no device.
+/**
+ * @file filehandler_test.cpp
+ * @brief Pins the asynchronous matrix writer's concurrency safety and its failure reporting.
+ */
 
 #include <atomic>
 #include <cstdio>
@@ -36,6 +29,9 @@ static int g_checks = 0;
 
 namespace {
 
+/**
+ * @brief Recreates an empty scratch directory for one case.
+ */
 std::filesystem::path testDir() {
     const auto dir = std::filesystem::temp_directory_path() / "phoenix_filehandler_test";
     std::filesystem::remove_all( dir );
@@ -43,8 +39,9 @@ std::filesystem::path testDir() {
     return dir;
 }
 
-/// A small complex matrix whose first element encodes `tag`, so a write can be
-/// matched to its producer after the round-trip.
+/**
+ * @brief A small complex matrix whose first element encodes @p tag so a write can be traced.
+ */
 Type::host_vector<Type::complex> makeMatrix( Type::uint32 cols, Type::uint32 rows, int tag ) {
     Type::host_vector<Type::complex> data( (std::size_t)cols * rows );
     for ( std::size_t i = 0; i < data.size(); ++i )
@@ -53,6 +50,9 @@ Type::host_vector<Type::complex> makeMatrix( Type::uint32 cols, Type::uint32 row
     return data;
 }
 
+/**
+ * @brief Loads a written matrix back, reporting the reader's error on failure.
+ */
 bool loadMatrix( const std::filesystem::path& path, Output::MatrixData& out ) {
     std::string error;
     if ( !Output::readMatrixFile( path.string(), out, error ) ) {
@@ -62,8 +62,9 @@ bool loadMatrix( const std::filesystem::path& path, Output::MatrixData& out ) {
     return true;
 }
 
-/// Every queued write must land as a parsable, non-empty file with the values
-/// it was queued with.
+/**
+ * @brief Pins that every queued write lands as a parsable, non-empty file with its own values.
+ */
 void testConcurrentWrites() {
     std::printf( "-- concurrent writes from many producer threads --\n" );
 
@@ -91,8 +92,6 @@ void testConcurrentWrites() {
         } );
     }
 
-    // The main thread opens its own (unrelated) table at the same time — that
-    // concurrent map insertion is what used to corrupt the tree.
     for ( int i = 0; i < 200; ++i ) {
         auto& table = fh.getFile( "scalar", "txt" );
         table << "row " << i << "\n";
@@ -137,8 +136,9 @@ void testConcurrentWrites() {
            "scalar table is not empty" );
 }
 
-/// The same name queued many times: each write truncates, so the result must be
-/// exactly one intact matrix — never a doubled or half-closed stream.
+/**
+ * @brief Pins that repeated writes to one name leave exactly one intact matrix.
+ */
 void testSameNameWrites() {
     std::printf( "-- repeated writes to one name --\n" );
 
@@ -163,8 +163,9 @@ void testSameNameWrites() {
     CHECK( back.cdata.size() == (std::size_t)cols * rows, "shared matrix holds exactly one payload" );
 }
 
-/// A write that cannot open its file must be reported, not swallowed: this is
-/// what makes a broken run exit non-zero instead of leaving a 0-byte output.
+/**
+ * @brief Pins that a write which cannot open its file is recorded with a reason.
+ */
 void testFailureIsReported() {
     std::printf( "-- failed open is reported --\n" );
 
@@ -173,8 +174,6 @@ void testFailureIsReported() {
     fh.outputPath     = dir.string() + "/";
     fh.outputFiletype = "npy";
 
-    // A directory squatting on the target path makes the open fail on every
-    // platform, without needing permissions tricks.
     std::filesystem::create_directories( dir / "blocked.npy" );
 
     fh.queueComplexMatrix( makeMatrix( 3, 3, 7 ), 0, 3, 0, 3, 3, 3, 1, FileHandler::Header(), "blocked" );
@@ -184,8 +183,11 @@ void testFailureIsReported() {
     CHECK( !fh.firstWriteError().empty(), "the failure carries a reason" );
 }
 
-} // namespace
+}
 
+/**
+ * @brief Runs the writer cases and returns non-zero on any failed check.
+ */
 int main() {
     testConcurrentWrites();
     testSameNameWrites();

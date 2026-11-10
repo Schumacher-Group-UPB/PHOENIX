@@ -1,4 +1,9 @@
-/*
+/**
+ * @file main.cpp
+ * @brief Process entry point and run-mode dispatch.
+ */
+
+/**
  * MIT License
  * Copyright (c) 2025 Workgroup of Prof. Dr. Stefan Schumacher, University of Paderborn
  *
@@ -38,8 +43,10 @@
 #include <string>
 #include <vector>
 
-// Report the uncaught exception (from any thread) that is driving std::terminate
-// before aborting.
+/**
+ * @brief Reports the uncaught exception driving std::terminate on stderr, then aborts.
+ * @throws std::exception TODO
+ */
 static void phoenixTerminate() {
     try {
         std::rethrow_exception( std::current_exception() );
@@ -51,16 +58,24 @@ static void phoenixTerminate() {
     std::abort();
 }
 
+/**
+ * @brief Parses the command line and hands the run to exactly one mode.
+ * `--project` is a run directive rather than a solver parameter, so it is stripped before
+ * SystemParameters is built; for an import the loaded project's runstring is prepended so the
+ * explicit CLI arguments still win. The original tokens are kept separately because the GUI
+ * replays the same precedence for a project imported later from its Setup screen. Parsing
+ * reports failures by throwing (the GUI parses candidate runstrings with a window open, where
+ * exiting is not acceptable), so the dispatch is wrapped and a FatalError only needs the exit
+ * code. Modes are tried most-specific first: isolated kernel benchmark, harness, production
+ * batch, then GUI or headless, because the benchmark modes are headless by definition.
+ * @param[in] argc [int] TODO
+ * @param[in,out] argv [char* []] TODO
+ * @return [int] The process exit status; non-zero for a rejected command line or a failed run.
+ */
 int main( int argc, char* argv[] ) {
     std::set_terminate( phoenixTerminate );
     auto raw_config = PHOENIX::readConfigFromFile( argc, argv );
 
-    // `--project` is a run directive, not a solver parameter: pull its tokens out
-    // of the argument list and, for an IMPORT, PREPEND the loaded .phoenix's
-    // config.runstring so the explicit CLI args that follow win (CLI > loaded
-    // file > defaults). `boot_tokens` keeps the original CLI tokens (minus the
-    // directive) so the GUI can overlay the same precedence on a project imported
-    // later from its Setup screen.
     std::vector<std::string> arg_strings;
     arg_strings.reserve( raw_config.size() );
     for ( const char* p : raw_config ) arg_strings.emplace_back( p ? p : "" );
@@ -79,10 +94,6 @@ int main( int argc, char* argv[] ) {
     arg_argv.reserve( arg_strings.size() );
     for ( auto& s : arg_strings ) arg_argv.push_back( s.data() );
 
-    // Parsing rejects by throwing rather than exiting: the GUI builds a candidate
-    // SystemParameters from a Launch runstring with a window open, where killing
-    // the process is not acceptable. The CLI contract is a message on stderr and
-    // a non-zero exit code.
     std::unique_ptr<PHOENIX::SystemParameters> system_ptr;
     try {
         system_ptr = std::make_unique<PHOENIX::SystemParameters>( (int)arg_argv.size(), arg_argv.data() );
@@ -92,17 +103,9 @@ int main( int argc, char* argv[] ) {
     }
     PHOENIX::SystemParameters& system = *system_ptr;
 
-    // Developer hook: serialize the parsed system, re-parse that runstring and
-    // serialize again. toRunstring() is how a run is rebuilt (the GUI relaunch
-    // path, --harness), so it must be a fixed point. Checked before every run
-    // mode because it needs neither a device nor a solver.
     if ( system.test_runstring_roundtrip )
         return PHOENIX::runstringRoundtripTest( system );
 
-    // Every backend/device failure is reported by throwing (see PHOENIX::fatal in
-    // misc/commandline_io.hpp), so the whole dispatch is wrapped: a FatalError has
-    // already printed its message and only needs the non-zero exit code, while
-    // any other exception is reported here.
     {
         const char* mode = system.benchmark.kernels.enabled ? "isolated kernel benchmark"
                          : !system.harness.spec.empty()       ? "benchmark harness"
@@ -112,35 +115,24 @@ int main( int argc, char* argv[] ) {
         PHOENIX::print::debug( std::string( "Run mode: " ) + mode + "  (argv " + std::to_string( arg_argv.size() ) + " tokens)" );
     }
     try {
-        // Isolated kernel benchmark: builds the system from the runstring, measures
-        // each kernel on its own and exits without simulating. First, because it is
-        // the most specific request — a runstring carrying both this and --harness
-        // is asking for per-kernel numbers, not a config matrix.
         if ( system.benchmark.kernels.enabled )
             return PHOENIX::BenchKernels::run( system );
 
-        // Informal benchmark harness: runs a config matrix headless and exits.
-        // Takes precedence over the normal simulation/GUI path.
         if ( !system.harness.spec.empty() )
             return PHOENIX::BenchHarness::run( system );
 
-        // Production batch mode: many full runstrings sequentially in one
-        // process (JIT-cache reuse), each into its own output directory.
         if ( !system.runs.spec.empty() )
             return PHOENIX::BenchRuns::run( system );
 
-        // GUI vs headless is decided by the single disableRender switch (compile-time
-        // SFML_RENDER plus the runtime -norender/-nosfml flags, resolved in
-        // system_initialization.cpp). Both benchmark modes above are headless by
-        // definition and therefore take precedence.
         if ( !system.disableRender )
             return PHOENIX::GuiMode::run( system, project, boot_tokens );
 
         return PHOENIX::Harness::runSimulation( system, project );
     } catch ( const PHOENIX::FatalError& ) {
-        return 1; // already reported by PHOENIX::fatal
+        return 1;
     } catch ( const std::exception& e ) {
         PHOENIX::print::error( e.what() );
         return 1;
     }
 }
+

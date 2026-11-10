@@ -1,3 +1,8 @@
+/**
+ * @file history_viewer_window.cpp
+ * @brief Browses exported history frames and shows one in a matrix panel.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/windows/history_viewer_window.hpp"
@@ -24,11 +29,7 @@ namespace PHOENIX::Gui {
 void HistoryViewerWindow::setFrame( const HistoryFrame& f, const std::vector<Type::complex>& data ) {
     loaded_ = f;
 
-    // Feed the frame into the embedded matrix panel as a result panel so the
-    // 2D / 1D / 3D views, scales, colormaps and colorbars behave exactly as in
-    // the Matrix View windows. result_dirty makes renderMatrixPanelBody re-blit
-    // (and re-size its image to f.Nc x f.Nr) on the next call.
-    frame_panel_.selected          = -1; // never bound to the live registry
+    frame_panel_.selected          = -1;
     frame_panel_.is_result         = true;
     frame_panel_.result_is_complex = true;
     frame_panel_.result_complex    = data;
@@ -44,8 +45,6 @@ void HistoryViewerWindow::setFrame( const HistoryFrame& f, const std::vector<Typ
 }
 
 void HistoryViewerWindow::exportPng( GuiContext& ctx ) {
-    // Save the currently displayed frame. The embedded panel colourises the
-    // frame into frame_panel_.image; save that texture to the output folder.
     if ( !frame_panel_.image.valid() ) {
         status_ = "ERROR: no frame to export";
         return;
@@ -67,8 +66,6 @@ void HistoryViewerWindow::deleteFrame( GuiContext& ctx ) {
     const double target_t = f->t;
     int removed = 0;
     {
-        // Park the solver and drain the async write queue so no file is locked
-        // by an in-flight write while we delete (Windows would refuse the remove).
         ScopedSolverPause pause( ctx.solver_ctl );
         sys.filehandler.waitForCompletion();
         for ( const auto& fr : index_.frames() ) {
@@ -76,7 +73,6 @@ void HistoryViewerWindow::deleteFrame( GuiContext& ctx ) {
             std::error_code ec;
             if ( std::filesystem::remove( fr.path, ec ) && !ec ) ++removed;
         }
-        // Drop the cache so a re-created file at the same path is not served stale.
         sys.filehandler.clearMatrixCache();
     }
     char buf[96];
@@ -166,7 +162,6 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
     const int n = index_.frameCount( key_ );
     if ( n > 0 ) frame_idx_ = std::clamp( frame_idx_, 0, n - 1 );
 
-    // --- group bodies (shared by the bubble/card toolbar) -------------------
     auto body_source = [&]() {
         int ki = 0;
         for ( int i = 0; i < (int)keys.size(); ++i )
@@ -228,9 +223,6 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
         attachTooltip( "Cache memory budget in MB (drag to change, double-click to type)" );
     };
 
-    // --- toolbar: one flow of bubble/card items (matches the Matrix View) ---
-    // A collapsed group is a bubble; an expanded group is its card in the same
-    // slot, so opening one only shifts the others. The card's ✕ collapses it.
     toolbarBubbleBarBegin( ToolbarExpandMode::InlineOriginal );
     auto item = [&]( const char* name, bool* flag, const char* icon, const char* label, auto&& body ) {
         if ( !*flag ) {
@@ -246,14 +238,12 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
     item( "Cache", &card_cache_, ICON_DATABASE, "Cache##bb_cache", body_cache );
     toolbarBubbleBarEnd();
 
-    // Frame scrubber stays below the toolbar: it is navigation, not a setting.
     if ( n > 0 ) {
         const HistoryFrame* cur = index_.frameAt( key_, frame_idx_ );
         char tlabel[64];
         std::snprintf( tlabel, sizeof( tlabel ), "t = %.4f ps   [%d/%d]",
                        cur ? (double)cur->t : 0.0, frame_idx_ + 1, n );
         ImGui::SetNextItemWidth( -1.f );
-        // The non-blocking load block below picks the new frame up.
         (void)ImGui::SliderInt( "##hview_t", &frame_idx_, 0, n - 1, tlabel );
     }
 
@@ -263,7 +253,7 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
             "Delete All History##hview",
             "Delete ALL history matrix files in this batch folder?\nThis cannot be undone." );
         if ( res == ConfirmResult::Confirmed )
-            deleteAll( ctx ); // clears confirm_delete_all_
+            deleteAll( ctx );
         else if ( res == ConfirmResult::Cancelled )
             confirm_delete_all_ = false;
     }
@@ -277,8 +267,6 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
         }
     }
 
-    // Never wait()/get() on a non-ready future: the last loaded frame keeps
-    // rendering while the read is outstanding (see the loading indicator).
     const HistoryFrame* f = n > 0 ? index_.frameAt( key_, frame_idx_ ) : nullptr;
     if ( f ) {
         if ( pending_.valid() && pending_.wait_for( std::chrono::seconds( 0 ) ) == std::future_status::ready ) {
@@ -293,13 +281,9 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
                 frame_panel_.result_N_c = frame_panel_.result_N_r = 0;
                 frame_panel_.result_range_valid = false;
                 frame_panel_.result_dirty = true;
-                // Keep pending_frame_ = the failed frame so the request below
-                // does not re-read a broken file every frame; navigating away
-                // and back (or a Rescan, which clears pending_frame_) retries.
                 status_ = "ERROR: could not load " + pending_frame_.path;
             }
         }
-        // Kick off a read when the selection is neither loaded nor in flight.
         if ( loaded_.path != f->path && pending_frame_.path != f->path ) {
             pending_frame_ = *f;
             pending_ = index_.requestFrame( sys.filehandler, *f );
@@ -309,9 +293,6 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
     const bool loading = pending_.valid() &&
                          pending_.wait_for( std::chrono::seconds( 0 ) ) != std::future_status::ready;
 
-    // Prefetch the neighbours in the current scroll direction (idx+1, idx+2
-    // forward, idx-1, idx-2 back, idx±1 stationary), so advancing one frame at
-    // a time is instant after the first couple. Only for the current key.
     if ( f ) {
         const int delta = frame_idx_ - last_frame_idx_;
         last_frame_idx_ = frame_idx_;
@@ -341,8 +322,6 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
         ImGui::TextDisabled( "loading frame %d/%d...", frame_idx_ + 1, n );
     }
 
-    // A full MatrixPanel body (2D / 1D / 3D + scales + colormaps + colorbars),
-    // exactly like the Matrix View windows.
     if ( loaded_.Nc > 0 && loaded_.Nr > 0 ) {
         ImGui::TextDisabled( "%dx%d  Lx=%.3f Ly=%.3f  dx=%.5f dy=%.5f",
                              loaded_.Nc, loaded_.Nr,
@@ -356,8 +335,8 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
         ImGui::TextDisabled( "%s", status_.c_str() );
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif
 
 

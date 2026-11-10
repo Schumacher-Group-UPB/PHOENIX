@@ -1,3 +1,8 @@
+/**
+ * @file kymograph.cpp
+ * @brief Kymograph transforms: spatial and temporal spectra over cut frames.
+ */
+
 #include "analysis/kymograph.hpp"
 
 #include <algorithm>
@@ -111,4 +116,4 @@ void argmaxTrack( const std::vector<float>& flat, int n_frames, int n_cols,
     }
 }
 
-} // namespace PHOENIX::Analysis
+}

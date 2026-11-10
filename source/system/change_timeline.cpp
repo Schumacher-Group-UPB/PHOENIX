@@ -1,3 +1,8 @@
+/**
+ * @file change_timeline.cpp
+ * @brief Replay and JSON (de)serialization of the `--timeline` change list.
+ */
+
 #include "system/change_timeline.hpp"
 
 #include <algorithm>
@@ -14,8 +19,13 @@
 namespace PHOENIX {
 
 namespace {
-// Shared population for loadFromFile() and loadFromString(). Returns false on a
-// JSON parse error (the caller prints the source path/context).
+
+/**
+ * @brief Fills `tl` from a parsed timeline document, replacing its event list.
+ * @param[in,out] tl [ChangeTimeline&] TODO
+ * @param[in,out] j [nlohmann::json&] TODO
+ * @return [bool] TODO
+ */
 bool applyTimelineJson( ChangeTimeline& tl, nlohmann::json& j ) {
     tl.meta.phoenix_version = j.value( "phoenix_version", "" );
     tl.meta.precision       = j.value( "precision", "" );
@@ -56,7 +66,6 @@ bool applyTimelineJson( ChangeTimeline& tl, nlohmann::json& j ) {
             tl.events.push_back( std::move( e ) );
         }
 
-        // Sort by sim_time so events are applied in chronological order.
         std::sort( tl.events.begin(), tl.events.end(),
                    []( const TimelineEvent& a, const TimelineEvent& b ) {
                        return a.sim_time < b.sim_time;
@@ -64,7 +73,8 @@ bool applyTimelineJson( ChangeTimeline& tl, nlohmann::json& j ) {
     }
     return true;
 }
-} // namespace
+
+}
 
 bool ChangeTimeline::saveToFile( const std::string& path ) const {
     std::ofstream f( path );
@@ -170,8 +180,6 @@ void applyTimelineEvent( SystemParameters& sys, const TimelineEvent& e ) {
     }
 
     if ( e.category == EventCategory::Envelope ) {
-        // The key is a declared `& envelope` slot name (the matrix name). An
-        // unknown slot is an error.
         Envelope* target = sys.envelopeSlot( e.key );
         if ( !target ) {
             PHOENIX::print::error( "ChangeTimeline: unknown envelope target '" + e.key + "'" );
@@ -189,9 +197,6 @@ void applyTimelineEvent( SystemParameters& sys, const TimelineEvent& e ) {
         return;
     }
 
-    // Snapshot / manual-edit events are not scalar/envelope changes; replaying
-    // them is handled by the snapshot manager (or is a deliberate no-op). Never
-    // treat them as an error — the replay loop has already marked them applied.
     if ( e.category == EventCategory::Snapshot || e.category == EventCategory::ManualEdit ) {
         PHOENIX::print::debug( "ChangeTimeline: '" + e.key + "' ("
                                + ( e.category == EventCategory::Snapshot ? "snapshot" : "manual edit" )
@@ -202,4 +207,4 @@ void applyTimelineEvent( SystemParameters& sys, const TimelineEvent& e ) {
     PHOENIX::print::error( "ChangeTimeline: unhandled category for key '" + e.key + "'" );
 }
 
-} // namespace PHOENIX
+}

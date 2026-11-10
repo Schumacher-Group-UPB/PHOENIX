@@ -1,7 +1,10 @@
-// JitCompiler implementation (include/backend/cuda/jit_compiler.hpp).
-// The CUDA half of the JIT pipeline: CUDA C++ -> NVRTC -> PTX -> CUmodule. The
-// Slang -> CUDA C++ step it drives lives in dsl/slang_frontend.hpp, which the
-// Vulkan backend shares.
+/**
+ * @file jit_compiler.cpp
+ * @brief The CUDA half of the JIT pipeline: CUDA C++ through NVRTC into a CUmodule.
+ *
+ * The Slang-to-CUDA-C++ step it drives lives in the shared DSL frontend, which the Vulkan backend
+ * uses too.
+ */
 
 #include "backend/cuda/jit_compiler.hpp"
 
@@ -13,17 +16,22 @@ namespace PHOENIX::DSL {
 
 namespace {
 
+/**
+ * @brief Whether the kernel needs the half-precision support flag.
+ * @param[in] kernel [const DslKernel&] TODO
+ * @return [bool] TODO
+ * @note Matrix and shared bindings can resolve to float16 as well (a demoted pump or potential
+ * buffer), not just the declared vector types.
+ */
 bool usesHalf( const DslKernel& kernel ) {
     for ( VectorType t : kernel.used_vectors )
         if ( t == VectorType::Float16 ) return true;
-    // Matrix / shared bindings can also resolve to float16 (a demoted pump or
-    // potential buffer); NVRTC then needs the half support flag too.
     for ( const Binding& b : kernel.bindings )
         if ( b.selected == VectorType::Float16 ) return true;
     return false;
 }
 
-} // namespace
+}
 
 JitCompiler::Result JitCompiler::compile( const DslKernel& kernel, const JitToolchain& tool ) {
     if ( cache_ ) {
@@ -51,8 +59,6 @@ JitCompiler::Result JitCompiler::compileSlow( const DslKernel& kernel, const Jit
 
 JitCompiler::Result JitCompiler::compileCu( const std::string& cuda_source, const std::string& name,
                                             bool needs_half, const JitToolchain& tool ) {
-    // NVRTC has no -O0..-O3 option (it rejects -O3 with "unrecognized option");
-    // optimization is ON by default unless -G (debug) is passed.
     std::vector<std::string> opts = { tool.arch_flag, "-std=c++17" };
     if ( needs_half ) {
         opts.push_back( "-DSLANG_CUDA_ENABLE_HALF" );
@@ -63,4 +69,4 @@ JitCompiler::Result JitCompiler::compileCu( const std::string& cuda_source, cons
     return Result{ NVRTC::CudaModule( prog.ptx() ), prog.ptx(), prog.cubin(), prog.log() };
 }
 
-} // namespace PHOENIX::DSL
+}

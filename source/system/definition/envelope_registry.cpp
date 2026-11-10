@@ -1,14 +1,24 @@
+/**
+ * @file envelope_registry.cpp
+ * @brief Builds the envelope-slot registry from the document's `& envelope` matrices.
+ */
+
 #include "system/definition/envelope_registry.hpp"
 
 namespace PHOENIX::System {
 
 namespace {
 
+/**
+ * @brief True for either complex element family.
+ * @param[in] t [DSL::VectorType] TODO
+ * @return [bool] TODO
+ */
 bool isComplexType( DSL::VectorType t ) {
     return t == DSL::VectorType::Complex32 || t == DSL::VectorType::Complex64;
 }
 
-} // namespace
+}
 
 void EnvelopeRegistry::build( const SystemDocument& doc ) {
     slots_.clear();
@@ -25,7 +35,7 @@ void EnvelopeRegistry::build( const SystemDocument& doc ) {
         EnvelopeSlot s;
         s.name = d.name;
         s.matrix = d.name;
-        s.temporal = true; // every `& envelope` matrix gets an auto amp pair
+        s.temporal = true;
         s.line = d.line;
         s.is_complex = false;
         for ( DSL::VectorType t : d.types )
@@ -55,4 +65,4 @@ std::vector<EnvelopeTarget> EnvelopeRegistry::targets( const EnvelopeSlot& s ) c
     return { EnvelopeTarget{ s.matrix } };
 }
 
-} // namespace PHOENIX::System
+}

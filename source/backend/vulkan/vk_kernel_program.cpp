@@ -1,11 +1,7 @@
-// The Vulkan launch path (declared in backend/vulkan/vk_kernel_program.hpp).
-//
-// Deliberately separate from KernelRuntimeVulkan: this unit depends only on the
-// KernelProgram interface, Vulkan and the DSL, so the pipeline/descriptor/dispatch
-// code can be built and tested against a real device WITHOUT linking the
-// Solver-bound kernel runtime. That is what PHOENIX_vulkan_kernel_test does, and
-// this path is the one most likely to fail silently, so being able to test it in
-// isolation is worth the extra file.
+/**
+ * @file vk_kernel_program.cpp
+ * @brief Builds a launchable pipeline from SPIR-V and dispatches it into a recorded plan.
+ */
 
 #include "backend/vulkan/vk_kernel_program.hpp"
 
@@ -28,18 +24,28 @@ namespace PHOENIX {
 
 namespace {
 
-// A compiled SPIR-V kernel: shader module, layouts, pipeline, and the descriptor
-// sets it has already written.
-//
-// Descriptor sets are CACHED PER BINDING SET, not rebuilt per launch. The
-// dispatcher records its plan once and replays it every step, so a set that was
-// bound during recording must still describe the right buffers at replay time —
-// a set rewritten in place would silently repoint an already-recorded dispatch.
-// The base runtime already caches one KernelArgList per (kernel, bindings,
-// subgrid), so keying on the resolved addresses gives exactly one set per
-// distinct launch, created once and then reused.
+/**
+ * @brief A compiled SPIR-V kernel: module, layouts, pipeline and its descriptor sets.
+ * Descriptor sets are cached per binding set rather than rebuilt per launch. The
+ * dispatcher records its plan once and replays it every step, so a set bound during
+ * recording must still describe the same buffers at replay time; rewriting one in place
+ * would silently repoint an already-recorded dispatch. The base runtime already caches
+ * one KernelArgList per (kernel, bindings, subgrid), so keying on the resolved addresses
+ * yields exactly one set per distinct launch.
+ */
 class VulkanKernelProgram final : public KernelProgram {
    public:
+    /**
+     * @brief Creates the shader module, descriptor and pipeline layouts, and the pipeline.
+     * One descriptor set layout, set 0, every binding a storage buffer: slangc emits
+     * `StorageBuffer`/`Block` for every StructuredBuffer parameter, the flattened
+     * Arguments members included. The push-constant range covers the whole reflected
+     * block and exists only when the kernel declares one.
+     * @param[in,out] context [VK::Context&] TODO
+     * @param[in] spirv [const std::vector<std::uint32_t>&] TODO
+     * @param[in] entry [const std::string&] TODO
+     * @param[in] layout [VK::KernelLayout] TODO
+     */
     VulkanKernelProgram( VK::Context& context, const std::vector<std::uint32_t>& spirv,
                          const std::string& entry, VK::KernelLayout layout )
         : context_( context ), layout_( std::move( layout ) ), entry_( entry ) {
@@ -49,10 +55,6 @@ class VulkanKernelProgram final : public KernelProgram {
             context_.device(), vk::ShaderModuleCreateInfo{ .codeSize = spirv.size() * sizeof( std::uint32_t ),
                                                            .pCode = spirv.data() } );
 
-        // One descriptor set layout, set 0, every binding a storage buffer.
-        // (Measured: slangc emits StorageBuffer/Block for every StructuredBuffer
-        // parameter, including the flattened Arguments members — see
-        // vk_kernel_layout.hpp.)
         std::vector<vk::DescriptorSetLayoutBinding> bindings;
         bindings.reserve( layout_.bindings.size() );
         for ( const VK::KernelBinding& b : layout_.bindings )
@@ -84,11 +86,23 @@ class VulkanKernelProgram final : public KernelProgram {
         (void)device;
     }
 
+    /**
+     * @brief Binds the pipeline and descriptors and dispatches @p shape.
+     * Recording into the plan inserts a compute-to-compute barrier before every
+     * dispatch, making the plan a strictly serial chain. Vulkan orders nothing between
+     * dispatches in one command buffer, and the CUDA plan is captured on a single
+     * stream, so without the barrier the RK stages race and the physics is subtly
+     * wrong. The push-constant payload is one device address per pointer parameter at
+     * the offset the reflection reported; a null binding is an error here.
+     * @param[in] shape [const LaunchShape&] TODO
+     * @param[in,out] args [DSL::KernelArgList&] TODO
+     * @param[in] stream [StreamHandle] Raw VkCommandBuffer of the plan being recorded, or null for the
+     *        immediate path.
+     * @throws std::runtime_error TODO
+     */
     void launch( const LaunchShape& shape, DSL::KernelArgList& args, StreamHandle stream ) override {
         const vk::DescriptorSet set = setFor( args );
 
-        // The push-constant payload: one device address per pointer parameter,
-        // at the offset the reflection reported.
         std::vector<std::uint8_t> push( layout_.push_constant_size, 0 );
         if ( layout_.hasPushConstants() ) {
             for ( const VK::KernelPushConstant& pc : layout_.push_constants ) {
@@ -113,21 +127,6 @@ class VulkanKernelProgram final : public KernelProgram {
         };
 
         if ( stream != nullptr ) {
-            // Recording into the dispatcher's plan command buffer (StreamHandle
-            // carries the raw VkCommandBuffer).
-            //
-            // A compute->compute barrier goes BEFORE every dispatch, which makes
-            // the recorded plan a strictly serial chain. That is not
-            // over-caution: it reproduces CUDA's semantics exactly. The CUDA plan
-            // is captured on a SINGLE stream, so its graph is already a linear
-            // dependency chain — every kernel sees the previous one's writes.
-            // Vulkan gives no such ordering between dispatches in one command
-            // buffer, so without this the RK stages race and the physics is
-            // subtly wrong rather than obviously broken.
-            //
-            // Recovering the parallelism CUDA also forgoes (independent subgrids,
-            // say) would mean modelling the real dependency graph — worth doing
-            // only against a measurement, and never before the results are right.
             const vk::CommandBuffer cmd( static_cast<VkCommandBuffer>( stream ) );
             const vk::MemoryBarrier2 barrier{
                 .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader,
@@ -139,16 +138,15 @@ class VulkanKernelProgram final : public KernelProgram {
             return;
         }
 
-        // No plan being recorded (the standalone/immediate path): submit and
-        // wait, which matches what a CUDA launch on the default stream gives
-        // every caller that does not hold a stream.
         context_.oneTimeSubmit( [&]( const vk::raii::CommandBuffer& cmd ) { record( *cmd ); } );
     }
 
    private:
-    // Identity of one launch's buffer set: the resolved addresses themselves.
-    // Two launches of the same kernel on the same buffers may share a descriptor
-    // set; two launches on different buffers must not.
+    /**
+     * @brief FNV-1a hash of the resolved addresses and byte counts of @p args.
+     * @param[in] args [const DSL::KernelArgList&] TODO
+     * @return [std::uint64_t] TODO
+     */
     static std::uint64_t bindingHash( const DSL::KernelArgList& args ) {
         std::uint64_t h = 14695981039346656037ull;
         const auto mix = [&h]( std::uint64_t v ) { h ^= v; h *= 1099511628211ull; };
@@ -160,28 +158,43 @@ class VulkanKernelProgram final : public KernelProgram {
         return h;
     }
 
+    /**
+     * @brief Finds the named buffer in @p args, or null.
+     * @param[in] args [const DSL::KernelArgList&] TODO
+     * @param[in] name [const std::string&] TODO
+     * @return [const DSL::KernelArgList::NamedBuffer*] TODO
+     */
     static const DSL::KernelArgList::NamedBuffer* find( const DSL::KernelArgList& args, const std::string& name ) {
         for ( const auto& nb : args.named() )
             if ( nb.name == name ) return &nb;
         return nullptr;
     }
 
+    /**
+     * @brief Returns the descriptor set for @p args, allocating and writing it on first use.
+     * Pools grow by adding another pool when a set cannot be allocated, and individual
+     * sets are never freed: they live as long as the program because a recorded plan may
+     * still reference them, which is also why the RAII objects are kept instead of
+     * released. `eFreeDescriptorSet` is required so their individual destruction is not
+     * a spec violation. Each descriptor's range runs to the end of its allocation rather
+     * than count times element size, because a CUDA pointer carries no length and the
+     * kernels index freely; a tight range would turn a legal access into a validation
+     * error. A declared binding whose address is null is pointed at the context's
+     * placeholder buffer: the matrix is absent for that feature combination and the
+     * code that would touch it is compiled out, but the set still has to be complete.
+     * @param[in] args [const DSL::KernelArgList&] TODO
+     * @throws std::runtime_error TODO
+     * @return [vk::DescriptorSet] TODO
+     */
     vk::DescriptorSet setFor( const DSL::KernelArgList& args ) {
         const std::uint64_t key = bindingHash( args );
         const auto it = sets_.find( key );
         if ( it != sets_.end() ) return it->second;
 
-        // One pool per program, grown by adding another pool when a set cannot
-        // be allocated. Sets are never freed individually: they live as long as
-        // the program, because a recorded plan may still reference them.
         const std::uint32_t per_set = std::uint32_t( layout_.bindings.size() );
         if ( pools_.empty() || sets_in_pool_ >= kSetsPerPool ) {
             const vk::DescriptorPoolSize size{ .type = vk::DescriptorType::eStorageBuffer,
                                                .descriptorCount = std::max( 1u, per_set ) * kSetsPerPool };
-            // eFreeDescriptorSet because the sets are held as RAII objects, which
-            // free themselves individually when the program is destroyed. Without
-            // the flag that free is a spec violation (the validation layer says so)
-            // even though the pool is about to be destroyed anyway.
             pools_.emplace_back( context_.device(),
                                  vk::DescriptorPoolCreateInfo{ .flags = vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet,
                                                                .maxSets = kSetsPerPool,
@@ -194,17 +207,10 @@ class VulkanKernelProgram final : public KernelProgram {
         vk::raii::DescriptorSets allocated(
             context_.device(),
             vk::DescriptorSetAllocateInfo{ .descriptorPool = *pools_.back(), .descriptorSetCount = 1, .pSetLayouts = &raw_layout } );
-        // The RAII object is kept, not released: a recorded plan may reference
-        // this set for the lifetime of the program, so it must outlive the call.
         owned_sets_.push_back( std::move( allocated.front() ) );
         const vk::DescriptorSet set = *owned_sets_.back();
         sets_in_pool_++;
 
-        // Write one descriptor per binding, resolving each address back to the
-        // VkBuffer that owns it. The range runs to the end of the allocation
-        // rather than count*elem_size: a CUDA pointer carries no length, so the
-        // kernels index freely within their allocation and a tight range would
-        // turn a legal access into a validation error.
         std::vector<vk::DescriptorBufferInfo> infos;
         std::vector<vk::WriteDescriptorSet> writes;
         infos.reserve( layout_.bindings.size() );
@@ -216,11 +222,6 @@ class VulkanKernelProgram final : public KernelProgram {
                                           b.name + "' but no buffer was supplied for it" );
             const auto address = static_cast<vk::DeviceAddress>( reinterpret_cast<std::uintptr_t>( nb->buffer.data ) );
             if ( address == 0 ) {
-                // A binding the kernel declares but does not read: the matrix is
-                // absent for this feature combination (a *_minus matrix outside
-                // twin mode, say), and the code that would touch it is compiled
-                // out by the baked flags. The set still has to be complete, so
-                // bind the placeholder. See Context::placeholderBuffer().
                 infos.push_back( vk::DescriptorBufferInfo{ .buffer = context_.placeholderBuffer(),
                                                            .offset = 0,
                                                            .range = VK_WHOLE_SIZE } );
@@ -243,22 +244,22 @@ class VulkanKernelProgram final : public KernelProgram {
         return set;
     }
 
-    static constexpr std::uint32_t kSetsPerPool = 64;
+    static constexpr std::uint32_t kSetsPerPool = 64; ///< descriptor sets per pool before another is added
 
-    VK::Context& context_;
-    VK::KernelLayout layout_;
-    std::string entry_;
-    vk::raii::ShaderModule module_ = nullptr;
-    vk::raii::DescriptorSetLayout set_layout_ = nullptr;
-    vk::raii::PipelineLayout pipeline_layout_ = nullptr;
-    vk::raii::Pipeline pipeline_ = nullptr;
-    std::vector<vk::raii::DescriptorPool> pools_;
-    std::vector<vk::raii::DescriptorSet> owned_sets_;
-    std::uint32_t sets_in_pool_ = 0;
-    std::map<std::uint64_t, vk::DescriptorSet> sets_;
+    VK::Context& context_; ///< TODO
+    VK::KernelLayout layout_; ///< TODO
+    std::string entry_; ///< TODO
+    vk::raii::ShaderModule module_ = nullptr; ///< TODO
+    vk::raii::DescriptorSetLayout set_layout_ = nullptr; ///< TODO
+    vk::raii::PipelineLayout pipeline_layout_ = nullptr; ///< TODO
+    vk::raii::Pipeline pipeline_ = nullptr; ///< TODO
+    std::vector<vk::raii::DescriptorPool> pools_; ///< TODO
+    std::vector<vk::raii::DescriptorSet> owned_sets_; ///< TODO
+    std::uint32_t sets_in_pool_ = 0; ///< TODO
+    std::map<std::uint64_t, vk::DescriptorSet> sets_; ///< TODO
 };
 
-} // namespace
+}
 
 std::vector<std::uint32_t> spirvWords( const void* data, std::size_t bytes, const std::string& name ) {
     if ( bytes == 0 || bytes % sizeof( std::uint32_t ) != 0 )
@@ -269,16 +270,17 @@ std::vector<std::uint32_t> spirvWords( const void* data, std::size_t bytes, cons
     return words;
 }
 
-// The SPIR-V module's own entry-point name, read from its OpEntryPoint.
-//
-// It is NOT the DSL kernel name: slangc renames the entry to "main" when it
-// targets SPIR-V. Passing the DSL name to vkCreateComputePipelines fails with
-// "entry point not found", and only the validation layer says so clearly — with
-// layers off it is an opaque pipeline-creation failure. Reading the name out of
-// the module is immune to that renaming policy changing.
+/**
+ * @brief Reads the module's own entry-point name from its `OpEntryPoint`.
+ * The name is not the DSL kernel name: slangc renames the entry to `main` for SPIR-V,
+ * and passing the DSL name to pipeline creation fails with "entry point not found" that
+ * only the validation layer explains. Reading the name from the module survives a change
+ * of that renaming policy.
+ * @param[in] words [const std::vector<std::uint32_t>&] TODO
+ * @param[in] fallback [const std::string&] TODO
+ * @return [std::string] The declared name, or @p fallback when none is readable.
+ */
 std::string spirvEntryName( const std::vector<std::uint32_t>& words, const std::string& fallback ) {
-    // Header is 5 words; then instructions: word0 = (wordCount << 16) | opcode.
-    // OpEntryPoint (15) = [execution model][entry id][literal string...][interfaces].
     constexpr std::uint32_t kOpEntryPoint = 15;
     for ( std::size_t i = 5; i < words.size(); ) {
         const std::uint32_t count = words[i] >> 16;
@@ -309,9 +311,9 @@ std::unique_ptr<KernelProgram> makeVulkanProgram( VK::Context& context, const st
 
 std::unique_ptr<KernelProgram> compileVulkanKernel( VK::Context& context, const DSL::DslKernel& meta,
                                                     const DSL::JitToolchain& tool ) {
-    const DSL::SlangOutput slang = DSL::runSlang( meta, tool, DSL::SlangTarget::SpirV, /*want_reflection=*/true );
+    const DSL::SlangOutput slang = DSL::runSlang( meta, tool, DSL::SlangTarget::SpirV, true );
     return makeVulkanProgram( context, spirvWords( slang.spirv.data(), slang.spirv.size(), meta.entry_name ),
                               meta.entry_name, slang.reflection_json );
 }
 
-} // namespace PHOENIX
+}

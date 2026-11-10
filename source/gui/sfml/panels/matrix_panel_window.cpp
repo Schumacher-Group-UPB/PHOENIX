@@ -1,3 +1,8 @@
+/**
+ * @file matrix_panel_window.cpp
+ * @brief The matrix panel window: frame, toolbar cards and view-mode dispatch.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/panels/matrix_panel_window.hpp"
@@ -27,27 +32,41 @@
 namespace PHOENIX::Gui {
 
 namespace {
-// Everything that feeds the transform + colormap pipeline. A result panel
-// re-renders from its retained host buffer, which is a full pass over N^2
-// values — far too expensive per frame — so it is repeated only when one of
-// these actually changed during this frame's toolbar.
+
+/**
+ * @brief Everything that feeds the transform and colormap pipeline.
+ * A result panel re-renders from its retained host buffer, a full pass over N² values, so that pass
+ * is repeated only when one of these actually changed during this frame's toolbar.
+ */
 struct ColorizeKey {
-    int    mode = 0, cmap = 0, stride = 0;
-    bool   log = false, manual = false, shift = false;
-    double mn = 0.0, mx = 0.0;
+    int    mode = 0, cmap = 0, stride = 0; ///< TODO
+    bool   log = false, manual = false, shift = false; ///< TODO
+    double mn = 0.0, mx = 0.0; ///< TODO
+    /**
+     * @brief TODO
+     * @return [bool] TODO
+     */
     bool operator==( const ColorizeKey& ) const = default;
 };
 
+/**
+ * @brief Snapshot of the settings a regenerate of the texture depends on.
+ * @param[in] p [const MatrixPanel&] TODO
+ * @return [ColorizeKey] TODO
+ */
 ColorizeKey colorizeKey( const MatrixPanel& p ) {
     return ColorizeKey{ (int)p.display_mode, p.colormap_idx, p.subsample_3d,
                         p.log_scale, p.use_manual_range, p.fft_shift,
                         p.manual_min, p.manual_max };
 }
 
-// The line-cut component toggles are stored as individual bools
-// (show_abs_curve & co — layout persistence serialises those), while the
-// segmented component bar operates on a small bitmask. This converts the bools
-// into the segment-mask order (Abs, Re, Im, Arg).
+/**
+ * @brief Packs the line-cut component bools into the segmented bar's mask, in Abs/Re/Im/Arg order.
+ * Layout persistence serialises the individual bools, so the segmented bar adapts to them rather
+ * than the other way round.
+ * @param[in] p [const MatrixPanel&] TODO
+ * @return [unsigned] TODO
+ */
 unsigned linecutSegMaskFromBools( const MatrixPanel& p ) {
     unsigned mask = 0;
     if ( p.show_abs_curve ) mask |= 1u << 0;
@@ -57,13 +76,18 @@ unsigned linecutSegMaskFromBools( const MatrixPanel& p ) {
     return mask;
 }
 
+/**
+ * @brief Writes the segmented bar's mask back into the line-cut component bools.
+ * @param[in,out] p [MatrixPanel&] TODO
+ * @param[in] mask [unsigned] TODO
+ */
 void applyLinecutSegMask( MatrixPanel& p, unsigned mask ) {
     p.show_abs_curve = ( mask & ( 1u << 0 ) ) != 0;
     p.show_re_curve  = ( mask & ( 1u << 1 ) ) != 0;
     p.show_im_curve  = ( mask & ( 1u << 2 ) ) != 0;
     p.show_arg_curve = ( mask & ( 1u << 3 ) ) != 0;
 }
-} // namespace
+}
 
 void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
     if ( !p.open ) return;
@@ -72,15 +96,9 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
     if ( p.saved_dock_id != 0 )
         ImGui::SetNextWindowDockID( p.saved_dock_id, ImGuiCond_Appearing );
     beginWindow( ctx, p.title.c_str(), &p.open );
-    // Keep the last real dock node: a window rendered outside the main
-    // dockspace (popped out into its own OS window) reports node 0, which
-    // would otherwise erase where it should return to.
     if ( const ImGuiID dock_id = ImGui::GetWindowDockID() )
         p.saved_dock_id = dock_id;
 
-    // The shared toolbar + view body, factored out so the history viewer can
-    // embed the same full matrix plot inside a tab without opening a window of
-    // its own.
     renderMatrixPanelBody( ctx, p );
 
     endWindow();
@@ -91,17 +109,11 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
 
     const ColorizeKey key_before = colorizeKey( p );
 
-    // Whether the displayed values are complex. A result panel answers from
-    // what it captured, never from the registry: its row is detached and a
-    // later run may not even have that matrix.
     const bool src_is_complex =
         p.is_result ? p.result_is_complex
                     : ( ctx.matrices.validIndex( p.selected ) && ctx.matrices[p.selected].isComplex() );
     const bool has_result_data = p.result_N_c > 0 && p.result_N_r > 0;
 
-    // Is the selected matrix an envelope slot computed INSIDE the physics kernel
-    // (any component device-computed)? Then the matrix is not maintained by the
-    // solver and the Envelope card offers an opt-in recompute for display.
     bool is_device_envelope = false;
     if ( !p.is_result && ctx.matrices.validIndex( p.selected ) ) {
         const std::string& nm = ctx.matrices[p.selected].name;
@@ -117,18 +129,10 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
 
     const ImVec4 accent = Theme::accent();
 
-    // Toolbars use the original-card inline mode: a clicked bubble expands into
-    // its own slot in the flow and pushes the following items to the right / onto
-    // the next row. The stacked and floating-panel modes remain available.
     const ToolbarExpandMode expand_mode   = ToolbarExpandMode::InlineOriginal;
     const bool              inline_mode   = ( expand_mode != ToolbarExpandMode::FloatingPanel );
     const bool              stacked_bodies = ( expand_mode == ToolbarExpandMode::Inline );
 
-    // A bubble is tinted when its settings differ from the defaults, so the
-    // collapsed bar still communicates panel state. Stride is deliberately not
-    // part of this: it is auto-initialised per grid (PanelManager) to a value
-    // that is rarely 4, and it is a performance knob rather than a setting the
-    // user is likely to have "changed".
     const bool scale_active = p.log_scale || p.use_manual_range || p.colormap_idx != -1;
     const bool view_active  = !p.square_aspect || p.fft_shift || !p.show_colorbar || p.show_axis_ticks;
     const bool inter_active = p.linked_zoom || p.frozen || p.download_every > 1;
@@ -140,24 +144,18 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
     bool just_src = false, just_scale = false, just_view = false, just_inter = false,
          just_hist = false, just_track = false, just_export = false, just_env = false;
 
-    // Opens one group's detached panel (floating-panel mode).
     auto panel_open = [&]( const char* name, bool* open, bool just, const ImVec2& pos ) -> bool {
         if ( just ) ImGui::SetNextWindowPos( ImVec2( pos.x, pos.y + 4.f ), ImGuiCond_Always );
         const std::string id = std::string( name ) + "###mpcard" + std::to_string( p.panel_id ) + name;
         return beginToolbarPanel( id.c_str(), open );
     };
 
-    // --- group bodies (shared by every expansion mode) ----------------------
     auto body_source = [&]() {
         ImGui::SetNextItemWidth( stacked_bodies ? 240.f : 200.f );
         const char* combo_preview = ctx.matrices.validIndex( p.selected )
             ? ctx.matrices[p.selected].label.c_str()
             : "---";
 
-        // A result panel is not bound to the registry any more (selected == -1), so
-        // the selector is disabled rather than offering to re-bind it to a matrix of
-        // some later run — that would silently turn a kept result back into a live
-        // view of different data.
         { ScopedDisabled lock( p.is_result );
           if ( ImGui::BeginCombo( "##matsel", combo_preview ) ) {
               for ( int i = 0; i < ctx.matrices.count(); i++ ) {
@@ -167,7 +165,7 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
                   bool sel = ( p.selected == i );
                   if ( ImGui::Selectable( d.label.c_str(), sel ) ) {
                       p.selected     = i;
-                      p.needs_redraw = true; // redraw once even while paused
+                      p.needs_redraw = true;
                       p.title = d.label + "##view_" + std::to_string( p.panel_id );
                   }
                   if ( disabled ) {
@@ -180,9 +178,6 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
               ImGui::EndCombo();
           } }
 
-        // Display mode selector (complex matrices only). Enabled on result panels too:
-        // the retained buffer holds the raw complex values, so every mode is still
-        // reachable after the run has ended.
         if ( src_is_complex ) {
             if ( !stacked_bodies ) ImGui::SameLine();
             ImGui::SetNextItemWidth( stacked_bodies ? 240.f : 80.f );
@@ -191,9 +186,6 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
                 p.display_mode = static_cast<DisplayMode>( mode_int );
         }
 
-        // View mode. The 2D image / line cut / 3D surface all resample the panel's
-        // retained buffer, so all three are reachable on a result panel — as long as
-        // there IS retained data.
         if ( !stacked_bodies ) ImGui::SameLine();
         static const char* view_labels[] = { "Image", "Line cut", "3D" };
         int vm = std::clamp( static_cast<int>( p.view_mode ), 0, (int)std::size( view_labels ) - 1 );
@@ -268,7 +260,7 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
         if ( ghostButton( ICON_ROTATE_LEFT "  Reset view##rvbtn" ) ) {
             p.zoom_scale = 1.0f;
             p.pan_u = p.pan_v = 0.0f;
-            p.request_3d_reset = true; // consumed by the Surface3D render
+            p.request_3d_reset = true;
         }
         attachTooltip( "Reset zoom, pan and (in 3D) the camera. Double-clicking the plot does the same." );
     };
@@ -279,9 +271,6 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
                        ? "Linked: zoom/pan changes propagate to all other linked panels. Click to unlink."
                        : "Link zoom/pan with other panels that also have this enabled" );
 
-        // Freeze: a result panel is frozen permanently — there is no run left to
-        // resume it against — so the toggle is disabled rather than lying about
-        // what unfreezing does.
         ImGui::SameLine();
         { ScopedDisabled lock( p.is_result );
           (void)toggleChip( p.frozen ? "Unfreeze##frz" : "Freeze##frz", p.frozen, accent ); }
@@ -291,7 +280,6 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
                        ? "Panel frozen: GPU updates paused. Click to resume."
                        : "Freeze this panel at its current state while others keep updating" );
 
-        // Download cadence only means something while a solver is producing frames.
         ImGui::SameLine();
         { ScopedDisabled lock( p.is_result );
           (void)inlineInt( "DL rate", "##dl", &p.download_every, 1, 32, 75.f ); }
@@ -321,8 +309,6 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
     };
 
     auto body_history = [&]() {
-        // Both act on the LIVE system's history-matrix region, which a result
-        // panel's grid no longer matches — so they are disabled there.
         { ScopedDisabled lock( p.is_result );
           (void)toggleChip( p.history_region_pick ? "Cancel Pick##hr_pick" : "Pick Region##hr_pick",
                             p.history_region_pick, accent ); }
@@ -339,8 +325,6 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
         const bool complex_mat = valid_mat && ctx.matrices[p.selected].isComplex();
         const bool live        = !p.is_result && valid_mat;
 
-        // Arm exactly one tracking tool (and never the history-region picker):
-        // the hover previews/commits in the 2D view assume a single active tool.
         const auto armOnly = [&]( bool& tool, bool on ) {
             p.topology_tool = p.line_tool = p.point_tool = false;
             p.history_region_pick  = false;
@@ -387,8 +371,6 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
                        "envelope inside its kernel and never reads this matrix, so maintaining\n"
                        "it would be a redundant second evaluation." );
 
-        // One row, like every other card body, so expanding the group does not
-        // change the toolbar height.
         if ( !p.env_enabled ) {
             ImGui::SameLine();
             ImGui::TextDisabled( "device-computed" );
@@ -419,26 +401,15 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
     };
 
     auto body_export = [&]() {        if ( accentButton( ICON_FLOPPY "  Save" ) ) {
-            // Matrix label for the filename: from the registry for live panels,
-            // from the retained result metadata for frozen ones.
             std::string matrix_label;
             if ( p.is_result )
                 matrix_label = p.result_label;
             else if ( ctx.matrices.validIndex( p.selected ) )
                 matrix_label = ctx.matrices[p.selected].label;
-            // A result panel is stamped with the time of the run it froze, not with
-            // the live one — after a relaunch those are different runs.
             const double t_stamp = p.is_result ? p.result_t : (double)sys.p.t;
-            // All three views land in <outputPath>/screenshots/ with a
-            // collision-resistant name.
             bool        ok = false;
             std::string path;
             if ( p.view_mode == MatrixPanel::ViewMode::Image2D && p.image.tex ) {
-                // The 2D image is its own texture, so it can be copied
-                // texture-for-texture (true WYSIWYG of the raster). The view
-                // draws the quad V-flipped (physical +y up), so the raw texture
-                // rows are upside down relative to the screen: flip them back
-                // before writing, or the PNG would be mirrored vertically.
                 path = uniqueExportPath(
                     exportDir( sys, ExportKind::Screenshot ),
                     exportFileName( "matrix", matrix_label, t_stamp, "image", "png" ) );
@@ -455,8 +426,6 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
                     ok = out.saveToFile( path );
                 }
             } else {
-                // Line-cut and 3D have no RenderTexture, so the whole window is
-                // captured instead — the shared plot-panel fallback.
                 const char* kind = ( p.view_mode == MatrixPanel::ViewMode::LineCut ) ? "lines" : "volume";
                 path               = saveWindowPng( ctx, "matrix", matrix_label, kind, t_stamp );
                 ok                 = !path.empty();
@@ -471,10 +440,6 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
         }
     };
 
-    // --- toolbar: one flow of bubble/card items -----------------------------
-    // A collapsed group is a bubble; an expanded group is its card, occupying the
-    // bubble's slot so opening it does not move the other bubbles (they just shift
-    // right, or wrap). The card's ✕ collapses it.
     toolbarBubbleBarBegin( expand_mode );
     auto item = [&]( const char* name, bool* flag, bool& just, ImVec2& pos, const char* icon,
                      const char* bubble_label, bool active, auto&& body ) {
@@ -508,7 +473,6 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
     item( "Export", &p.card_export, just_export, pos_export, ICON_DOWNLOAD, "Export##bb_export", false, body_export );
     toolbarBubbleBarEnd();
 
-    // Floating-panel mode: render the open groups as detached panels instead.
     if ( !inline_mode ) {
         if ( p.card_source && panel_open( "Source", &p.card_source, just_src, pos_src ) ) {
             body_source(); endToolbarPanel();
@@ -538,8 +502,6 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
         }
     }
 
-    // Opt-in recompute of a device-computed envelope. Explicit (dirty) or, when
-    // following the sim, on a coarse cadence — never once per frame.
     if ( is_device_envelope && p.env_enabled ) {
         const Type::real want = p.env_follow_sim ? (Type::real)sys.p.t : (Type::real)p.env_time;
         const Type::real tmax = ( sys.t_max > 0.0 ) ? (Type::real)sys.t_max : (Type::real)1.0;
@@ -552,16 +514,13 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
         }
     }
 
-    // Line-cut component visibility / legend (only in 1D mode, complex matrices):
-    // rendered through the shared segmented bar; the mask is a view over the
-    // panel's show_*_curve bools (kept for layout persistence).
     if ( p.view_mode == MatrixPanel::ViewMode::LineCut && src_is_complex ) {
-        const auto comps = standardComponents(); // |z|, |z|², Re, Im, arg, z
+        const auto comps = standardComponents();
         const SegmentItem comp_items[] = {
-            { comps[0].suffix, comps[0].col }, // |z|
-            { comps[2].suffix, comps[2].col }, // Re
-            { comps[3].suffix, comps[3].col }, // Im
-            { comps[4].suffix, comps[4].col }, // arg
+            { comps[0].suffix, comps[0].col },
+            { comps[2].suffix, comps[2].col },
+            { comps[3].suffix, comps[3].col },
+            { comps[4].suffix, comps[4].col },
         };
         unsigned mask = linecutSegMaskFromBools( p );
         if ( segmentedMulti( "##lc_comp", comp_items, 4, mask ) )
@@ -573,10 +532,6 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
         attachTooltip( "Which components of the complex line cut are drawn (colours match the legend)" );
     }
 
-    // Re-render when a colorize control changed. A result panel re-transforms
-    // here directly (once stopped there is no solver, so updateAll() is not
-    // called); a live panel flags a one-shot redraw that the frame loop consumes
-    // even while paused, so toolbar edits reflect without waiting for the run.
     if ( p.is_result ) {
         if ( !( colorizeKey( p ) == key_before ) ) p.result_dirty = true;
         ctx.panels.refreshResultIfDirty( ctx, p );
@@ -584,20 +539,13 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
         p.needs_redraw = true;
     }
 
-    // Range info (always visible when data is available). A result panel that
-    // re-rendered reports the range of the mode it is showing NOW;
-    // hist_min/hist_max are the run's time series and still hold the mode it
-    // was stopped in.
     if ( p.is_result && p.result_range_valid )
         ImGui::TextDisabled( "range: %.3e  \xe2\x80\x94  %.3e", p.result_vmin, p.result_vmax );
     else if ( !p.hist_min.empty() )
         ImGui::TextDisabled( "range: %.3e  \xe2\x80\x94  %.3e", p.hist_min.back(), p.hist_max.back() );
     else if ( p.is_result )
-        ImGui::TextDisabled( "range: n/a" ); // keeps the SameLine() below anchored
+        ImGui::TextDisabled( "range: n/a" );
 
-    // Retained-memory readout (result panels only). Result panels hold a full
-    // host copy of the run's matrix (~16 MB at 1024^2 complex). Make that
-    // visible, and say how to get it back.
     if ( p.is_result && p.retainedBytes() > 0 ) {
         ImGui::SameLine();
         const double mb_self  = (double)p.retainedBytes() / ( 1024.0 * 1024.0 );
@@ -620,6 +568,6 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
         renderMatrixPanelSurface3D( ctx, p );
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

@@ -1,3 +1,8 @@
+/**
+ * @file run_summary_window.cpp
+ * @brief Captures and draws the end-of-run statistics of the last finished run.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/windows/run_summary_window.hpp"
@@ -31,14 +36,22 @@
 namespace PHOENIX::Gui {
 namespace {
 
-/** @brief Compact scientific/engineering formatter for matrix statistics. */
+/**
+ * @brief Compact scientific/engineering formatter for matrix statistics.
+ * @param[in] v [double] TODO
+ * @return [std::string] TODO
+ */
 std::string fmtSci( double v ) {
     char buf[32];
     std::snprintf( buf, sizeof( buf ), "%.4g", v );
     return buf;
 }
 
-/** @brief A simulation time in ps, auto-scaled to fs/ps/ns/us/ms/s. */
+/**
+ * @brief A simulation time in ps, auto-scaled to fs/ps/ns/us/ms/s.
+ * @param[in] ps [double] TODO
+ * @return [std::string] TODO
+ */
 std::string fmtSimTime( double ps ) {
     const double a = std::fabs( ps );
     double       scale = 1.0;
@@ -54,7 +67,11 @@ std::string fmtSimTime( double ps ) {
     return buf;
 }
 
-/** @brief A wall-clock duration in seconds, auto-scaled. */
+/**
+ * @brief A wall-clock duration in seconds, auto-scaled.
+ * @param[in] s [double] TODO
+ * @return [std::string] TODO
+ */
 std::string fmtWall( double s ) {
     char buf[64];
     if ( s >= 60.0 )
@@ -68,12 +85,17 @@ std::string fmtWall( double s ) {
     return buf;
 }
 
-/** @brief "a .. b" range formatter. */
+/**
+ * @brief "a .. b" range formatter.
+ * @param[in] lo [double] TODO
+ * @param[in] hi [double] TODO
+ * @return [std::string] TODO
+ */
 std::string fmtRange( double lo, double hi ) {
     return fmtSci( lo ) + " .. " + fmtSci( hi );
 }
 
-} // namespace
+}
 
 void RunSummaryWindow::capture( GuiContext& ctx, const std::vector<int>& frozen_panels ) {
     data_ = RunSummaryData{};
@@ -86,9 +108,6 @@ void RunSummaryWindow::capture( GuiContext& ctx, const std::vector<int>& frozen_
         data_.error  = ctx.session->error();
     }
 
-    // Reaching t_max is the only "completed" signal available after a stop: a
-    // manual Stop and a natural end both fold the worker to Finished, so the
-    // clock is what distinguishes them.
     const double tol = std::max( 1e-9, 1e-6 * std::fabs( (double)sys.t_max ) );
     data_.completed  = sys.t_max > 0.0 && (double)sys.p.t + tol >= (double)sys.t_max;
 
@@ -97,8 +116,6 @@ void RunSummaryWindow::capture( GuiContext& ctx, const std::vector<int>& frozen_
     data_.dt         = (double)sys.p.dt;
     data_.iterations = (std::uint64_t)sys.iteration;
 
-    // TimeIt publishes a STORED steady-state wall clock; it stays frozen once
-    // the worker stops, so this is the same source the CLI summary reads.
     data_.preparation_s = PHOENIX::TimeIt::preparationSeconds();
     data_.wall_s        = PHOENIX::TimeIt::wallElapsed();
     data_.steady_sim_s  = std::max( 0.0, (double)sys.p.t - PHOENIX::TimeIt::wallStartSim() );
@@ -122,8 +139,6 @@ void RunSummaryWindow::capture( GuiContext& ctx, const std::vector<int>& frozen_
     data_.random_seed = std::to_string( (unsigned)sys.random_seed );
     data_.output_path = sys.filehandler.outputPath;
 
-    // Only panels this stop actually froze belong to this run; a result kept
-    // from an earlier run must survive Dismiss.
     data_.related_panels = frozen_panels;
 
     const int device_idx = Compute::Device::selected( sys.backend, sys.cuda_device );
@@ -131,9 +146,6 @@ void RunSummaryWindow::capture( GuiContext& ctx, const std::vector<int>& frozen_
                                ? Compute::Device::info( sys.backend, device_idx ).name
                                : std::string( "n/a" );
 
-    // The worker is already halted and joined here; the display lock keeps this
-    // scan on the exact same footing as freezePanelsAsResults(), which reads
-    // the same host mirrors a few lines earlier.
     auto lock = ctx.solver_ctl.displayLock();
     for ( int i = 0; i < ctx.matrices.count(); ++i ) {
         const auto& desc = ctx.matrices[i];
@@ -142,8 +154,6 @@ void RunSummaryWindow::capture( GuiContext& ctx, const std::vector<int>& frozen_
         RunSummaryMatrixRow row;
         row.label = desc.label;
 
-        // A panel frozen by this stop already owns a copy of this matrix's
-        // values: link the row to it instead of duplicating the buffer.
         for ( const auto& panel : ctx.panels.panels ) {
             if ( !panel.is_result || !panel.open || panel.retainedBytes() == 0 ) continue;
             if ( std::find( frozen_panels.begin(), frozen_panels.end(), panel.panel_id )
@@ -218,8 +228,6 @@ void RunSummaryWindow::renderMatrices( GuiContext& ctx ) {
             auto& row = data_.matrices[i];
 
             if ( matrix_filter_[0] != '\0' ) {
-                // Case-insensitive substring match, same behaviour as the
-                // Overview window's matrix filter.
                 std::string hay = row.label;
                 std::string needle = matrix_filter_;
                 std::transform( hay.begin(), hay.end(), hay.begin(),
@@ -267,8 +275,6 @@ void RunSummaryWindow::renderMatrices( GuiContext& ctx ) {
             else
                 ImGui::TextDisabled( "\xE2\x80\x94" );
 
-            // View: link to the panel this stop already froze, open a new one
-            // from the captured values, or say that the view was closed.
             ImGui::TableSetColumnIndex( 6 );
             MatrixPanel* existing = nullptr;
             if ( row.panel_id != 0 ) {
@@ -278,7 +284,7 @@ void RunSummaryWindow::renderMatrices( GuiContext& ctx ) {
                         break;
                     }
                 }
-                if ( !existing ) row.panel_id = 0; // user closed it
+                if ( !existing ) row.panel_id = 0;
             }
 
             const bool has_data = !row.complex_data.empty() || !row.real_data.empty();
@@ -347,8 +353,6 @@ std::string RunSummaryWindow::toText() const {
 
 void RunSummaryWindow::render( GuiContext& ctx ) {
     if ( !open ) {
-        // Closed (X, menu toggle, Dismiss): the captured run is no longer
-        // needed. Result panels hold their own copies and are untouched.
         if ( data_.valid ) reset();
         return;
     }
@@ -357,8 +361,6 @@ void RunSummaryWindow::render( GuiContext& ctx ) {
     ImGui::SetNextWindowPos( ImVec2( 520, 60 ), ImGuiCond_FirstUseEver );
     beginWindow( ctx, "Run Summary##runsum", &open );
 
-    // Closed via the window's X: the captured run can be dropped. Existing
-    // result panels own their data and stay exactly as they are.
     if ( !open ) {
         reset();
         endWindow();
@@ -372,7 +374,6 @@ void RunSummaryWindow::render( GuiContext& ctx ) {
         return;
     }
 
-    // Outcome banner. The colour carries the result before any number is read.
     const ImVec4 col = data_.failed    ? Theme::danger()
                        : data_.completed ? Theme::success()
                                          : Theme::warning();
@@ -448,9 +449,6 @@ void RunSummaryWindow::render( GuiContext& ctx ) {
         renderMatrices( ctx );
     sectionCardEnd();
 
-    // Dismiss: close the summary AND every result view this run produced. Only
-    // the recorded ids are touched, so result panels kept from earlier runs
-    // survive.
     if ( dismiss ) {
         for ( auto& panel : ctx.panels.panels ) {
             if ( std::find( data_.related_panels.begin(), data_.related_panels.end(), panel.panel_id )
@@ -464,6 +462,6 @@ void RunSummaryWindow::render( GuiContext& ctx ) {
     endWindow();
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

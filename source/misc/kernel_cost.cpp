@@ -1,20 +1,22 @@
+/**
+ * @file kernel_cost.cpp
+ * @brief Process-wide storage for the per-kernel cost model.
+ */
+
 #include "misc/kernel_cost.hpp"
 
 #include <mutex>
 
 namespace {
 
-std::map<std::string, PHOENIX::KernelCostStore::Cost> costs;
-double peak_bandwidth_gbs = 0.0;
-std::mutex costs_mutex;
+std::map<std::string, PHOENIX::KernelCostStore::Cost> costs; ///< TODO
+double peak_bandwidth_gbs = 0.0; ///< TODO
+std::mutex costs_mutex; ///< TODO
 
-} // namespace
+}
 
 void PHOENIX::KernelCostStore::record( const std::string& name, const Cost& cost ) {
     std::lock_guard lock( costs_mutex );
-    // launches_per_step is measured elsewhere (by the timing drain, which is the
-    // only place that sees a whole step), so a re-compile publishing fresh byte
-    // and op counts must not blank it.
     const std::uint32_t launches = costs[name].launches_per_step;
     costs[name] = cost;
     costs[name].launches_per_step = launches;
@@ -33,8 +35,6 @@ std::map<std::string, PHOENIX::KernelCostStore::Cost> PHOENIX::KernelCostStore::
 void PHOENIX::KernelCostStore::clear() {
     std::lock_guard lock( costs_mutex );
     costs.clear();
-    // The measured bandwidth is a property of the DEVICE, not of the run's
-    // samples, so it deliberately survives a clear of the per-kernel data.
 }
 
 void PHOENIX::KernelCostStore::setPeakBandwidthGBs( double gbs ) {

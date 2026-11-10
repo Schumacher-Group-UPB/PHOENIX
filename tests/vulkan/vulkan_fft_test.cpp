@@ -1,18 +1,11 @@
-// PHOENIX_vulkan_fft_test — standalone verification of FFTVulkan (VkFFT).
-//
-// A round trip alone would prove nothing about the CONVENTION: forward and
-// inverse cancel each other even if both use the wrong sign or the wrong
-// normalization, and the SSFM would then be quietly wrong. So the real check
-// here is element-wise against PHOENIX::Compute::Host::FFT (FFTW), which is the
-// same convention cuFFT uses — unnormalized in both directions, forward =
-// exp(-i...). The round trip is kept as a second, cheaper signal.
-//
-// Covered: 1-D and a NON-SQUARE 2-D shape (a square one cannot catch a swapped
-// axis order), fp32 and — where the device supports it — fp64, in-place and
-// out-of-place, and the plan cache (a repeated shape must not build a plan).
-//
-// Exit code 0 on success, 1 on any mismatch, 2 when the machine has no Vulkan
-// device at all (nothing to test, not a failure of this code).
+/**
+ * @file vulkan_fft_test.cpp
+ * @brief Verifies FFTVulkan's convention against the host FFTW transform.
+ *
+ * A round trip alone cannot catch a wrong sign or normalisation, so the forward
+ * transform is compared element-wise; 1-D, non-square 2-D, fp32, fp64 and the plan
+ * cache are covered. Exits 2 when the machine has no Vulkan device.
+ */
 
 #include <algorithm>
 #include <cmath>
@@ -36,14 +29,15 @@ namespace {
 
 int failures = 0;
 
+/** @brief Records one check and counts a failure. */
 void check( bool condition, const std::string& what ) {
     std::cout << ( condition ? "  PASS  " : "  FAIL  " ) << what << std::endl;
     if ( !condition ) failures++;
 }
 
-// Reference input: a Gaussian plus two pure tones. The Gaussian gives a smooth,
-// broadband spectrum; the tones put energy in exactly two bins, so a swapped
-// axis order or a flipped sign moves them somewhere obvious.
+/**
+ * @brief Gaussian plus two pure tones, so a wrong axis order or sign moves obvious bins.
+ */
 std::vector<std::complex<double>> makeInput( int n0, int n1 ) {
     std::vector<std::complex<double>> data( (size_t)n0 * n1 );
     const double c0 = 0.5 * ( n0 - 1 );
@@ -61,10 +55,12 @@ std::vector<std::complex<double>> makeInput( int n0, int n1 ) {
     return data;
 }
 
-// Max |a-b| relative to the largest reference magnitude. Per-element relative
-// error is meaningless for an FFT: most bins are near zero, so a normal
-// rounding error there would blow up the ratio. Scaling by the spectrum's peak
-// is the standard measure and is what a wrong convention would fail.
+/**
+ * @brief Maximum |a - b| relative to the largest reference magnitude.
+ * @par Implementation
+ * Per-element relative error is meaningless for an FFT because most bins are near
+ * zero; scaling by the spectrum's peak is the measure a wrong convention fails.
+ */
 double maxRelativeError( const std::vector<std::complex<double>>& got, const std::vector<std::complex<double>>& expect ) {
     double peak = 0.0;
     for ( const auto& v : expect ) peak = std::max( peak, std::abs( v ) );
@@ -74,10 +70,8 @@ double maxRelativeError( const std::vector<std::complex<double>>& got, const std
     return worst;
 }
 
-// Device-precision staging: the device buffers hold complex<float> or
-// complex<double> depending on the ceiling, while the test's reference data is
-// always fp64.
 template <typename T>
+/// @brief Stages fp64 reference data into the buffer at @p T's precision.
 void writeBuffer( PHOENIX::BufferVulkan& buffer, const std::vector<std::complex<double>>& src ) {
     std::vector<std::complex<T>> staged( src.size() );
     for ( size_t i = 0; i < src.size(); i++ ) staged[i] = std::complex<T>( (T)src[i].real(), (T)src[i].imag() );
@@ -85,6 +79,7 @@ void writeBuffer( PHOENIX::BufferVulkan& buffer, const std::vector<std::complex<
 }
 
 template <typename T>
+/// @brief Reads @p count elements back at @p T's precision.
 std::vector<std::complex<double>> readBuffer( PHOENIX::BufferVulkan& buffer, size_t count ) {
     std::vector<std::complex<T>> staged( count );
     buffer.copyOut( 0, count * sizeof( std::complex<T> ), staged.data() );
@@ -93,8 +88,7 @@ std::vector<std::complex<double>> readBuffer( PHOENIX::BufferVulkan& buffer, siz
     return out;
 }
 
-// FFTW reference, always computed in fp64 regardless of the device precision:
-// the point is to measure the device's error, not to reproduce it.
+/// @brief Computes the FFTW forward reference in fp64, whatever the device precision.
 std::vector<std::complex<double>> hostForward( const std::vector<std::complex<double>>& input, int n0, int n1 ) {
     std::vector<std::complex<double>> out = input;
     if ( n0 == 1 )
@@ -104,13 +98,21 @@ std::vector<std::complex<double>> hostForward( const std::vector<std::complex<do
     return out;
 }
 
+/// @brief Forward and round-trip error of one shape at one precision.
 struct CaseResult {
     double forward_error = 0.0;
     double roundtrip_error = 0.0;
 };
 
-// One shape at one precision. `n0 == 1` means a 1-D transform of length n1.
 template <typename T>
+/**
+ * @brief Runs one shape at one precision and returns its forward and round-trip errors.
+ * @param n0 Row count; 1 selects a 1-D transform of length @p n1.
+ * @par Implementation
+ * The neutral interface's void* carries the buffer device address, resolved through
+ * the allocation registry. Both directions are unnormalised, so the round trip comes
+ * back scaled by N and is divided out before comparison.
+ */
 CaseResult runCase( PHOENIX::VK::Context& context, PHOENIX::FFTVulkan& fft, int n0, int n1 ) {
     using Direction = PHOENIX::Compute::Device::FFT::Direction;
 
@@ -121,17 +123,12 @@ CaseResult runCase( PHOENIX::VK::Context& context, PHOENIX::FFTVulkan& fft, int 
     PHOENIX::BufferVulkan source( context, bytes, PHOENIX::BufferPersistence::PersistentDevice, "fft_test_src" );
     PHOENIX::BufferVulkan target( context, bytes, PHOENIX::BufferPersistence::PersistentDevice, "fft_test_dst" );
     writeBuffer<T>( source, input );
-    // Read back at DEVICE precision, so the "input untouched" check below can
-    // demand bit equality instead of a tolerance.
     const auto source_before = readBuffer<T>( source, count );
 
-    // The neutral interface takes a void*; on Vulkan that void* carries the
-    // buffer device address, which FFTVulkan resolves through the registry.
     auto* src_ptr = reinterpret_cast<void*>( (std::uintptr_t)source.deviceAddress() );
     auto* dst_ptr = reinterpret_cast<void*>( (std::uintptr_t)target.deviceAddress() );
 
     if ( n0 == 1 ) {
-        // 1-D is in-place by contract, so transform a copy of the input.
         writeBuffer<T>( target, input );
         fft.transform_1d( dst_ptr, (PHOENIX::Type::uint32)n1, Direction::forward );
     } else {
@@ -144,8 +141,6 @@ CaseResult runCase( PHOENIX::VK::Context& context, PHOENIX::FFTVulkan& fft, int 
     CaseResult result;
     result.forward_error = maxRelativeError( device_forward, host_forward );
 
-    // Inverse, in place on the forward result. Unnormalized in both directions
-    // (cuFFT/FFTW convention), so the round trip comes back scaled by N.
     if ( n0 == 1 )
         fft.transform_1d( dst_ptr, (PHOENIX::Type::uint32)n1, Direction::inverse );
     else
@@ -155,7 +150,6 @@ CaseResult runCase( PHOENIX::VK::Context& context, PHOENIX::FFTVulkan& fft, int 
     for ( auto& v : device_roundtrip ) v /= (double)count;
     result.roundtrip_error = maxRelativeError( device_roundtrip, input );
 
-    // Out-of-place must leave the source untouched — the SSFM relies on it.
     if ( n0 != 1 ) {
         const auto source_after = readBuffer<T>( source, count );
         check( source_after == source_before, "out-of-place 2D forward leaves the input buffer bit-identical" );
@@ -163,22 +157,25 @@ CaseResult runCase( PHOENIX::VK::Context& context, PHOENIX::FFTVulkan& fft, int 
     return result;
 }
 
-// A tolerance loose enough for the accumulated rounding of an N-point FFT at
-// this precision, tight enough that any convention error (wrong sign -> O(1),
-// normalization -> O(1), swapped axes -> O(1)) fails it by orders of magnitude.
 template <typename T>
+/// @brief Tolerance for N-point rounding that still fails any convention error.
 double tolerance( size_t count ) {
     const double eps = (double)std::numeric_limits<T>::epsilon();
     return 64.0 * eps * std::log2( (double)count + 2.0 );
 }
 
 template <typename T>
+/**
+ * @brief Runs the 1-D and 2-D cases at one precision and checks the plan cache.
+ * @par Implementation
+ * The 2-D case is deliberately non-square; a square grid cannot distinguish the two
+ * axis sizes.
+ */
 void runPrecision( PHOENIX::VK::Context& context, const std::string& label, PHOENIX::DSL::PrecisionCeiling ceiling ) {
     std::cout << "--- FFTVulkan, " << label << " ---" << std::endl;
     PHOENIX::FFTVulkan fft( context, ceiling );
 
     constexpr int k1dN = 512;
-    // NON-SQUARE on purpose: a square grid cannot distinguish size[0]/size[1].
     constexpr int k2dRows = 64;
     constexpr int k2dCols = 128;
 
@@ -189,7 +186,6 @@ void runPrecision( PHOENIX::VK::Context& context, const std::string& label, PHOE
     check( r1.roundtrip_error < tolerance<T>( k1dN ), label + " 1D forward+inverse round-trips to the input" );
     check( fft.planCount() == 1, label + " 1D built exactly one plan (forward and inverse share it)" );
 
-    // Same shape again: must reuse, not rebuild.
     const auto r1_again = runCase<T>( context, fft, 1, k1dN );
     check( fft.planCount() == 1, label + " repeating the 1D shape reuses the cached plan" );
     check( r1_again.forward_error < tolerance<T>( k1dN ), label + " the reused 1D plan still produces the FFTW result" );
@@ -206,8 +202,9 @@ void runPrecision( PHOENIX::VK::Context& context, const std::string& label, PHOE
     check( r2_again.forward_error < tolerance<T>( count2d ), label + " the reused 2D plan still produces the FFTW result" );
 }
 
-} // namespace
+}
 
+/** @brief Checks the allocation registry, then runs fp32 and, if supported, fp64. */
 int main( int argc, char** argv ) {
     const std::string hint = ( argc > 1 ) ? argv[1] : std::string{};
 
@@ -222,8 +219,6 @@ int main( int argc, char** argv ) {
     std::cout << "device: " << caps.name << " (" << caps.type << "), fp64 " << ( caps.shader_float64 ? "supported" : "NOT supported" ) << std::endl;
 
     try {
-        // The registry is the piece the FFT depends on; prove the resolution
-        // itself before trusting a transform that silently relies on it.
         std::cout << "--- allocation registry ---" << std::endl;
         {
             PHOENIX::BufferVulkan probe( context, 4096, PHOENIX::BufferPersistence::PersistentDevice, "registry_probe" );

@@ -1,10 +1,15 @@
+/**
+ * @file matrix_panel_surface3d.cpp
+ * @brief Samples a matrix at the panel's 3D subsample and plots it as a surface.
+ */
+
 #ifdef SFML_RENDER
 
 #include <algorithm>
 #include <mutex>
 #include <vector>
 #include "implot3d.h"
-#include "implot3d_internal.h" // ImPlot3D::GetCurrentPlot / ImPlot3DPlot (camera reset)
+#include "implot3d_internal.h"
 #include "solver/solver.hpp"
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/gui_context.hpp"
@@ -16,9 +21,6 @@
 namespace PHOENIX::Gui {
 
 void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p ) {
-    // A result panel (retained data — e.g. a browsed history frame) has no
-    // registry row and no solver behind it: it reads the buffer it owns and the
-    // box size captured with it. A live panel walks the registry.
     const bool is_result = p.is_result;
     if ( is_result ) {
         if ( p.result_N_c <= 0 || p.result_N_r <= 0 ) return;
@@ -32,8 +34,6 @@ void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p ) {
     const int W = p.image.width, H = p.image.height;
     if ( W == 0 || H == 0 ) return;
 
-    // Geometry: a result panel pins to its captured extent; a live panel to the
-    // current run's box.
     const double L_x = is_result ? (double)p.result_L_x : (double)sys.p.L_x;
     const double L_y = is_result ? (double)p.result_L_y : (double)sys.p.L_y;
     const bool is_cmplx = is_result ? p.result_is_complex
@@ -44,8 +44,6 @@ void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p ) {
     int cols_3d = ( W + stride - 1 ) / stride;
     int rows_3d = ( H + stride - 1 ) / stride;
 
-    // PlotSurface requires xs, ys, zs to all be flat arrays of length x_count*y_count.
-    // Build full 2D coordinate grids (not 1D axes).
     const size_t n3d = (size_t)rows_3d * cols_3d;
     std::vector<double> xs( n3d ), ys( n3d );
 
@@ -60,10 +58,6 @@ void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p ) {
 
     const bool is_phase_mode = isPhase( p.display_mode );
 
-    // Freeze pins the DATA: while frozen (and the key matches) we re-plot the
-    // cached zs without touching shared host memory. The key covers everything
-    // that changes the surface's shape or colour, so unfreeze/mode changes
-    // re-sample; xs/ys are pure geometry and stay recomputed every frame.
     const MatrixPanel::Surface3DKey key{ p.selected, stride, (int)p.display_mode,
                                          p.log_scale, p.fft_shift, W, H };
     const bool use_frozen = p.frozen && key == p.surface3d_cache_key &&
@@ -78,9 +72,6 @@ void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p ) {
     } else {
         zs.assign( (size_t)rows_3d * (size_t)cols_3d, 0.0 );
 
-        // Data source. The live path reads the host mirror under the display
-        // lock (the solver writes it); the result path reads the retained buffer
-        // it owns, which no other thread writes, so no lock.
         const Type::complex* cdata = nullptr;
         const Type::real*    rdata = nullptr;
         if ( is_result ) {
@@ -93,8 +84,6 @@ void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p ) {
                 rdata = p.result_real.data();
             }
         } else {
-            // Non-blocking: while the solver is publishing a frame, skip this
-            // draw and keep the last surface instead of freezing the GUI.
             std::unique_lock<std::mutex> lock;
             if ( !ctx.solver_ctl.lockDisplay( lock ) ) return;
             const auto& desc = ctx.matrices[p.selected];
@@ -112,7 +101,6 @@ void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p ) {
         }
         if ( !cdata && !rdata ) return;
 
-        // Compute display values using the same transforms as the 2D blit.
         for ( int ri = 0; ri < rows_3d; ri++ ) {
             for ( int ci = 0; ci < cols_3d; ci++ ) {
                 const int src = fftShiftIndex( std::min( ri * stride, H - 1 ), std::min( ci * stride, W - 1 ),
@@ -129,7 +117,6 @@ void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p ) {
         zmin = zmin_c;
         zmax = zmax_c;
 
-        // Keep the cache fresh so Freeze instantly uses the latest frame.
         p.frozen_zs      = zs;
         p.frozen_cols_3d = cols_3d;
         p.frozen_rows_3d = rows_3d;
@@ -138,21 +125,14 @@ void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p ) {
         p.surface3d_cache_key = key;
     }
 
-    // Map the panel colormap index to a registered implot3d colormap.
-    // colormap_idx < 0 means "auto": vik (index 0) for amplitude, viko (index 1) for phase.
     const int cmap_id = ctx.colormaps.implot3dColormap( p.colormap_idx, is_phase_mode || matrix_is_phase );
     ImPlot3DColormap cmap = ( cmap_id >= 0 ) ? static_cast<ImPlot3DColormap>( cmap_id )
-                                             : ImPlot3DColormap_Viridis; // fallback if not yet registered
+                                             : ImPlot3DColormap_Viridis;
 
     const ImVec2 plot_sz = ImGui::GetContentRegionAvail();
     ImPlot3D::PushColormap( cmap );
     if ( ImPlot3D::BeginPlot( "##surf3d", plot_sz ) ) {
         ImPlot3D::SetupAxes( "x (\xc2\xb5m)", "y (\xc2\xb5m)", "z" );
-        // Reset view: pin the axes to the full extent and snap the camera
-        // back to its initial orientation. Uses the internal plot state because
-        // ImPlot3D exposes no programmatic reset; RotationCond / RangeCond are
-        // left at None so the user can rotate and zoom again immediately. One
-        // frame only.
         if ( p.request_3d_reset ) {
             const double x_min = -0.5 * L_x;
             const double x_max =  0.5 * L_x;
@@ -181,6 +161,6 @@ void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p ) {
     ImPlot3D::PopColormap();
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

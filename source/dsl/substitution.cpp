@@ -1,3 +1,8 @@
+/**
+ * @file substitution.cpp
+ * @brief Type selection and the textual body substitution pass.
+ */
+
 #include "dsl/substitution.hpp"
 
 #include <cctype>
@@ -10,6 +15,11 @@ namespace PHOENIX::DSL {
 
 namespace {
 
+/**
+ * @brief Rank of @p c on the same scale as the precision ranks.
+ * @param[in] c [PrecisionCeiling] TODO
+ * @return [int] TODO
+ */
 int ceilingRank( PrecisionCeiling c ) {
     switch ( c ) {
         case PrecisionCeiling::FP16: return 0;
@@ -19,13 +29,29 @@ int ceilingRank( PrecisionCeiling c ) {
     return 2;
 }
 
+/**
+ * @brief True for the two integer types, which the fp ceiling never vetoes.
+ * @param[in] t [VectorType] TODO
+ * @return [bool] TODO
+ */
 bool isInt( VectorType t ) { return t == VectorType::Int32 || t == VectorType::Int64; }
 
+/**
+ * @brief True for the characters an identifier may contain after its first.
+ * @param[in] c [unsigned char] TODO
+ * @return [bool] TODO
+ */
 bool isIdentifierChar( unsigned char c ) { return std::isalnum( c ) || c == '_'; }
 
-// A hand-written scanner over the body that skips comments, string literals and
-// `.`-member accesses, replacing only full standalone identifier tokens that
-// match an unbaked scalar name.
+/**
+ * @brief Rewrites standalone scalar names in @p body to their argument accesses.
+ * The scanner skips comments, string literals and `.`-member accesses, so only whole
+ * identifiers outside those contexts are replaced; a baked scalar is left as written
+ * because its name resolves through a `#define`.
+ * @param[in] body [const std::string&] TODO
+ * @param[in] scalars [const std::unordered_map<std::string, Binding>&] TODO
+ * @return [std::string] TODO
+ */
 std::string rewriteBody( const std::string& body,
                          const std::unordered_map<std::string, Binding>& scalars ) {
     std::string out;
@@ -33,7 +59,7 @@ std::string rewriteBody( const std::string& body,
 
     const std::size_t n = body.size();
     std::size_t p = 0;
-    bool member_access = false; // previous non-space char was '.'
+    bool member_access = false; ///< previous non-space character was '.'
 
     while ( p < n ) {
         const char c = body[p];
@@ -70,7 +96,6 @@ std::string rewriteBody( const std::string& body,
 
             const auto it = scalars.find( tok );
             if ( !member_access && it != scalars.end() && !it->second.baked_value.empty() ) {
-                // Baked scalar: name resolves via a #define; leave it as-is.
                 out.append( tok );
             } else if ( !member_access && it != scalars.end() ) {
                 out.append( "arguments." ).append( vectorMemberName( it->second.selected ) )
@@ -90,7 +115,7 @@ std::string rewriteBody( const std::string& body,
     return out;
 }
 
-} // namespace
+}
 
 VectorType resolveType( const std::vector<VectorType>& declared, PrecisionCeiling ceiling,
                         const std::string& name ) {
@@ -98,7 +123,7 @@ VectorType resolveType( const std::vector<VectorType>& declared, PrecisionCeilin
     int best_rank = -1;
     VectorType best = declared.front();
     for ( VectorType t : declared ) {
-        if ( !isInt( t ) && vectorRank( t ) > cap ) continue; // ceiling veto
+        if ( !isInt( t ) && vectorRank( t ) > cap ) continue;
         if ( vectorRank( t ) > best_rank ) {
             best_rank = vectorRank( t );
             best = t;
@@ -106,12 +131,6 @@ VectorType resolveType( const std::vector<VectorType>& declared, PrecisionCeilin
     }
     if ( best_rank >= 0 )
         return best;
-    // The ceiling is a MAX, the declaration is a FLOOR. When every declared type
-    // sits above the ceiling the binding keeps its LOWEST declared type rather
-    // than being refused: an "always fp64" declaration must not be silently
-    // demoted, and a fp32-min declaration under an fp16 ceiling runs at fp32
-    // (the author's minimum contract wins over the run's ceiling). The binding
-    // cross-check (JitRuntime) then requires the actual buffer type to match.
     best_rank = 1 << 30;
     for ( VectorType t : declared )
         if ( vectorRank( t ) < best_rank ) {
@@ -123,8 +142,11 @@ VectorType resolveType( const std::vector<VectorType>& declared, PrecisionCeilin
 
 namespace {
 
-// One numeric literal: sign, integer/decimal/hex-float, optional suffix,
-// nothing else.
+/**
+ * @brief True when @p s is one numeric literal: sign, digits, optional exponent and suffix.
+ * @param[in] s [const std::string&] TODO
+ * @return [bool] TODO
+ */
 bool isNumberLiteral( const std::string& s ) {
     if ( s.empty() ) return false;
     std::size_t p = 0;
@@ -137,7 +159,6 @@ bool isNumberLiteral( const std::string& s ) {
     if ( p + 1 < s.size() && s[p] == '0' && ( s[p + 1] == 'x' || s[p + 1] == 'X' ) ) {
         p += 2;
         if ( p >= s.size() ) return false;
-        // 0x<hexdigits>[.<hexdigits>][p[+-]<decdigits>][suffix]
         for ( ; p < s.size(); ++p ) {
             const char c = s[p];
             if ( std::isxdigit( static_cast<unsigned char>( c ) ) ) { seen_digit = true; continue; }
@@ -152,7 +173,6 @@ bool isNumberLiteral( const std::string& s ) {
             if ( !exp_digit ) return false;
         }
         if ( !seen_digit ) return false;
-        // Numeric suffix — must terminate the literal.
         if ( p == s.size() ) return true;
         if ( ( s[p] == 'f' || s[p] == 'F' || s[p] == 'h' || s[p] == 'H' ) && p + 1 == s.size() ) return true;
         if ( ( s[p] == 'l' || s[p] == 'L' ) && p + 2 == s.size() && ( s[p + 1] == 'f' || s[p + 1] == 'F' ) ) return true;
@@ -168,7 +188,6 @@ bool isNumberLiteral( const std::string& s ) {
             if ( p + 1 < s.size() && ( s[p + 1] == '+' || s[p + 1] == '-' ) ) ++p;
             continue;
         }
-        // Numeric suffixes — must terminate the literal.
         if ( ( c == 'f' || c == 'F' || c == 'h' || c == 'H' ) && seen_digit ) {
             p += 1;
             return p == s.size();
@@ -183,6 +202,11 @@ bool isNumberLiteral( const std::string& s ) {
     return seen_digit;
 }
 
+/**
+ * @brief Copy of @p s without leading or trailing blanks.
+ * @param[in] s [std::string] TODO
+ * @return [std::string] TODO
+ */
 std::string trim( std::string s ) {
     const std::size_t a = s.find_first_not_of( " \t" );
     if ( a == std::string::npos ) return {};
@@ -190,12 +214,10 @@ std::string trim( std::string s ) {
     return s.substr( a, b - a + 1 );
 }
 
-} // namespace
+}
 
 bool isValidBakedLiteral( const std::string& s ) {
     if ( s.empty() ) return false;
-    // A single numeric literal, or a complex pair "re , im" (complex scalars
-    // bake as `complex<T>(re, im)`).
     const std::size_t comma = s.find( ',' );
     if ( comma == std::string::npos ) return isNumberLiteral( s );
     if ( s.find( ',', comma + 1 ) != std::string::npos ) return false;
@@ -207,7 +229,6 @@ bool isValidBakedLiteral( const std::string& s ) {
 ResolvedBindings resolveBindings( const DslSource& src, const EmitConfig& cfg ) {
     ResolvedBindings out;
 
-    // Per-vector index counters in canonical order.
     std::unordered_map<VectorType, int> next_index;
     for ( VectorType t : kCanonicalVectorOrder ) next_index[t] = 0;
 
@@ -236,9 +257,6 @@ ResolvedBindings resolveBindings( const DslSource& src, const EmitConfig& cfg ) 
     for ( VectorType t : kCanonicalVectorOrder )
         if ( used.count( t ) ) out.used_vectors.push_back( t );
 
-    // Matrices: inputs read, outputs write; a name in both is emitted once as
-    // readwrite. A pointer-array matrix (`& matrix*`) binds the T** per-subgrid
-    // pointer array (halo kernels): readwrite, no buffer index.
     std::unordered_set<std::string> emitted;
     for ( const DeclaredMatrix& m : src.inputs ) {
         Binding b;
@@ -246,7 +264,7 @@ ResolvedBindings resolveBindings( const DslSource& src, const EmitConfig& cfg ) 
         b.declared = m.types;
         b.is_matrix = true;
         b.is_pointer_array = m.pointer_array;
-        b.readwrite = m.pointer_array; // pointer arrays are always written through
+        b.readwrite = m.pointer_array;
         b.selected = resolveType( m.types, cfg.ceiling, m.name );
         b.index = -1;
         out.matrices.push_back( std::move( b ) );
@@ -263,14 +281,13 @@ ResolvedBindings resolveBindings( const DslSource& src, const EmitConfig& cfg ) 
         b.declared = m.types;
         b.is_matrix = true;
         b.is_pointer_array = m.pointer_array;
-        b.readwrite = true; // outputs are always written
+        b.readwrite = true;
         b.selected = resolveType( m.types, cfg.ceiling, m.name );
         b.index = -1;
         out.matrices.push_back( std::move( b ) );
         emitted.insert( m.name );
     }
 
-    // Shared (`-- Shared --`): groupshared arrays, compile-time storage only.
     for ( const DeclaredShared& s : src.shared ) {
         Binding b;
         b.name = s.name;
@@ -291,4 +308,4 @@ std::string substituteBody( const std::string& body, const ResolvedBindings& r )
     return rewriteBody( body, scalars );
 }
 
-} // namespace PHOENIX::DSL
+}

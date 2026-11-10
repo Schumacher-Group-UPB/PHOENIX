@@ -1,3 +1,8 @@
+/**
+ * @file dt_schedule_window.cpp
+ * @brief Timeline editor for the piecewise-constant timestep schedule.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/windows/dt_schedule_window.hpp"
@@ -22,11 +27,14 @@ namespace PHOENIX::Gui {
 
 namespace {
 
-// The registry key of the schedule; one lookup shared by load + commit.
-constexpr const char* kScheduleKey = "--dt-adaptive";
+constexpr const char* kScheduleKey = "--dt-adaptive"; ///< TODO
 
-// Sort on the full (trigger, dt) pair so ties are deterministic and match
-// system_initialization.cpp (the CLI parser sorts the same way).
+/**
+ * @brief Sorts a schedule by (trigger, dt) so equal triggers keep a fixed order.
+ * The pair sort matches the CLI parser's, so a round trip through the editor
+ * cannot reorder a schedule the runstring produced.
+ * @param[in,out] v [std::vector<std::pair<Type::real, Type::real>>&] TODO
+ */
 void sortSchedule( std::vector<std::pair<Type::real, Type::real>>& v ) {
     std::sort( v.begin(), v.end(), []( const auto& a, const auto& b ) {
         if ( a.first != b.first ) return a.first < b.first;
@@ -34,7 +42,7 @@ void sortSchedule( std::vector<std::pair<Type::real, Type::real>>& v ) {
     } );
 }
 
-} // namespace
+}
 
 void DtScheduleWindow::loadFromSystem( SystemParameters& sys ) {
     edit_.clear();
@@ -60,9 +68,6 @@ void DtScheduleWindow::commit( GuiContext& ctx ) {
 
     const std::string encoded = encodeDtSchedule( edit_ );
 
-    // Same apply path as the Parameters window: registry setter under a solver
-    // pause (a no-op without a solver), debounced dirty marker so a drag does
-    // not trigger a recompile per frame, then record the change on the timeline.
     {
         ScopedSolverPause pause( ctx.solver_ctl );
         d->set( sys, ParamValue{ encoded } );
@@ -80,8 +85,6 @@ void DtScheduleWindow::render( GuiContext& ctx ) {
 
     auto& sys = ctx.system();
 
-    // Seed on first use and on each fresh open: the live value may have changed
-    // (config load, Revert to Default) while the window was closed.
     if ( !synced_ || !was_open_ ) {
         loadFromSystem( sys );
         was_open_ = true;
@@ -96,10 +99,7 @@ void DtScheduleWindow::render( GuiContext& ctx ) {
 
     bool changed = false;
 
-    // --- actions -------------------------------------------------------------
     if ( ghostButton( "Add point##dtadd" ) ) {
-        // New point at the current simulation time, inheriting the dt in force
-        // there (never a stray (0,0) that would jump to the top after sorting).
         const Type::real t_new = (Type::real)sys.p.t;
         Type::real       dt_new = (Type::real)( sys.base_dt > 0.0 ? sys.base_dt : sys.p.dt );
         for ( const auto& e : edit_ )
@@ -144,7 +144,6 @@ void DtScheduleWindow::render( GuiContext& ctx ) {
                              edit_.size() == 1 ? "" : "s", (double)dt_lo, (double)dt_hi );
     }
 
-    // --- timeline ------------------------------------------------------------
     const double t_now = (double)sys.p.t;
 
     double x_hi = std::max<double>( (double)sys.t_max, t_now );
@@ -158,8 +157,6 @@ void DtScheduleWindow::render( GuiContext& ctx ) {
 
     const float plot_h = std::max( 180.f, ImGui::GetContentRegionAvail().y * 0.5f );
 
-    // Free the left-double-click binding so it can add a point; middle-double
-    // click still fits. Restored unconditionally right after the plot.
     ImPlotInputMap&          imap      = ImPlot::GetInputMap();
     const ImGuiMouseButton   saved_fit = imap.Fit;
     imap.Fit                            = ImGuiMouseButton_Middle;
@@ -178,8 +175,6 @@ void DtScheduleWindow::render( GuiContext& ctx ) {
         ImPlot::SetupAxisLimits( ImAxis_X1, 0.0, x_hi, lim_cond );
         ImPlot::SetupAxisLimits( ImAxis_Y1, 0.0, y_hi, lim_cond );
 
-        // Grey band = the part of the schedule the solver cursor has passed
-        // (only strictly-future triggers can take effect this run).
         if ( t_now > 0.0 ) {
             const ImVec2 pos = ImPlot::GetPlotPos();
             const ImVec2 sz  = ImPlot::GetPlotSize();
@@ -188,8 +183,6 @@ void DtScheduleWindow::render( GuiContext& ctx ) {
                 pos, ImVec2( xn, pos.y + sz.y ), IM_COL32( 150, 150, 150, 30 ) );
         }
 
-        // Staircase: hold each dt until the next trigger, starting at t=0 with
-        // the un-scheduled (base) dt.
         {
             std::vector<double> xs, ys;
             const double        base = (double)( sys.base_dt > 0.0 ? sys.base_dt : sys.p.dt );
@@ -212,7 +205,6 @@ void DtScheduleWindow::render( GuiContext& ctx ) {
             ImPlot::PlotLine( "schedule", xs.data(), ys.data(), (int)xs.size(), spec );
         }
 
-        // Un-scheduled (base) dt reference line.
         {
             double base = (double)( sys.base_dt > 0.0 ? sys.base_dt : sys.p.dt );
             ImPlotSpec spec;
@@ -222,7 +214,6 @@ void DtScheduleWindow::render( GuiContext& ctx ) {
             ImPlot::PlotInfLines( "base \xCE\x94t", &base, 1, spec );
         }
 
-        // Current simulation time.
         {
             double t_n = t_now;
             ImPlotSpec spec;
@@ -231,7 +222,6 @@ void DtScheduleWindow::render( GuiContext& ctx ) {
             ImPlot::PlotInfLines( "t_now", &t_n, 1, spec );
         }
 
-        // Draggable handles. ImPlot draws the marker itself.
         for ( int i = 0; i < (int)edit_.size(); ++i ) {
             double px = (double)edit_[i].first;
             double py = (double)edit_[i].second;
@@ -249,7 +239,6 @@ void DtScheduleWindow::render( GuiContext& ctx ) {
             }
         }
 
-        // Pixel-space hit test for click/right-click handling.
         if ( ImPlot::IsPlotHovered() ) {
             const ImVec2 mouse = ImGui::GetIO().MousePos;
             float        best  = 12.f * 12.f;
@@ -267,13 +256,11 @@ void DtScheduleWindow::render( GuiContext& ctx ) {
             if ( ImGui::IsMouseClicked( ImGuiMouseButton_Left ) && hover_pt >= 0 )
                 selected_ = hover_pt;
 
-            // Double-click on empty space adds a point there.
             if ( ImGui::IsMouseDoubleClicked( ImGuiMouseButton_Left ) && hover_pt < 0 ) {
                 ctx_pt   = ImPlot::GetPlotMousePos();
                 add_here = true;
             }
 
-            // Right-click opens a small context menu (add / delete).
             if ( ImGui::IsMouseClicked( ImGuiMouseButton_Right ) ) {
                 ctx_pt   = ImPlot::GetPlotMousePos();
                 open_ctx = true;
@@ -316,7 +303,6 @@ void DtScheduleWindow::render( GuiContext& ctx ) {
         ImGui::EndPopup();
     }
 
-    // --- row table -----------------------------------------------------------
     ImGui::SeparatorText( "Triggers" );
 
     const ImGuiTableFlags tflags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
@@ -378,6 +364,6 @@ void DtScheduleWindow::render( GuiContext& ctx ) {
     endWindow();
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

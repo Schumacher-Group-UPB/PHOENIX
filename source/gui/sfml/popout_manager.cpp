@@ -1,3 +1,8 @@
+/**
+ * @file popout_manager.cpp
+ * @brief Per-frame pumping of the popped-out windows and their deferred surface work.
+ */
+
 #include "gui/core/popout_manager.hpp"
 
 #ifdef SFML_RENDER
@@ -13,8 +18,10 @@
 namespace PHOENIX::Gui {
 
 namespace {
-constexpr unsigned kMinPopoutSize = 240;
-} // namespace
+
+constexpr unsigned kMinPopoutSize = 240; ///< Smallest OS window a popout is created with.
+
+}
 
 bool PopoutManager::isPoppedOut( const std::string& id ) const {
     return std::any_of( popouts_.begin(), popouts_.end(),
@@ -46,10 +53,8 @@ void PopoutManager::pumpAll( GuiContext& ctx, const WindowTable& table ) {
         while ( const auto event = p->surface.rw.window.pollEvent() ) {
             ImGui::SFML::ProcessEvent( p->surface.rw.window, *event );
             if ( event->getIf<sf::Event::Closed>() )
-                requestDock( p->window_id ); // closing the OS window docks back
+                requestDock( p->window_id );
             if ( const auto* kp = event->getIf<sf::Event::KeyPressed>() ) {
-                // See gui_app.cpp: WantCaptureKeyboard stays true under keyboard
-                // nav, so gate on WantTextInput instead.
                 if ( !ImGui::GetIO().WantTextInput )
                     handleShortcut( kp->code, ctx );
             }
@@ -60,9 +65,6 @@ void PopoutManager::pumpAll( GuiContext& ctx, const WindowTable& table ) {
         ImGui::SFML::Update( p->surface.rw.window, p->surface.rw.tick() );
         p->surface.rw.window.clear( sf::Color( 13, 13, 20 ) );
 
-        // The entry is gone when its window was closed on the main surface
-        // (e.g. a matrix panel removed) — dock back so the popout does not
-        // linger as an empty OS window.
         if ( const WindowEntry* e = findWindow( table, p->window_id ) ) {
             ctx.current_popout = p.get();
             e->render( ctx );
@@ -75,7 +77,6 @@ void PopoutManager::pumpAll( GuiContext& ctx, const WindowTable& table ) {
         p->surface.rw.window.display();
     }
 
-    // Every path out of this function must leave the main surface current.
     main_.makeCurrent();
 }
 
@@ -98,14 +99,8 @@ void PopoutManager::processRequests() {
 
         const unsigned w = std::max( kMinPopoutSize, (unsigned)req.size.x );
         const unsigned h = std::max( kMinPopoutSize, (unsigned)req.size.y );
-        // A popout hosts exactly one fullscreen window: no docking, and no ini
-        // file (there is no geometry worth persisting per popout).
-        popout->surface.create( w, h, req.id.c_str(), colormaps_,
-                                /*docking=*/false, /*ini_filename=*/nullptr, /*vsync=*/false );
+        popout->surface.create( w, h, req.id.c_str(), colormaps_, false, nullptr, false );
 
-        // Place it over the ImGui window it replaces. Without multi-viewport
-        // the main viewport is the main window's client area, so ImGui window
-        // positions are client-relative.
         const sf::Vector2i origin = main_.rw.window.getPosition();
         popout->surface.rw.window.setPosition( origin + sf::Vector2i( (int)req.pos.x, (int)req.pos.y ) );
 
@@ -117,18 +112,14 @@ void PopoutManager::processRequests() {
 }
 
 void PopoutManager::shutdown() {
-    // Popouts first: the main surface's destroy() must not run while other
-    // contexts are still registered with ImGui-SFML.
     for ( auto& p : popouts_ )
         p->surface.destroy();
     popouts_.clear();
     to_open_.clear();
     to_close_.clear();
-    // ImGui-SFML's "current window" is left dangling by a per-window Shutdown,
-    // so always land back on the main surface.
     main_.makeCurrent();
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

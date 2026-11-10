@@ -1,12 +1,16 @@
-// VulkanContext + the vulkan-free capability probe (include/backend/vulkan/).
-//
-// HOST-COMPILER ONLY (cl.exe / g++). Nothing here may be pulled into an
-// nvcc translation unit; the Vulkan backend reaches nvcc-side code exclusively
-// through backend/vulkan/dispatcher_vulkan.hpp, which is Vulkan-header free.
+/**
+ * @file vk_context.cpp
+ * @brief Vulkan device ownership and the host-compiler-only capability probe.
+ *
+ * Nothing here may be pulled into an nvcc translation unit; the nvcc side reaches the
+ * backend only through the header-only dispatcher_vulkan.hpp.
+ */
 
-// Storage for vulkan-hpp's dynamic dispatcher, required exactly once per binary
-// when VULKAN_HPP_DISPATCH_LOADER_DYNAMIC=1. Must precede the Vulkan includes.
 #include "backend/vulkan/vk_common.hpp"
+
+/**
+ * @brief vulkan-hpp's dynamic dispatcher storage, required once per binary.
+ */
 VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
 
 #include "backend/vulkan/vk_context.hpp"
@@ -23,10 +27,13 @@ namespace PHOENIX::VK {
 
 namespace {
 
-// volkInitialize() opens the loader that ships with the GPU driver and fills
-// volk's global entry-point table; vulkan-hpp's default dispatcher is seeded
-// from the same vkGetInstanceProcAddr so the two never disagree about which
-// loader they are talking to. Both are process-global, hence once per process.
+/**
+ * @brief Opens the loader and seeds vulkan-hpp's dispatcher, once per process.
+ * volk's entry-point table and vulkan-hpp's default dispatcher are seeded from the
+ * same `vkGetInstanceProcAddr` so the two cannot disagree about the loader. Both are
+ * process-global, hence the function-local static.
+ * @return [bool] false when no Vulkan loader is present.
+ */
 bool initLoader() {
     static const bool ok = [] {
         if ( volkInitialize() != VK_SUCCESS ) return false;
@@ -36,14 +43,22 @@ bool initLoader() {
     return ok;
 }
 
+/**
+ * @brief Formats a packed Vulkan version as `major.minor.patch`.
+ * @param[in] v [uint32_t] TODO
+ * @return [std::string] TODO
+ */
 std::string versionString( uint32_t v ) {
     return std::to_string( VK_API_VERSION_MAJOR( v ) ) + "." + std::to_string( VK_API_VERSION_MINOR( v ) ) + "." + std::to_string( VK_API_VERSION_PATCH( v ) );
 }
 
-// Device-type ranking. A software rasterizer (llvmpipe/lavapipe reports
-// eCpu) is perfectly usable for a correctness run, so it is kept in the list —
-// but it scores below every real device, so it is only ever selected when it is
-// the only candidate or the user named it via the hint.
+/**
+ * @brief Ranking used to pick the best device.
+ * @param[in] type [vk::PhysicalDeviceType] TODO
+ * @return [int] TODO
+ * @note A software rasterizer reports `eCpu` and is kept in the list because it runs
+ *       correctness cases, but it ranks below every real device.
+ */
 int preferenceFor( vk::PhysicalDeviceType type ) {
     switch ( type ) {
         case vk::PhysicalDeviceType::eDiscreteGpu: return 4;
@@ -54,6 +69,11 @@ int preferenceFor( vk::PhysicalDeviceType type ) {
     }
 }
 
+/**
+ * @brief Human-readable name of a physical device type.
+ * @param[in] type [vk::PhysicalDeviceType] TODO
+ * @return [const char*] TODO
+ */
 const char* typeName( vk::PhysicalDeviceType type ) {
     switch ( type ) {
         case vk::PhysicalDeviceType::eDiscreteGpu: return "discrete GPU";
@@ -64,6 +84,12 @@ const char* typeName( vk::PhysicalDeviceType type ) {
     }
 }
 
+/**
+ * @brief Case-insensitive substring test; an empty @p needle always matches.
+ * @param[in] haystack [const std::string&] TODO
+ * @param[in] needle [const std::string&] TODO
+ * @return [bool] TODO
+ */
 bool containsInsensitive( const std::string& haystack, const std::string& needle ) {
     if ( needle.empty() ) return true;
     const auto lower = []( std::string s ) {
@@ -73,10 +99,15 @@ bool containsInsensitive( const std::string& haystack, const std::string& needle
     return lower( haystack ).find( lower( needle ) ) != std::string::npos;
 }
 
-// Read one physical device's capabilities. Feature chains beyond Vulkan 1.0 are
-// only queried when the device advertises the matching core version — asking a
-// 1.1 driver for VkPhysicalDeviceVulkan12Features is undefined behaviour, not a
-// graceful "all false".
+/**
+ * @brief Reads one physical device's capabilities.
+ * Feature chains beyond Vulkan 1.0 are queried only when the device advertises the
+ * matching core version: asking a 1.1 driver for `VkPhysicalDeviceVulkan12Features` is
+ * undefined behaviour, not a graceful "all false".
+ * @param[in] device [const vk::raii::PhysicalDevice&] TODO
+ * @param[in] index [unsigned int] Position of @p device in the enumeration, recorded for later selection.
+ * @return [DeviceInfo] TODO
+ */
 DeviceInfo probe( const vk::raii::PhysicalDevice& device, unsigned int index ) {
     DeviceInfo caps;
     const auto properties = device.getProperties();
@@ -104,9 +135,14 @@ DeviceInfo probe( const vk::raii::PhysicalDevice& device, unsigned int index ) {
     return caps;
 }
 
-// Instance extensions/layers we would LIKE. Everything optional is filtered
-// against what the loader actually offers, so a machine without the validation
-// layer (i.e. any machine without a Vulkan SDK install) still runs.
+/**
+ * @brief Filters @p wanted down to the extensions the loader actually offers.
+ * @param[in] wanted [const std::vector<const char*>&] TODO
+ * @param[in] have [const std::vector<vk::ExtensionProperties>&] Extensions reported by the loader.
+ * @return [std::vector<const char*>] TODO
+ * @note Everything optional goes through here, so a machine without the validation
+ *       layer still runs.
+ */
 std::vector<const char*> availableFrom( const std::vector<const char*>& wanted, const std::vector<vk::ExtensionProperties>& have ) {
     std::vector<const char*> result;
     for ( const char* w : wanted )
@@ -118,6 +154,12 @@ std::vector<const char*> availableFrom( const std::vector<const char*>& wanted, 
     return result;
 }
 
+/**
+ * @brief True when @p name appears in @p have.
+ * @param[in] name [const char*] TODO
+ * @param[in] have [const std::vector<vk::LayerProperties>&] TODO
+ * @return [bool] TODO
+ */
 bool layerAvailable( const char* name, const std::vector<vk::LayerProperties>& have ) {
     for ( const auto& l : have )
         if ( std::strcmp( name, l.layerName ) == 0 ) return true;
@@ -125,6 +167,11 @@ bool layerAvailable( const char* name, const std::vector<vk::LayerProperties>& h
 }
 
 #ifndef NDEBUG
+/**
+ * @brief Routes validation messages into the debug print stream.
+ * @param[in] data [const vk::DebugUtilsMessengerCallbackDataEXT*] TODO
+ * @return [VkBool32] TODO
+ */
 VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback( vk::DebugUtilsMessageSeverityFlagBitsEXT, vk::DebugUtilsMessageTypeFlagsEXT,
                                               const vk::DebugUtilsMessengerCallbackDataEXT* data, void* ) {
     PHOENIX::print::debug( std::string( "[vulkan] " ) + ( data && data->pMessage ? data->pMessage : "" ) );
@@ -132,10 +179,10 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback( vk::DebugUtilsMessageSeverityFlagB
 }
 #endif
 
-// The throwaway instance the capability probe needs. Created and destroyed
-// entirely inside enumerateDevices() so it never coexists with a Context's
-// instance — vulkan-hpp's dispatcher is global, and two live instances writing
-// it is exactly the kind of aliasing that produces impossible-to-read crashes.
+/**
+ * @brief Application identity handed to every instance this backend creates.
+ * @return [vk::ApplicationInfo] TODO
+ */
 vk::ApplicationInfo applicationInfo() {
     return vk::ApplicationInfo{
         .pApplicationName = "PHOENIX",
@@ -146,16 +193,13 @@ vk::ApplicationInfo applicationInfo() {
     };
 }
 
-} // namespace
+}
 
 const std::vector<DeviceInfo>& enumerateDevices() {
     static const std::vector<DeviceInfo> devices = []() -> std::vector<DeviceInfo> {
         std::vector<DeviceInfo> result;
-        if ( !initLoader() ) return result; // no loader / no driver: not an error
+        if ( !initLoader() ) return result;
 
-        // Every failure below means "this machine has no usable Vulkan", which
-        // is a normal state for a CUDA-only run — report it as an empty list,
-        // never as an exception escaping into startup.
         try {
             vk::raii::Context loader( vkGetInstanceProcAddr );
             const auto app_info = applicationInfo();
@@ -170,9 +214,6 @@ const std::vector<DeviceInfo>& enumerateDevices() {
             result.clear();
         }
 
-        // The probe instance is gone; leave the dispatcher on the loader-level
-        // entry points so a later Context::createInstance starts from a clean
-        // state rather than from pointers into a destroyed instance.
         VULKAN_HPP_DEFAULT_DISPATCHER.init( vkGetInstanceProcAddr );
         return result;
     }();
@@ -182,15 +223,10 @@ const std::vector<DeviceInfo>& enumerateDevices() {
 int selectDevice( const std::string& hint ) {
     const auto& devices = enumerateDevices();
 
-    // Two passes, so a hint that matches nothing degrades to "best available"
-    // instead of failing the run on a stale --device string.
     for ( bool honour_hint : { true, false } ) {
         if ( honour_hint && hint.empty() ) continue;
         int best = -1;
         for ( const auto& d : devices ) {
-            // bufferDeviceAddress is not a preference, it is the entry ticket:
-            // without it the halo kernels' subgrid pointer arrays cannot be
-            // expressed at all.
             if ( !d.buffer_device_address ) continue;
             if ( honour_hint && !containsInsensitive( d.name, hint ) ) continue;
             if ( best < 0 || d.preference > devices[best].preference ) best = (int)d.index;
@@ -202,23 +238,14 @@ int selectDevice( const std::string& hint ) {
 
 int selectDevice( int index_hint, const std::string& name_hint ) {
     const auto& devices = enumerateDevices();
-    // An explicit --gpu N wins, but only if that device could actually run:
-    // silently accepting an index without bufferDeviceAddress would trade a
-    // clear "best available" fallback for a confusing failure during device
-    // creation.
     if ( index_hint >= 0 && index_hint < (int)devices.size() && devices[index_hint].buffer_device_address )
         return index_hint;
     return selectDevice( name_hint );
 }
 
 std::string refuseFp64Message( int index_hint, const std::string& name_hint ) {
-    // Resolved the SAME way the run resolves it, index included. Checking the
-    // preferred device while the run uses `--gpu 1` would let an fp64 request
-    // through on a device that cannot execute it, turning a clear startup
-    // refusal into an obscure failure later — and picking an integrated GPU by
-    // index is exactly when the two answers differ.
     const int index = selectDevice( index_hint, name_hint );
-    if ( index < 0 ) return {}; // no device at all — a different error path's job
+    if ( index < 0 ) return {};
     const auto& device = enumerateDevices()[index];
     if ( device.shader_float64 ) return {};
     return "Vulkan device '" + device.name + "' does not support double precision (shaderFloat64).";
@@ -230,9 +257,14 @@ std::string refuseFp64Message( const std::string& hint ) {
 
 namespace {
 
-// Resolves the device the run will use, before any Vulkan object of this
-// Context exists. Shared with the refusal/report paths through selectDevice, so
-// the message and the run can never name different devices.
+/**
+ * @brief Resolves the device the run will use, before any Context object exists.
+ * @param[in] create_info [const ContextCreateInfo&] TODO
+ * @throws std::runtime_error TODO
+ * @return [DeviceInfo] TODO
+ * @note Shares selectDevice with the refusal and report paths, so the message and the
+ *       run can never name different devices.
+ */
 DeviceInfo resolveDevice( const ContextCreateInfo& create_info ) {
     const auto& devices = enumerateDevices();
     if ( devices.empty() )
@@ -249,7 +281,7 @@ DeviceInfo resolveDevice( const ContextCreateInfo& create_info ) {
     return devices[index];
 }
 
-} // namespace
+}
 
 Context::Context( const ContextCreateInfo& create_info )
     : capabilities_( resolveDevice( create_info ) ),
@@ -260,9 +292,6 @@ Context::Context( const ContextCreateInfo& create_info )
       compute_queue_( device_, compute_queue_family_, 0 ),
       command_pool_( createCommandPool() ),
       allocator_( createAllocator() ) {
-    // Deliberately in the BODY, not in the member list: the messenger is
-    // declared after instance_, so during instance_'s own initializer it does
-    // not exist yet and assigning to it destroys a garbage handle.
     createDebugMessenger();
 }
 
@@ -271,9 +300,6 @@ Context::~Context() {
         allocator_.destroyBuffer( placeholder_buffer_, placeholder_allocation_ );
         placeholder_buffer_ = nullptr;
     }
-    // VMA-Hpp hands out a plain handle, so the allocator is the one member that
-    // does not clean itself up. It must go before the device (the raii members
-    // below it in declaration order) — hence here rather than in a member.
     if ( allocator_ ) {
         allocator_.destroy();
         allocator_ = nullptr;
@@ -287,8 +313,6 @@ vk::raii::Instance Context::createInstance( const ContextCreateInfo& create_info
     std::vector<const char*> layers;
 
 #ifndef NDEBUG
-    // Debug builds only, and both strictly best-effort: the validation layer is
-    // part of the Vulkan SDK, which this build explicitly does not require.
     if ( create_info.enable_validation ) {
         extensions = availableFrom( { VK_EXT_DEBUG_UTILS_EXTENSION_NAME }, vk::enumerateInstanceExtensionProperties() );
         if ( layerAvailable( "VK_LAYER_KHRONOS_validation", vk::enumerateInstanceLayerProperties() ) )
@@ -328,9 +352,6 @@ void Context::createDebugMessenger() {
 }
 
 vk::raii::PhysicalDevice Context::pickPhysicalDevice( const ContextCreateInfo& ) {
-    // capabilities_ already decided WHICH device; this only re-fetches the
-    // handle from this Context's own instance, by the enumeration index the
-    // probe recorded.
     vk::raii::PhysicalDevices physical_devices( instance_ );
     if ( capabilities_.index >= physical_devices.size() )
         throw std::runtime_error( "Vulkan backend: the device set changed between capability probe and device creation." );
@@ -338,9 +359,6 @@ vk::raii::PhysicalDevice Context::pickPhysicalDevice( const ContextCreateInfo& )
 }
 
 vk::raii::Device Context::createDevice() {
-    // Queue-family selection: the first family that reports eCompute. Headless
-    // compute needs nothing else — transfers are recorded on the same queue,
-    // which every compute-capable family implicitly supports.
     const auto families = physical_device_.getQueueFamilyProperties();
     bool found = false;
     for ( uint32_t i = 0; i < families.size(); i++ ) {
@@ -359,9 +377,6 @@ vk::raii::Device Context::createDevice() {
         .pQueuePriorities = &priority,
     };
 
-    // Only bufferDeviceAddress is required. The rest is enabled WHEN PRESENT so
-    // the JIT can emit fp64/fp16 kernels on devices that have them, and simply
-    // reports them as unsupported elsewhere.
     vk::PhysicalDeviceFeatures features10{};
     features10.shaderFloat64 = capabilities_.shader_float64 ? VK_TRUE : VK_FALSE;
 
@@ -372,11 +387,6 @@ vk::raii::Device Context::createDevice() {
     features12.bufferDeviceAddress = VK_TRUE;
     features12.shaderFloat16 = capabilities_.shader_float16 ? VK_TRUE : VK_FALSE;
 
-    // synchronization2 is REQUIRED, not opportunistic: the dispatcher separates
-    // consecutive dispatches in its recorded plan with vkCmdPipelineBarrier2,
-    // which is the whole reason those dispatches see each other's writes. The
-    // barrier silently does nothing without this feature (the validation layer
-    // reports it; a release run would just produce wrong physics).
     vk::PhysicalDeviceVulkan13Features features13{};
     features13.synchronization2 = VK_TRUE;
 
@@ -396,9 +406,6 @@ vk::raii::Device Context::createDevice() {
 }
 
 vk::raii::CommandPool Context::createCommandPool() {
-    // eResetCommandBuffer: oneTimeSubmit() re-records its persistent immediate
-    // command buffer in place, and the dispatcher re-records its plan command
-    // buffer, so both need a pool that permits reset.
     const vk::CommandPoolCreateInfo pool_info{
         .flags = vk::CommandPoolCreateFlagBits::eResetCommandBuffer,
         .queueFamilyIndex = compute_queue_family_,
@@ -407,15 +414,11 @@ vk::raii::CommandPool Context::createCommandPool() {
 }
 
 vma::Allocator Context::createAllocator() {
-    // With VK_NO_PROTOTYPES there are no linked vk* symbols for VMA to call, so
-    // it gets the two loader entry points explicitly and resolves the rest.
     const vma::VulkanFunctions functions{
         .vkGetInstanceProcAddr = vkGetInstanceProcAddr,
         .vkGetDeviceProcAddr = vkGetDeviceProcAddr,
     };
     const vma::AllocatorCreateInfo allocator_info{
-        // Without this flag VMA allocates memory that cannot back a
-        // vkGetBufferDeviceAddress query, which every PHOENIX buffer needs.
         .flags = vma::AllocatorCreateFlagBits::eBufferDeviceAddress,
         .physicalDevice = *physical_device_,
         .device = *device_,
@@ -429,16 +432,12 @@ vma::Allocator Context::createAllocator() {
 vk::Buffer Context::placeholderBuffer() {
     if ( placeholder_buffer_ ) return placeholder_buffer_;
 
-    // Deliberately tiny and device-local: nothing ever reads or writes it. The
-    // usage flags mirror a real matrix buffer so it satisfies any descriptor a
-    // kernel binding might expect.
     const vk::BufferCreateInfo info{
         .size = 256,
         .usage = vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eTransferDst |
                  vk::BufferUsageFlagBits::eShaderDeviceAddress,
         .sharingMode = vk::SharingMode::eExclusive };
     const vma::AllocationCreateInfo alloc_info{ .usage = vma::MemoryUsage::eAuto };
-    // VMA-Hpp returns {allocation, buffer} in that order.
     std::tie( placeholder_allocation_, placeholder_buffer_ ) = allocator_.createBuffer( info, alloc_info );
     return placeholder_buffer_;
 }
@@ -450,7 +449,6 @@ void Context::ensureImmediateResources() {
                                                 .level = vk::CommandBufferLevel::ePrimary,
                                                 .commandBufferCount = 1 } );
     immediate_command_ = std::move( buffers.front() );
-    // Signalled so the first wait returns immediately.
     immediate_fence_ = vk::raii::Fence( device_, vk::FenceCreateInfo{ .flags = vk::FenceCreateFlagBits::eSignaled } );
 }
 
@@ -473,21 +471,9 @@ void Context::submitPlan( vk::CommandBuffer command ) {
 }
 
 void Context::oneTimeSubmit( const std::function<void( const vk::raii::CommandBuffer& )>& record ) {
-    // One shared buffer, so submissions are serialized. Cheap: the critical
-    // section is host-side recording plus a fence wait, and the callers are
-    // already effectively serialized.
-    //
-    // No plan-fence wait here: the dispatcher's plan is submitted by a BLOCKING
-    // replayPlan() (see DispatcherVulkan), so by the time any immediate work
-    // runs the plan has already retired. That also keeps every vkWaitForFences /
-    // vkResetFences on the plan fence on the solver thread, where the external
-    // synchronization Vulkan requires is trivially satisfied.
     const std::lock_guard lock( immediate_mutex_ );
     ensureImmediateResources();
 
-    // The buffer must be idle before it is reset. Waiting on THIS buffer's fence
-    // rather than the whole queue scopes the wait to the work that actually
-    // matters.
     while ( device_.waitForFences( { *immediate_fence_ }, VK_TRUE, UINT64_MAX ) == vk::Result::eTimeout ) {}
     device_.resetFences( { *immediate_fence_ } );
 
@@ -500,8 +486,7 @@ void Context::oneTimeSubmit( const std::function<void( const vk::raii::CommandBu
     const vk::SubmitInfo submit_info{ .commandBufferCount = 1, .pCommandBuffers = &raw };
     compute_queue_.submit( submit_info, *immediate_fence_ );
 
-    // Blocking semantics: every caller needs the work complete on return.
     while ( device_.waitForFences( { *immediate_fence_ }, VK_TRUE, UINT64_MAX ) == vk::Result::eTimeout ) {}
 }
 
-} // namespace PHOENIX::VK
+}

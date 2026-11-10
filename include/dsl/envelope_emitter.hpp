@@ -4,23 +4,8 @@
  * @file envelope_emitter.hpp
  * @brief Single source of truth for the spatial-envelope computation.
  *
- * The envelope math lives ONCE, as generated Slang. From one `EnvSlotSpec`
- * (see dsl/kernel_format.hpp) this module emits a file-scope helper
- *
- *     <C> phx_env_<slot>(int idx, int ox, int oy, <R> t)
- *
- * that decodes the layer/cell from the linear `idx`, maps it to a global grid
- * coordinate, applies the term's gaussian/ring/charge/momentum math and the
- * movement at time `t`, and returns the layer's value. It is consumed in two
- * places and nothing else:
- *
- *   - INLINE: `emitKernel` rewrites the physics body's `<slot>[expr]` reads to
- *     `phx_env_<slot>(expr, phx_env_origin[0], phx_env_origin[1], t)`.
- *   - CACHED: a `Family::EnvelopeFill` kernel calls the SAME helper to
- *     materialize the whole cached matrix once.
- *
- * Because both render the same spec, the cached matrix and the device-inlined
- * computation can never disagree.
+ * The envelope math is emitted once as Slang and rendered from the same spec for
+ * both the inlined read path and the cached-matrix fill kernel.
  */
 
 #include <string>
@@ -29,58 +14,63 @@
 
 namespace PHOENIX::DSL {
 
-/** @brief Kernel binding name of the per-subgrid padded-cell origin (2x int32). */
-inline constexpr const char* kEnvelopeOriginBinding = "phx_env_origin";
+inline constexpr const char* kEnvelopeOriginBinding = "phx_env_origin"; ///< Kernel binding name of the per-subgrid padded-cell origin (2x int32).
 
-/** @brief Which layers a generated envelope helper emits. */
+/**
+ * @brief Which layers a generated envelope helper emits.
+ */
 enum class EnvLayerFilter {
     All,      ///< every layer (an inline layer computes, a cached layer returns `cache[idx]`).
     CachedOnly ///< only the non-inline layers (the device fill kernel's helper).
 };
 
-/** @brief The real type name the helper computes in for an element type. */
+/**
+ * @brief The real type name the helper computes in for an element type.
+ * @param[in] elem [VectorType] TODO
+ * @return [std::string] TODO
+ */
 std::string envelopeRealType( VectorType elem );
 
 /**
- * @brief Emit the file-scope helper for one envelope slot.
- * @param slot       the slot's layers/terms (already collapsed by finalizeLayers).
- * @param geo        the grid geometry the helper decodes into.
- * @param elem       the resolved device element type of the target matrix.
- * @param with_cache when true the helper takes the (cached) matrix as a
- *                   `StructuredBuffer` parameter and returns `cache[idx]` for
- *                   the cached layers (the per-layer hybrid).
- * @param filter     which layers to emit (All vs the fill kernel's CachedOnly).
- * @return           the Slang source of `phx_env_<slot>(...)`, or empty when
- *                   the slot has no layers.
+ * @brief Emits the file-scope `phx_env_<slot>()` helper for one envelope slot.
+ * @param[in] slot [const EnvSlotSpec&] The slot's layers and terms, already collapsed by finalizeLayers.
+ * @param[in] geo [const EnvGeometry&] TODO
+ * @param[in] elem [VectorType] TODO
+ * @param[in] with_cache [bool] When true the helper takes the cached matrix as a
+ *        `StructuredBuffer` parameter and returns `cache[idx]` for cached layers.
+ * @param[in] filter [EnvLayerFilter] Which layers to emit; the device fill kernel asks for CachedOnly.
+ * @return [std::string] The Slang source of the helper, or empty when the slot has no layers.
  */
 std::string emitEnvelopeFunction( const EnvSlotSpec& slot, const EnvGeometry& geo, VectorType elem,
                                   bool with_cache = false,
                                   EnvLayerFilter filter = EnvLayerFilter::All );
 
 /**
- * @brief The inline call expression for a slot read: `phx_env_<slot>(expr, ...)`.
- * @param slot        the slot name.
- * @param index_expr  the original linear index expression (`i + k*stage_stride`).
- * @param with_cache  append the matrix argument (hybrid slots).
+ * @brief The helper call for one slot read, optionally passing the slot as the cache.
+ * @param[in] slot [const std::string&] TODO
+ * @param[in] index_expr [const std::string&] The original linear index expression (`i + k*stage_stride`).
+ * @param[in] with_cache [bool] Appends the matrix argument, for hybrid slots.
+ * @return [std::string] TODO
  */
 std::string envelopeCallExpression( const std::string& slot, const std::string& index_expr,
                                     bool with_cache = false );
 
 /**
- * @brief Rewrite a kernel body's `<slot>[expr]` reads into helper calls and
- *        return the generated helper prelude.
+ * @brief Rewrites a kernel body's `<slot>[expr]` reads into helper calls.
  *
- * For every slot in @p cfg.env_slots the body's reads are replaced and the
- * slot's matrix input (if declared) is dropped from @p src.inputs; the shared
- * `phx_env_origin` input and the `t` scalar are added as needed. The caller is
- * expected to feed the returned prelude through `EmitConfig::env_prelude` so
- * `emitSkeleton` writes it ahead of the entry point.
- *
- * @param src  the DSL source to rewrite IN PLACE.
- * @param cfg  the emission config (carries env_slots / env_geometry / ceiling).
- * @return     the concatenated helper definitions (empty when no slots).
- * @throws std::runtime_error when a device slot is read in an unsupported form.
+ * Each rewritten slot's declared matrix input is dropped from @p src, and the
+ * shared `phx_env_origin` input and the `t` scalar are added as needed.
+ * A fully-inline slot must leave no reference to its matrix behind, so the input is
+ * dropped and a leftover bare or member reference is an error; a hybrid slot keeps the
+ * matrix because it is the cache argument. Once any slot was rewritten, the `origin`
+ * input matrix and the `t` scalar are injected when absent, since every helper needs
+ * them.
+ * @param[in,out] src [DslSource&] The DSL source to rewrite in place.
+ * @param[in] cfg [const EmitConfig&] Carries env_slots, env_geometry and the ceiling.
+ * @throws std::runtime_error TODO
+ * @return [std::string] The concatenated helper definitions, empty when there are no slots;
+ *         the caller feeds them through `EmitConfig::env_prelude`.
  */
 std::string injectEnvelopeCompute( DslSource& src, const EmitConfig& cfg );
 
-} // namespace PHOENIX::DSL
+}

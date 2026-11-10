@@ -1,3 +1,8 @@
+/**
+ * @file nystroem.cpp
+ * @brief Fixed-step Nystroem 5th-order tableau and its solver registration.
+ */
+
 #include "solver/iterator/nystroem.cuh"
 #include "solver/solver_factory.hpp"
 
@@ -27,4 +32,4 @@ Nystroem::Nystroem( SystemParameters& system ) : Solver( system ) {
 
 REGISTER_SOLVER( "Nystroem", Nystroem, false, "Nystroem's fifth-order method" );
 
-} // namespace PHOENIX
+}

@@ -2,17 +2,10 @@
 
 /**
  * @file autotuner.hpp
- * @brief Launch-shape autotuner: for the current {device, driver, precision,
- *        grid, feature flags} pick the fastest {block size, subgrid layout} and
- *        persist it in the JIT disk cache so a device+grid only tunes once.
+ * @brief Picks the fastest launch shape for the running device and grid, then caches it.
  *
- * Runs inside Solver::initialize BEFORE the subgrid geometry is derived, so the
- * winning layout flows into the real matrix allocation and halo map. The sweep
- * times a full per-step proxy per candidate on scratch buffers (physics stage-1
- * kernel, one representative summation kernel, one halo-sync) with a warm-up +
- * steady-state median. Tuning changes launch shape only, so results are
- * bit-identical. Manual `--solver ... blocksize` / `... subgrid` freeze their
- * axis; --autotune off and --jit nocache disable tuning.
+ * Runs before the subgrid geometry is derived, so the winning layout flows into the real
+ * matrix allocation. Tuning changes launch shape only, so results stay bit-identical.
  */
 
 #include <cstdint>
@@ -33,15 +26,8 @@ class Solver;
 
 /**
  * @brief Backend-agnostic launch-shape autotuner.
- *
- * The sweep, the candidate space, the per-step proxy, the cache and the apply
- * step are all expressed against the neutral KernelRuntime and Dispatcher, so
- * they are shared; only the device's block-size limit and the backend's name in
- * the cache key are backend-specific (the virtuals below). Backends provide a
- * concrete subclass via Dispatcher::makeAutotuner().
- *
- * Timing is not part of the seam: it goes through Dispatcher::timeBatched, which
- * is backend-neutral — see backend/kernel_timing.hpp.
+ * @note Only the device's block-size limit and the backend's cache tag are backend-specific
+ * (the virtuals below); the sweep, proxy, cache and apply step are shared.
  */
 class Autotuner {
    public:
@@ -55,8 +41,8 @@ class Autotuner {
     };
 
     /**
-     * @brief Construct the autotuner for one solver.
-     * @param solver  the solver whose system settings the sweep reads and applies.
+     * @brief Constructs the autotuner for @p solver, whose settings the sweep reads and applies.
+     * @param[in,out] solver [Solver&] TODO
      */
     explicit Autotuner( Solver& solver );
     /**
@@ -70,50 +56,56 @@ class Autotuner {
     Autotuner( const Autotuner& ) = delete;
     /**
      * @brief Non-copyable: holds a reference to the solver.
+     * @return [Autotuner&] TODO
      */
     Autotuner& operator=( const Autotuner& ) = delete;
 
     /**
-     * @brief Run the sweep (or load a cached result) and apply the winner to
-     * system.block_size + system.p.subgrids_columns/rows. Skips when tuning is
-     * disabled, both axes are manually overridden, or the JIT disk cache is
-     * absent. Best-effort: on any failure the solver's current settings stay
-     * untouched.
+     * @brief Runs the sweep (or loads a cached result) and applies the winner to the system.
+     * The launch config is saved first, so a mid-sweep failure leaves the run untouched. Afterwards the
+     * sweep's scratch argument lists are dropped: they reference buffers freed with the sweep, while the
+     * compiled winner kernel stays installed and is what the real run finds.
+     * @note Skips when tuning is disabled, both axes are manually overridden, or the JIT disk
+     * cache is absent. Best-effort: on any failure the current settings stay untouched.
+     * @note `--autotune force` skips the cache lookup but not the store, so a forced sweep refreshes the
+     * cached answer rather than bypassing the cache for good.
      */
     void apply();
 
     /**
-     * @brief Measure and cache the fused-RK launch shape, and (in `auto` mode)
-     *        decide fused vs sequential (D1 subplan 09).
-     *
-     * Runs AFTER `apply()` and after the geometry is derived, because it times the
-     * current configuration. With `--solver <scheme> fused` it sweeps fitting
-     * tiles and caches the fastest one; with `--solver <scheme> auto` it also
-     * compares the best fused step against the sequential step and selects
-     * sequential unless fused is meaningfully faster. Without `--autotune` an
-     * `auto` run resolves to sequential and an explicit `fused` run keeps the
-     * budget-aware fit probe. Best-effort: on any failure the requested mode is
-     * preserved and the strategy's own fallback applies.
+     * @brief Measures and caches the fused-RK launch shape; in `auto` mode it also decides
+     * fused versus sequential.
+     * `auto` without tuning falls back to the default mode (fused) rather than to the slower baseline.
+     * A pinned tile without tuning is only validated and selected, and an over-budget value is refused
+     * so the plan-record fit probe decides. Results are cached only while tuning is on, and the sweep's
+     * scratch argument lists are dropped before the first real plan.
+     * @note Runs after apply() and after the geometry is derived, because it times the current
+     * configuration. Best-effort: on failure the requested mode is preserved.
      */
     void applyExecutionMode();
 
    protected:
     /**
-     * @brief Largest launchable block size on the running device. Bounds the sweep:
-     * a candidate above it is not merely slow, it fails to launch.
+     * @brief Largest launchable block size on the running device; bounds the sweep.
+     * @return [Type::uint32] TODO
+     * @note A candidate above it does not merely run slow, it fails to launch.
      */
     virtual Type::uint32 maxThreadsPerBlock() const = 0;
 
     /**
      * @brief The backend's identity in the tuning cache key, e.g. "cuda" / "spirv".
-     * A tuning result is a launch shape for ONE backend's kernels; serving a
-     * CUDA result to Vulkan would silently apply a meaningless block size.
+     * @return [const char*] TODO
+     * @note A tuning result is a launch shape for one backend's kernels; serving a CUDA
+     * result to Vulkan would silently apply a meaningless block size.
      */
     virtual const char* backendTag() const = 0;
 
     Solver& solver_; ///< the solver the tuned result is applied to
 
    private:
+    /**
+     * @brief TODO
+     */
     struct Candidate {
         Type::uint32 block = 0; ///< threads per block
         Type::uint32 cols = 0; ///< subgrid count along x
@@ -121,25 +113,35 @@ class Autotuner {
     };
 
     /**
-     * @brief Block sizes to sweep, bounded by maxThreadsPerBlock().
+     * @brief Block sizes to sweep, clamped to the device's maximum.
+     * Falls back to the configured block size when nothing survives the filter, so the sweep always
+     * contains the status-quo candidate.
+     * @return [std::vector<Type::uint32>] TODO
      */
     std::vector<Type::uint32> blockCandidates() const;
     /**
      * @brief Subgrid layouts to sweep, bounded by the backend's sizing hints.
+     * The configured layout stays first — it is the "no change" option the sweep compares against, so
+     * tuning can only improve the status quo. The list is capped at five because every layout is a
+     * separately compiled kernel variant. A zero halo (SSFM) launches full-grid kernels on subgrid 0,
+     * so only the current layout is returned there.
+     * @return [std::vector<std::pair<Type::uint32, Type::uint32>>] TODO
      */
     std::vector<std::pair<Type::uint32, Type::uint32>> subgridCandidates() const;
     /**
      * @brief The cross product of the block and subgrid candidate sets.
+     * A pinned axis is filtered down to its configured value rather than dropped. The layout axis also
+     * stays frozen for fused/auto, which pin a 1x1 layout internally, so a split would only stack halo
+     * work on the tile overlap.
+     * @return [std::vector<Candidate>] TODO
      */
     std::vector<Candidate> candidates() const;
 
     /**
-     * @brief The measured fused execution choice (D1 subplan 09).
-     *
-     * `fused` is the verdict; `tile_c/tile_r` are the winning tile when it is
-     * true. In `auto` mode a false verdict means sequential won; for an explicit
-     * `fused` request a false verdict means no tile fits and the strategy's own
-     * fallback applies.
+     * @brief The measured fused execution choice.
+     * @note `fused` is the verdict and `tile_c`/`tile_r` the winning tile when it holds. In
+     * `auto` mode a false verdict means sequential won; for an explicit `fused` request it
+     * means no tile fits and the strategy's own fallback applies.
      */
     struct FusedResult {
         int tile_c = 0;      ///< winning interior tile width (0 when not fused)
@@ -147,7 +149,9 @@ class Autotuner {
         bool fused = false;  ///< whether fused won
     };
 
-    /** @brief One timed fused tile candidate. */
+    /**
+     * @brief One timed fused tile candidate.
+     */
     struct FusedTiming {
         int tile_c = 0;   ///< interior tile width
         int tile_r = 0;   ///< interior tile height
@@ -156,10 +160,9 @@ class Autotuner {
 
     /**
      * @brief The decomposition of one timed candidate, in µs.
-     *
-     * `proxy_us` is what the sweep ranks on; the components let the fused `auto`
-     * decision compare a fused subgrid step against the sequential one on equal
-     * terms. For SSFM (no subgrids) only `physics_us` is meaningful.
+     * @note `proxy_us` is what the sweep ranks on; the components let the fused `auto`
+     * decision compare a fused subgrid step against the sequential one on equal terms.
+     * For SSFM, which has no subgrids, only `physics_us` is meaningful.
      */
     struct StepTiming {
         double proxy_us = 0.0;   ///< t_halo + subgrids * k_max * (t_physics + t_sum)
@@ -172,80 +175,126 @@ class Autotuner {
 
     /**
      * @brief Times the full per-step proxy for @p c and returns its decomposition.
+     * Installs the candidate's block size and layout, then re-derives the geometry, since kernel
+     * emission and launch shape both read it. The proxy is
+     * `t_halo + S * k_max * (t_physics + t_sum)`, matching a real step's launch sequence; SSFM has no
+     * subgrids, so only its full-grid nonlinear kernel is timed. The physics halo is `halo - 1`, the
+     * value currentHaloFor(halo, 1) returns. Envelope group counts arrive as
+     * per-launch overrides because the oscillation device buffers are still empty at tuning time. The
+     * summation kernel is timed over `ceil(domain / kSummationElementsPerThread)` threads rather than
+     * the physics shape, or its cost would be overstated. Bindings use the device address, never
+     * devicePtr(), which is null by design on Vulkan. The halo kernel bakes its copy-list length at
+     * compile time, so the candidate's map is uploaded before kernelSync; initializeHaloMap overwrites
+     * it afterwards and no stale state survives.
+     * @param[in] c [const Candidate&] TODO
+     * @return [StepTiming] TODO
      */
     StepTiming timeCandidate( const Candidate& c );
 
     /**
-     * @brief The disk-cache key for the fused execution result: the launch-shape
-     *        key plus the requested mode (read from the solver) and plan identity.
+     * @brief The disk-cache key for a fused execution result: launch-shape key, requested
+     * mode and plan identity.
+     * Extends the launch-shape key with the requested mode, the fixed plan's action count and any
+     * explicit tile, since all three are baked into the fused variant. JitCache uses the key verbatim as
+     * a file name, so it must be hex rather than the readable string.
+     * @return [std::string] TODO
      */
     std::string fusedCacheKey() const;
     /**
-     * @brief Load a cached fused execution result; false on a miss.
+     * @brief Loads the cached fused result; a fused verdict without a usable tile is a miss.
+     * @param[in,out] out [FusedResult&] TODO
+     * @return [bool] TODO
      */
     bool loadCachedFused( FusedResult& out ) const;
     /**
-     * @brief Persist a fused execution result.
+     * @brief Persists a fused execution result under the fused cache key.
+     * @param[in] r [const FusedResult&] TODO
      */
     void storeCachedFused( const FusedResult& r ) const;
 
     /**
-     * @brief Sweep fitting fused tiles for the current configuration, time each,
-     *        and fill @p out with the winner and the `fused` verdict.
-     *
-     * @param requested       `Fused` (take the fastest tile) or `Auto` (take it
-     *                        only when meaningfully faster than sequential).
-     * @param out             the verdict + winning tile.
-     * @param rows            per-tile timings, for the report.
-     * @param seq_step_us     out: sequential subgrid step time (single subgrid).
-     * @param best_fused_us   out: fastest fused subgrid step time, 0 when none fit.
-     * @return false when no tile fits at all (the caller falls back).
+     * @brief Times every fitting fused tile and fills @p out with the winner and verdict.
+     * Only `auto` pays for the sequential reference step, measured through timeCandidate() so the two
+     * figures are comparable. The sweep is capped at five tiles because every tile compiles its own
+     * variant, and each is kernelSync()ed before timing so the number belongs to that variant rather
+     * than an async fallback. An explicit tile that no longer fits warns and falls back to the fit probe
+     * instead of failing the run, and the snapshot copy is timed with the kernel because it is part of a
+     * real fused step.
+     * @param[in] requested [ExecutionMode] Fused takes the fastest tile; Auto takes it only when meaningfully
+     * faster than sequential.
+     * @param[in,out] out [FusedResult&] TODO
+     * @param[in,out] rows [std::vector<FusedTiming>&] Per-tile timings, for the report.
+     * @param[in,out] seq_step_us [double&] Sequential subgrid step time.
+     * @param[in,out] best_fused_us [double&] Fastest fused subgrid step time, 0 when none fit.
+     * @return [bool] false when no tile fits at all, so the caller falls back.
      */
     bool measureFusedExecution( ExecutionMode requested, FusedResult& out,
                                 std::vector<FusedTiming>& rows, double& seq_step_us, double& best_fused_us );
     /**
-     * @brief Apply a fused execution result to the solver: mode + dispatcher tile.
+     * @brief Applies a fused execution result to the solver: mode and dispatcher tile.
+     * @param[in] r [const FusedResult&] TODO
+     * @param[in] requested [ExecutionMode] TODO
+     * @note An explicit fused request with no fitting tile keeps its mode and lets the plan-record fit
+     * probe print the note, which is why only `auto` falls back here.
      */
     void applyFusedResult( const FusedResult& r, ExecutionMode requested );
     /**
-     * @brief Write the fused section of the autotune report.
+     * @brief Writes the fused section of the autotune report.
+     * @param[in] r [const FusedResult&] TODO
+     * @param[in] rows [const std::vector<FusedTiming>&] TODO
+     * @param[in] seq_step_us [double] TODO
+     * @param[in] best_fused_us [double] TODO
+     * @param[in] from_cache [bool] TODO
      */
     void writeFusedReport( const FusedResult& r, const std::vector<FusedTiming>& rows,
                            double seq_step_us, double best_fused_us, bool from_cache ) const;
 
     /**
      * @brief The disk-cache key for this {device, driver, precision, grid, flags} run.
+     * Identity covers toolchain, precision, grid, halo, iterator, component count, guard defines and
+     * the pinned-axis flags. Baked scalar values are deliberately absent: they only recompile a kernel,
+     * they never change which launch shape wins.
+     * @return [std::string] TODO
      */
     std::string cacheKey() const;
     /**
-     * @brief Load a cached result for this run; false on a miss.
+     * @brief Loads the cached launch-shape result; an absent or incomplete entry is a miss.
+     * @param[in,out] out [Result&] TODO
+     * @return [bool] TODO
      */
     bool loadCached( Result& out ) const;
     /**
-     * @brief Persist a result for this run.
+     * @brief Persists a launch-shape result under this run's cache key.
+     * @param[in] r [const Result&] TODO
      */
     void storeCached( const Result& r );
 
     /**
-     * @brief Apply the winning layout to the solver's system settings.
+     * @brief Applies the winning layout, leaving any axis the user pinned untouched.
+     * @param[in] r [const Result&] TODO
      */
     void applyResult( const Result& r );
 
-    // One timed candidate, kept so the report can show the whole sweep and not
-    // just the winner — the runner-up's margin is what tells you whether the
-    // choice was decisive or a coin flip.
+    /**
+     * @brief One timed candidate, kept so the report can show the whole sweep, not just the winner.
+     */
     struct Timing {
         Candidate candidate; ///< the timed candidate
         double proxy_us = 0.0; ///< its measured per-step proxy in µs
     };
 
     /**
-     * @brief Writes autotune.txt to `--autotune path <dir>`, or the run's --path when
-     * that is empty. `rows` is empty on a cache hit, which the report says
-     * explicitly rather than showing an empty table. Best-effort: a report that
-     * cannot be written must never take the run down with it.
+     * @brief Writes autotune.txt to the `--autotune path` directory, or to the run's `--path`.
+     * The file records the conditions the result is valid for — exactly the cache-key fields — because
+     * a block size tuned for another grid or device is meaningless rather than merely suboptimal. An
+     * empty @p rows means a cache hit, which the report states instead of printing an empty table.
+     * @param[in] chosen [const Result&] TODO
+     * @param[in] rows [const std::vector<Timing>&] Empty on a cache hit, which the report states rather than showing an empty
+     * table.
+     * @param[in] from_cache [bool] TODO
+     * @note Best-effort: a report that cannot be written must never take the run down.
      */
     void writeReport( const Result& chosen, const std::vector<Timing>& rows, bool from_cache ) const;
 };
 
-} // namespace PHOENIX
+}

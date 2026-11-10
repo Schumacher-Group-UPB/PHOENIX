@@ -1,3 +1,8 @@
+/**
+ * @file panel_export.cpp
+ * @brief Offscreen frame-to-texture capture of a window, and the whole-window PNG fallback.
+ */
+
 #include "gui/render/panel_export.hpp"
 
 #ifdef SFML_RENDER
@@ -5,7 +10,7 @@
 #include <algorithm>
 
 #include "imgui.h"
-#include "imgui_internal.h" // ImGuiWindow (FindWindowByName->Size)
+#include "imgui_internal.h"
 #include "imgui-SFML.h"
 
 #include "gui/core/gui_context.hpp"
@@ -20,18 +25,12 @@ namespace PHOENIX::Gui {
 
 namespace {
 
-// The main window's clear colour. The offscreen capture reuses it so a captured
-// window sits on the same background rather than on stale texture data.
-constexpr sf::Color kGuestBackground( 13, 13, 20 );
+constexpr sf::Color kGuestBackground( 13, 13, 20 ); ///< The main window's clear colour, reused so a capture sits on the same background rather than on stale texture data.
 
-// Generous fixed canvas. ImGui clamps every window to the display size, so a
-// window can never exceed the canvas and the crop in captureWindow() always
-// succeeds. The window is forced to (0,0) and cropped, so the empty margin
-// falls away.
-constexpr unsigned kCanvasW = 2200;
-constexpr unsigned kCanvasH = 1600;
+constexpr unsigned kCanvasW = 2200; ///< Fixed offscreen canvas size. ImGui clamps every window to the display size, so a window can never exceed the canvas and the crop in captureWindow() always succeeds; the window is pinned to (0,0) so the empty margin falls away.
+constexpr unsigned kCanvasH = 1600; ///< TODO
 
-} // namespace
+}
 
 PanelExporter::PanelExporter( ImGuiSurface& main_surface, ColormapStore& colormaps )
     : main_( main_surface ), colormaps_( colormaps ) {}
@@ -43,9 +42,6 @@ PanelExporter::~PanelExporter() {
 void PanelExporter::shutdown() {
     if ( !offscreen_ )
         return;
-    // Restore the main context before the offscreen surface's own shutdown can
-    // leave it dangling. Safe to run once; the unique_ptr reset makes any later
-    // call a no-op.
     main_.makeCurrent();
     offscreen_->destroy();
     offscreen_.reset();
@@ -53,12 +49,9 @@ void PanelExporter::shutdown() {
 
 void PanelExporter::hideWindow( sf::Window& w ) {
 #ifdef _WIN32
-    // getNativeHandle() is already the HWND on Windows; hide so the host window
-    // never appears on screen or the taskbar.
     if ( const auto handle = w.getNativeHandle() )
         ::ShowWindow( static_cast<HWND>( handle ), SW_HIDE );
 #else
-    // No portable "hidden" OS window; park it far off-screen.
     w.setPosition( { -32000, -32000 } );
 #endif
 }
@@ -71,8 +64,7 @@ void PanelExporter::ensureSurface() {
     if ( offscreen_ )
         return;
     offscreen_            = std::make_unique<ImGuiSurface>();
-    offscreen_->create( 800, 600, "PHOENIX (capture)", colormaps_, /*docking=*/false,
-                        /*ini_filename=*/nullptr, /*vsync=*/false );
+    offscreen_->create( 800, 600, "PHOENIX (capture)", colormaps_, false, nullptr, false );
     hideWindow( offscreen_->rw.window );
 }
 
@@ -82,18 +74,12 @@ sf::Image PanelExporter::captureWindow( GuiContext& ctx, const std::string& wind
     auto& off = *offscreen_;
     off.makeCurrent();
 
-    // The RenderTexture must be (re)bound while the OFFSCREEN context is
-    // current — otherwise it is created against the main context and the
-    // subsequent draw never lands in it.
     if ( !target_.resize( { kCanvasW, kCanvasH } ) ) {
         main_.makeCurrent();
         return {};
     }
 
     try {
-        // A normal ImGui frame, driven on the offscreen context and finished into
-        // the RenderTexture rather than the (hidden) OS window. This is the
-        // frame-to-texture path: the SFML window is only the context host.
         const auto drawFrame = [&]() {
             ImGui::SFML::Update( sf::Vector2i( 0, 0 ),
                                   sf::Vector2f( (float)kCanvasW, (float)kCanvasH ),
@@ -103,26 +89,14 @@ sf::Image PanelExporter::captureWindow( GuiContext& ctx, const std::string& wind
 
             target_.clear( kGuestBackground );
             ImGui::SFML::Render( target_ );
-            // imgui-SFML draws into the FBO directly; display() is what resolves
-            // the FBO into the texture that copyToImage() reads. Without it the
-            // capture is nothing but the clear colour.
             target_.display();
         };
 
-        // ImGuiTabItemFlags_SetSelected (published by tabBar() for the forced
-        // tab) only takes effect on the NEXT frame: TabBarQueueFocus sets
-        // NextSelectedTabId, which BeginTabBar consumes at the start of the
-        // following frame. So prime one discarded frame before the captured one,
-        // otherwise every per-tab PNG shows the previously-queued tab.
         if ( ctx.screenshot_force_tab >= 0 )
             drawFrame();
 
         drawFrame();
 
-        // Crop the canvas to the window's actual rect (its position was pinned to
-        // the origin above, so the sub-rect is simply the window's size). A window
-        // that is closed / not submitted exists nowhere in the context -> empty
-        // image, counted as skipped by the caller.
         const ImGuiWindow* window = ImGui::FindWindowByName( window_id.c_str() );
         if ( window && window->Size.x > 0.f && window->Size.y > 0.f ) {
             const unsigned w = std::min( (unsigned)window->Size.x, kCanvasW );
@@ -136,10 +110,8 @@ sf::Image PanelExporter::captureWindow( GuiContext& ctx, const std::string& wind
             return result;
         }
     } catch ( ... ) {
-        // Fall through: main is restored below.
     }
 
-    // Every path out must leave the main surface current for the next frame.
     main_.makeCurrent();
     return {};
 }
@@ -159,6 +131,6 @@ std::string saveWindowPng( const GuiContext& ctx, const std::string& window_kind
     return img.saveToFile( path ) ? path : std::string();
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

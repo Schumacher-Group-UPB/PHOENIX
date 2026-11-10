@@ -2,18 +2,10 @@
 
 /**
  * @file kernel_runtime_cuda.hpp
- * @brief CUDA realization of the backend-neutral KernelRuntime
- *        (include/backend/kernel_runtime.hpp + source/backend/kernel_runtime.cpp).
+ * @brief CUDA realisation of the backend-neutral KernelRuntime.
  *
- * Everything about the kernel lifecycle — key derivation, DSL emission, the disk
- * cache, the async compile + variant-fallback machinery, scalar packing, arglist
- * caching, debug dumping and the launch bookkeeping — lives in the base class.
- * What is genuinely CUDA is exactly three things:
- *   - the toolchain probe (compute capability -> -arch, device name + driver
- *     version for the cache identity, build toolkit -> NVRTC include path),
- *   - making the primary context current on each compile worker thread,
- *   - the compile itself (JitCompiler: slangc -> CUDA C++ -> NVRTC -> CudaModule)
- *     and the CudaKernelProgram that cuLaunchKernel's the resulting CUfunction.
+ * Only the toolchain probe, the per-worker primary-context binding and the NVRTC compile are
+ * CUDA-specific; the kernel lifecycle stays on the base class.
  */
 
 #include "backend/kernel_runtime.hpp"
@@ -27,24 +19,28 @@ class Dispatcher;
 
 /**
  * @brief A loaded CUmodule plus the resolved CUfunction of its single entry point.
- * Destroying it unloads the module, which is why the base class parks replaced
- * variants in `retired_` until a re-record has happened (see install()).
+ * @note Destroying it unloads the module, so a replaced variant must stay alive in `retired_`
+ * until after the next re-record.
  */
 class CudaKernelProgram final : public KernelProgram {
    public:
     /**
-     * @brief Wrap a loaded module and its resolved entry function.
-     * @param module  the loaded CUmodule (moved in).
-     * @param fn      the module's entry function.
+     * @brief Wraps a loaded @p module and its resolved entry function @p fn.
+     * @param[in] module [DSL::NVRTC::CudaModule] TODO
+     * @param[in] fn [CUfunction] TODO
      */
     CudaKernelProgram( DSL::NVRTC::CudaModule module, CUfunction fn )
         : module_( std::move( module ) ), fn_( fn ) {}
 
     /**
-     * @brief Launch the kernel with cuLaunchKernel.
+     * @brief Launches the kernel with cuLaunchKernel.
+     * Passes args.pointers() as kernelParams: the positional void** block is already the layout
+     * cuLaunchKernel expects.
+     * @param[in] shape [const LaunchShape&] TODO
+     * @param[in,out] args [DSL::KernelArgList&] TODO
+     * @param[in] stream [StreamHandle] TODO
      */
     void launch( const LaunchShape& shape, DSL::KernelArgList& args, StreamHandle stream ) override {
-        // The positional void** block is exactly what cuLaunchKernel wants.
         module_.launch( fn_, dim3( shape.gx, shape.gy, shape.gz ), dim3( shape.bx, shape.by, shape.bz ),
                         args.pointers(), static_cast<CUstream>( stream ) );
     }
@@ -54,30 +50,51 @@ class CudaKernelProgram final : public KernelProgram {
     CUfunction fn_ = nullptr; ///< the resolved entry function
 };
 
+/**
+ * @brief CUDA kernel runtime: NVRTC compile and CUmodule launch.
+ */
 class KernelRuntimeCUDA final : public KernelRuntime {
    public:
     /**
-     * @brief Construct the CUDA kernel runtime.
-     * @param solver      the solver whose kernels this runtime serves.
-     * @param dispatcher  the dispatcher the launches are submitted through.
+     * @brief Constructs the runtime for @p solver; @p dispatcher must outlive it.
+     * @param[in,out] solver [Solver&] TODO
+     * @param[in,out] dispatcher [Dispatcher&] TODO
      */
     KernelRuntimeCUDA( Solver& solver, Dispatcher& dispatcher );
     /**
-     * @brief Virtual destructor; stops the workers before the CUDA state is torn down.
+     * @brief Stops the compile workers before the CUDA state is torn down.
      */
     ~KernelRuntimeCUDA() override;
 
    protected:
     /**
-     * @brief Fill in the CUDA half of the toolchain identity.
+     * @brief Fills in the CUDA half of the toolchain identity.
+     * The half path needs the toolkit headers on NVRTC's include path, and the baked toolkit is
+     * preferred over CUDA_PATH: with 12.x and 13.x both installed, CUDA_PATH often names the older one
+     * and NVRTC would see mismatched headers. The disassembler is resolved here, on the solver thread,
+     * so a missing tool is reported once instead of from every worker. The arch and device name come
+     * from the system's chosen device, since the harness calls cudaSetDevice only after this point.
+     * @param[in,out] tool [DSL::JitToolchain&] TODO
      */
     void probeToolchain( DSL::JitToolchain& tool ) override;
     /**
-     * @brief Make the primary context current on a compile worker thread.
+     * @brief Makes the tuned device and its primary context current on the calling worker thread.
+     * @note cuModuleLoadData needs the primary context, which the free call initializes.
      */
     void bindWorkerThread() override;
     /**
-     * @brief Compile one emitted kernel through JitCompiler.
+     * @brief Compiles one kernel: Slang to CUDA C++, NVRTC, then cuModuleLoadData.
+     * Called from the solver thread and from every worker, so the JitCompiler is a local: it holds
+     * nothing but the cache pointer, and the per-thread scratch directory rides in @p tool. The trailing
+     * return type is required because CompileOutcome is protected and must resolve in class scope. The op
+     * mix is counted even on a disk-cache hit, since the cache stores the PTX itself and an empty PTX
+     * there would silently report zero operations. nvdisasm has no output-file option, so its stdout is
+     * redirected and `-c` keeps the dump to code sections; on Windows the command needs a `call` prefix
+     * to dodge cmd.exe's leading-quote rule, which would otherwise split a quoted path at its first space.
+     * @param[in] meta [const DSL::DslKernel&] TODO
+     * @param[in] tool [const DSL::JitToolchain&] TODO
+     * @param[in] want_asm [bool] Also produce the PTX and disassembled SASS artifacts.
+     * @return [CompileOutcome] TODO
      */
     CompileOutcome compileProgram( const DSL::DslKernel& meta, const DSL::JitToolchain& tool,
                                    bool want_asm = false ) override;
@@ -86,4 +103,4 @@ class KernelRuntimeCUDA final : public KernelRuntime {
     int device_ = 0; ///< the workers' cudaSetDevice target (primary context)
 };
 
-} // namespace PHOENIX
+}

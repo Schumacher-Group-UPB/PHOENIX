@@ -1,5 +1,7 @@
-// CUDA runtime discovery (include/backend/cuda/cuda_availability.hpp).
-// Compiled only when PHOENIX_BACKEND_CUDA is on (see cmake/sources.cmake).
+/**
+ * @file cuda_availability.cpp
+ * @brief CUDA runtime discovery: which toolkit to load from, and whether it can be loaded.
+ */
 
 #include "backend/cuda/cuda_availability.hpp"
 
@@ -8,17 +10,21 @@
 
 #include "misc/print.hpp"
 
-// Written by cmake/target_gpu.cmake with the toolkit the binary was built
-// against. Optional so the file still compiles outside a configured build.
 #if __has_include( "cuda_toolkit_path.hpp" )
     #include "cuda_toolkit_path.hpp"
 #endif
 
 #if defined(_WIN32)
     #ifndef WIN32_LEAN_AND_MEAN
+        /**
+         * @brief TODO
+         */
         #define WIN32_LEAN_AND_MEAN
     #endif
     #ifndef NOMINMAX
+        /**
+         * @brief TODO
+         */
         #define NOMINMAX
     #endif
     #include <windows.h>
@@ -27,12 +33,8 @@
 namespace PHOENIX::CUDA {
 
 std::string toolkitRoot() {
-    // Explicit override first: lets a user point the binary at another toolkit.
     if ( const char* e = std::getenv( "PHOENIX_CUDA" ); e && *e ) return e;
 
-    // The toolkit this binary was built against, written by cmake/target_gpu.cmake.
-    // Only used while it still exists, so a copied/moved release falls back to
-    // the environment (or the normal DLL search) instead of a stale path.
 #if defined(PHOENIX_CUDA_TOOLKIT_ROOT)
     {
         std::error_code ec;
@@ -53,35 +55,40 @@ std::string toolkitRoot() {
 
 namespace {
 
-// The DLL names below come from the linked CUDA::* targets (cmake/target_gpu.cmake),
-// so they always match the toolkit this binary was built against.
-// cudart is linked statically, so availability is decided by the toolkit DLLs
-// that still need loading plus the driver.
 const char* const kCudaRuntimeDlls[] = {
     PHOENIX_CUDA_DLL_CUFFT,
     PHOENIX_CUDA_DLL_NVRTC,
-    PHOENIX_CUDA_DLL_DRIVER, // nvcuda.dll — present only with an NVIDIA driver
-};
+    PHOENIX_CUDA_DLL_DRIVER,
+}; ///< The runtime DLLs whose presence decides availability. @note The names come from the linked CUDA targets, so they match the toolkit the binary was built against. cudart is linked statically, which leaves these plus the driver.
 
+/**
+ * @brief Loads one DLL from a specific directory.
+ * @param[in] dir [const std::filesystem::path&] TODO
+ * @param[in] name [const char*] TODO
+ * @note LOAD_WITH_ALTERED_SEARCH_PATH so satellites such as nvrtc-builtins resolve from the same
+ * directory as the DLL being loaded.
+ */
 HMODULE tryLoadFrom( const std::filesystem::path& dir, const char* name ) {
     const std::filesystem::path p = dir / name;
-    // LOAD_WITH_ALTERED_SEARCH_PATH so nvrtc-builtins etc. resolve from the
-    // same directory as the DLL we load.
     return LoadLibraryExW( p.wstring().c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH );
 }
 
+/**
+ * @brief Loads one CUDA DLL from the toolkit root, falling back to the normal search path.
+ * @param[in] name [const char*] TODO
+ * @note CUDA 13+ keeps the redistributable DLLs in bin/x64, CUDA 12.x in bin.
+ */
 HMODULE loadCudaDll( const char* name ) {
     const std::string root = toolkitRoot();
     if ( !root.empty() ) {
         const std::filesystem::path base( root );
-        // CUDA 13+ keeps the redistributable DLLs in bin/x64; CUDA 12.x in bin.
         if ( HMODULE m = tryLoadFrom( base / "bin" / "x64", name ) ) return m;
         if ( HMODULE m = tryLoadFrom( base / "bin", name ) ) return m;
     }
-    return LoadLibraryA( name ); // normal search (PATH / app dir / system)
+    return LoadLibraryA( name );
 }
 
-} // namespace
+}
 
 bool runtimeAvailable() {
     static const bool ok = [] {
@@ -96,14 +103,12 @@ bool runtimeAvailable() {
     return ok;
 }
 
-#else // !_WIN32
+#else
 
 bool runtimeAvailable() {
-    // The process could not have been started without libcudart/cufft/nvrtc, so
-    // reaching this point means they are present.
     return true;
 }
 
 #endif
 
-} // namespace PHOENIX::CUDA
+}

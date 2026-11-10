@@ -34,20 +34,15 @@ namespace PHOENIX::Gui {
 /**
  * @brief The singleton GUI windows.
  *
- * Owned by GuiApp for the whole program lifetime and reachable from any window
- * through GuiContext (e.g. the menu bar toggling open flags, or a matrix panel
- * opening the Time Evolution window after a right-click).
+ * Owned by GuiApp for the whole program lifetime and reachable from any window through
+ * GuiContext (the menu bar toggling open flags, a matrix panel opening the Time
+ * Evolution window after a right-click).
  */
 struct WindowRegistry {
     MenuBar             menu_bar;             ///< Top application menu bar.
-    /**
-     * @brief Control and Setup are mode-exclusive: buildWindowTable() submits exactly
-     *        one of them per frame (see source/gui/core/window_dispatch.cpp).
-     */
-    ControlWindow       control;
+    ControlWindow       control; ///< Control and Setup are mode-exclusive: buildWindowTable() submits exactly one of them per frame.
     SetupWindow         setup;                ///< Shown instead of Control while no run is active.
-    /** @brief Ordinary closable windows that exist in BOTH modes, unlike Control. */
-    SnapshotsWindow     snapshots;
+    SnapshotsWindow     snapshots; ///< Ordinary closable windows that exist in BOTH modes, unlike Control.
     ParametersWindow    parameters;           ///< Live editing of runtime parameters.
     DtScheduleWindow    dt_schedule;          ///< Interactive timeline editor for the dt schedule.
     OverviewWindow      overview;             ///< Envelope histories and per-matrix statistics.
@@ -64,10 +59,9 @@ struct WindowRegistry {
     TimelineWindow      timeline;             ///< View and export parameter-change events.
     SnapshotPreviewWindow snapshot_preview;   ///< Popup preview of a stored snapshot.
     SnapshotCompareWindow snapshot_compare;   ///< Side-by-side snapshot comparison.
-    /** @brief Tabbed container that owns the HistoryViewerWindow (Browse tab) itself. */
-    HistoryMatrixWindow   history_matrix;
+    HistoryMatrixWindow   history_matrix; ///< Tabbed container that owns the HistoryViewerWindow (Browse tab) itself.
 };
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

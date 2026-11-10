@@ -1,6 +1,10 @@
-// Backend-neutral Dispatcher implementation: the solverSequence template method
-// and the named-parameter verbs. Host-compiled; every backend-specific step goes
-// through the plan primitives, so a Vulkan dispatcher reuses this file as-is.
+/**
+ * @file dispatcher.cpp
+ * @brief Backend-neutral Dispatcher: the step sequence, parameter verbs and reductions.
+ *
+ * Every backend-specific step goes through the plan primitives, so a Vulkan dispatcher reuses
+ * this file unchanged.
+ */
 
 #include <algorithm>
 #include <chrono>
@@ -16,10 +20,6 @@
 
 namespace PHOENIX {
 
-// Lives here, next to solverSequence, because it drives the same protected plan
-// verbs and for the same reason: this is the second consumer of the recording
-// protocol, not a backend concern.
-
 KernelTiming::Sample Dispatcher::timeBatched( const std::function<void( StreamHandle )>& record,
                                               const KernelTiming::Options& options ) {
     KernelTiming::Sample sample;
@@ -27,41 +27,16 @@ KernelTiming::Sample Dispatcher::timeBatched( const std::function<void( StreamHa
     const int reps = std::max( 1, options.reps );
     const int warmup = std::max( 0, options.warmup );
 
-    // 0. Drop any plan already recorded. beginPlanRecord() below allocates the
-    //    recording's resources unconditionally — on CUDA a fresh stream, graph
-    //    and graph-exec — so entering it with the SOLVER's plan still live would
-    //    overwrite those handles and leak the originals. A caller that has
-    //    stepped the solver before measuring (the isolated kernel benchmark
-    //    takes one step to learn its launch list) hits exactly that.
-    //
-    //    Safe when nothing is recorded: teardownPlan() null-checks everything it
-    //    releases. This makes the entry condition match the exit one.
     teardownPlan();
 
-    // 1. Prepare OUTSIDE any recording. launch() compiles the kernel, fills its
-    //    scalar buffers and builds its argument list here; every one of those
-    //    does a device allocation or an H2D copy, which is illegal inside a CUDA
-    //    stream capture. Exactly the same reason solverSequence prepares before
-    //    it records.
     kernels_->beginPrepare();
     record( nullptr );
     kernels_->endPrepare();
 
-    // 2. Warm up. Not just cache priming: the first launch of a variant pays its
-    //    module load (CUDA) or pipeline + descriptor-set creation (Vulkan), and
-    //    the clocks need a moment to reach their boost state. Timing that would
-    //    rank a kernel by its compile cost rather than its speed.
     for ( int i = 0; i < warmup; ++i )
         record( nullptr );
     synchronizeDevice();
 
-    // 3. Record ONE plan holding `batch` copies. This is what turns the
-    //    per-launch submit cost into a per-BATCH cost.
-    //
-    //    Quiet: this recording is an implementation detail of a measurement, not
-    //    the solver's plan, and a sweep makes hundreds of them. Scoped through a
-    //    guard so a throwing `record` cannot leave the solver's own later
-    //    recording silent.
     {
         struct QuietGuard {
             bool& flag;
@@ -79,10 +54,6 @@ KernelTiming::Sample Dispatcher::timeBatched( const std::function<void( StreamHa
         endPlanRecord();
     }
 
-    // 4. Replay it, timing each replay on the host. The synchronize is INSIDE
-    //    the timed region because a CUDA graph launch is asynchronous: without
-    //    it this would time the launch call rather than the work. Its cost is
-    //    one sync per `batch` launches, which is the point of the batch.
     std::vector<double> per_launch_us;
     per_launch_us.reserve( reps );
     for ( int i = 0; i < reps; ++i ) {
@@ -93,8 +64,6 @@ KernelTiming::Sample Dispatcher::timeBatched( const std::function<void( StreamHa
         per_launch_us.push_back( std::chrono::duration<double, std::micro>( t1 - t0 ).count() / double( batch ) );
     }
 
-    // 5. Drop the batch. The caller gets a dispatcher with no recorded plan,
-    //    which the next solverSequence will simply record afresh.
     teardownPlan();
 
     const auto minmax = std::minmax_element( per_launch_us.begin(), per_launch_us.end() );
@@ -107,13 +76,8 @@ KernelTiming::Sample Dispatcher::timeBatched( const std::function<void( StreamHa
 
 void Dispatcher::solverSequence( bool with_graph, const SequenceContent& content ) {
     auto& system = solver_.system;
-    // The timestamps are recorded INTO the plan (Dispatcher::recordTimestamp on
-    // planStream()), so a captured graph re-timestamps itself on every replay.
     const bool eff_with_graph = with_graph;
 
-    // Install any finished async compiles and (via the dirty flag set there)
-    // re-record with them. Runs before the record/replay decision — outside any
-    // stream capture — so the arglist purge it performs is safe.
     kernels_->installReadyKernels();
 
     if ( not planRecorded() or not eff_with_graph or solver_.parameters_are_dirty.load() ) {
@@ -123,9 +87,6 @@ void Dispatcher::solverSequence( bool with_graph, const SequenceContent& content
 
         const Type::uint32 num_subgrids = system.p.subgrids_columns * system.p.subgrids_rows;
 
-        // One content() per subgrid, repeated for each batched step so the plan
-        // folds `plan_batch_steps_` steps into one submission. `batch_index_`
-        // selects the matching temporal-amplitude slice for each block.
         auto runContent = [&]() {
             for ( Type::uint32 subgrid = 0; subgrid < num_subgrids; subgrid++ ) {
                 current_subgrid_ = subgrid;
@@ -136,20 +97,7 @@ void Dispatcher::solverSequence( bool with_graph, const SequenceContent& content
             }
         };
 
-        // JIT compile warm-up: run the verb sequence once in prepare mode BEFORE
-        // the plan recording so every DSL kernel is
-        // compiled and its scalar buffers + argument lists allocated outside
-        // the recording (a cudaMalloc / cudaMemcpy inside stream capture is
-        // illegal). Prepare mode performs no GPU work. In non-graph mode
-        // (adaptive/benchmarking) there is no recording, so the real run below
-        // compiles on the fly.
         if ( eff_with_graph ) {
-            // Prefetch sweep: emit + enqueue every first-use variant, then block
-            // once so the --jit worker pool compiles them concurrently. Without
-            // this the prepare pass below compiles each miss INLINE on this
-            // thread, one after another — the cold-start cost was N × (slangc +
-            // NVRTC) serial. Results are staged by waitAllCompiles and installed
-            // lazily by the prepare pass (no dirty flag, so no extra re-record).
             kernels_->beginPrepare();
             kernels_->beginPrefetch();
             for ( Type::uint32 subgrid = 0; subgrid < num_subgrids; subgrid++ ) {
@@ -160,8 +108,6 @@ void Dispatcher::solverSequence( bool with_graph, const SequenceContent& content
             kernels_->endPrepare();
             kernels_->waitAllCompiles();
 
-            // Real prepare pass: every variant is now compiled or failed, so this
-            // only allocates scalar buffers and builds arglists outside the capture.
             kernels_->beginPrepare();
             runContent();
             kernels_->endPrepare();
@@ -170,20 +116,9 @@ void Dispatcher::solverSequence( bool with_graph, const SequenceContent& content
         if ( eff_with_graph )
             beginPlanRecord();
 
-        // Vulkan query pools must be reset from a command buffer before they are
-        // written; doing it here means once per re-record, not once per submit.
         if ( system.benchmarkingActive() )
             resetTimestamps();
 
-        // Plan-head halo exchange for every active state component (any number).
-        // Fixed-ghost boundaries (reflecting `zero`) also need the RK buffer's
-        // halo zeroed: the stages no longer write it, so a stale ring from an
-        // earlier step would otherwise be read as the ghost sample.
-        //
-        // A STATIC halo (single subgrid + `zero` on both axes) is skipped here:
-        // it is filled once by Solver::initialize and nothing in a step can write
-        // it, so re-exchanging it every plan is pure overhead — it was the single
-        // most expensive kernel in the step for those runs. See staticGhostHalos().
         const bool fixed_ghosts = fixedGhostHalos( system );
         if ( !staticGhostHalos( system ) ) {
             for ( const MatrixContainer::StateComponent& c : solver_.matrix.components() ) {
@@ -198,21 +133,11 @@ void Dispatcher::solverSequence( bool with_graph, const SequenceContent& content
         if ( eff_with_graph )
             endPlanRecord();
     }
-    // A freshly recorded plan has not been executed by the recording itself, so
-    // replay it here to apply THIS step. Without this the recording iterate
-    // advances t while applying no step (and a K-block plan would skip K).
-    // Non-graph mode already ran its launches immediately in the branch above.
     if ( eff_with_graph ) {
-        // A replayed plan skips launch(), so refresh the plan kernels' scalar
-        // buffers first: a per-step change (dt clamp) must reach the GPU.
         kernels_->syncPlanKernelScalars();
         replayPlan();
     }
 }
-
-// The param Buffers are created lazily on first use (e.g.
-// Solver::updateKernelTime) — never inside a recorded CUDA-graph capture
-// (cudaMalloc is illegal there).
 
 DeviceArguments& Dispatcher::parameters() {
     if ( !params_ )
@@ -245,7 +170,7 @@ void Dispatcher::launchHaloGridTransfer( KernelRuntime::Family family, void* ful
     KernelRuntime::Key key;
     key.family = family;
     key.elem = Reduce::elemFamily( elem );
-    key.grid = geometry; // the matrix's own layout -> baked into the kernel
+    key.grid = geometry;
 
     KernelRuntime::MatrixBindings m;
     m.emplace( "full_grid", DSL::SlangBuffer{ full_grid, size_t( geometry.full_cols ) * geometry.full_rows } );
@@ -254,9 +179,6 @@ void Dispatcher::launchHaloGridTransfer( KernelRuntime::Family family, void* ful
     kernels_->launch( key, m, 0, shape,
                       family == KernelRuntime::Family::HaloToFull ? "halo_to_full" : "full_to_halo", 0, stream );
 }
-
-// The whole reduction — plan, both launches and the host readback — is
-// backend-neutral, so there is nothing left for a backend to override.
 
 void Dispatcher::ensureReduceScratch( size_t bytes ) {
     if ( reduce_scratch_ && reduce_scratch_bytes_ >= bytes ) return;
@@ -268,15 +190,11 @@ void Dispatcher::runReducePasses( const Reduce::Plan& plan, void* base, Type::ui
     ensureReduceScratch( Reduce::scratchBytes( count ) );
     void* partials = reinterpret_cast<void*>( reduce_scratch_->deviceAddress() );
 
-    // Pass 1: per-block partials. The DSL source depends on the element family
-    // (complex vs real) and the map (|.|^2 vs identity), both baked into
-    // plan.blocks by Reduce::makePlan.
     KernelRuntime::MatrixBindings mb;
     mb.emplace( "data", DSL::SlangBuffer{ base, count } );
     mb.emplace( "partials", DSL::SlangBuffer{ partials, plan.partial_count } );
     kernels_->launch( plan.blocks, mb, 0, plan.pass1, "reduce", 0, nullptr );
 
-    // Pass 2: single block folds the partials in place (out aliases partials).
     KernelRuntime::MatrixBindings fm;
     fm.emplace( "partials", DSL::SlangBuffer{ partials, plan.partial_count } );
     fm.emplace( "out", DSL::SlangBuffer{ partials, plan.partial_count } );
@@ -289,7 +207,7 @@ Type::real Dispatcher::reduceNorm( Buffer& buffer, Type::uint32 count, DSL::Vect
     void* base = reinterpret_cast<void*>( buffer.deviceAddress() + static_cast<std::uint64_t>( offset ) * DSL::vectorTypeSize( elem ) );
     runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Norm, cols, row_stride ), base, count );
 
-    const DSL::VectorType acc = Reduce::realOf( elem ); // |x|^2 partials are always real
+    const DSL::VectorType acc = Reduce::realOf( elem );
     std::vector<std::uint8_t> bytes( DSL::vectorTypeSize( acc ) );
     reduce_scratch_->copyOut( 0, bytes.size(), bytes.data() );
     return Type::real( Reduce::decodeReal( bytes.data(), acc ) );
@@ -299,12 +217,10 @@ std::pair<Type::real, Type::real> Dispatcher::reduceExtrema( Buffer& buffer, Typ
                                                              Type::uint32 cols, Type::uint32 row_stride, KernelRuntime::ReduceMap map ) {
     if ( count == 0 )
         return { std::numeric_limits<Type::real>::max(), std::numeric_limits<Type::real>::lowest() };
-    // min/max of a plain sum is not meaningful; fall back to the magnitude map.
     if ( map == KernelRuntime::ReduceMap::Sum ) map = KernelRuntime::ReduceMap::Abs2;
     void* base = reinterpret_cast<void*>( buffer.deviceAddress() + static_cast<std::uint64_t>( offset ) * DSL::vectorTypeSize( elem ) );
     runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Extrema, cols, row_stride, map ), base, count );
 
-    // MinMax is a flat pair of consecutive reals (partials[0] = lo, [1] = hi).
     const DSL::VectorType acc = Reduce::realOf( elem );
     const size_t sz = DSL::vectorTypeSize( acc );
     std::vector<std::uint8_t> bytes( 2 * sz );
@@ -318,7 +234,7 @@ Type::real Dispatcher::reduceAbs( Buffer& buffer, Type::uint32 count, DSL::Vecto
     void* base = reinterpret_cast<void*>( buffer.deviceAddress() + static_cast<std::uint64_t>( offset ) * DSL::vectorTypeSize( elem ) );
     runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Abs, cols, row_stride ), base, count );
 
-    const DSL::VectorType acc = Reduce::realOf( elem ); // |x| partials are always real
+    const DSL::VectorType acc = Reduce::realOf( elem );
     std::vector<std::uint8_t> bytes( DSL::vectorTypeSize( acc ) );
     reduce_scratch_->copyOut( 0, bytes.size(), bytes.data() );
     return Type::real( Reduce::decodeReal( bytes.data(), acc ) );
@@ -331,8 +247,6 @@ Reduce::Stats Dispatcher::reduceStats( Buffer& buffer, Type::uint32 count, DSL::
     void* base = reinterpret_cast<void*>( buffer.deviceAddress() + static_cast<std::uint64_t>( offset ) * DSL::vectorTypeSize( elem ) );
     runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Stats, cols, row_stride ), base, count );
 
-    // The 7 pass-2 outputs are consecutive reals in Reduce::kStatsChannelCount
-    // order; one readback decodes them all.
     const DSL::VectorType acc = Reduce::realOf( elem );
     const size_t sz = DSL::vectorTypeSize( acc );
     std::vector<std::uint8_t> bytes( Reduce::kStatsChannelCount * sz );
@@ -385,9 +299,6 @@ void Dispatcher::gatherSamples( std::vector<GatherRequest>& requests, std::vecto
     out_bytes.clear();
     if ( requests.empty() ) return;
 
-    // Re-plan rather than trusting caller-supplied offsets: a batch is only
-    // meaningful when every region is valid, and dropping it whole (rather than
-    // reading out of bounds) is the safe answer to a bad GUI coordinate.
     const size_t total = packGatherRequests( requests );
     if ( total == 0 ) return;
 
@@ -397,9 +308,6 @@ void Dispatcher::gatherSamples( std::vector<GatherRequest>& requests, std::vecto
         gatherRegion( r.src_full, staging + r.dst_offset, r.elem, r.full_w, r.full_h,
                       r.region.w, r.region.h, r.region.x0, r.region.y0, r.region.sx, r.region.sy, nullptr );
 
-    // One readback for the whole batch. The blocking copyOut is ordered after
-    // every gather launched above (both share the backend's default context),
-    // so it is a single wait, not one per region.
     out_bytes.resize( total );
     gather_staging_->copyOut( 0, total, out_bytes.data() );
 
@@ -425,4 +333,4 @@ Type::complex Dispatcher::reduceSum( Buffer& buffer, Type::uint32 count, DSL::Ve
     return Type::complex( Type::real( re ), Type::real( im ) );
 }
 
-} // namespace PHOENIX
+}

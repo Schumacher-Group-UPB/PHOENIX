@@ -1,3 +1,8 @@
+/**
+ * @file analysis_engine.cpp
+ * @brief Sampling, reduction and CSV export behind the analysis tracks.
+ */
+
 #include "analysis/analysis_engine.hpp"
 
 #include <algorithm>
@@ -20,20 +25,31 @@ namespace {
 
 /**
  * @brief Expression context over the slices resolved for one observable.
- *
- * The per-cell accessors walk a small slice vector (not a name-keyed map): the
- * evaluator calls matrixValue() for every cell, so a map lookup there would add
- * a log-N string compare to the inner loop.
+ * The accessors walk a small slice vector rather than a name-keyed map: the
+ * evaluator calls matrixValue() per cell, so a map lookup would add a string
+ * compare to the inner loop.
  */
 struct SnapshotSliceCtx final : public ObservableContext {
-    const std::vector<std::pair<std::string, MatrixSlice>>* slices  = nullptr;
-    const std::map<std::string, double>*                    scalars = nullptr;
+    const std::vector<std::pair<std::string, MatrixSlice>>* slices  = nullptr; ///< TODO
+    const std::map<std::string, double>*                    scalars = nullptr; ///< TODO
 
+    /**
+     * @brief TODO
+     * @param[in] n [const std::string&] TODO
+     * @return [bool] TODO
+     */
     bool isMatrix( const std::string& n ) const override {
         for ( const auto& s : *slices )
             if ( s.first == n ) return true;
         return PHOENIX::System::activeDocument().findMatrix( n ) >= 0;
     }
+    /**
+     * @brief TODO
+     * @param[in] n [const std::string&] TODO
+     * @param[in] c [int] TODO
+     * @param[in] r [int] TODO
+     * @return [std::complex<double>] TODO
+     */
     std::complex<double> matrixValue( const std::string& n, int c, int r ) const override {
         for ( const auto& s : *slices ) {
             if ( s.first != n ) continue;
@@ -46,6 +62,11 @@ struct SnapshotSliceCtx final : public ObservableContext {
         }
         return {};
     }
+    /**
+     * @brief TODO
+     * @param[in] n [const std::string&] TODO
+     * @return [double] TODO
+     */
     double scalarValue( const std::string& n ) const override {
         auto it = scalars->find( n );
         return it == scalars->end() ? 0.0 : it->second;
@@ -53,16 +74,17 @@ struct SnapshotSliceCtx final : public ObservableContext {
 };
 
 /**
- * @brief Validate + install one observable's spec/expression. Returns false and
- * fills @p error on a reserved-name collision or a bad expression, so a caller
- * can skip just that one and keep the rest.
+ * @brief Validates and installs one observable's spec and parsed expression.
+ * A scalar-key observable appends a column to scalar.txt, so a name colliding with
+ * a built-in column would corrupt it: `t`, `index` and each state component's
+ * `<name>_min` / `<name>_max` extrema are reserved.
+ * @param[in] spec [const ObservableSpec&] TODO
+ * @param[in,out] expr [ObservableExpr&] TODO
+ * @param[in,out] error [std::string&] TODO
+ * @return [bool] false with @p error appended on a reserved-name collision or a bad
+ * expression, so a caller can skip just that one.
  */
 bool prepareObservable( const ObservableSpec& spec, ObservableExpr& expr, std::string& error ) {
-    // A scalar-key observable appends a column to scalar.txt; a name that
-    // collides with a built-in scalar series would corrupt that column. The
-    // reserved set is `t`, `index` and each active state component's
-    // `<name>_min` / `<name>_max` extrema columns (derived from the document,
-    // not hardcoded).
     bool reserved = ( spec.name == "t" || spec.name == "index" );
     if ( !reserved ) {
         const System::SystemDocument& doc = System::activeDocument();
@@ -83,7 +105,7 @@ bool prepareObservable( const ObservableSpec& spec, ObservableExpr& expr, std::s
     return true;
 }
 
-} // namespace
+}
 
 CutComp AnalysisEngine::parseComp( const std::string& s, CutComp fallback ) {
     if ( s == "abs2" || s == "abs^2" || s == "|z|^2" ) return CutComp::Abs2;
@@ -126,10 +148,9 @@ AnalysisEngine::PointState AnalysisEngine::makePointState( const PointTrackSpec&
     p.series.col        = spec.col;
     p.series.row        = spec.row;
     p.series.max_hist   = std::max( 10, spec.hist_window );
-    p.series.is_complex = true; // corrected on first resolve
+    p.series.is_complex = true;
     p.series.ts_mask    = SER_ABS;
     p.series.fft_mask   = SER_ABS;
-    // Primary FFT component mask from the `comp` keyword.
     const std::string c = spec.comp.empty() ? "abs" : spec.comp;
     if      ( c == "abs2" ) p.series.fft_mask = SER_ABS2;
     else if ( c == "re"   ) p.series.fft_mask = SER_RE;
@@ -143,7 +164,7 @@ AnalysisEngine::PointState AnalysisEngine::makePointState( const PointTrackSpec&
     p.cfg.track_tolerance  = spec.track_tolerance;
     p.cfg.max_gap          = spec.max_gap;
     p.cfg.dump_scatter     = true;
-    p.cfg.auto_track_new   = true; // follow every detected peak, so peaks.csv is produced
+    p.cfg.auto_track_new   = true;
     return p;
 }
 
@@ -160,14 +181,14 @@ AnalysisEngine::CutState AnalysisEngine::makeCutState( const CutTrackSpec& spec 
 
 int AnalysisEngine::addPoint( const PointTrackSpec& spec ) {
     PointState p = makePointState( spec );
-    p.runtime_only = true; // GUI track: sampled but never written as a CSV
+    p.runtime_only = true;
     points_.push_back( std::move( p ) );
     return (int)points_.size() - 1;
 }
 
 int AnalysisEngine::addCut( const CutTrackSpec& spec ) {
     CutState c = makeCutState( spec );
-    c.runtime_only = true; // GUI track: sampled but never written as a CSV
+    c.runtime_only = true;
     cuts_.push_back( std::move( c ) );
     return (int)cuts_.size() - 1;
 }
@@ -176,7 +197,7 @@ int AnalysisEngine::addStats( const MatrixStatsSpec& spec ) {
     StatsState s;
     s.spec          = spec;
     s.series.matrix = spec.matrix;
-    s.runtime_only  = true; // GUI readout only; never written as a CSV
+    s.runtime_only  = true;
     stats_.push_back( std::move( s ) );
     return (int)stats_.size() - 1;
 }
@@ -261,8 +282,6 @@ void AnalysisEngine::samplePoints( double t_ ) {
     if ( !src_ ) return;
     const float t = (float)t_;
 
-    // Group the points still needing this tick's sample by matrix, so each
-    // matrix is read once (one gather + one readback) instead of once per point.
     std::map<std::string, std::vector<int>> by_matrix;
     for ( int i = 0; i < (int)points_.size(); ++i ) {
         const PointState& p = points_[(std::size_t)i];
@@ -288,7 +307,7 @@ void AnalysisEngine::samplePoints( double t_ ) {
                 comp          = sampled[k];
                 point_complex = is_complex;
             } else if ( !hostSamplePoint( p.spec.matrix, p.spec.col, p.spec.row, point_complex, comp ) ) {
-                continue; // no data this tick: skip the sample and its FFT
+                continue;
             }
             p.series.is_complex = point_complex;
             p.series.push( t, comp );
@@ -342,9 +361,6 @@ void AnalysisEngine::sampleCuts( double t_ ) {
             c.series.push( t, std::move( abs_f ), std::move( re_f ),
                            std::move( im_f ), std::move( arg_f ) );
             ++c.version;
-            // The k-space / f-space FFTs are only consumed by the CSV export, so
-            // they are computed once in finish() — recomputing them every sample
-            // made a long run quadratic in the sample count.
         }
     }
 }
@@ -356,8 +372,6 @@ void AnalysisEngine::sampleStats( double t_ ) {
     for ( auto& s : stats_ ) {
         if ( ++s.counter < std::max( 1, s.spec.every ) ) continue;
         MatrixStatsFrame f;
-        // Prefer the device reduction; fall back to the host strided scan when
-        // the source cannot reduce on device.
         if ( !src_->stats( s.spec.matrix, f ) ) {
             MatrixSlice m;
             if ( !src_->resolve( s.spec.matrix, m ) ) continue;
@@ -432,8 +446,6 @@ void AnalysisEngine::collectDueObservables( AnalysisBatch& batch ) {
     for ( int i = 0; i < (int)observables_.size(); ++i ) {
         ObservableState& o = observables_[(std::size_t)i];
         if ( !o.expr.valid() ) continue;
-        // The scalar key must emit exactly one value per stats tick so its column
-        // stays row-aligned with cacheValues(); `every` applies only to analysis.
         if ( o.spec.key != "scalar" ) {
             if ( ++o.counter < std::max( 1, o.spec.every ) ) continue;
         }
@@ -479,7 +491,6 @@ void AnalysisEngine::resolveSnapshot( MatrixSource& src, AnalysisBatch& batch ) 
 
     for ( const std::string& name : wanted ) {
         MatrixSlice m;
-        // A declared-but-unallocated matrix (guard off) has no data this run.
         if ( !src.resolve( name, m ) || !m.ok() ) continue;
         PHOENIX::Output::MatrixData md;
         md.complex = m.is_complex;
@@ -501,8 +512,6 @@ void AnalysisEngine::resolveSnapshot( MatrixSource& src, AnalysisBatch& batch ) 
 }
 
 void AnalysisEngine::compute( AnalysisBatch& batch ) const {
-    // Serialize against structural edits: the spec/expression vectors are read by
-    // index here, and an add/remove on the GUI thread could reallocate them.
     std::lock_guard<std::mutex> slk( spec_mutex_ );
 
     for ( int i : batch.observables_due ) {
@@ -513,10 +522,8 @@ void AnalysisEngine::compute( AnalysisBatch& batch ) const {
         std::vector<std::pair<std::string, MatrixSlice>> slices;
         bool ok = true;
         for ( const std::string& name : o.expr.identifiers() ) {
-            if ( PHOENIX::System::activeDocument().findMatrix( name ) < 0 ) continue; // scalar/coord
+            if ( PHOENIX::System::activeDocument().findMatrix( name ) < 0 ) continue;
             auto it = batch.snapshot.matrices.find( name );
-            // A declared-but-unallocated matrix (guard off) has no data this run:
-            // skip the observable rather than silently reading zeros.
             if ( it == batch.snapshot.matrices.end() || it->second.empty() ) { ok = false; break; }
             MatrixSlice s;
             s.is_complex = it->second.complex;
@@ -578,8 +585,6 @@ void AnalysisEngine::compute( AnalysisBatch& batch ) const {
         const double Ly = Ly_ > 0.0 ? Ly_ : (double)N_r;
         const double dx = Lx / N_c, dy = Ly / N_r;
 
-        // `complex`/`abs` keep the phase (the winding carrier); the other
-        // components are useful for inspecting a field's node structure.
         const std::string comp = s.spec.comp.empty() ? std::string( "complex" ) : s.spec.comp;
         std::vector<Type::complex> transformed;
         const Type::complex*      data      = m.cdata.data();
@@ -650,9 +655,6 @@ void AnalysisEngine::compute( AnalysisBatch& batch ) const {
         const int N_c = (int)m.cols, N_r = (int)m.rows;
         if ( N_c <= 0 || N_r <= 0 ) continue;
 
-        // --trackMode comp <c>: transform the STATE field before projection. The
-        // reference is left untouched; `complex` (or an unknown token) keeps the raw
-        // field. Real transforms make the overlap real up to rounding (phase 0 / pi).
         enum class ModeComp { Complex, Abs, Abs2, Re, Im };
         const std::string& comp_tok = md.spec.comp;
         const ModeComp mode_comp =
@@ -712,7 +714,6 @@ bool AnalysisEngine::commit( const AnalysisBatch& batch,
     for ( const auto& r : batch.observables ) {
         if ( r.index < 0 || r.index >= (int)observables_.size() ) continue;
         ObservableState& o = observables_[(std::size_t)r.index];
-        // Match the synchronous path's float-quantized time exactly.
         o.times.push_back( (double)(float)batch.t );
         o.values.push_back( r.value );
         ++o.version;
@@ -724,10 +725,8 @@ bool AnalysisEngine::commit( const AnalysisBatch& batch,
         TopologyState& s = topologies_[(std::size_t)r.index];
         const double   t = batch.t;
 
-        // Continuity association: nearest same-charge vortex within the tolerance
-        // continues an existing trajectory, the rest start new trajectories.
         std::vector<char> taken( r.kept.size(), 0 );
-        std::vector<int>  ids( r.kept.size(), 0 ); ///< track id per kept vortex (CSV `track`)
+        std::vector<int>  ids( r.kept.size(), 0 );
         for ( auto& tr : s.tracks ) {
             int    best   = -1;
             double best_d = r.tol;
@@ -755,7 +754,6 @@ bool AnalysisEngine::commit( const AnalysisBatch& batch,
             ids[k] = tr.id;
             s.tracks.push_back( std::move( tr ) );
         }
-        // Bound the trajectory list so a noisy long run cannot grow it forever.
         constexpr std::size_t kMaxTracks = 512;
         if ( s.tracks.size() > kMaxTracks ) {
             std::sort( s.tracks.begin(), s.tracks.end(),
@@ -764,8 +762,6 @@ bool AnalysisEngine::commit( const AnalysisBatch& batch,
         }
 
         s.times.push_back( t );
-        // Sum of the kept vortices' charges; `winding` below is the region-loop winding,
-        // so the two columns carry different information (they used to be identical).
         int charge_sum = 0;
         for ( const Vortex& v : r.kept ) charge_sum += v.charge;
         s.total_charge.push_back( (double)charge_sum );
@@ -821,7 +817,7 @@ int AnalysisEngine::addTopology( const TopologyTrackSpec& spec ) {
     ++structure_version_;
     TopologyState st;
     st.spec         = spec;
-    st.runtime_only = true; // GUI track: sampled but never written as a CSV
+    st.runtime_only = true;
     topologies_.push_back( std::move( st ) );
     return (int)topologies_.size() - 1;
 }
@@ -831,10 +827,8 @@ int AnalysisEngine::addMode( const ModeTrackSpec& spec, const PHOENIX::Output::M
     ++structure_version_;
     ModeState st;
     st.spec         = spec;
-    st.runtime_only = true; // GUI track: sampled but never written as a CSV
+    st.runtime_only = true;
 
-    // An in-memory reference (envelope build / snapshot / live state / history
-    // frame) takes precedence; otherwise fall back to the spec's reference file.
     PHOENIX::Output::MatrixData file_ref;
     const PHOENIX::Output::MatrixData* ref = ref_in;
     if ( !ref ) {
@@ -981,13 +975,11 @@ size_t AnalysisEngine::finish( const std::string& out_dir ) {
     std::filesystem::create_directories( dir );
     size_t written = 0;
     for ( const auto& p : points_ ) {
-        if ( p.runtime_only ) continue; // GUI track, not a requested export
+        if ( p.runtime_only ) continue;
         written += writePoint( p, dir );
     }
     for ( auto& c : cuts_ ) {
-        if ( c.runtime_only ) continue; // GUI track, not a requested export
-        // Compute the k-space / f-space transforms once, over the final trailing
-        // window, instead of on every sample.
+        if ( c.runtime_only ) continue;
         if ( c.spec.enable_sfft || c.spec.enable_tfft ) {
             int off = 0, nf = 0, nc = 0;
             const std::vector<float> flat = cutDisplay( c.series, c.spec.hist_window, c.comp, &nf, &nc, &off );
@@ -999,7 +991,7 @@ size_t AnalysisEngine::finish( const std::string& out_dir ) {
         written += writeCut( c, dir );
     }
     for ( const auto& s : stats_ ) {
-        if ( s.runtime_only ) continue; // GUI readout, not a requested export
+        if ( s.runtime_only ) continue;
         written += writeStats( s, dir );
     }
     written += writeObservables( dir );
@@ -1067,7 +1059,6 @@ size_t AnalysisEngine::writeCut( const CutState& c, const std::string& dir ) con
     auto fmt = []( double v, const char* f ) { char b[48]; std::snprintf( b, sizeof( b ), f, v ); return std::string( b ); };
 
     if ( !s.times.empty() ) {
-        // Write the selected component (abs/abs2/re/im/arg), matching the display.
         bool do_abs2 = false;
         const auto* frames = cutComponent( s, c.comp, &do_abs2 );
         std::vector<std::string> header{ "time_ps" };
@@ -1158,7 +1149,6 @@ size_t AnalysisEngine::writeTopologies( const std::string& dir ) const {
     for ( const auto& s : topologies_ ) {
         if ( s.runtime_only || s.times.empty() ) continue;
 
-        // Charge/count/winding summary, one row per sample.
         {
             std::vector<std::string> header{ "time_ps", "total_charge", "vortex_count", "winding" };
             std::vector<std::vector<std::string>> rows;
@@ -1172,7 +1162,6 @@ size_t AnalysisEngine::writeTopologies( const std::string& dir ) const {
             if ( writeCsvFile( fname, header, rows ) ) ++n;
         }
 
-        // Per-vortex rows (track id, position, charge) for trajectory analysis.
         {
             std::vector<std::string> header{ "time_ps", "track", "x", "y", "charge" };
             std::vector<std::vector<std::string>> rows;
@@ -1200,8 +1189,6 @@ size_t AnalysisEngine::writeModes( const std::string& dir ) const {
     for ( const auto& md : modes_ ) {
         if ( md.runtime_only || md.times.empty() ) continue;
         auto fmt = []( double v, const char* f ) { char b[48]; std::snprintf( b, sizeof( b ), f, v ); return std::string( b ); };
-        // One row per sample: <T(psi)|ref>, where T is the --trackMode comp transform
-        // (identity for `complex`); population = |overlap|² / (||T(psi)||² ||ref||²).
         std::vector<std::string> header{ "time_ps", "overlap_re", "overlap_im", "abs", "phase", "population" };
         std::vector<std::vector<std::string>> rows;
         rows.reserve( md.times.size() );
@@ -1214,4 +1201,4 @@ size_t AnalysisEngine::writeModes( const std::string& dir ) const {
     return n;
 }
 
-} // namespace PHOENIX::Analysis
+}

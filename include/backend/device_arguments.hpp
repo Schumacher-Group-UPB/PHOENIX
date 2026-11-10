@@ -2,29 +2,10 @@
 
 /**
  * @file device_arguments.hpp
- * @brief The named-parameter model: a struct of per-type device vectors
- *        (int32/64, float32/64, complex32/64 — the DSL VectorType catalog) plus
- *        a host-side name -> (type, index) map.
+ * @brief Named-parameter store: per-type device vectors plus a host name -> (type, index) map.
  *
- * Kernel code reads parameters as vector loads (`arguments.<type>[index]`); a
- * host-side service syncs values (updateKernelTime for t/dt/t_max).
- *
- * Semantics:
- *  - The host value mirror (`values`) is authoritative; `getParameter` reads it
- *    directly and `syncToDevice()` pushes a copy device-side. Complex params
- *    store (re, im) pairs (2 doubles per element).
- *  - The per-type device Buffers are PersistentDevice: the device side must
- *    survive every kernel launch that reads the vector. They come from an
- *    injected factory so host tests can substitute an in-memory buffer;
- *    production uses Dispatcher::getBuffer.
- *  - Float16 is part of the DSL catalog but not of the runtime param store; a
- *    kernel declaring an unbaked float16 scalar is refused by the caller's
- *    resolver until the runtime datatypes extend to it.
- *  - Buffer growth only happens in createParameter; creating params must occur
- *    before the execution plan is recorded (a reallocation changes the device
- *    addresses a captured graph would read stale).
- *
- * Header-only and host/nvcc-safe (no CUDA API calls).
+ * Kernel code reads parameters as vector loads, `arguments.<type>[index]`. Header-only and
+ * host/nvcc-safe.
  */
 
 #include <array>
@@ -44,28 +25,37 @@ namespace PHOENIX {
 
 /**
  * @brief Named-parameter store: per-type device vectors plus a name map.
- *
- * Backend-neutral and header-only. Values live host-side until syncToDevice();
- * the device Buffers come from an injected factory so host tests can substitute
- * an in-memory buffer.
+ * @note Values live host-side until syncToDevice(). The device Buffers are PersistentDevice
+ * and come from an injected factory, so host tests can substitute an in-memory buffer.
  */
 class DeviceArguments {
    public:
+    /**
+     * @brief TODO
+     */
     using Index        = std::size_t; ///< a parameter's index within its type's vector
+    /**
+     * @brief TODO
+     */
     using BufferFactory = std::function<std::unique_ptr<Buffer>( size_t bytes, BufferPersistence flags, const std::string& name )>; ///< injected device-buffer factory
 
     /**
-     * @brief Construct the store around a buffer factory.
-     * @param factory  creates the per-type device Buffers (production:
-     *                 Dispatcher::getBuffer; tests: an in-memory substitute).
+     * @brief Constructs the store around @p factory, which creates the per-type device Buffers.
+     * @param[in] factory [BufferFactory] TODO
      */
     explicit DeviceArguments( BufferFactory factory )
         : factory_( std::move( factory ) ) {}
 
     /**
-     * @brief Append a slot named `name` of `type` (duplicate names throw) and return
-     * its index in that type's vector. The host value starts at `value`
-     * (complex: real part, imaginary 0).
+     * @brief Appends a slot named @p name of @p type and returns its index in that vector.
+     * @param[in] name [const std::string&] TODO
+     * @param[in] type [DSL::VectorType] TODO
+     * @param[in] value [double] TODO
+     * @throws std::logic_error TODO
+     * @return [Index] TODO
+     * @note The host value starts at @p value, with a zero imaginary part for complex types.
+     * Buffer growth happens here only, so create parameters before the execution plan is
+     * recorded: a reallocation would leave a captured graph reading stale addresses.
      */
     Index createParameter( const std::string& name, DSL::VectorType type, double value = 0.0 ) {
         if ( slots_.count( name ) )
@@ -81,7 +71,9 @@ class DeviceArguments {
     }
 
     /**
-     * @brief Real-typed setter; for complex types sets the real part (imaginary 0).
+     * @brief Real-typed setter; for complex types it sets the real part and zeroes the imaginary.
+     * @param[in] name [const std::string&] TODO
+     * @param[in] value [double] TODO
      */
     void setParameter( const std::string& name, double value ) {
         Slot slot = slotOf( name );
@@ -92,7 +84,11 @@ class DeviceArguments {
     }
 
     /**
-     * @brief Complex-typed setter (both components; throws for non-complex params).
+     * @brief Complex setter for both components; throws for a non-complex parameter.
+     * @param[in] name [const std::string&] TODO
+     * @param[in] re [double] TODO
+     * @param[in] im [double] TODO
+     * @throws std::logic_error TODO
      */
     void setParameter( const std::string& name, double re, double im ) {
         Slot slot = slotOf( name );
@@ -105,7 +101,9 @@ class DeviceArguments {
     }
 
     /**
-     * @brief Host mirror value (complex: real part).
+     * @brief Host mirror value; for a complex parameter, its real part.
+     * @param[in] name [const std::string&] TODO
+     * @return [double] TODO
      */
     double getParameter( const std::string& name ) const {
         const Slot slot = slotOf( name );
@@ -114,13 +112,19 @@ class DeviceArguments {
 
     /**
      * @brief Whether a slot with this name exists.
+     * @param[in] name [const std::string&] TODO
+     * @return [bool] TODO
      */
     bool has( const std::string& name ) const {
         return slots_.count( name ) != 0;
     }
 
     /**
-     * @brief Resolve a slot's type and index; false when the name is unknown.
+     * @brief Resolves a slot's type and index; false when the name is unknown.
+     * @param[in] name [const std::string&] TODO
+     * @param[in,out] type [DSL::VectorType&] TODO
+     * @param[in,out] index [Index&] TODO
+     * @return [bool] TODO
      */
     bool lookup( const std::string& name, DSL::VectorType& type, Index& index ) const {
         auto it = slots_.find( name );
@@ -131,7 +135,7 @@ class DeviceArguments {
     }
 
     /**
-     * @brief Push every dirty type vector host -> device.
+     * @brief Pushes every dirty type vector host -> device.
      */
     void syncToDevice() {
         for ( DSL::VectorType t : DSL::kCanonicalVectorOrder ) {
@@ -144,9 +148,10 @@ class DeviceArguments {
     }
 
     /**
-     * @brief Raw device pointer of a type's vector (nullptr when the type has no
-     * slots / the device side has not been allocated yet; call syncToDevice
-     * before launching).
+     * @brief Raw device pointer of a type's vector, or nullptr when it is not allocated.
+     * @param[in] type [DSL::VectorType] TODO
+     * @return [const void*] TODO
+     * @note Call syncToDevice() before launching.
      */
     const void* devicePtr( DSL::VectorType type ) const {
         const Store& store = storeFor( type );
@@ -155,6 +160,8 @@ class DeviceArguments {
 
     /**
      * @brief Number of slots of a type.
+     * @param[in] type [DSL::VectorType] TODO
+     * @return [std::size_t] TODO
      */
     std::size_t count( DSL::VectorType type ) const {
         const Store& store = storeFor( type );
@@ -162,11 +169,17 @@ class DeviceArguments {
     }
 
    private:
+    /**
+     * @brief TODO
+     */
     struct Store {
         std::vector<double> values;        ///< host mirror (complex: re/im pairs)
         std::unique_ptr<Buffer> buffer;    ///< device side (PersistentDevice)
         bool dirty = false;                ///< true when the device copy is stale
     };
+    /**
+     * @brief TODO
+     */
     struct Slot {
         DSL::VectorType type; ///< the vector this slot lives in
         Index index;          ///< its index within that vector
@@ -178,9 +191,11 @@ class DeviceArguments {
 
     /**
      * @brief Index of a VectorType in stores_/kCanonicalVectorOrder.
+     * The switch order must match DSL::kCanonicalVectorOrder in kernel_format.hpp.
+     * @param[in] t [DSL::VectorType] TODO
+     * @return [std::size_t] TODO
      */
     static std::size_t typeIndex( DSL::VectorType t ) {
-        // Matches DSL::kCanonicalVectorOrder (kernel_format.hpp).
         switch ( t ) {
             case DSL::VectorType::Int32: return 0;
             case DSL::VectorType::Int64: return 1;
@@ -195,6 +210,8 @@ class DeviceArguments {
 
     /**
      * @brief Whether a VectorType stores complex (re, im) pairs.
+     * @param[in] t [DSL::VectorType] TODO
+     * @return [bool] TODO
      */
     static bool isComplex( DSL::VectorType t ) {
         return t == DSL::VectorType::Complex32 || t == DSL::VectorType::Complex64;
@@ -202,20 +219,28 @@ class DeviceArguments {
 
     /**
      * @brief Doubles per slot: 2 for complex, 1 otherwise.
+     * @param[in] t [DSL::VectorType] TODO
+     * @return [std::size_t] TODO
      */
     static std::size_t slotWidth( DSL::VectorType t ) {
         return isComplex( t ) ? 2 : 1;
     }
 
     /**
-     * @brief Number of slots represented by `double_count` host doubles.
+     * @brief Number of slots represented by @p double_count host doubles.
+     * @param[in] double_count [std::size_t] TODO
+     * @param[in] t [DSL::VectorType] TODO
+     * @return [std::size_t] TODO
      */
     static std::size_t elementCount( std::size_t double_count, DSL::VectorType t ) {
         return double_count / slotWidth( t );
     }
 
     /**
-     * @brief Offset in doubles of slot `index` within the host mirror.
+     * @brief Offset in doubles of slot @p index within the host mirror.
+     * @param[in] index [Index] TODO
+     * @param[in] t [DSL::VectorType] TODO
+     * @return [std::size_t] TODO
      */
     static std::size_t elementBase( Index index, DSL::VectorType t ) {
         return index * slotWidth( t );
@@ -223,19 +248,26 @@ class DeviceArguments {
 
     /**
      * @brief The Store for a type (mutable).
+     * @param[in] t [DSL::VectorType] TODO
+     * @return [Store&] TODO
      */
     Store& storeFor( DSL::VectorType t ) {
         return stores_[typeIndex( t )];
     }
     /**
      * @brief The Store for a type (const).
+     * @param[in] t [DSL::VectorType] TODO
+     * @return [const Store&] TODO
      */
     const Store& storeFor( DSL::VectorType t ) const {
         return stores_[typeIndex( t )];
     }
 
     /**
-     * @brief Resolve a name to its slot, throwing when it is unknown.
+     * @brief Resolves a name to its slot.
+     * @param[in] name [const std::string&] TODO
+     * @throws std::out_of_range TODO
+     * @return [Slot] TODO
      */
     Slot slotOf( const std::string& name ) const {
         auto it = slots_.find( name );
@@ -245,18 +277,24 @@ class DeviceArguments {
     }
 
     /**
-     * @brief (Re)allocate a type's device buffer when its size changed.
+     * @brief (Re)allocates a type's device buffer when its size changed.
+     * @param[in,out] store [Store&] TODO
+     * @param[in] t [DSL::VectorType] TODO
      */
     void ensureBuffer( Store& store, DSL::VectorType t ) {
         const std::size_t bytes = store.values.size() * DSL::vectorTypeSize( t );
         if ( store.buffer && store.buffer->sizeBytes() == bytes ) return;
         store.buffer = factory_( bytes, BufferPersistence::PersistentDevice,
                                  std::string( "arguments." ) + DSL::vectorMemberName( t ) );
-        store.dirty = true; // (re)created: the full contents must be pushed
+        store.dirty = true;
     }
 
     /**
-     * @brief Pack the double host mirror into the buffer's host side as typed bytes.
+     * @brief Packs the double host mirror into the buffer's host side as typed bytes.
+     * @param[in] t [DSL::VectorType] TODO
+     * @param[in,out] store [Store&] TODO
+     * @note Float16 is in the DSL catalog but not in the runtime parameter store, so it
+     * packs nothing.
      */
     void pack( DSL::VectorType t, Store& store ) {
         std::uint8_t* out = static_cast<std::uint8_t*>( store.buffer->hostPtr() );
@@ -286,10 +324,9 @@ class DeviceArguments {
                 std::memcpy( out, in, elems * 2 * sizeof( double ) );
                 break;
             case DSL::VectorType::Float16:
-                // Not part of the runtime param store (the plan's six types).
                 break;
         }
     }
 };
 
-} // namespace PHOENIX
+}

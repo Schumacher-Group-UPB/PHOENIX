@@ -2,18 +2,10 @@
 
 /**
  * @file bandwidth_probe.hpp
- * @brief Measures the device's achievable memory bandwidth with a STREAM-style
- *        copy.
+ * @brief Measures the device's achievable memory bandwidth with a STREAM-style copy.
  *
- * This is the denominator of the roofline. It is MEASURED rather than taken
- * from the device's spec sheet for two reasons: the spec figure
- * (2 x memory clock x bus width) is unreachable by any real kernel — 85-90% is
- * a good result — so percentages against it understate everything; and Vulkan
- * exposes no portable way to query it at all, while a copy kernel runs the same
- * way on every backend.
- *
- * Backend-neutral: it drives the DSL bandwidth_probe kernel through the ordinary
- * Dispatcher/KernelRuntime verbs, so it works on CUDA and Vulkan unchanged.
+ * The measured figure is the roofline denominator; the probe runs as an ordinary DSL
+ * kernel through the Dispatcher, so every backend measures it the same way.
  */
 
 #include <cstdint>
@@ -25,10 +17,17 @@ namespace PHOENIX {
 class Dispatcher;
 
 /**
- * @brief Achievable bandwidth in GB/s (10^9 bytes/s), or 0 when the probe could not
- * run. Costs a few tens of milliseconds; call once, only when the number will
- * actually be used.
+ * @brief Achievable bandwidth in GB/s (10^9 bytes/s), or 0 when the probe could not run.
+ * The element type follows the run's precision ceiling so the traffic shape matches the
+ * solver's matrices. The source is zeroed before timing because an untouched allocation may be
+ * mapped lazily and skew the first reps. A probe failure is a warning, not a run-ending error:
+ * the benchmark only loses its percentages.
+ * @param[in,out] dispatcher [Dispatcher&] TODO
+ * @param[in] precision [DSL::PrecisionCeiling] TODO
+ * @param[in] block_size [std::uint32_t] TODO
+ * @return [double] Achieved GB/s, or 0.0 when the allocations or the timed sample are unusable.
+ * @note Costs a few tens of milliseconds, so call it only when the figure will be used.
  */
 double measureBandwidthGBs( Dispatcher& dispatcher, DSL::PrecisionCeiling precision, std::uint32_t block_size );
 
-} // namespace PHOENIX
+}

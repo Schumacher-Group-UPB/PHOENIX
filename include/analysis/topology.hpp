@@ -2,12 +2,7 @@
 
 /**
  * @file topology.hpp
- * @brief Phase-winding and vortex (topological-charge) analysis for PHOENIX::Analysis.
- *
- * Host-only and backend-neutral. Ports the reference algorithms from the Python
- * companion toolkit (`pyphoenix/analysis/profiles.py`): `winding_number` and
- * `find_vortices`. Operates on a plain row-major complex grid view
- * (index = row * n_c + col), so it is reusable and testable outside the engine.
+ * @brief Phase-winding and vortex (topological charge) analysis.
  */
 
 #include <vector>
@@ -18,10 +13,8 @@ namespace PHOENIX::Analysis {
 
 /**
  * @brief Read-only view of a complex field on a uniform 2-D grid.
- *
- * `data` is row-major: element (col, row) is `data[row * n_c + col]`. `x0`/`y0`
- * are the physical coordinates of the CENTRE of cell (0, 0); cell centres are
- * `x0 + col * dx`, `y0 + row * dy`.
+ * @note @p data is row-major (`data[row * n_c + col]`); @p x0 / @p y0 are the centre
+ * of cell (0, 0), so cell centres sit at `x0 + col * dx`, `y0 + row * dy`.
  */
 struct TopologyField {
     const Type::complex* data = nullptr; ///< row-major complex samples
@@ -29,15 +22,25 @@ struct TopologyField {
     double x0 = 0.0, y0 = 0.0;           ///< physical coord of cell (0,0) centre
     double dx = 1.0, dy = 1.0;           ///< grid spacing
 
-    /** @brief Whether the view holds a usable grid. */
+    /**
+     * @brief Whether the view holds a usable grid.
+     * @return [bool] TODO
+     */
     bool valid() const { return data != nullptr && n_c > 1 && n_r > 1; }
-    /** @brief Sample at grid column @p c / row @p r (no bounds check). */
+    /**
+     * @brief Sample at grid column @p c / row @p r (no bounds check).
+     * @param[in] c [int] TODO
+     * @param[in] r [int] TODO
+     * @return [const Type::complex&] TODO
+     */
     const Type::complex& at( int c, int r ) const {
         return data[(std::size_t)r * (std::size_t)n_c + (std::size_t)c];
     }
 };
 
-/** @brief One detected phase singularity. */
+/**
+ * @brief One detected phase singularity.
+ */
 struct Vortex {
     double x = 0.0, y = 0.0; ///< physical position (grid cell centre)
     int    charge = 0;       ///< topological charge (integer winding)
@@ -45,34 +48,40 @@ struct Vortex {
 };
 
 /**
- * @brief Topological charge (phase winding) around a circle.
- *
- * Samples the field on @p radius around (@p cx, @p cy) and sums the wrapped
- * phase increments, `∮dφ / 2π`, rounded to the nearest integer. Returns 0 for an
- * invalid field or a non-positive radius.
+ * @brief Topological charge (phase winding) around a circle, `∮dφ / 2π`.
+ * The field is sampled bilinearly: nearest-neighbour lookup maps a small circle
+ * onto few cells and aliases the phase of a strong core, reporting the wrong charge.
+ * The loop is sampled at roughly half a grid step.
+ * @param[in] f [const TopologyField&] TODO
+ * @param[in] cx [double] TODO
+ * @param[in] cy [double] TODO
+ * @param[in] radius [double] TODO
+ * @return [int] The winding rounded to the nearest integer; 0 when the field is invalid
+ * or @p radius is not positive.
  */
 int windingNumber( const TopologyField& f, double cx, double cy, double radius );
 
 /**
- * @brief Locate phase singularities and their charges.
+ * @brief Locates phase singularities and their charges, by descending |charge|, then x, y.
+ * Candidates come from the 2×2 plaquette circulation plus the node-diamond loop; each
+ * cluster is refined with windingNumber() so charges past |m| = 1 resolve.
  *
- * Candidates come from the 2×2 plaquette circulation plus the node-diamond loop
- * (a singularity sitting exactly on a grid point). Each candidate cluster is
- * refined with windingNumber() on a small circle, which resolves charges past
- * |m| = 1. @p min_radius excludes sites within that many cells of the boundary;
- * @p threshold rejects candidates whose minimum corner amplitude is >= it
- * (<= 0 disables the check). @p min_dip (> 0) additionally requires the core
- * amplitude to dip below the mean amplitude of a small ring around it, which
- * rejects the phase noise a near-empty field produces away from the real cores.
- * @p require_local_min additionally accepts a candidate only when its lowest
- * corner is a local minimum of the amplitude field — the defining property of a
- * vortex core — which is the most effective filter against flat-region noise.
- * @p min_size (> 1) rejects clusters whose bounding box spans fewer than that
- * many cells, i.e. isolated single-cell specks. Results are sorted by
- * descending |charge|, then x, y.
+ * A cell counts as a local amplitude minimum only when no neighbour is lower and one
+ * is strictly higher, so flat regions contribute none while true dipping cores
+ * always do; clustering buckets candidates into cells of side 2.5 grid steps and
+ * compares only the 3x3 neighbourhood, keeping the pass near-linear.
+ * @param[in] f [const TopologyField&] TODO
+ * @param[in] min_radius [int] Excludes sites within that many cells of the boundary.
+ * @param[in] threshold [double] Rejects candidates whose minimum corner amplitude is >= it; <= 0 disables.
+ * @param[in] min_dip [double] Requires the core to dip below the mean of a small surrounding ring; 0 disables.
+ * @param[in] require_local_min [bool] Keeps only candidates whose lowest corner is a local amplitude minimum.
+ * @param[in] min_size [int] Rejects clusters spanning fewer than that many cells; only meaningful above 1.
+ * @return [std::vector<Vortex>] TODO
+ * @note Returns nothing when the candidate list exceeds 200000 entries, rather than
+ * spending unbounded time on a degenerate field.
  */
 std::vector<Vortex> findVortices( const TopologyField& f, int min_radius = 1,
                                   double threshold = 0.1, double min_dip = 0.0,
                                   bool require_local_min = false, int min_size = 0 );
 
-} // namespace PHOENIX::Analysis
+}

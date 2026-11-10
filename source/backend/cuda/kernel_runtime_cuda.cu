@@ -1,7 +1,9 @@
-// KernelRuntimeCUDA implementation (include/backend/cuda/kernel_runtime_cuda.hpp):
-// the CUDA half of the JIT kernel runtime — toolchain probe, worker-thread
-// context binding, and the slangc -> NVRTC compile that produces a
-// CudaKernelProgram. Everything else is in the backend-neutral base class.
+/**
+ * @file kernel_runtime_cuda.cu
+ * @brief The CUDA half of the JIT kernel runtime: toolchain probe, worker context, compile.
+ *
+ * Everything else lives in the backend-neutral base class.
+ */
 
 #include "backend/cuda/kernel_runtime_cuda.hpp"
 
@@ -24,21 +26,29 @@ namespace PHOENIX {
 namespace {
 
 #if defined( _WIN32 )
-constexpr const char* kExeSuffix = ".exe";
+constexpr const char* kExeSuffix = ".exe"; ///< TODO
 #else
-constexpr const char* kExeSuffix = "";
+constexpr const char* kExeSuffix = ""; ///< TODO
 #endif
 
-// Existence check by opening the file, not std::filesystem: this translation
-// unit is nvcc-compiled and the header-only filesystem machinery is a needless
-// risk here. A directory fails to open on both Windows and Linux.
+/**
+ * @brief Whether @p p can be opened as a file.
+ * @param[in] p [const std::string&] TODO
+ * @return [bool] TODO
+ * @note Deliberately not std::filesystem: this translation unit is nvcc-compiled, and the
+ * header-only filesystem machinery is a needless risk there. A directory fails to open on both
+ * platforms.
+ */
 bool regularFile( const std::string& p ) {
     if ( p.empty() ) return false;
     std::ifstream f( p, std::ios::binary );
     return f.good();
 }
 
-// PATH entries, in order.
+/**
+ * @brief The PATH entries in order, each with a trailing separator.
+ * @return [std::vector<std::string>] TODO
+ */
 std::vector<std::string> pathDirectories() {
     std::vector<std::string> out;
     const char* path = std::getenv( "PATH" );
@@ -63,6 +73,11 @@ std::vector<std::string> pathDirectories() {
     return out;
 }
 
+/**
+ * @brief Reads a whole file as text; empty when it cannot be opened.
+ * @param[in] path [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string readTextFile( const std::string& path ) {
     std::ifstream f( path, std::ios::binary );
     if ( !f ) return {};
@@ -71,8 +86,12 @@ std::string readTextFile( const std::string& path ) {
     return ss.str();
 }
 
-// Locate nvdisasm (the SASS disassembler that ships with the CUDA toolkit).
-// Prefer the toolkit the runtime already targets, then PATH. Empty when absent.
+/**
+ * @brief Locates nvdisasm, the SASS disassembler shipped with the toolkit.
+ * Searches the toolkit the runtime already targets first (toolkitRoot folds in PHOENIX_CUDA and
+ * CUDA_PATH), then CUDA_HOME, then PATH.
+ * @return [std::string] The path, or empty when it is absent.
+ */
 std::string resolveNvdisasm() {
     std::vector<std::string> dirs;
 #if defined( _WIN32 )
@@ -87,8 +106,6 @@ std::string resolveNvdisasm() {
         d.push_back( slash );
         dirs.push_back( std::move( d ) );
     };
-    // The toolkit the binary was built against first (toolkitRoot already folds
-    // in PHOENIX_CUDA/CUDA_PATH), then CUDA_HOME and the PATH directories.
     addBinDir( PHOENIX::CUDA::toolkitRoot() );
     if ( const char* h = std::getenv( "CUDA_HOME" ); h && *h ) addBinDir( h );
     for ( std::string& d : pathDirectories() ) dirs.push_back( std::move( d ) );
@@ -99,43 +116,27 @@ std::string resolveNvdisasm() {
     return {};
 }
 
-} // namespace
+}
 
 KernelRuntimeCUDA::KernelRuntimeCUDA( Solver& solver, Dispatcher& dispatcher )
     : KernelRuntime( solver, dispatcher ) {
-    // Second construction phase, run here (not in the base constructor) so the
-    // virtual probeToolchain() below resolves to this class.
     startWorkers();
 }
 
 KernelRuntimeCUDA::~KernelRuntimeCUDA() {
-    // Stop the compile workers while this object's overrides still exist: a
-    // worker may be inside compileProgram()/bindWorkerThread().
     stopWorkers();
 }
 
 void KernelRuntimeCUDA::probeToolchain( DSL::JitToolchain& tool ) {
-    // The half path needs the CUDA toolkit headers (cuda_fp16.h) on NVRTC's
-    // include path (JitCompiler adds --include-path <cuda_include> for kernels
-    // that resolve to float16). Use the toolkit the binary was built against,
-    // not CUDA_PATH: with 12.x and 13.x both installed, CUDA_PATH often names
-    // the older one and NVRTC would then see mismatched headers.
     const std::string cuda_root = PHOENIX::CUDA::toolkitRoot();
     if ( !cuda_root.empty() )
         tool.cuda_include = cuda_root + "/include";
 
-    // `--jit debug asm` disassembles NVRTC's cubin into SASS; nvdisasm ships
-    // with the toolkit. Resolved here (solver thread) so a missing tool is
-    // reported once, not from every compile worker.
     tool.disassembler = resolveNvdisasm();
     if ( solver_.system.jit.debug.dump_asm && tool.disassembler.empty() )
         PHOENIX::print::warn( "--jit debug asm: nvdisasm not found; CUDA SASS will be skipped "
                               "(install the CUDA toolkit or put nvdisasm on PATH)" );
 
-    // The disk-cache identity needs the running device + driver. Use the
-    // system's chosen device (the harness calls cudaSetDevice only after the
-    // solver is constructed), so --gpu N picks the right arch, cache key and
-    // worker context.
     device_ = int( solver_.system.cuda_device );
     int major = 0, minor = 0;
     cudaDeviceGetAttribute( &major, cudaDevAttrComputeCapabilityMajor, device_ );
@@ -152,15 +153,9 @@ void KernelRuntimeCUDA::probeToolchain( DSL::JitToolchain& tool ) {
 
 void KernelRuntimeCUDA::bindWorkerThread() {
     cudaSetDevice( device_ );
-    cudaFree( nullptr ); // initialize + make the primary context current on this thread (cuModuleLoadData needs it)
+    cudaFree( nullptr );
 }
 
-// slangc -> CUDA C++ -> NVRTC -> CUmodule, consulting the shared disk cache.
-// Called from the solver thread (compileInline/kernelSync) and from every
-// compile worker, so the JitCompiler is a local: it holds nothing but the cache
-// pointer, and the per-thread scratch directory rides in `tool`.
-// Trailing return type on purpose: CompileOutcome is protected, so it must be
-// looked up in the class's scope, not the enclosing namespace's.
 auto KernelRuntimeCUDA::compileProgram( const DSL::DslKernel& meta, const DSL::JitToolchain& tool, bool want_asm )
     -> CompileOutcome {
     DSL::JitCompiler compiler;
@@ -172,14 +167,8 @@ auto KernelRuntimeCUDA::compileProgram( const DSL::DslKernel& meta, const DSL::J
     out.program = std::make_unique<CudaKernelProgram>( std::move( res.module ), fn );
     out.aux_source = std::move( res.cuda );
     out.from_cache = res.from_cache;
-    // Static op mix from the PTX. Populated on a disk-cache hit too, because the
-    // cache stores the PTX itself — if it were empty there, every cached kernel
-    // would silently report zero ops.
     out.cost = countPtxOps( res.ptx );
 
-    // --jit debug asm: PTX verbatim, plus SASS disassembled from the cubin NVRTC
-    // emitted alongside it. Skipped on a disk-cache hit (only PTX is stored) and
-    // when nvdisasm is unavailable.
     if ( want_asm && !out.from_cache ) {
         out.asm_artifacts.push_back( { ".ptx", res.ptx } );
         if ( !res.cubin.empty() && !tool.disassembler.empty() ) {
@@ -189,10 +178,6 @@ auto KernelRuntimeCUDA::compileProgram( const DSL::DslKernel& meta, const DSL::J
                 std::ofstream cf( cubin_path, std::ios::binary );
                 if ( cf ) cf.write( res.cubin.data(), std::streamsize( res.cubin.size() ) );
             }
-            // nvdisasm has no output-file option; redirect stdout. -c keeps the
-            // dump to code sections only. The `call` prefix dodges cmd.exe's
-            // /c leading-quote rule, which would otherwise split a quoted
-            // "C:\Program Files\..." path at its first space.
             std::string cmd;
 #if defined( _WIN32 )
             cmd = "call ";
@@ -209,4 +194,4 @@ auto KernelRuntimeCUDA::compileProgram( const DSL::DslKernel& meta, const DSL::J
     return out;
 }
 
-} // namespace PHOENIX
+}

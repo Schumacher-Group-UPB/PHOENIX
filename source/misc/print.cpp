@@ -1,3 +1,8 @@
+/**
+ * @file print.cpp
+ * @brief Console formatting, the live status block and the --cli logfile tee.
+ */
+
 #include "misc/print.hpp"
 
 #include <algorithm>
@@ -16,6 +21,9 @@
 
 #ifdef _WIN32
     #ifndef NOMINMAX
+        /**
+         * @brief TODO
+         */
         #define NOMINMAX
     #endif
     #include <io.h>
@@ -29,6 +37,10 @@ namespace PHOENIX::print {
 
 namespace {
 
+/**
+ * @brief Whether standard output is a terminal.
+ * @return [bool] TODO
+ */
 bool detectTty() {
 #ifdef _WIN32
     return _isatty( _fileno( stdout ) ) != 0;
@@ -37,6 +49,10 @@ bool detectTty() {
 #endif
 }
 
+/**
+ * @brief Terminal width in columns, falling back to 100 when it cannot be queried.
+ * @return [int] TODO
+ */
 int detectWidth() {
 #ifdef _WIN32
     CONSOLE_SCREEN_BUFFER_INFO csbi;
@@ -50,18 +66,31 @@ int detectWidth() {
 #endif
 }
 
+/**
+ * @brief Whether an environment variable is present and non-empty.
+ * @param[in] name [const char*] TODO
+ * @return [bool] TODO
+ */
 bool envSet( const char* name ) {
     const char* v = std::getenv( name );
     return v != nullptr && *v != '\0';
 }
 
+/**
+ * @brief Reads an environment variable, empty when unset.
+ * @param[in] name [const char*] TODO
+ * @return [std::string] TODO
+ */
 std::string envValue( const char* name ) {
     const char* v = std::getenv( name );
     return v ? std::string( v ) : std::string();
 }
 
-// Strip ANSI escape sequences ("\033[...<letter>") so a status line never
-// contains colour codes and logfiles stay readable.
+/**
+ * @brief Removes ANSI escape sequences so a line is safe for a status row or logfile.
+ * @param[in] in [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string stripAnsi( const std::string& in ) {
     std::string out;
     out.reserve( in.size() );
@@ -76,13 +105,23 @@ std::string stripAnsi( const std::string& in ) {
     return out;
 }
 
-// The box border and block glyphs are multi-byte but one column wide, so all
-// width math counts codepoints, never bytes.
-
+/**
+ * @brief Reinterprets a UTF-8 literal as a byte string.
+ * @param[in] s [const char8_t*] TODO
+ * @return [std::string] TODO
+ * @note The box border and block glyphs are multi-byte but one column wide, so all
+ * width arithmetic in this file counts codepoints, never bytes.
+ */
 std::string utf8( const char8_t* s ) {
     return std::string( reinterpret_cast<const char*>( s ) );
 }
 
+/**
+ * @brief Concatenates @p n copies of @p unit.
+ * @param[in] unit [const std::string&] TODO
+ * @param[in] n [int] TODO
+ * @return [std::string] TODO
+ */
 std::string repeat( const std::string& unit, int n ) {
     std::string out;
     if ( n <= 0 || unit.empty() ) return out;
@@ -91,9 +130,14 @@ std::string repeat( const std::string& unit, int n ) {
     return out;
 }
 
-// Keep `s` to at most `cols` VISIBLE columns without splitting a codepoint.
-// ANSI escape sequences are copied through for free (they occupy no columns),
-// and a trailing reset is appended if truncation could have dropped one.
+/**
+ * @brief Cuts a string to at most @p cols visible columns without splitting a codepoint.
+ * Escape sequences are copied through at zero cost, and a reset is appended when
+ * truncation could have dropped the one that was open.
+ * @param[in] s [const std::string&] TODO
+ * @param[in] cols [int] TODO
+ * @return [std::string] TODO
+ */
 std::string truncateToWidth( const std::string& s, int cols ) {
     if ( cols <= 0 ) return "";
     std::string out;
@@ -105,7 +149,7 @@ std::string truncateToWidth( const std::string& s, int cols ) {
             const size_t start = i;
             i += 2;
             while ( i < s.size() && !( s[i] >= '@' && s[i] <= '~' ) ) ++i;
-            if ( i < s.size() ) ++i; // consume the final byte
+            if ( i < s.size() ) ++i;
             out.append( s, start, i - start );
             had_ansi = true;
             continue;
@@ -126,6 +170,12 @@ std::string truncateToWidth( const std::string& s, int cols ) {
     return out;
 }
 
+/**
+ * @brief Truncates or pads a string to exactly @p cols visible columns.
+ * @param[in] s [const std::string&] TODO
+ * @param[in] cols [int] TODO
+ * @return [std::string] TODO
+ */
 std::string padToWidth( const std::string& s, int cols ) {
     std::string t = truncateToWidth( s, cols );
     const int w = (int)displayWidth( t );
@@ -133,16 +183,26 @@ std::string padToWidth( const std::string& s, int cols ) {
     return t;
 }
 
-// Right-pad `s` with `fill` to `cols` VISIBLE columns (never truncates).
+/**
+ * @brief Right-pads with @p fill to @p cols visible columns; never truncates.
+ * @param[in] s [const std::string&] TODO
+ * @param[in] cols [int] TODO
+ * @param[in] fill [char] TODO
+ * @return [std::string] TODO
+ */
 std::string padVisible( const std::string& s, int cols, char fill ) {
     const int w = (int)displayWidth( s );
     if ( w >= cols ) return s;
     return s + std::string( (size_t)( cols - w ), fill );
 }
 
-// Wrap `text` on whitespace into lines of at most `maxLen` visible columns,
-// each right-padded to exactly `maxLen` columns. ANSI escape sequences count as
-// zero columns, so coloured cells wrap like their plain text.
+/**
+ * @brief Wraps on whitespace and right-pads every line to exactly @p maxLen columns.
+ * @param[in] text [const std::string&] TODO
+ * @param[in] maxLen [int] TODO
+ * @return [std::vector<std::string>] TODO
+ * @note Escape sequences count as zero columns, so coloured cells wrap like plain text.
+ */
 std::vector<std::string> wrapToWidth( const std::string& text, int maxLen ) {
     std::vector<std::string> out;
     if ( maxLen <= 0 ) return out;
@@ -164,6 +224,11 @@ std::vector<std::string> wrapToWidth( const std::string& text, int maxLen ) {
     return out;
 }
 
+/**
+ * @brief Formats a number with two decimals, switching to scientific outside 1e-3..1e5.
+ * @param[in] v [double] TODO
+ * @return [std::string] TODO
+ */
 std::string fmtNum( double v ) {
     std::ostringstream ss;
     if ( v != 0.0 && ( std::abs( v ) >= 1e5 || std::abs( v ) < 1e-3 ) )
@@ -173,6 +238,11 @@ std::string fmtNum( double v ) {
     return ss.str();
 }
 
+/**
+ * @brief Formats an ETA as hours/minutes/seconds at the coarsest useful precision.
+ * @param[in] seconds [double] TODO
+ * @return [std::string] "--" for a non-positive, NaN or infinite duration.
+ */
 std::string fmtEta( double seconds ) {
     if ( !( seconds > 0.0 ) || std::isnan( seconds ) || std::isinf( seconds ) ) return "--";
     const long total = (long)seconds;
@@ -186,49 +256,63 @@ std::string fmtEta( double seconds ) {
     return ss.str();
 }
 
+/**
+ * @brief One emitted line, as it will be replayed or shown in the status block.
+ */
 struct BufferedLine {
-    std::string text;   // formatted (colour + sign) for the flush / logfile
-    std::string plain;  // undecorated message for the status block
-    Level       level = Level::Info;
-    bool        is_err = false;
-    std::chrono::steady_clock::time_point at{};
+    std::string text;   ///< formatted text for the flush and the logfile
+    std::string plain;  ///< undecorated message for the status block
+    Level       level = Level::Info; ///< TODO
+    bool        is_err = false; ///< TODO
+    std::chrono::steady_clock::time_point at{}; ///< TODO
 };
 
+/**
+ * @brief Process-wide printing state, guarded by @c mutex.
+ */
 struct Controller {
-    std::mutex mutex;
+    std::mutex mutex; ///< TODO
 
-    CliConfig config;
-    bool      configured = false;
+    CliConfig config; ///< TODO
+    bool      configured = false; ///< TODO
 
-    bool tty   = false;
-    int  width = 100;
-    bool color = true;
+    bool tty   = false; ///< TODO
+    int  width = 100; ///< TODO
+    bool color = true; ///< TODO
 
-    CliConfig::Progress mode = CliConfig::Progress::Live;
-    bool active = false; // between begincli() and endcli()
-    bool live   = false; // Live mode: buffer logs + own the 5-line block
+    CliConfig::Progress mode = CliConfig::Progress::Live; ///< TODO
+    bool active = false; ///< between begincli() and endcli()
+    bool live   = false; ///< Live mode: buffers logs and owns the status block
 
-    std::deque<BufferedLine>  recent; // last N, feeds the status lines
-    std::vector<BufferedLine> log;    // Live-mode replay buffer, flushed at endcli
+    std::deque<BufferedLine>  recent; ///< last N lines, feeds the status block
+    std::vector<BufferedLine> log;    ///< Live-mode replay buffer, flushed at endcli
 
-    std::ofstream logfile;            // streaming --cli logfile tee
-    std::string   logfile_path;       // path currently open in `logfile`
+    std::ofstream logfile;            ///< streaming --cli logfile tee
+    std::string   logfile_path;       ///< path currently open in @c logfile
 
-    int    quiet_depth = 0;           // active QuietScope nesting
-    size_t quiet_suppressed = 0;      // Debug/Trace lines dropped while quiet
+    int    quiet_depth = 0;           ///< active QuietScope nesting
+    size_t quiet_suppressed = 0;      ///< Debug/Trace lines dropped while quiet
 
-    int  lines_drawn = 0;
-    int  last_decile = -1;
-    bool last_emit_set = false; // a non-Live record was emitted (see progress())
-    std::chrono::steady_clock::time_point last_draw{};
-    std::chrono::steady_clock::time_point last_emit{};
+    int  lines_drawn = 0; ///< TODO
+    int  last_decile = -1; ///< TODO
+    bool last_emit_set = false; ///< a non-Live record was emitted, see progress()
+    std::chrono::steady_clock::time_point last_draw{}; ///< TODO
+    std::chrono::steady_clock::time_point last_emit{}; ///< TODO
 };
 
+/**
+ * @brief Returns the process-wide controller, constructing it on first use.
+ * @return [Controller&] TODO
+ */
 Controller& ctl() {
     static Controller c;
     return c;
 }
 
+/**
+ * @brief Resolves terminal, width, colour and progress mode on first use.
+ * @param[in,out] c [Controller&] TODO
+ */
 void ensureInit( Controller& c ) {
     if ( c.configured ) return;
     c.tty   = detectTty();
@@ -238,9 +322,15 @@ void ensureInit( Controller& c ) {
     c.configured = true;
 }
 
+/**
+ * @brief Builds the severity glyph, coloured unless @p color is false.
+ * Presentation and Result keep the gutter but blank the sign, so the message column
+ * lines up with every tagged line.
+ * @param[in] level [Level] TODO
+ * @param[in] color [bool] TODO
+ * @return [std::string] TODO
+ */
 std::string signFor( Level level, bool color ) {
-    // Presentation and Result keep the gutter but blank the sign: spaces as wide
-    // as the info glyph, so the message column lines up with every tagged line.
     if ( level == Level::Presentation || level == Level::Result )
         return std::string( displayWidth( signFor( Level::Info, false ) ), ' ' );
 
@@ -267,13 +357,29 @@ std::string signFor( Level level, bool color ) {
 #endif
 }
 
+/**
+ * @brief The severity glyph with the process colour setting applied.
+ * @param[in] level [Level] TODO
+ * @return [std::string] TODO
+ */
 std::string sign( Level level ) { return signFor( level, ctl().color ); }
 
+/**
+ * @brief Filled and empty glyphs of the progress bar.
+ */
 struct BarSymbols {
-    std::string filled;
-    std::string empty;
+    std::string filled; ///< TODO
+    std::string empty; ///< TODO
 };
 
+/**
+ * @brief Resolves the bar glyphs for a symbol set.
+ * @param[in] s [CliConfig::Symbols] TODO
+ * @param[in] color [bool] TODO
+ * @return [BarSymbols] TODO
+ * @note With Blocks, both halves are the same glyph and only the colour tells them
+ * apart; without colour the empty half becomes a space.
+ */
 BarSymbols barSymbols( CliConfig::Symbols s, bool color ) {
 #ifdef PHOENIX_NO_EXTENDED_SYMBOLS
     (void)s; (void)color;
@@ -286,17 +392,22 @@ BarSymbols barSymbols( CliConfig::Symbols s, bool color ) {
         case CliConfig::Symbols::None:  return { "", "" };
         case CliConfig::Symbols::Blocks:
         default:
-            // One block glyph for both halves, told apart by colour. Without
-            // colour the empty half is a space.
             return { utf8( u8"\u2587" ), color ? utf8( u8"\u2587" ) : std::string( " " ) };
     }
 #endif
 }
 
+/**
+ * @brief Corner, horizontal and vertical glyphs of the status frame.
+ */
 struct BorderChars {
-    std::string tl, tr, bl, br, h, v;
+    std::string tl, tr, bl, br, h, v; ///< TODO
 };
 
+/**
+ * @brief Resolves the frame glyphs, ASCII when extended symbols are compiled out.
+ * @return [BorderChars] TODO
+ */
 BorderChars borderChars() {
 #ifdef PHOENIX_NO_EXTENDED_SYMBOLS
     return { "+", "+", "+", "+", "-", "|" };
@@ -306,6 +417,12 @@ BorderChars borderChars() {
 #endif
 }
 
+/**
+ * @brief Maps a level to its filter rank; -1 means never filtered.
+ * @param[in] level [Level] TODO
+ * @return [int] TODO
+ * @note Presentation ranks as Info so a mute suppresses it; Result is never filtered.
+ */
 int levelRank( Level level ) {
     switch ( level ) {
         case Level::Error:   return 0;
@@ -313,17 +430,25 @@ int levelRank( Level level ) {
         case Level::Info:    return 2;
         case Level::Debug:   return 3;
         case Level::Trace:   return 4;
-        case Level::Plain:      return -1;     // never filtered
-        case Level::Presentation: return 2;    // ranks as Info: mute suppresses it
-        case Level::Result:     return -1;     // never filtered (final result)
+        case Level::Plain:      return -1;
+        case Level::Presentation: return 2;
+        case Level::Result:     return -1;
     }
     return 2;
 }
 
-// Redraw the block. The height is variable (log lines age out), so erase the
-// previous block first, then draw the new one from its first line.
+/**
+ * @brief TODO
+ * @param[in,out] c [Controller&] TODO
+ */
 void eraseBlock( Controller& c );
 
+/**
+ * @brief Redraws the status block after erasing the previous one.
+ * @param[in,out] c [Controller&] TODO
+ * @param[in] stats [const Stats&] TODO
+ * @note The height varies as log lines age out, so the old block is erased first.
+ */
 void drawBlock( Controller& c, const Stats& stats ) {
     eraseBlock( c );
 
@@ -347,7 +472,10 @@ void drawBlock( Controller& c, const Stats& stats ) {
     c.lines_drawn = (int)lines.size();
 }
 
-// Erase the block without scrolling, leaving the cursor on its first line.
+/**
+ * @brief Erases the block without scrolling, leaving the cursor on its first line.
+ * @param[in,out] c [Controller&] TODO
+ */
 void eraseBlock( Controller& c ) {
     if ( c.lines_drawn <= 0 ) return;
     if ( c.lines_drawn > 1 )
@@ -356,7 +484,7 @@ void eraseBlock( Controller& c ) {
         std::cout << "\r";
     for ( int i = 0; i < c.lines_drawn; ++i ) {
         std::cout << EscapeSequence::CLEAR_LINE;
-        if ( i + 1 < c.lines_drawn ) std::cout << "\033[1B"; // down one row, no scroll
+        if ( i + 1 < c.lines_drawn ) std::cout << "\033[1B";
     }
     if ( c.lines_drawn > 1 )
         std::cout << "\033[" << ( c.lines_drawn - 1 ) << "A\r";
@@ -365,11 +493,15 @@ void eraseBlock( Controller& c ) {
     c.lines_drawn = 0;
 }
 
-// Stream one accepted line to the --cli logfile. The file is opened on first
-// use and (re)opened when the configured path changes (a harness runstream
-// reconstructs SystemParameters, hence print::configure, per config). Kept open
-// for the life of the process and appended to; lines are flushed immediately so
-// a crash still leaves a usable log.
+/**
+ * @brief Streams one accepted line to the configured logfile, if any.
+ * The file is opened on first use and reopened when the path changes, since a
+ * harness runstream reconstructs the parameters per config. It stays open for the
+ * process lifetime, appended to, and flushed per line so a crash leaves a usable log.
+ * @param[in,out] c [Controller&] TODO
+ * @param[in] text [const std::string&] TODO
+ * @note An unwritable path disables the tee silently.
+ */
 void teeLogfile( Controller& c, const std::string& text ) {
     if ( c.config.logfile.empty() ) return;
     if ( !c.logfile.is_open() || c.logfile_path != c.config.logfile ) {
@@ -377,12 +509,17 @@ void teeLogfile( Controller& c, const std::string& text ) {
         c.logfile.clear();
         c.logfile.open( c.config.logfile, std::ios::app );
         c.logfile_path = c.logfile ? c.config.logfile : std::string();
-        if ( !c.logfile ) return; // unwritable path: stay silent, like before
+        if ( !c.logfile ) return;
     }
     c.logfile << text << "\n";
     c.logfile.flush();
 }
 
+/**
+ * @brief One-line milestone rendering of the run state.
+ * @param[in] s [const Stats&] TODO
+ * @return [std::string] TODO
+ */
 std::string milestoneText( const Stats& s ) {
     const int pct = s.t_max > 0.0 ? (int)std::floor( 100.0 * s.t / s.t_max ) : 0;
     std::ostringstream ss;
@@ -391,6 +528,11 @@ std::string milestoneText( const Stats& s ) {
     return ss.str();
 }
 
+/**
+ * @brief One-line JSON rendering of the run state.
+ * @param[in] s [const Stats&] TODO
+ * @return [std::string] TODO
+ */
 std::string jsonText( const Stats& s ) {
     const double prog = s.t_max > 0.0 ? s.t / s.t_max : 0.0;
     std::ostringstream ss;
@@ -402,6 +544,11 @@ std::string jsonText( const Stats& s ) {
     return ss.str();
 }
 
+/**
+ * @brief One-line plain key=value rendering of the run state.
+ * @param[in] s [const Stats&] TODO
+ * @return [std::string] TODO
+ */
 std::string plainText( const Stats& s ) {
     const int pct = s.t_max > 0.0 ? (int)std::floor( 100.0 * s.t / s.t_max ) : 0;
     std::ostringstream ss;
@@ -412,9 +559,14 @@ std::string plainText( const Stats& s ) {
     return ss.str();
 }
 
-} // namespace
+}
 
-// Split on '\n'; a single trailing newline does not yield a final empty line.
+/**
+ * @brief Splits a message on newlines, dropping one trailing empty line.
+ * @param[in] s [const std::string&] TODO
+ * @return [std::vector<std::string>] TODO
+ * @note A single trailing newline does not produce a final empty line.
+ */
 static std::vector<std::string> splitMessage( const std::string& s ) {
     std::vector<std::string> out;
     std::string cur;
@@ -433,7 +585,6 @@ std::string format( Level level, const std::string& message, Style style ) {
     const bool colored = ctl().color;
     const std::string prefix = sign( level ) + "  | ";
 
-    // Style codes for one line (empty when colour is off).
     std::string open;
     if ( colored ) {
         if ( has( style, Style::ColorText ) ) {
@@ -452,9 +603,6 @@ std::string format( Level level, const std::string& message, Style style ) {
         if ( has( style, Style::Bold ) )      open += EscapeSequence::BOLD;
     }
 
-    // Every line gets the gutter, including blank separator lines, so
-    // multi-line blocks (the banner, summaries, help) form one continuous
-    // left rail instead of breaking the "  | " column on empty rows.
     const std::vector<std::string> lines = splitMessage( message );
     std::string ret;
     for ( size_t i = 0; i < lines.size(); ++i ) {
@@ -463,8 +611,6 @@ std::string format( Level level, const std::string& message, Style style ) {
         if ( lines[i].empty() ) continue;
         ret += open;
         ret += lines[i];
-        // Close only when this line actually opened a colour and did not already
-        // close it: the sign resets itself and a plain line carries no style.
         const bool ends_reset = !EscapeSequence::RESET.empty() && lines[i].size() >= EscapeSequence::RESET.size()
                              && lines[i].compare( lines[i].size() - EscapeSequence::RESET.size(),
                                                   EscapeSequence::RESET.size(), EscapeSequence::RESET ) == 0;
@@ -483,7 +629,7 @@ void result( const std::string& message, Style style ) {
 }
 
 size_t prefixWidth() {
-    return displayWidth( signFor( Level::Info, false ) ) + 4; // sign + "  | "
+    return displayWidth( signFor( Level::Info, false ) ) + 4;
 }
 
 void raw( const std::string& text ) {
@@ -491,9 +637,6 @@ void raw( const std::string& text ) {
     std::lock_guard<std::mutex> lk( c.mutex );
     ensureInit( c );
 
-    // Presentation output never belongs inside the live status block; drop the
-    // block first so the text is not interleaved with a half-drawn frame (the
-    // next progress() call redraws it below).
     if ( c.live && c.lines_drawn > 0 ) eraseBlock( c );
 
     std::cout << ( c.color ? text : stripAnsi( text ) );
@@ -538,8 +681,6 @@ void configure( const CliConfig& config ) {
 
     c.configured = true;
 
-    // Restore the cursor even if the process leaves through an exit path that
-    // does not reach endcli().
     static bool atexit_installed = false;
     if ( !atexit_installed ) {
         atexit_installed = true;
@@ -576,14 +717,11 @@ void endcli() {
     std::lock_guard<std::mutex> lk( c.mutex );
     if ( !c.active ) return;
 
-    // Only Live mode hid its lines; only Live mode replays them. The logfile has
-    // already received every line at emit time, so it is not written here.
     if ( c.live ) {
         eraseBlock( c );
         std::cout << EscapeSequence::SHOW_CURSOR << std::flush;
         for ( const auto& b : c.log ) {
             if ( b.is_err ) {
-                // Keep the relative order when stdout/stderr share a destination.
                 std::cout.flush();
                 std::cerr << b.text << "\n";
             } else {
@@ -621,8 +759,6 @@ QuietScope::~QuietScope() {
         if ( c.quiet_depth > 0 ) --c.quiet_depth;
         if ( c.quiet_depth == 0 ) suppressed = c.quiet_suppressed;
     }
-    // One summary line when verbose output was actually dropped, so a debug/trace
-    // run can tell the integration loop was silencing per-step spam.
     if ( suppressed > 0 )
         debug( "Suppressed " + std::to_string( suppressed ) + " verbose log line(s) during integration" );
 }
@@ -635,30 +771,21 @@ void line( Level level, const std::string& message, Style style ) {
     if ( level != Level::Plain && levelRank( level ) > (int)c.config.loglevel ) return;
 
     const bool verbose = ( level == Level::Debug || level == Level::Trace );
-    const bool hot     = c.quiet_depth > 0 && verbose; // inside the integration loop
-    const bool in_box  = c.active && c.live;           // the live status block owns output
+    const bool hot     = c.quiet_depth > 0 && verbose;
+    const bool in_box  = c.active && c.live;
 
-    // A hot-loop verbose line outside the live box (milestone/JSON/plain/off
-    // stdout) would flood the log: drop it and count it for the summary. Inside
-    // the box it is welcome — the box is transient and bounded by log_ttl/logs.
     if ( hot && !in_box ) {
         ++c.quiet_suppressed;
         return;
     }
 
     std::string text = format( level, message, style );
-    // Any ANSI embedded in the message must also obey --cli nocolor.
     if ( !c.color ) text = stripAnsi( text );
     const bool is_err = ( level == Level::Error || level == Level::Warning );
 
-    // Live mode hides lines until endcli (they feed the status block and are
-    // replayed on exit). Every other mode prints them immediately — once.
     if ( in_box ) {
         const auto now = std::chrono::steady_clock::now();
         if ( hot ) {
-            // Hot-loop verbose feeds the "Last Logs" area only: never retained
-            // for the endcli replay and never tee'd per iteration, so a verbose
-            // run neither floods the terminal on teardown nor bloats the file.
             c.recent.push_back( { std::string(), message, level, is_err, now } );
             if ( c.recent.size() > 64 ) c.recent.pop_front();
             return;
@@ -670,8 +797,6 @@ void line( Level level, const std::string& message, Style style ) {
         return;
     }
 
-    // Every accepted line is tee'd to the logfile exactly once, whether or not a
-    // CLI session is active (so initialization lines are captured too).
     if ( !c.config.logfile.empty() ) teeLogfile( c, stripAnsi( text ) );
 
     std::ostream& os = is_err ? std::cerr : std::cout;
@@ -703,22 +828,15 @@ void progress( const Stats& stats ) {
     const bool final_record = decile >= 10;
 
     if ( c.mode == CliConfig::Progress::Milestones ) {
-        // Milestone de-duplication: one text line per crossed 10% step. The
-        // final 100% record is always emitted, however recently the previous one
-        // went out — but only once.
         if ( final_record ) {
             if ( c.last_decile >= 10 ) return;
         } else if ( decile <= c.last_decile ) {
             return;
         }
     } else if ( final_record && c.last_decile >= 10 ) {
-        // json/plain are a plain time series, not decile milestones: they must
-        // not be decile-gated (that is what made `every` look ignored).
         return;
     }
 
-    // Time gate: `every` throttles every non-Live mode, not just Live. The final
-    // record ignores it so a run always ends with a 100% sample.
     if ( !final_record && c.last_emit_set &&
          std::chrono::duration<double>( now - c.last_emit ).count() < c.config.every )
         return;
@@ -736,8 +854,6 @@ void progress( const Stats& stats ) {
     std::cout << std::flush;
 }
 
-// Number of visible display columns: ANSI escape sequences count as zero,
-// every other UTF-8 codepoint as one.
 size_t displayWidth( const std::string& s ) {
     size_t w = 0;
     for ( size_t i = 0; i < s.size(); ) {
@@ -826,8 +942,6 @@ std::vector<std::string> renderStatus( const Stats& stats, int width,
     const std::string sep = utf8( u8" \u00B7 " );
 #endif
 
-    // One framed content row: a leading space, the text, a trailing space, then
-    // padded/truncated to the inner width so the right border lines up exactly.
     auto frame = [&]( const std::string& text ) {
         return b.v + padToWidth( " " + truncateToWidth( text, inner - 2 ) + " ", inner ) + b.v;
     };
@@ -871,8 +985,6 @@ std::vector<std::string> renderStatus( const Stats& stats, int width,
         }
     }
 
-    // Transient log lines: the last `log_lines` still within the TTL, newest
-    // last. The first carries the "Last Logs:" label; the rest are indented.
     const size_t want = (size_t)std::clamp( log_lines, 0, 20 );
     const size_t show = std::min( want, recent_logs.size() );
     const std::string label  = "Last Logs: ";
@@ -902,4 +1014,4 @@ std::vector<std::string> renderStatus( const Stats& stats, int width,
     return lines;
 }
 
-} // namespace PHOENIX::print
+}

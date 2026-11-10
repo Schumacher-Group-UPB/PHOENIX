@@ -1,3 +1,8 @@
+/**
+ * @file device_query.cpp
+ * @brief Implements the `--list-devices` and `--capabilities-json` run modes.
+ */
+
 #include "system/device_query.hpp"
 
 #include "backend/backend.hpp"
@@ -14,7 +19,13 @@ namespace PHOENIX::DeviceQuery {
 
 namespace {
 
-/** @brief Value following @p flag, or "" when the flag is absent/valueless. */
+/**
+ * @brief Value of the option @p flag, or an empty string when it is absent.
+ * @param[in] argc [int] TODO
+ * @param[in,out] argv [char**] TODO
+ * @param[in] flag [const char*] TODO
+ * @return [std::string] TODO
+ */
 std::string readString( int argc, char** argv, const char* flag ) {
     const int idx = PHOENIX::CLIO::findInArgv( flag, argc, argv );
     if ( idx == -1 ) return {};
@@ -22,7 +33,14 @@ std::string readString( int argc, char** argv, const char* flag ) {
     return PHOENIX::CLIO::getNextStringInput( argv, argc, flag, i );
 }
 
-/** @brief Integer value following @p flag, or @p fallback when absent. */
+/**
+ * @brief Integer value of @p flag, or @p fallback when it is absent.
+ * @param[in] argc [int] TODO
+ * @param[in,out] argv [char**] TODO
+ * @param[in] flag [const char*] TODO
+ * @param[in] fallback [int] TODO
+ * @return [int] TODO
+ */
 int readInt( int argc, char** argv, const char* flag, int fallback ) {
     const int idx = PHOENIX::CLIO::findInArgv( flag, argc, argv );
     if ( idx == -1 ) return fallback;
@@ -30,14 +48,23 @@ int readInt( int argc, char** argv, const char* flag, int fallback ) {
     return (int)PHOENIX::CLIO::getNextInput( argv, argc, flag, i );
 }
 
-/** @brief Backend resolved from `--backend`, falling back to the default. */
+/**
+ * @brief Backend named by `--backend`, else the compile-time default.
+ * @param[in] argc [int] TODO
+ * @param[in,out] argv [char**] TODO
+ * @return [std::string] TODO
+ */
 std::string resolveBackend( int argc, char** argv ) {
     std::string b = readString( argc, argv, "--backend" );
     if ( b.empty() ) b = PHOENIX::BackendRegistry::defaultBackend().name;
     return b;
 }
 
-/** @brief Remove ANSI escape sequences so the JSON stays printable text. */
+/**
+ * @brief Removes ANSI CSI escape sequences from @p s.
+ * @param[in] s [const std::string&] TODO
+ * @return [std::string] Printable text, suitable for embedding in JSON.
+ */
 std::string stripAnsi( const std::string& s ) {
     std::string out;
     out.reserve( s.size() );
@@ -45,14 +72,14 @@ std::string stripAnsi( const std::string& s ) {
         if ( s[i] == '\x1b' && i + 1 < s.size() && s[i + 1] == '[' ) {
             i += 2;
             while ( i < s.size() && !( s[i] >= '@' && s[i] <= '~' ) ) ++i;
-            continue; // skip the final byte too
+            continue;
         }
         out += s[i];
     }
     return out;
 }
 
-} // namespace
+}
 
 int listDevices( int argc, char** argv ) {
     const std::string backend = resolveBackend( argc, argv );
@@ -63,13 +90,8 @@ int listDevices( int argc, char** argv ) {
     }
 
     const int  hint = readInt( argc, argv, "--gpu", 0 );
-    // Mode is a VALUE of --list-devices: `--list-devices json` (the historical
-    // bare `--json` is gone). The mode token is accepted anywhere on the line.
     bool as_json = false;
     {
-        // `json` is a value of --list-devices, accepted anywhere on the line so
-        // `--list-devices json --backend vulkan` and `--list-devices --backend
-        // vulkan json` behave the same. Nothing else in this run mode reads it.
         as_json = PHOENIX::CLIO::findInArgv( "json", argc, argv ) != -1;
         if ( as_json && PHOENIX::CLIO::findInArgv( "text", argc, argv ) != -1 )
             std::cerr << "--list-devices: both `json` and `text` given; using json.\n";
@@ -141,5 +163,5 @@ int capabilitiesJson( int argc, char** argv ) {
     return 0;
 }
 
-} // namespace PHOENIX::DeviceQuery
+}
 

@@ -1,3 +1,8 @@
+/**
+ * @file dock_layout.cpp
+ * @brief The default dockspace tree and the tiling of open panels into it.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/core/dock_layout.hpp"
@@ -7,12 +12,16 @@
 namespace PHOENIX::Gui {
 
 namespace {
-// Rebuild the full dockspace node tree: a 22% left column (run control on top,
-// snapshots/recording/output tabbed below) and a right node for panels.
-// Returns the right node id. This is the
-// single place that creates the split, shared by the first-frame host setup
-// and by tiling (tileViews destroys and recreates the tree, so the caller
-// must refresh default_dock_id from the returned id).
+/**
+ * @brief Rebuilds the dockspace node tree and returns the node panels dock into.
+ * A 22% left column holds run control above the Snapshots window; Control and
+ * Setup are mode-exclusive, so docking both into the same node gives the column
+ * whichever is live without a tab bar. The Snapshots entry is the only place
+ * that gives that window a first-run home, which also covers an imgui.ini saved
+ * before it existed. The tree is destroyed first, so the caller must discard any
+ * node id it held.
+ * @return [ImGuiID] TODO
+ */
 ImGuiID createDefaultDockspace() {
     ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGuiID dock_id   = ImGui::GetID( "PhoenixDock" );
@@ -21,22 +30,15 @@ ImGuiID createDefaultDockspace() {
     ImGui::DockBuilderSetNodeSize( dock_id, vp->Size );
     ImGuiID left_id, right_id;
     ImGui::DockBuilderSplitNode( dock_id, ImGuiDir_Left, 0.22f, &left_id, &right_id );
-    // Split the left column: run control on top, the Snapshots window
-    // underneath. A layout saved without a Snapshots entry leaves it at its
-    // default, so this is the only place that gives it a sane first-run home;
-    // it also carries a first-use size/position for an older imgui.ini.
     ImGuiID left_top_id, left_bottom_id;
     ImGui::DockBuilderSplitNode( left_id, ImGuiDir_Up, 0.5f, &left_top_id, &left_bottom_id );
-    // Control and Setup are mode-exclusive — buildWindowTable() submits exactly
-    // one of them per frame — so docking both into the same node gives the left
-    // column whichever one is live, with no tab bar in either mode.
     ImGui::DockBuilderDockWindow( "Control##ctrl", left_top_id );
     ImGui::DockBuilderDockWindow( "Setup##setup", left_top_id );
     ImGui::DockBuilderDockWindow( "Snapshots##snap", left_bottom_id );
     ImGui::DockBuilderFinish( dock_id );
     return right_id;
 }
-} // namespace
+}
 
 void DockLayout::renderDockspaceHost( const char* first_panel_title ) {
     ImGuiViewport* vp = ImGui::GetMainViewport();
@@ -71,6 +73,14 @@ void DockLayout::renderDockspaceHost( const char* first_panel_title ) {
 }
 
 namespace {
+/**
+ * @brief Splits @p node in half, alternating axes, until one title is left per leaf.
+ * @param[in] node [ImGuiID] TODO
+ * @param[in,out] titles [std::vector<std::string>&] TODO
+ * @param[in] start [int] TODO
+ * @param[in] count [int] TODO
+ * @param[in] horiz [bool] TODO
+ */
 void tileHelper( ImGuiID node, std::vector<std::string>& titles,
                  int start, int count, bool horiz ) {
     if ( count == 1 ) {
@@ -84,20 +94,17 @@ void tileHelper( ImGuiID node, std::vector<std::string>& titles,
     tileHelper( a_id, titles, start,     a, !horiz );
     tileHelper( b_id, titles, start + a, b, !horiz );
 }
-} // namespace
+}
 
 void DockLayout::tileViews( const std::vector<std::string>& open_titles ) {
     if ( open_titles.empty() ) return;
     std::vector<std::string> titles = open_titles;
 
-    // The tree is destroyed and recreated here, so the previous
-    // default_dock_id node id is stale — refresh it from the new tree so
-    // panels added after tiling still auto-dock into the right node.
     default_dock_id = createDefaultDockspace();
 
     tileHelper( default_dock_id, titles, 0, (int)titles.size(), true );
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

@@ -12,49 +12,26 @@
 namespace PHOENIX {
 
 /**
- * @brief Handshake and display state shared across the solver/GUI thread
- *        boundary.
- *
- * All fields are written by one thread and read by the other; the atomics are
- * lock-free flags/scalars and the mutexes guard the non-atomic host data and the
- * pause handshake.
+ * @brief Handshake and display state shared across the solver/GUI thread boundary.
+ * @note Fields are written by one thread and read by the other; the atomics are lock-free flags
+ * and scalars, the mutexes guard the non-atomic host data and the pause handshake.
  */
 struct SolverThreadState {
-    /** @brief Control flags (GUI writes, solver reads). */
-    std::atomic<bool>   paused  { false };
-    std::atomic<bool>   stop    { false };
+    std::atomic<bool>   paused  { false }; ///< Control flags (GUI writes, solver reads).
+    std::atomic<bool>   stop    { false }; ///< TODO
 
-    /**
-     * @brief Set by the solver thread when it is actually blocked in pause_cv.wait().
-     * The GUI can spin-wait on this before writing host matrices.
-     */
-    std::atomic<bool>   solver_actually_paused { false };
+    std::atomic<bool>   solver_actually_paused { false }; ///< Set by the solver thread while it is actually blocked in pause_cv.wait().
 
-    /** @brief Pause notification — the solver blocks here while paused. */
-    std::mutex              pause_mutex;
-    std::condition_variable pause_cv;
+    std::mutex              pause_mutex; ///< Pause notification; the solver blocks here while paused.
+    std::condition_variable pause_cv; ///< TODO
 
-    /**
-     * @brief Protects host matrix data: the solver holds it during
-     * syncDisplayMatrices/cacheValues/cacheMatrices, the GUI during
-     * updatePanel/blitPanel.
-     */
-    std::mutex              display_mutex;
+    std::mutex              display_mutex; ///< Protects host matrix data: the solver holds it during syncDisplayMatrices/cacheValues/cacheMatrices, the GUI during updatePanel/blitPanel.
 
-    /** @brief Display scalars — solver writes, GUI reads. */
-    std::atomic<double> display_t         { 0.0 };
-    std::atomic<size_t> display_iteration { 0   };
-    std::atomic<double> display_elapsed   { 0.0 };
+    std::atomic<double> display_t         { 0.0 }; ///< Display scalars; solver writes, GUI reads.
+    std::atomic<size_t> display_iteration { 0   }; ///< TODO
+    std::atomic<double> display_elapsed   { 0.0 }; ///< TODO
 
-    /**
-     * @brief Bumped once every time the host display mirrors were refreshed
-     * (i.e. immediately after syncDisplayMatrices()). Unlike display_iteration,
-     * which advances whenever ANY output channel is serviced, this changes only
-     * when the pixels the panels read actually changed — so the GUI can rebuild
-     * a panel texture once per published frame instead of once per rendered
-     * frame.
-     */
-    std::atomic<size_t> display_mirror_serial { 0 };
+    std::atomic<size_t> display_mirror_serial { 0 }; ///< Bumped each time the host display mirrors were refreshed. @note Unlike display_iteration, this changes only when the pixels the panels read actually changed, so the GUI rebuilds a texture once per published frame rather than per rendered frame.
 };
 
-} // namespace PHOENIX
+}

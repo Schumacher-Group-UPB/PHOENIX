@@ -5,9 +5,6 @@
 /**
  * @file matrix_panel_window.hpp
  * @brief Matrix viewer window rendering: frame, toolbar and view modes.
- *
- * The frame + toolbar live in matrix_panel_window.cpp; the three view modes are
- * each in their own file.
  */
 
 #include "imgui.h"
@@ -17,31 +14,77 @@ namespace PHOENIX::Gui {
 
 struct GuiContext;
 
-/** @brief Window frame, toolbar rows and view-mode dispatch. */
+/**
+ * @brief Draws one matrix panel window: its frame and the shared toolbar and view body.
+ * The last real dock node is kept, because a window rendered outside the main dockspace (popped out
+ * into its own OS window) reports node 0, which would otherwise erase where it must return to.
+ * @param[in,out] ctx [GuiContext&] TODO
+ * @param[in,out] p [MatrixPanel&] TODO
+ */
 void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p );
 
 /**
- * @brief Toolbar + view-mode dispatch WITHOUT the OS-window frame. Called directly by
- * the history viewer to embed a full 2D/1D/3D matrix plot with scales and
- * colorbars inside a tab instead of opening its own window.
+ * @brief Toolbar and view-mode dispatch with no OS-window frame.
+ *
+ * The history viewer calls this to embed a full 2D, 1D or 3D matrix plot with scales
+ * and colorbars inside a tab instead of opening its own window.
+ * The body is separate from the frame so the history viewer can embed the same plot inside a tab.
+ * A result panel answers the complex/has-data questions from what it captured, never from the
+ * registry: its row is detached and a later run may not even have that matrix. The 2D PNG export
+ * flips the texture rows, since the texture is drawn V-flipped for physical +y up and the file
+ * would otherwise be mirrored vertically.
+ * @param[in,out] ctx [GuiContext&] TODO
+ * @param[in,out] p [MatrixPanel&] TODO
  */
 void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p );
 
 /**
  * @brief 2D colormap image with zoom/pan, hover readout, right-click tracking and
- * overlays (matrix_panel_image2d.cpp).
+ * overlays.
+ * The texture uploads with data row 0 first (row 0 = physical y = -L/2) and the quad is
+ * drawn V-flipped, so +y points up; every screen-to-row mapping goes through
+ * rowToScreenV()/screenVToRow(). The history region's end indices are exclusive. Live host
+ * pixels are read under lockDisplay(), because the solver thread writes them under the
+ * display mutex. The point popup is pushed under the panel id so per-panel "##pt_menu"
+ * popups cannot collide.
+ * @param[in,out] ctx [GuiContext&] TODO
+ * @param[in,out] p [MatrixPanel&] TODO
+ * @param[in] avail [ImVec2] TODO
+ * @note A docked or restored window can report a zero-width content region for one frame;
+ * ImGui asserts on a zero-size InvisibleButton, so the panel returns before drawing.
  */
 void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail );
 
 /**
- * @brief 1D line-cut view with axis/index selection and cut tracking
- * (matrix_panel_linecut.cpp).
+ * @brief Draws the line-cut panel: axis and index controls, the cut plot and its minimap.
+ * A result panel samples the buffer it retained at stop on the grid that buffer was captured
+ * with; a live panel reads the host mirror under lockDisplay() and skips the frame rather than
+ * freezing the GUI while the solver publishes. Freezing pins the sampled data, not the cut
+ * selection: the cache key includes slice_index, so moving the slider while frozen takes one
+ * fresh sample at the new position. A manual y-range is applied with ImPlotCond_Always so it
+ * wins over AutoFit; the computed range is only the initial fit. The minimap passes the full
+ * extent as its viewport, so it is a plain thumbnail of the whole matrix.
+ * @param[in,out] ctx [GuiContext&] TODO
+ * @param[in,out] p [MatrixPanel&] TODO
+ * @param[in] avail [ImVec2] TODO
  */
 void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, ImVec2 avail );
 
-/** @brief 3D surface view via ImPlot3D (matrix_panel_surface3d.cpp). */
+/**
+ * @brief Samples the panel's matrix on a subsampled grid and plots it as an ImPlot3D surface.
+ * A result panel reads the buffer it owns and the extent captured with it; a live panel reads
+ * the registry's host mirror under lockDisplay() and skips the frame rather than freezing the
+ * GUI while the solver publishes. PlotSurface wants flat xs/ys/zs arrays of x_count*y_count
+ * entries, so both coordinate grids are built in full rather than from 1D axes. Freezing pins
+ * the data, not the geometry: the cache key covers everything that changes the surface's shape
+ * or colour, so xs/ys are recomputed every frame. The view reset snaps the camera through the
+ * internal plot state because ImPlot3D has no programmatic reset, then clears RangeCond and
+ * RotationCond so the user can rotate and zoom again; the request lasts one frame.
+ * @param[in,out] ctx [GuiContext&] TODO
+ * @param[in,out] p [MatrixPanel&] TODO
+ */
 void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p );
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

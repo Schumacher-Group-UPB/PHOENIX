@@ -2,14 +2,7 @@
 
 /**
  * @file output_worker.hpp
- * @brief Off-thread analysis worker (E1 subplan 05).
- *
- * The solver thread builds an AnalysisBatch (owned host snapshot + due entity
- * lists) under the display lock and submits it here. The worker runs the
- * O(N²) observable/topology/mode CPU passes without holding any lock, then
- * appends the results under the display lock via its handler. This keeps the
- * heavy host work off the solver's per-tick critical path while the device read
- * stays on the solver thread (the worker never touches the device).
+ * @brief Off-thread worker for the analysis CPU passes.
  */
 
 #include <atomic>
@@ -27,59 +20,108 @@ namespace PHOENIX {
 
 /**
  * @brief One background thread draining AnalysisBatch jobs.
- *
- * Lifecycle: setHandler() (before start) -> start() -> submit()... -> drain()
- * (finish pending work) -> stop() (join). Every method is safe to call without a
- * running worker; submit() returns false when there is none.
+ * @note Lifecycle: setHandler() before start(), then submit(), drain(), stop(). Every method is
+ * safe without a running worker, and submit() returns false when there is none. The worker never
+ * touches the device; only the host-side CPU passes run here.
  */
 class OutputAnalysisWorker {
    public:
-    /** @brief Callback that computes and commits one batch (runs on the worker). */
+    /**
+     * @brief Callback that computes and commits one batch (runs on the worker).
+     */
     using Handler = std::function<void( Analysis::AnalysisBatch& )>;
 
+    /**
+     * @brief Creates a stopped worker; call start().
+     */
     OutputAnalysisWorker() = default;
+    /**
+     * @brief Stops the worker and joins its thread.
+     */
     ~OutputAnalysisWorker();
 
+    /**
+     * @brief Non-copyable: owns a thread and its queue.
+     */
     OutputAnalysisWorker( const OutputAnalysisWorker& ) = delete;
+    /**
+     * @brief Non-copyable: owns a thread and its queue.
+     * @return [OutputAnalysisWorker&] TODO
+     */
     OutputAnalysisWorker& operator=( const OutputAnalysisWorker& ) = delete;
 
-    /** @brief Install the compute+commit callback. Must be set before start(). */
+    /**
+     * @brief Installs the compute-and-commit callback; must be set before start().
+     * @param[in] handler [Handler] TODO
+     */
     void setHandler( Handler handler );
 
-    /** @brief Spawn the worker (idempotent). @p capacity bounds the pending queue count. */
+    /**
+     * @brief Spawns the worker thread, clamping the queue capacity to at least two.
+     * @param[in] capacity [std::size_t] TODO
+     */
     void start( std::size_t capacity = 64 );
 
     /**
-     * @brief Queue one batch. When the queue is full the oldest pending batch is
-     * coalesced (dropped) so the solver thread never blocks; an empty batch is
-     * accepted and ignored. Returns false when no worker is running/stopping.
+     * @brief Queues one batch, coalescing older ones to stay within the bounds.
+     * The solver thread must never block on the worker, so an over-capacity or
+     * over-budget submission drops the OLDEST pending sample, never the newest, until
+     * both the count and the byte budgets admit the batch. That only happens when the
+     * analysis cadence outruns the worker (an O(N^2) track on every iteration); the
+     * note is logged once and `dropped()` carries the total.
+     * @param[in] batch [Analysis::AnalysisBatch&&] TODO
+     * @return [bool] false when no worker is running or stopping. On a full queue the oldest pending
+     * batch is coalesced so the solver thread never blocks; an empty batch is accepted and
+     * ignored.
      */
     bool submit( Analysis::AnalysisBatch&& batch );
 
-    /** @brief Block until every queued and in-flight batch has been handled. */
+    /**
+     * @brief Blocks until the queue is empty and no handler is executing.
+     */
     void drain();
 
-    /** @brief Drain remaining work, then join. Idempotent. */
+    /**
+     * @brief Requests a stop and joins the thread.
+     * The stop flag is set under the lock and then broadcast, so a worker already
+     * waiting on `cv_` leaves the loop; a worker mid-handler exits only after it
+     * finishes that batch, which is what makes stop() a drain-then-join.
+     */
     void stop();
 
-    /** @brief Whether the worker thread is running. */
+    /**
+     * @brief Whether the worker thread is running.
+     * @return [bool] TODO
+     */
     bool running() const {
         return running_;
     }
-    /** @brief Batches submitted (empty ones excluded). */
+    /**
+     * @brief Batches submitted (empty ones excluded).
+     * @return [std::uint64_t] TODO
+     */
     std::uint64_t submitted() const {
         return submitted_.load( std::memory_order_relaxed );
     }
-    /** @brief Batches handled (includes batches dropped at commit). */
+    /**
+     * @brief Batches handled (includes batches dropped at commit).
+     * @return [std::uint64_t] TODO
+     */
     std::uint64_t completed() const {
         return completed_.load( std::memory_order_relaxed );
     }
-    /** @brief Batches coalesced because the queue was full. */
+    /**
+     * @brief Batches coalesced because the queue was full.
+     * @return [std::uint64_t] TODO
+     */
     std::uint64_t dropped() const {
         return dropped_.load( std::memory_order_relaxed );
     }
 
    private:
+    /**
+     * @brief Worker loop: pops one batch, runs the handler, reports idle.
+     */
     void run();
 
     Handler             handler_;                 ///< compute+commit callback
@@ -101,4 +143,4 @@ class OutputAnalysisWorker {
     std::atomic<std::uint64_t> dropped_{ 0 };   ///< see dropped()
 };
 
-} // namespace PHOENIX
+}

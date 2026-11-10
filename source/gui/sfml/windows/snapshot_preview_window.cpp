@@ -1,3 +1,8 @@
+/**
+ * @file snapshot_preview_window.cpp
+ * @brief Fills the preview's embedded panel from a snapshot and draws the popup.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/windows/snapshot_preview_window.hpp"
@@ -18,9 +23,10 @@
 namespace PHOENIX::Gui {
 
 namespace {
-// Default plot-child height; the Parameters/Envelopes tables scroll below it.
-constexpr float kPreviewPlotHeight = 380.f;
-} // namespace
+
+constexpr float kPreviewPlotHeight = 380.f; ///< Plot-child height; the Parameters and Envelopes tables scroll below it.
+
+}
 
 void SnapshotPreviewWindow::loadField( GuiContext& ctx, const std::string& component ) {
     reload_      = false;
@@ -30,7 +36,6 @@ void SnapshotPreviewWindow::loadField( GuiContext& ctx, const std::string& compo
 
     auto& s = ctx.snapshots.snapshots[snapshot_index];
 
-    // The requested component, else the first captured state component.
     const Type::host_vector<Type::complex>* wf =
         component.empty() ? nullptr : s.state( component );
     if ( !wf ) {
@@ -38,20 +43,14 @@ void SnapshotPreviewWindow::loadField( GuiContext& ctx, const std::string& compo
             if ( !v.empty() ) { wf = &v; break; }
     }
     if ( !wf || wf->empty() )
-        return; // disk-only not yet loaded; nothing to show
+        return;
 
-    // The snapshot may have been captured on a different grid — only ever feed
-    // the panel exactly the captured data.
     const int N_c = (int)( s.N_c ? s.N_c : ctx.system().p.N_c );
     const int N_r = (int)( s.N_r ? s.N_r : ctx.system().p.N_r );
     if ( N_c <= 0 || N_r <= 0 || (int)wf->size() < N_c * N_r )
         return;
 
-    // Feed the snapshot state into the embedded panel as a result panel so the
-    // 2D / 1D / 3D views, scales, colormaps and colorbars behave exactly as in
-    // the Matrix View windows. result_dirty makes renderMatrixPanelBody re-blit
-    // (and re-size its image to N_c x N_r) on the next call.
-    frame_panel_.selected          = -1; // never bound to the live registry
+    frame_panel_.selected          = -1;
     frame_panel_.is_result         = true;
     frame_panel_.result_is_complex = true;
     frame_panel_.result_complex    = *wf;
@@ -86,8 +85,6 @@ void SnapshotPreviewWindow::render( GuiContext& ctx ) {
     ImGui::TextDisabled( "t = %.4g ps", (double)s.time );
     ImGui::Separator();
 
-    // Field selector: the snapshot's captured state components, labelled from
-    // the active system document. Empty when nothing was captured.
     {
         std::vector<std::pair<std::string, std::string>> fields;
         const System::SystemDocument& doc = System::activeDocument();
@@ -135,8 +132,6 @@ void SnapshotPreviewWindow::render( GuiContext& ctx ) {
     } else {
         if ( reload_ || built_index_ != snapshot_index )
             loadField( ctx, field_ );
-        // A full MatrixPanel body (2D / 1D / 3D + scales + colormaps +
-        // colorbars), exactly like the Matrix View windows.
         if ( ImGui::BeginChild( "##snaprev_plot", ImVec2( 0.f, kPreviewPlotHeight ),
                                 ImGuiChildFlags_Borders ) )
             renderMatrixPanelBody( ctx, frame_panel_ );
@@ -153,8 +148,6 @@ void SnapshotPreviewWindow::render( GuiContext& ctx ) {
             ImGui::TableHeadersRow();
             for ( const auto& d : ParameterRegistry::all() ) {
                 if ( !d.runtime_updatable ) continue;
-                // General keys carry a KernelParameters field; system parameters
-                // are captured by name from the system-value store.
                 char buf[64];
                 if ( d.kernel_member ) {
                     snprintf( buf, sizeof( buf ), "%.6g", (double)( s.params.*( d.kernel_member ) ) );
@@ -166,7 +159,7 @@ void SnapshotPreviewWindow::render( GuiContext& ctx ) {
                     else
                         snprintf( buf, sizeof( buf ), "%s", paramValueToString( it->second ).c_str() );
                 } else {
-                    continue; // not captured in the snapshot
+                    continue;
                 }
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex( 0 );
@@ -193,6 +186,6 @@ void SnapshotPreviewWindow::render( GuiContext& ctx ) {
     endWindow();
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

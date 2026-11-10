@@ -20,11 +20,13 @@
 namespace PHOENIX {
 
 /**
- * @brief Map a matrix family and the runtime precision ceiling to the device
- *        element type its DeviceMatrix buffers are allocated at.
+ * @brief Map a matrix family and the runtime precision ceiling to the device element type its
+ * DeviceMatrix buffers are allocated at.
  *
- * Complex family: Complex64 under FP64, else Complex32. Real family: Float64 /
- * Float32 / Float16 by the ceiling.
+ * Complex family: Complex64 under FP64, else Complex32. Real family: Float64 / Float32 / Float16.
+ * @param[in] complex_family [bool] TODO
+ * @param[in] ceiling [DSL::PrecisionCeiling] TODO
+ * @return [DSL::VectorType] TODO
  */
 inline DSL::VectorType deviceElemFor( bool complex_family, DSL::PrecisionCeiling ceiling ) {
     if ( complex_family )
@@ -38,37 +40,20 @@ inline DSL::VectorType deviceElemFor( bool complex_family, DSL::PrecisionCeiling
 }
 
 /**
- * @brief Owns every compute matrix of a run. Storage is keyed by the declared
- *        matrix name, built generically from the active system document — there
- *        is no hardcoded matrix-name ladder.
+ * @brief Owns every compute matrix of a run, keyed by the declared matrix name.
  *
- * A declared slot maps to exactly one storage family:
- *   - a `state` slot: a current grid matrix + step buffer + k-stage matrix
- *     (`k_max` groups) + host initial-condition vector, exposed as a
- *     `StateComponent`;
- *   - an `& fft` spectrum slot (`<matrix>_fft`): a full-grid tagged buffer +
- *     display mirror;
- *   - an FFT mask slot (`& fft mask <mask>`): a full-grid tagged buffer +
- *     display mirror (only when the mask envelope is non-empty);
- *   - a regen noise slot (`regen` + `init random`): a grid matrix + a full-grid
- *     staging matrix;
- *   - a state initial-condition source (`& init envelope/copy <slot>`): no grid
- *     storage — it feeds the state's host initial vector;
- *   - any other input/auxiliary slot: a grid matrix with the declared group
- *     count.
- *
- * The typed handles the hot path reads (`components()`, `envelopeBindings()`,
- * `regenFields()`) are precomputed once in constructAll(); the hot loop does no
- * string hashing. `ensure()` allocates a missing slot (and derived storage) on
- * demand, for live envelope edits / replay. Move-only: owns device allocations.
+ * Storage is built generically from the active system document: a `state` slot gets a current
+ * matrix, a step buffer, a k-stage matrix and a host initial-condition vector; an `& fft` slot a
+ * full-grid tagged buffer plus a display mirror; a regen slot a grid matrix plus full-grid
+ * staging; and any other input slot a grid matrix at its declared group count.
+ * @note Move-only: it owns device allocations.
  */
 struct MatrixContainer {
     /**
      * @brief A resolved state component.
      *
-     * Built once in constructAll() from the declared `state` slots in
-     * declaration order, so solver operations (swap / drain / restore /
-     * normalize / FFT-filter) iterate handles instead of naming matrices.
+     * Built in constructAll() from the declared `state` slots in declaration order, so solver
+     * operations iterate handles instead of naming matrices.
      */
     struct StateComponent {
         std::string name;    ///< declared matrix name
@@ -76,69 +61,64 @@ struct MatrixContainer {
         bool normalize = false; ///< `& normalize`: imaginary-time normalization target
         bool error_exclude = false; ///< `& error_exclude`: not part of the adaptive error norm
 
-        /**
-         * Optional FFT filter scratch (from an `& fft` / `& fft mask` slot bound
-         * to this component). `has_fft` is false when the component has none.
-         */
-        bool has_fft = false;
+        bool has_fft = false; ///< Optional FFT filter scratch, from an `& fft` / `& fft mask` slot bound to this component.
         TaggedDeviceBuffer* fft = nullptr;      ///< spectrum scratch buffer
         TaggedDeviceBuffer* fft_mask = nullptr; ///< filter mask buffer (null when no mask)
 
-        /** Current/buffer/k-stage storage and the initial-condition host vector. */
-        DeviceMatrix<Type::complex>* current = nullptr;
-        DeviceMatrix<Type::complex>* buffer = nullptr;
-        DeviceMatrix<Type::complex>* kstage = nullptr;
-        Type::host_vector<Type::complex>* initial = nullptr;
+        DeviceMatrix<Type::complex>* current = nullptr; ///< Current/buffer/k-stage storage and the initial-condition host vector.
+        DeviceMatrix<Type::complex>* buffer = nullptr; ///< TODO
+        DeviceMatrix<Type::complex>* kstage = nullptr; ///< TODO
+        Type::host_vector<Type::complex>* initial = nullptr; ///< TODO
 
         /**
          * @brief The matrix for the requested buffer role.
-         * @param role  which of the component's two buffers to return.
-         * @return      the current or step buffer.
+         * @param[in] role [BufferRole] Which of the component's two buffers to return.
+         * @return [DeviceMatrix<Type::complex>&] The current or step buffer.
          */
         DeviceMatrix<Type::complex>& matrixFor( BufferRole role ) const {
             return role == BufferRole::Buffer ? *buffer : *current;
         }
     };
 
-    /** One declared `& envelope` matrix resolved to its storage, for the hot
-     *  launch path (no per-launch string lookup). */
+    /**
+     * @brief One declared `& envelope` matrix resolved to its storage, for the hot launch path.
+     */
     struct EnvelopeBinding {
         std::string name;                       ///< declared matrix name
         DeviceMatrix<Type::complex>* complex_mat = nullptr; ///< when the grid is complex
         DeviceMatrix<Type::real>* real_mat = nullptr;       ///< when the grid is real
     };
 
-    /** One regen noise field: its per-subgrid grid matrix and full-grid staging. */
+    /**
+     * @brief One regen noise field: its per-subgrid grid matrix and full-grid staging.
+     */
     struct RegenField {
-        std::string name;
-        DeviceMatrix<Type::complex>* grid = nullptr;
-        DeviceMatrix<Type::complex>* full = nullptr;
+        std::string name; ///< TODO
+        DeviceMatrix<Type::complex>* grid = nullptr; ///< TODO
+        DeviceMatrix<Type::complex>* full = nullptr; ///< TODO
     };
 
-    /** The ordered declared state components. Empty until constructAll() runs. */
-    std::vector<StateComponent> state_components_;
-    /** @return the ordered declared state components. */
+    std::vector<StateComponent> state_components_; ///< The ordered declared state components. Empty until constructAll() runs.
+    /**
+     * @brief TODO
+     * @return [const std::vector<StateComponent>&] the ordered declared state components.
+     */
     const std::vector<StateComponent>& components() const { return state_components_; }
 
-    /** Declared state slot names (active or gated off), in declaration order. */
-    std::vector<std::string> declared_state_names_;
+    std::vector<std::string> declared_state_names_; ///< Declared state slot names (active or gated off), in declaration order.
 
     /**
-     * @brief Every DECLARED state slot name, active or gated off.
-     *
-     * The step verbs bind one accessor pair per declared slot so a kernel's
-     * declared parameters are always satisfied; a gated-off slot has no storage
-     * and gets a null placeholder (its guard's `#if` removes every use).
-     * Precomputed at startup so the hot path allocates nothing.
-     *
-     * @return the declared state slot names.
+     * @brief Every declared state slot name, active or gated off.
+     * @return [const std::vector<std::string>&] The declared state slot names.
+     * @note The step verbs bind one accessor pair per declared slot, so a gated-off slot gets a
+     * null placeholder whose uses its guard's `#if` removes.
      */
     const std::vector<std::string>& declaredStateComponents() const { return declared_state_names_; }
 
     /**
      * @brief The active handle for a declared state component.
-     * @param name  the declared matrix name.
-     * @return      the component, or nullptr when the slot is gated off.
+     * @param[in] name [const std::string&] The declared matrix name.
+     * @return [const StateComponent*] The component, or nullptr when the slot is gated off.
      */
     const StateComponent* component( const std::string& name ) const {
         for ( const StateComponent& c : state_components_ )
@@ -146,29 +126,28 @@ struct MatrixContainer {
         return nullptr;
     }
 
-    /** @return the active system's matrix registry. */
+    /**
+     * @brief TODO
+     * @return [const PHOENIX::System::MatrixRegistry&] the active system's matrix registry.
+     */
     const PHOENIX::System::MatrixRegistry& registry() const { return registry_; }
-    /** @return ordered indices of the declared `state` matrices. */
+    /**
+     * @brief TODO
+     * @return [std::vector<int>] ordered indices of the declared `state` matrices.
+     */
     std::vector<int> stateComponents() const { return registry_.stateComponents(); }
 
     /**
-     * @brief Resolves a declared matrix slot name to the concrete typed storage
-     *        it is bound to.
+     * @brief Resolves a declared matrix slot name to the concrete typed storage it is bound to.
      *
-     * `bound` is false for declared-but-unbound slots (the temporal-amplitude
-     * matrices and the state initial-condition sources). `state` marks a state
-     * component and carries its initial-condition host vector.
+     * `bound` is false for declared-but-unbound slots (the temporal-amplitude matrices and the
+     * state initial-condition sources); `state` marks a state component.
      */
     struct SlotHandle {
         DeviceMatrix<Type::complex>*      complex_mat  = nullptr; ///< complex binding target
         DeviceMatrix<Type::real>*         real_mat     = nullptr; ///< real binding target
         Type::host_vector<Type::complex>* initial_host = nullptr; ///< initial-condition host vector (state slots)
-        /**
-         * Raw FFT scratch/mask buffer (complex for a spectrum, real for a mask).
-         * The display DeviceMatrix mirror is only synced while rendering;
-         * output/history must read the actual buffer, so it is carried here too.
-         */
-        TaggedDeviceBuffer*               tagged       = nullptr;
+        TaggedDeviceBuffer*               tagged       = nullptr; ///< Raw FFT scratch/mask buffer; output and history read this, not the display mirror.
         bool                              tagged_complex = false; ///< true when `tagged` holds complex elements
         bool                              state        = false;   ///< true for a state component
         bool                              bound        = false;   ///< true when the slot has bound storage
@@ -176,8 +155,8 @@ struct MatrixContainer {
 
     /**
      * @brief Resolve a declared matrix slot name to its typed storage handle.
-     * @param name  the declared matrix name.
-     * @return      the handle; all members stay null/false for unknown slots.
+     * @param[in] name [const std::string&] The declared matrix name.
+     * @return [SlotHandle] The handle; all members stay null/false for unknown slots.
      */
     SlotHandle handleFor( const std::string& name ) {
         SlotHandle h;
@@ -205,10 +184,9 @@ struct MatrixContainer {
 
     /**
      * @brief Resolve a matrix by its declared name or its on-disk output name.
-     *
-     * Cold-path lookup for the GUI, output and analysis (never the hot loop).
-     * @param raw  the declared name or `& output` name.
-     * @return     the handle; unbound when nothing matches.
+     * @param[in] raw [const std::string&] The declared name or `& output` name.
+     * @return [SlotHandle] The handle; unbound when nothing matches.
+     * @note Cold path only, for the GUI, output and analysis.
      */
     SlotHandle handleForOutput( const std::string& raw ) {
         if ( registry_.contains( raw ) ) return handleFor( raw );
@@ -217,7 +195,11 @@ struct MatrixContainer {
         return SlotHandle{};
     }
 
-    /** @return the declared slot whose name or output name is `raw`, or nullptr. */
+    /**
+     * @brief TODO
+     * @param[in] raw [const std::string&] TODO
+     * @return [const PHOENIX::System::MatrixSlot*] the declared slot whose name or output name is `raw`, or nullptr.
+     */
     const PHOENIX::System::MatrixSlot* slotByName( const std::string& raw ) const {
         if ( const System::MatrixSlot* s = registry_.slot( raw ) ) return s;
         for ( const System::MatrixSlot& s : registry_.slots() )
@@ -225,43 +207,71 @@ struct MatrixContainer {
         return nullptr;
     }
 
-    /** @return every active regen noise field, for the solver's regenerate path. */
+    /**
+     * @brief TODO
+     * @return [const std::vector<RegenField>&] every active regen noise field, for the solver's regenerate path.
+     */
     const std::vector<RegenField>& regenFields() const { return regen_fields_; }
-    /** @return the active regen field named `name`, or nullptr when inactive/absent. */
+    /**
+     * @brief TODO
+     * @param[in] name [const std::string&] TODO
+     * @return [const RegenField*] the active regen field named `name`, or nullptr when inactive/absent.
+     */
     const RegenField* regenField( const std::string& name ) const {
         for ( const RegenField& rf : regen_fields_ )
             if ( rf.name == name ) return &rf;
         return nullptr;
     }
-    /** @return the active envelope bindings (hot launch path). */
+    /**
+     * @brief TODO
+     * @return [const std::vector<EnvelopeBinding>&] the active envelope bindings (hot launch path).
+     */
     const std::vector<EnvelopeBinding>& envelopeBindings() const { return envelope_bindings_; }
 
-    /** @brief Construct an empty container (no matrices). */
+    /**
+     * @brief Construct an empty container (no matrices).
+     */
     MatrixContainer() = default;
 
-    /** @brief Non-copyable: owns device allocations. */
+    /**
+     * @brief Non-copyable: owns device allocations.
+     */
     MatrixContainer( const MatrixContainer& ) = delete;
+    /**
+     * @brief Non-copyable: owns device allocations.
+     * @return [MatrixContainer&] TODO
+     */
     MatrixContainer& operator=( const MatrixContainer& ) = delete;
-    /** @brief Move-only: transfers ownership of the device allocations. */
+    /**
+     * @brief Move-only: transfers ownership of the device allocations.
+     */
     MatrixContainer( MatrixContainer&& ) = default;
+    /**
+     * @brief Move-only: transfers ownership of the device allocations.
+     * @return [MatrixContainer&] TODO
+     */
     MatrixContainer& operator=( MatrixContainer&& ) = default;
-    /** @brief Destroy the container and release its matrices. */
+    /**
+     * @brief Destroy the container and release its matrices.
+     */
     ~MatrixContainer() = default;
 
     /**
      * @brief Allocate every active matrix the active system document declares.
-     *
-     * @param dispatcher        the active backend's buffer factory.
-     * @param precision         the runtime device-precision ceiling.
-     * @param N_c,N_r           full-grid dimensions.
-     * @param use_fft           allocate the FFT spectrum/mask buffers.
-     * @param k_max             number of K stages to allocate.
-     * @param envelope_groups   group count per declared envelope slot.
-     * @param subgrids_columns  subgrid layout columns.
-     * @param subgrids_rows     subgrid layout rows.
-     * @param halo_size         halo rings per subgrid.
-     * @param render_active     keep host mirrors for the GUI display set.
-     * @param guard_defines     the guard `#define` map driving slot activation.
+     * @param[in,out] dispatcher [Dispatcher&] The active backend's buffer factory.
+     * @param[in] precision [DSL::PrecisionCeiling] The runtime device-precision ceiling.
+     * @param[in] N_c [const int] Full-grid dimensions.
+     * @param[in] N_r [const int] Full-grid dimensions.
+     * @param[in] use_fft [bool] Allocate the FFT spectrum/mask buffers.
+     * @param[in] k_max [int] Number of K stages to allocate.
+     * @param[in] envelope_groups [const std::map<std::string, int>&] Group count per declared envelope slot.
+     * @param[in] subgrids_columns [const int] Subgrid layout columns.
+     * @param[in] subgrids_rows [const int] Subgrid layout rows.
+     * @param[in] halo_size [const int] Halo rings per subgrid.
+     * @param[in] render_active [bool] Keep host mirrors for the GUI display set.
+     * @param[in] guard_defines [const std::map<std::string, int>&] The guard `#define` map driving slot activation.
+     * @note The `rk_error` matrix is required by every RK iterator even when the active system does
+     * not declare it.
      */
     void constructAll( Dispatcher& dispatcher, DSL::PrecisionCeiling precision, const int N_c, const int N_r, bool use_fft, int k_max, const std::map<std::string, int>& envelope_groups, const int subgrids_columns, const int subgrids_rows, const int halo_size, bool render_active, const std::map<std::string, int>& guard_defines = {} ) {
         dispatcher_ = &dispatcher;
@@ -303,15 +313,10 @@ struct MatrixContainer {
             constructSlot( slot, slot.group_count );
         }
 
-        // The adaptive-step error matrix is required by every RK iterator even
-        // when the active system does not declare it.
         constructRealAt( rk_error, "rk_error", 1, display_ );
 
         attachFftToComponents();
 
-        // The exact copy-list size: one entry per copied element, expanded
-        // across the whole subgrid layout (see buildHaloCopies). Computed from
-        // the same span loops, so allocation and content cannot drift.
         const Type::uint32 subgrid_N_r_ = Type::uint32( N_r ) / Type::uint32( subgrids_rows );
         const Type::uint32 subgrid_N_c_ = Type::uint32( N_c ) / Type::uint32( subgrids_columns );
         const Type::uint32 halo_copies = haloCopyCount( subgrid_N_r_, subgrid_N_c_, Type::uint32( halo_size ),
@@ -323,49 +328,34 @@ struct MatrixContainer {
 
     /**
      * @brief Allocate a declared slot (and its derived storage) on demand.
-     *
-     * Used to grow an envelope's group count or to materialise a matrix that
-     * was not allocated at startup (a guard-off slot, an FFT buffer). The caller
-     * must mark the plan dirty so kernels re-emit with the new arguments.
-     *
-     * @param name    the declared matrix name.
-     * @param groups  desired group count (<=0 => the slot's declared count, or 1).
-     * @return        true when new storage was allocated.
+     * @param[in] name [const std::string&] The declared matrix name.
+     * @param[in] groups [int] Desired group count (<=0 => the slot's declared count, or 1).
+     * @return [bool] true when new storage was allocated.
+     * @note The caller must mark the plan dirty so the kernels re-emit with the new arguments.
      */
     bool ensure( const std::string& name, int groups ) {
         const System::MatrixSlot* slot = registry_.slot( name );
         if ( !slot ) return false;
         if ( groups <= 0 ) groups = slot->group_count > 0 ? slot->group_count : 1;
 
-        // Already fully allocated with the desired group count?
         const bool grew = ensureSlot( *slot, groups );
         if ( grew ) attachFftToComponents();
         return grew;
     }
 
     /**
-     * @brief Recompute the allocation gate from a refreshed guard map and
-     *        materialize every slot that just became active.
-     *
-     * The guard map is normally frozen at startup, but a live edit of a parameter
-     * or envelope that a guard reads can flip it (raising `stochastic_amplitude`
-     * turns on `PHOENIX_USE_STOCHASTIC`; adding a pump turns on
-     * `PHOENIX_USE_PUMP`). This rebuilds the descriptor registry so
-     * `MatrixSlot::active` (and the GUI's `available`) tracks the new map and the
-     * current envelope group counts, then allocates every now-active slot that
-     * has no storage yet. Existing storage is never touched, and the allocation
-     * path is identical to constructAll() — `ensureSlot(slot, slot.group_count)`.
-     *
-     * @param guards           the freshly evaluated guard map (`name -> 0|1`).
-     * @param envelope_groups  current group count per declared envelope slot.
-     * @return true when any new storage was allocated.
+     * @brief Recompute the allocation gate from a refreshed guard map and materialize every slot
+     * that just became active.
+     * Only slots whose gate or group count actually changed are touched: ensureSlot() for an
+     * `fft_scratch` slot force-enables `use_fft_`, so walking every active slot would allocate FFT
+     * buffers for a run that never scheduled FFT. Rebuilding the registry creates no storage and
+     * keeps the slot indices, so the state components stay valid.
+     * @param[in] guards [const std::map<std::string, int>&] The freshly evaluated guard map (`name -> 0|1`).
+     * @param[in] envelope_groups [const std::map<std::string, int>&] Current group count per declared envelope slot.
+     * @return [bool] true when any new storage was allocated.
      */
     bool reconcileAllocation( const std::map<std::string, int>& guards,
                               const std::map<std::string, int>& envelope_groups ) {
-        // Capture the previous gate/group state so only slots that genuinely
-        // changed are touched. This matters: `ensureSlot` for an `fft_scratch`
-        // slot force-enables `use_fft_`, so blindly walking every active slot
-        // would allocate FFT buffers for a run that never scheduled FFT.
         std::map<std::string, bool> was_active;
         std::map<std::string, int>  was_groups;
         for ( const PHOENIX::System::MatrixSlot& slot : registry_.slots() ) {
@@ -379,9 +369,6 @@ struct MatrixContainer {
         build.ceiling = precision_;
         build.envelope_groups = envelope_groups;
         build.guards = guards;
-        // Descriptors only: rebuilding the registry neither creates nor destroys
-        // device storage. `state_components_` keep their slot indices (same
-        // document, same declaration order).
         registry_.build( PHOENIX::System::activeDocument(), build );
 
         bool allocated = false;
@@ -391,7 +378,7 @@ struct MatrixContainer {
             const auto prev_groups = was_groups.find( slot.name );
             const bool changed = prev_active == was_active.end() || !prev_active->second ||
                                  prev_groups == was_groups.end() || prev_groups->second != slot.group_count;
-            if ( !changed ) continue; // already had storage; never touch it
+            if ( !changed ) continue;
             if ( ensureSlot( slot, slot.group_count ) ) allocated = true;
         }
 
@@ -399,75 +386,78 @@ struct MatrixContainer {
         return allocated;
     }
 
-    /** @brief The active backend's dispatcher, cached for on-demand allocation. */
-    Dispatcher* dispatcher_ = nullptr;
-    /** @brief The runtime device-precision ceiling, cached for on-demand allocation. */
-    DSL::PrecisionCeiling precision_ = DSL::PrecisionCeiling::FP32;
-    /** @brief True while the GUI renders (display persistence), cached. */
-    bool render_active_ = false;
-    /** @brief Geometry, cached for on-demand allocation. */
-    int N_c_ = 0, N_r_ = 0, subgrids_columns_ = 1, subgrids_rows_ = 1, halo_size_ = 0, k_max_ = 1;
-    /** @brief True when FFT buffers are allocated this run. */
-    bool use_fft_ = false;
-    /** @brief Cached device element types / persistence. */
-    DSL::VectorType complex_elem_ = DSL::VectorType::Complex32;
-    DSL::VectorType real_elem_ = DSL::VectorType::Float32;
-    BufferPersistence display_ = BufferPersistence::PersistentDevice;
-    BufferPersistence compute_ = BufferPersistence::PersistentDevice;
+    Dispatcher* dispatcher_ = nullptr; ///< The active backend's dispatcher, cached for on-demand allocation.
+    DSL::PrecisionCeiling precision_ = DSL::PrecisionCeiling::FP32; ///< The runtime device-precision ceiling, cached for on-demand allocation.
+    bool render_active_ = false; ///< True while the GUI renders (display persistence), cached.
+    int N_c_ = 0, N_r_ = 0, subgrids_columns_ = 1, subgrids_rows_ = 1, halo_size_ = 0, k_max_ = 1; ///< Geometry, cached for on-demand allocation.
+    bool use_fft_ = false; ///< True when FFT buffers are allocated this run.
+    DSL::VectorType complex_elem_ = DSL::VectorType::Complex32; ///< Cached device element types / persistence.
+    DSL::VectorType real_elem_ = DSL::VectorType::Float32; ///< TODO
+    BufferPersistence display_ = BufferPersistence::PersistentDevice; ///< TODO
+    BufferPersistence compute_ = BufferPersistence::PersistentDevice; ///< TODO
 
-    /** @brief Named grid storage (complex family). Keyed by declared name. */
-    std::map<std::string, PHOENIX::DeviceMatrix<Type::complex>> complex_mats_;
-    /** @brief Named grid storage (real family). Keyed by declared name. */
-    std::map<std::string, PHOENIX::DeviceMatrix<Type::real>> real_mats_;
-    /** @brief Full-grid tagged buffers (FFT spectrum/mask), keyed by declared name. */
-    std::map<std::string, PHOENIX::TaggedDeviceBuffer> tagged_mats_;
-    /** @brief State initial-condition host vectors, keyed by component name. */
-    std::map<std::string, PHOENIX::Type::host_vector<Type::complex>> initial_host_;
+    std::map<std::string, PHOENIX::DeviceMatrix<Type::complex>> complex_mats_; ///< Named grid storage (complex family). Keyed by declared name.
+    std::map<std::string, PHOENIX::DeviceMatrix<Type::real>> real_mats_; ///< Named grid storage (real family). Keyed by declared name.
+    std::map<std::string, PHOENIX::TaggedDeviceBuffer> tagged_mats_; ///< Full-grid tagged buffers (FFT spectrum/mask), keyed by declared name.
+    std::map<std::string, PHOENIX::Type::host_vector<Type::complex>> initial_host_; ///< State initial-condition host vectors, keyed by component name.
 
-    /** @brief Regen noise fields (grid + full staging). */
-    std::vector<RegenField> regen_fields_;
-    /** @brief Resolved envelope matrix handles (hot launch path). */
-    std::vector<EnvelopeBinding> envelope_bindings_;
+    std::vector<RegenField> regen_fields_; ///< Regen noise fields (grid + full staging).
+    std::vector<EnvelopeBinding> envelope_bindings_; ///< Resolved envelope matrix handles (hot launch path).
 
-    /** Adaptive-step error estimate (solver-internal scratch). */
-    PHOENIX::DeviceMatrix<Type::real> rk_error;
+    PHOENIX::DeviceMatrix<Type::real> rk_error; ///< Adaptive-step error estimate (solver-internal scratch).
+
+    TaggedDeviceBuffer halo_map; ///< The halo map handed to the DSL kernel as a binding. @note It must be allocated by the active backend; `halo_map_host` keeps the host copy, whose size the host side needs.
+    std::vector<int> halo_map_host; ///< TODO
+
+    PHOENIX::System::MatrixRegistry registry_; ///< Description of what the active system owns, built in constructAll().
 
     /**
-     * The halo map is handed to a DSL kernel as a binding, so it must be
-     * allocated by the ACTIVE backend. `halo_map_host` keeps the host copy; its
-     * size is needed on the host.
+     * @brief Construct a complex grid matrix at the cached geometry.
+     * @param[in,out] m [PHOENIX::DeviceMatrix<Type::complex>&] TODO
+     * @param[in] name [const std::string&] TODO
+     * @param[in] groups [Type::uint32] TODO
+     * @param[in] p [BufferPersistence] TODO
      */
-    TaggedDeviceBuffer halo_map;
-    std::vector<int> halo_map_host;
-
-    /** Description of what the active system owns, built in constructAll(). */
-    PHOENIX::System::MatrixRegistry registry_;
-
-    // ------------------------------------------------------------------
-    // Internals
-    // ------------------------------------------------------------------
-
-    /** @brief Construct a complex grid matrix at the cached geometry. */
     void constructComplexAt( PHOENIX::DeviceMatrix<Type::complex>& m, const std::string& name, Type::uint32 groups, BufferPersistence p ) {
         m.construct( *dispatcher_, N_r_, N_c_, subgrids_columns_, subgrids_rows_, halo_size_, complex_elem_, name, groups, p );
     }
-    /** @brief Construct a real grid matrix at the cached geometry. */
+    /**
+     * @brief Construct a real grid matrix at the cached geometry.
+     * @param[in,out] m [PHOENIX::DeviceMatrix<Type::real>&] TODO
+     * @param[in] name [const std::string&] TODO
+     * @param[in] groups [Type::uint32] TODO
+     * @param[in] p [BufferPersistence] TODO
+     */
     void constructRealAt( PHOENIX::DeviceMatrix<Type::real>& m, const std::string& name, Type::uint32 groups, BufferPersistence p ) {
         m.construct( *dispatcher_, N_r_, N_c_, subgrids_columns_, subgrids_rows_, halo_size_, real_elem_, name, groups, p );
     }
-    /** @brief Construct a full-grid (1x1, halo-0) display matrix. */
+    /**
+     * @brief Construct a full-grid (1x1, halo-0) display matrix.
+     * @param[in] name [const std::string&] TODO
+     */
     void constructDisplayComplex( const std::string& name ) {
         auto& m = complex_mats_[name];
         m = PHOENIX::DeviceMatrix<Type::complex>{};
         m.construct( *dispatcher_, N_r_, N_c_, 1, 1, 0, complex_elem_, name, 1, display_ );
     }
+    /**
+     * @brief Construct a full-grid (1x1, halo-0) display matrix.
+     * @param[in] name [const std::string&] TODO
+     */
     void constructDisplayReal( const std::string& name ) {
         auto& m = real_mats_[name];
         m = PHOENIX::DeviceMatrix<Type::real>{};
         m.construct( *dispatcher_, N_r_, N_c_, 1, 1, 0, real_elem_, name, 1, display_ );
     }
 
-    /** @brief Append a state component for `name` after its storage exists. */
+    /**
+     * @brief Append a state component for `name` after its storage exists.
+     * @param[in] name [const std::string&] TODO
+     * @param[in,out] cur [PHOENIX::DeviceMatrix<Type::complex>&] TODO
+     * @param[in,out] buf [PHOENIX::DeviceMatrix<Type::complex>&] TODO
+     * @param[in,out] k [PHOENIX::DeviceMatrix<Type::complex>&] TODO
+     * @param[in,out] init [PHOENIX::Type::host_vector<Type::complex>&] TODO
+     */
     void addComponent( const std::string& name, PHOENIX::DeviceMatrix<Type::complex>& cur,
                        PHOENIX::DeviceMatrix<Type::complex>& buf, PHOENIX::DeviceMatrix<Type::complex>& k,
                        PHOENIX::Type::host_vector<Type::complex>& init ) {
@@ -486,11 +476,18 @@ struct MatrixContainer {
         state_components_.push_back( c );
     }
 
-    /** @brief Construct every form of a declared slot (allocation path). */
+    /**
+     * @brief Construct every form of a declared slot (allocation path).
+     * A regen noise field's grid is the displayed matrix the GP bodies call dW, so it gets a host
+     * mirror when rendering; the full-grid staging is a compute-only intermediary. Without display
+     * persistence the GUI would read a zero-filled lazy mirror, since the field is regenerated on
+     * the device every step and never downloaded.
+     * @param[in] slot [const PHOENIX::System::MatrixSlot&] The declared slot to materialize.
+     * @param[in] groups [int] The group count to allocate the auxiliary grid at.
+     */
     void constructSlot( const PHOENIX::System::MatrixSlot& slot, int groups ) {
         const std::string& n = slot.name;
 
-        // --- State component: current + buffer + k-stage + initial host. ---
         if ( slot.role == PHOENIX::System::MatrixRole::State ) {
             auto& cur = complex_mats_[n];
             constructComplexAt( cur, n, 1, display_ );
@@ -504,10 +501,8 @@ struct MatrixContainer {
             return;
         }
 
-        // --- A state's initial-condition source: no grid storage of its own. ---
         if ( slot.init_source ) return;
 
-        // --- FFT spectrum scratch (`<matrix>_fft`). ---
         if ( slot.fft_scratch ) {
             if ( !use_fft_ ) return;
             auto& t = tagged_mats_[n];
@@ -516,7 +511,6 @@ struct MatrixContainer {
             return;
         }
 
-        // --- FFT mask (named by another matrix's `& fft mask`). ---
         if ( slot.is_fft_mask ) {
             if ( !use_fft_ || groups <= 0 ) return;
             const DSL::VectorType elem = slot.complex_family ? complex_elem_ : real_elem_;
@@ -527,13 +521,7 @@ struct MatrixContainer {
             return;
         }
 
-        // --- Regen noise field (`regen` + `init random`): grid + full staging. ---
         if ( slot.regen && slot.random ) {
-            // The grid is the DISPLAYED matrix (the GP bodies call it dW), so it
-            // gets a host mirror when rendering; the full-grid staging is a
-            // compute-only intermediary. Without display persistence the GUI
-            // would read a zero-filled lazy mirror (the field is regenerated on
-            // the device every step, never downloaded).
             auto& grid = complex_mats_[n];
             constructComplexAt( grid, n, 1, display_ );
             auto& full = complex_mats_[n + "#full"];
@@ -547,10 +535,8 @@ struct MatrixContainer {
             return;
         }
 
-        // --- The solver-internal adaptive-error scratch is allocated below. ---
         if ( n == "rk_error" ) return;
 
-        // --- Any other input/auxiliary grid matrix. ---
         const Type::uint32 g = (Type::uint32)( groups > 0 ? groups : 1 );
         if ( slot.complex_family ) {
             auto& m = complex_mats_[n];
@@ -564,9 +550,10 @@ struct MatrixContainer {
     }
 
     /**
-     * @brief Allocate `slot` if missing (or if a grid matrix's group count
-     *        differs); no-op otherwise.
-     * @return true when new storage was allocated.
+     * @brief Allocate `slot` if missing, or if a grid matrix's group count differs; no-op otherwise.
+     * @param[in] slot [const PHOENIX::System::MatrixSlot&] TODO
+     * @param[in] groups [int] TODO
+     * @return [bool] true when new storage was allocated.
      */
     bool ensureSlot( const PHOENIX::System::MatrixSlot& slot, int groups ) {
         const std::string& n = slot.name;
@@ -611,7 +598,9 @@ struct MatrixContainer {
         return true;
     }
 
-    /** @brief Attach FFT scratch/mask to the owning state components. */
+    /**
+     * @brief Attach FFT scratch/mask to the owning state components.
+     */
     void attachFftToComponents() {
         for ( StateComponent& c : state_components_ ) {
             const System::MatrixSlot* s = registry_.slot( c.name );
@@ -630,10 +619,9 @@ struct MatrixContainer {
 
    public:
     /**
-     * @brief Rebuild the hot-path envelope binding list from the declared
-     *        envelope slot names. Called once after constructAll(), and again
-     *        after an on-demand allocation changes the storage set.
-     * @param envelope_names  the active system's declared `& envelope` matrices.
+     * @brief Rebuild the hot-path envelope binding list from the declared envelope slot names.
+     * @param[in] envelope_names [const std::vector<std::string>&] The active system's declared `& envelope` matrices.
+     * @note Called once after constructAll(), and again after an on-demand allocation.
      */
     void buildEnvelopeBindings( const std::vector<std::string>& envelope_names ) {
         envelope_bindings_.clear();
@@ -650,4 +638,4 @@ struct MatrixContainer {
     }
 };
 
-} // namespace PHOENIX
+}

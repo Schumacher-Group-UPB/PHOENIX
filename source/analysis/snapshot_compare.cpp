@@ -1,3 +1,8 @@
+/**
+ * @file snapshot_compare.cpp
+ * @brief Field metrics and delta images for comparing two snapshots.
+ */
+
 #include "analysis/snapshot_compare.hpp"
 
 #include <algorithm>
@@ -8,12 +13,16 @@ namespace PHOENIX::Analysis {
 
 namespace {
 
-// |z|² is the squared modulus (Math::abs2); the plain modulus is its sqrt.
+/**
+ * @brief Plain modulus of a complex sample, from its squared modulus.
+ * @param[in] z [const Type::complex&] TODO
+ * @return [double] TODO
+ */
 inline double modulus( const Type::complex& z ) {
     return std::sqrt( Math::abs2( z ) );
 }
 
-} // namespace
+}
 
 FieldComparison compareFields( const Type::host_vector<Type::complex>& a,
                                const Type::host_vector<Type::complex>& b,
@@ -27,7 +36,7 @@ FieldComparison compareFields( const Type::host_vector<Type::complex>& a,
     double sum_abs2_diff = 0.0;
     double sum_abs2_a    = 0.0;
     double sum_abs2_b    = 0.0;
-    double sum_dot       = 0.0; // Re(⟨A|B⟩) buffer; imag tracked separately
+    double sum_dot       = 0.0;
     double sum_dot_im    = 0.0;
     double max_dev       = 0.0;
 
@@ -53,7 +62,7 @@ FieldComparison compareFields( const Type::host_vector<Type::complex>& a,
 
     const double denom = sum_abs2_a * sum_abs2_b;
     if ( denom > 0.0 ) {
-        const double dot2 = sum_dot * sum_dot + sum_dot_im * sum_dot_im; // |⟨A|B⟩|²
+        const double dot2 = sum_dot * sum_dot + sum_dot_im * sum_dot_im;
         r.overlap = dot2 / denom;
     }
 
@@ -89,7 +98,6 @@ double fieldEnergyApprox( const Type::host_vector<Type::complex>& wf,
             const size_t cm = ( c + N_c - 1 ) % N_c;
             const size_t i  = r * N_c + c;
 
-            // Central-difference gradient components (periodic wrap).
             const Type::complex dpsi_dx = ( wf[r * N_c + cp] - wf[r * N_c + cm] ) * inv2x;
             const Type::complex dpsi_dy = ( wf[rp * N_c + c] - wf[rm * N_c + c] ) * inv2y;
             kinetic += Math::abs2( dpsi_dx ) + Math::abs2( dpsi_dy );
@@ -125,13 +133,10 @@ void buildDeltaField( DeltaKind kind,
                 break;
             case DeltaKind::PhaseDelta:
                 if ( ma > 0.0 && mb > 0.0 )
-                    // exp(i(φA − φB)) = (A/|A|)·conj(B/|B|): real^2+imag^2 == 1,
-                    // and arg() of it is exactly the wrapped phase difference —
-                    // so the difference panel colorizes with DisplayMode::Phase.
                     out[i] = Type::complex( ( za / ma ) ) * std::conj( zb / mb );
                 break;
         }
     }
 }
 
-} // namespace PHOENIX::Analysis
+}

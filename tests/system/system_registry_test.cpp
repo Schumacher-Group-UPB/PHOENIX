@@ -1,9 +1,7 @@
-// system_registry_test.cpp — host-only unit tests for the system-derived
-// ParameterRegistry.
-//
-// Asserts that the descriptors synthesized from a parsed SystemDocument match
-// the document's declarations (names, types, units, ranges, defaults) and that
-// derived formulas evaluate correctly. No CUDA, no Vulkan, no device.
+/**
+ * @file system_registry_test.cpp
+ * @brief Pins the system-derived parameter descriptors, derived formulas, catalogue, and cadence grammar.
+ */
 
 #include <cmath>
 #include <complex>
@@ -35,14 +33,18 @@ static int g_checks = 0;
         }                                                               \
     } while ( 0 )
 
+/**
+ * @brief Finds the descriptor with the given CLI key, or null.
+ */
 static const ParameterDescriptor* find( const std::vector<ParameterDescriptor>& ds, const std::string& key ) {
     for ( const auto& d : ds )
         if ( d.cli_key && key == d.cli_key ) return &d;
     return nullptr;
 }
 
-// The eight scalar-GP physics scalars, in declaration order, with their
-// defaults/units. The three derived parameters get no descriptor.
+/**
+ * @brief Pins gpscalar's eight base descriptors: order, units, bounds, and defaults.
+ */
 static void testGpscalarDescriptors() {
     std::printf( "-- unit: system descriptors for gpscalar --\n" );
 
@@ -81,8 +83,9 @@ static void testGpscalarDescriptors() {
     CHECK( m_eff && m_eff->default_text && std::string( m_eff->default_text ) == "5.6856e-4", "m_eff default text" );
 }
 
-// gptetm is a genuinely different system (twin state) and adds the TE/TM
-// coupling parameters g_pm / delta_LT to the scalar set.
+/**
+ * @brief Pins gptetm's own descriptor set, including the TE/TM coupling parameters.
+ */
 static void testGptetmDescriptors() {
     std::printf( "-- unit: system descriptors for gptetm --\n" );
     selectActiveSystem( "gptetm" );
@@ -97,7 +100,9 @@ static void testGptetmDescriptors() {
     CHECK( g_pm && !g_pm->min.has_value() && !g_pm->max.has_value(), "g_pm has no range" );
 }
 
-// bool/string declarations map onto the registry's editor types.
+/**
+ * @brief Pins that bool and string declarations map onto the registry's editor types.
+ */
 static void testKindMapping() {
     std::printf( "-- unit: declaration-kind mapping --\n" );
     const std::string src =
@@ -118,7 +123,9 @@ static void testKindMapping() {
     CHECK( s && s->type == ParamType::String, "string maps to ParamType::String" );
 }
 
-// Derived formulas evaluate against the resolver.
+/**
+ * @brief Pins that derived formulas evaluate against the resolver and stay out of the registry.
+ */
 static void testDerivedFormula() {
     std::printf( "-- unit: derived formula evaluation --\n" );
     const std::string src =
@@ -149,13 +156,13 @@ static void testDerivedFormula() {
     CHECK( !isComplex( value2 ) && std::fabs( std::get<double>( value2 ) - pi * 9.0 ) < 1e-12,
            "re-evaluates with a new identifier value" );
 
-    // Derived parameters are not user-set descriptors.
     CHECK( ParameterRegistry::systemParameters( r.document ).size() == 1,
            "derived parameters are excluded from the registry" );
 }
 
-// The registry exposes the namespaced `--envelope` descriptor and none of the
-// per-envelope flags.
+/**
+ * @brief Pins the namespaced `--envelope` CLI surface and the absence of the per-envelope flags.
+ */
 static void testEnvelopeCliSurface() {
     std::printf( "-- unit: namespaced envelope CLI surface --\n" );
     selectActiveSystem( "gpscalar" );
@@ -165,8 +172,6 @@ static void testEnvelopeCliSurface() {
     CHECK( find( all, "--fft" ) != nullptr, "--fft descriptor exists" );
     CHECK( find( all, "--output" ) != nullptr, "--output descriptor exists" );
 
-    // The off switch is the part users could not find before: keep it in the
-    // tooltip (plain help + markdown) and in the sub-row table (terminal).
     {
         const auto* out = find( all, "--output" );
         CHECK( out && out->tooltip && std::string( out->tooltip ).find( "never" ) != std::string::npos,
@@ -184,9 +189,9 @@ static void testEnvelopeCliSurface() {
         CHECK( find( all, k ) == nullptr, "legacy per-envelope / removed flag absent from the registry" );
 }
 
-// The system catalogue lists the embedded built-ins and every
-// external `.system` file loaded, rejects malformed files with the parser's
-// rendered diagnostics, and never lists an unusable system.
+/**
+ * @brief Pins the catalogue's built-in seeds, external-file addition, rejection, and noteActive.
+ */
 static void testCatalog() {
     std::printf( "-- unit: system catalogue --\n" );
 
@@ -198,7 +203,6 @@ static void testCatalog() {
     CHECK( cat.indexOf( "nlse2d" ) >= 0, "nlse2d is listed" );
     CHECK( entries[0].builtin && entries[0].valid, "built-ins are valid + marked builtin" );
 
-    // A valid external file is added under its path, labelled by its declared name.
     const std::string dir  = std::filesystem::temp_directory_path().string();
     const std::string path = ( std::filesystem::path( dir ) / "phoenix_catalog_test.system" ).string();
     {
@@ -215,7 +219,6 @@ static void testCatalog() {
            "label uses the file's declared system name" );
     CHECK( idx >= 0 && !cat.entries()[(std::size_t)idx].builtin, "external entry is not builtin" );
 
-    // A malformed file is rejected with the parser's diagnostics and NOT listed.
     const std::string bad = ( std::filesystem::path( dir ) / "phoenix_catalog_bad.system" ).string();
     {
         std::ofstream f( bad );
@@ -227,8 +230,6 @@ static void testCatalog() {
            "rejection carries the rendered diagnostics" );
     CHECK( cat.indexOf( bad ) < 0, "malformed file is not listed" );
 
-    // noteActive registers a selection that is not yet listed (a `.phoenix`
-    // embedded definition or a CLI `--system <path>`).
     cat.noteActive( "embedded_sys",
                     std::string( "-- Matrices --\npsi : complex64 | complex32 & state\n"
                                  "-- Kernel --\n    out(psi)[i] = in(psi)[i];\n" ) );
@@ -240,8 +241,9 @@ static void testCatalog() {
     std::filesystem::remove( bad, ec );
 }
 
-// The unit-aware cadence grammar (--output every / --fft every) and its
-// registry sub-descriptors.
+/**
+ * @brief Pins the unit-aware cadence grammar and its registry sub-descriptors.
+ */
 static void testCadence() {
     std::printf( "-- unit: cadence grammar --\n" );
 
@@ -272,16 +274,22 @@ static void testCadence() {
     CHECK( Cadence{}.exact == false, "exact landing is opt-in (defaults off)" );
 }
 
-// Exact (bitwise) double comparison; prints both values in %a on mismatch.
+/**
+ * @brief Compares two doubles bitwise, printing both in %a form on mismatch.
+ */
 static bool sameBits( double a, double b, const char* what ) {
     if ( std::memcmp( &a, &b, sizeof( double ) ) == 0 ) return true;
     std::printf( "  %s: got %a, expected %a\n", what, a, b );
     return false;
 }
 
-// The GP derivations moved from SystemParameters::calculateAuto() into the
-// `.system` files as FORMULAs. They must reproduce the old C++ expressions
-// bit for bit, for the declared defaults and for other values.
+/**
+ * @brief Pins that the GP derived formulas reproduce the retired C++ expressions bit for bit.
+ * @par Implementation
+ * The expected values are recomputed here with the original arithmetic. nlse2d declares no
+ * dt_default, and its generic 0.5*dx*dy fallback matches the old magic timestep because the
+ * scaling factor cancels at the auto m_eff.
+ */
 static void testGpDerivedBitIdentity() {
     std::printf( "-- unit: GP derived formulas are bit-identical to the old C++ --\n" );
     for ( const char* sys : { "gpscalar", "gptetm" } ) {
@@ -292,14 +300,11 @@ static void testGpDerivedBitIdentity() {
         const ParameterDecl* minus_i_over = doc.parameter( "minus_i_over_h_bar_s" );
         const ParameterDecl* dt_default   = doc.parameter( "dt_default" );
         CHECK( m_eff_scaled && one_over && dt_default, "the GP derived parameters exist" );
-        // Only the TE/TM SSFM bodies use -i / h_bar_s.
         CHECK( ( minus_i_over != nullptr ) == ( std::string( sys ) == "gptetm" ),
                "minus_i_over_h_bar_s is declared by gptetm only" );
         if ( !m_eff_scaled || !one_over || !dt_default ) continue;
         CHECK( findBuiltinScalar( "minus_i" ) && findBuiltinScalar( "dx" ) && findBuiltinScalar( "dy" ),
                "formula built-ins are in the table" );
-        // dt_default reads the SI built-ins m_e / e_e; they must carry the old
-        // literals bit for bit, and stay formula/guard-only.
         CHECK( sameBits( SI::m_e, 9.10938356E-31, "SI::m_e" ) && sameBits( SI::e_e, 1.60217662E-19, "SI::e_e" )
                    && sameBits( SI::h_bar, 1.0545718E-34, "SI::h_bar" ),
                "SI constants keep the historical literals" );
@@ -318,7 +323,6 @@ static void testGpDerivedBitIdentity() {
             { 3.3e-3, 7.1e-5, 123.4, 56.7, 511, 257 },
         };
         for ( const Case& c : cases ) {
-            // The old calculateAuto() arithmetic, verbatim.
             const double m_e = 9.10938356E-31, e_e = 1.60217662E-19;
             const double dx = c.L_x / ( c.N_c - 1 );
             const double dy = c.L_y / ( c.N_r - 1 );
@@ -354,9 +358,6 @@ static void testGpDerivedBitIdentity() {
             CHECK( !isComplex( t ) && sameBits( std::get<double>( t ), old_magic, "dt_default" ),
                    "dt_default bit-identical to the old magic timestep" );
 
-            // nlse2d declares no dt_default: the generic fallback 0.5 * dx * dy
-            // equals the old magic timestep, whose scaling factor cancelled to
-            // exactly 1 when m_eff took its auto value m_e / e_e * 1e8.
             const double auto_m_eff = m_e / e_e * 1E8;
             const double old_nlse_factor = m_e / e_e * 1E8 / auto_m_eff;
             CHECK( sameBits( 0.5 * dx * dy, 0.5 * dx * dy / old_nlse_factor, "fallback dt" ),
@@ -367,8 +368,9 @@ static void testGpDerivedBitIdentity() {
     CHECK( activeDocument().parameter( "dt_default" ) == nullptr, "nlse2d uses the generic dt fallback" );
 }
 
-// Complex promotion rules: real arithmetic stays real; a complex operand
-// promotes; functions and `^` reject complex arguments.
+/**
+ * @brief Pins the complex promotion rules and the rejection of complex operands in functions.
+ */
 static void testComplexFormula() {
     std::printf( "-- unit: complex formula evaluation --\n" );
     const std::string src =
@@ -406,6 +408,9 @@ static void testComplexFormula() {
     CHECK( threw, "sqrt of a complex operand is rejected" );
 }
 
+/**
+ * @brief Runs every registry case and returns non-zero on any failed check.
+ */
 int main() {
     testGpscalarDescriptors();
     testGptetmDescriptors();

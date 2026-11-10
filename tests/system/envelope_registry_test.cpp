@@ -1,9 +1,7 @@
-// envelope_registry_test.cpp — host-only unit tests for the
-// envelope-slot registry (include/system/definition/envelope_registry.hpp):
-// one slot per `& envelope` matrix, own-matrix targets, the auto amplitude set,
-// and the parse error for `& envelope` on a state.
-//
-// No CUDA, no Vulkan, no device.
+/**
+ * @file envelope_registry_test.cpp
+ * @brief Pins the envelope-slot registry, slot evaluation, layer merging, and the runstring grammar.
+ */
 
 #include <cmath>
 #include <cstdio>
@@ -30,23 +28,30 @@ static int g_checks = 0;
         }                                                               \
     } while ( 0 )
 
-// A slot's Envelope with one spatial component of amplitude `amp`, `add`
-// behaviour and local coordinates (so the grid centre is an exact sample).
+/**
+ * @brief Builds an envelope with one spatial component of amplitude @p amp and a constant time profile.
+ * @par Implementation
+ * `calculate` reads the per-component cache, which the file-handler overload sizes in
+ * prepareCache(); an in-memory test must size it itself.
+ */
 static Envelope makeEnvelope( Type::real amp ) {
     Envelope e;
     e.addSpacial( amp, 1.0, 1.0, 0.0, 0.0, 1.0, "local", "add", "none" );
     e.addTemporal( 0.0, 0.0, 0.0, "constant" );
-    // `calculate` indexes the per-component cache; the file-handler overload
-    // sizes it via prepareCache(), which the in-memory test skips.
     e.cache.resize( e.size() );
     return e;
 }
 
+/**
+ * @brief Describes a 5x5 local grid whose centre lands on an exact sample.
+ */
 static Envelope::Dimensions dim5() {
     return Envelope::Dimensions( 5, 5, 4.0, 4.0, 1.0, 1.0 );
 }
 
-// One slot per `& envelope` matrix; every slot is a temporal (amplitude) slot.
+/**
+ * @brief Pins one amplitude slot per `& envelope` matrix, in declaration order, targeting its own matrix.
+ */
 static void testPerMatrixSlots() {
     std::printf( "-- unit: per-matrix slots --\n" );
     const std::string src =
@@ -69,17 +74,17 @@ static void testPerMatrixSlots() {
     CHECK( reg.temporalSlots().size() == 2, "every slot is an amplitude slot" );
     CHECK( reg.envelope( "pulse" ) != nullptr, "slot resolves to an Envelope" );
 
-    // Targets are the slot's own matrix.
     const auto t = reg.targets( *reg.slot( "pulse" ) );
     CHECK( t.size() == 1 && t[0].matrix == "pulse", "slot targets its own matrix" );
 
-    // The auto amplitude pair is synthesized by the parser.
     CHECK( r.document.findMatrix( "pulse_amp" ) >= 0, "pulse_amp synthesized" );
     CHECK( r.document.findMatrix( "pulse_amp_next" ) >= 0, "pulse_amp_next synthesized" );
     CHECK( r.document.matrix( "pulse_amp" )->role == MatrixRole::Auxiliary, "amp is auxiliary" );
 }
 
-// A slot evaluates into its own matrix.
+/**
+ * @brief Pins that a slot evaluates into its own matrix and stays real.
+ */
 static void testEvaluation() {
     std::printf( "-- unit: per-slot evaluation --\n" );
     const std::string src =
@@ -101,12 +106,13 @@ static void testEvaluation() {
     CHECK( targets.size() == 1 && targets[0].matrix == "a", "a targets a" );
     reg.envelope( "a" )->calculate( buffer.data(), Envelope::AllGroups, dim, 0.0, true );
 
-    // Centre pixel (col=2,row=2) of the 5x5 local grid: amplitude 2.
     CHECK( std::fabs( buffer[2 * 5 + 2].real() - 2.0 ) < 1e-9, "slot evaluated into its matrix" );
     CHECK( std::fabs( buffer[2 * 5 + 2].imag() ) < 1e-9, "evaluation stays real" );
 }
 
-// `& envelope` on a state matrix is a parse error.
+/**
+ * @brief Pins that `& envelope` on a state matrix is a parse error naming the conflict.
+ */
 static void testStateEnvelopeRejected() {
     std::printf( "-- unit: state + envelope rejected --\n" );
     const std::string src =
@@ -122,7 +128,9 @@ static void testStateEnvelopeRejected() {
     CHECK( found, "diagnostic names the state/envelope conflict" );
 }
 
-// The built-ins declare one slot per `& envelope` matrix.
+/**
+ * @brief Pins the slot sets the gpscalar and gptetm systems declare.
+ */
 static void testBuiltins() {
     std::printf( "-- unit: built-in slot sets --\n" );
 
@@ -150,8 +158,9 @@ static void testBuiltins() {
     }
 }
 
-// A layer may carry several temporal components (host-summed).
-// Identical spatial profiles collapse to one buffer; the amp is their sum.
+/**
+ * @brief Pins that identical spatial profiles collapse to one buffer summing their temporal amps.
+ */
 static void testSameSpatialDifferentTime() {
     std::printf( "-- unit: same spatial / different time --\n" );
     Envelope e;
@@ -172,8 +181,9 @@ static void testSameSpatialDifferentTime() {
            "layer amp is the host sum of its temporal components" );
 }
 
-// Different spatial profiles with an identical temporal profile collapse to one
-// buffer whose spatial contents are summed.
+/**
+ * @brief Pins that different spatial profiles sharing a temporal profile merge into one summed buffer.
+ */
 static void testDifferentSpatialSameTime() {
     std::printf( "-- unit: different spatial / same time --\n" );
     Envelope e;
@@ -192,7 +202,9 @@ static void testDifferentSpatialSameTime() {
     CHECK( std::fabs( buf[2 * 5 + 2].real() - 5.0 ) < 1e-9, "the two spatial profiles sum in the merged buffer" );
 }
 
-// Different spatial AND different temporal stay separate buffers.
+/**
+ * @brief Pins that differing spatial and temporal profiles stay in separate buffers.
+ */
 static void testBothDifferent() {
     std::printf( "-- unit: different spatial / different time --\n" );
     Envelope e;
@@ -201,7 +213,6 @@ static void testBothDifferent() {
     e.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local", "add", "none" );
     e.addTemporal( 2.0, 1.0, 0.0, "gauss" );
     e.finalizeLayers( "test" );
-    // Same spatial / different time collapses (see testSameSpatialDifferentTime).
     CHECK( e.groupSize() == 1, "same spatial / different time -> one buffer" );
 
     Envelope d;
@@ -213,6 +224,9 @@ static void testBothDifferent() {
     CHECK( d.groupSize() == 2, "different spatial / different time -> two buffers" );
 }
 
+/**
+ * @brief Splits a string into whitespace-separated tokens.
+ */
 static std::vector<std::string> tokensOf( const std::string& s ) {
     std::istringstream iss( s );
     std::vector<std::string> out;
@@ -221,6 +235,9 @@ static std::vector<std::string> tokensOf( const std::string& s ) {
     return out;
 }
 
+/**
+ * @brief Parses a runstring, rewriting the per-slot `--envelope <slot>` form into `--<slot>`.
+ */
 static Envelope reparse( const std::string& slot, const std::string& runstring ) {
     std::vector<std::string> body = tokensOf( runstring );
     std::vector<std::string> translated;
@@ -241,7 +258,9 @@ static Envelope reparse( const std::string& slot, const std::string& runstring )
     return Envelope::fromCommandlineArguments( (int)ptrs.size(), ptrs.data(), slot, true );
 }
 
-// The per-term `time` lists round-trip through the runstring grammar.
+/**
+ * @brief Pins that the per-term time lists survive a toRunstring/parse round-trip.
+ */
 static void testRunstringRoundtrip() {
     std::printf( "-- unit: per-layer runstring round-trip --\n" );
     const std::string src =
@@ -251,12 +270,15 @@ static void testRunstringRoundtrip() {
     CHECK( a.groupSize() == 1, "layers sharing a temporal list merge into one buffer" );
     CHECK( a.size() == 2, "both spatial profiles are kept" );
 
-    const std::string r1 = a.toRunstring( "pulse", /*envelope_grammar=*/true );
+    const std::string r1 = a.toRunstring( "pulse", true );
     Envelope b = reparse( "pulse", r1 );
-    const std::string r2 = b.toRunstring( "pulse", /*envelope_grammar=*/true );
+    const std::string r2 = b.toRunstring( "pulse", true );
     CHECK( r1 == r2, "toRunstring -> parse -> toRunstring is a fixed point" );
 }
 
+/**
+ * @brief Runs every envelope-registry case and returns non-zero on any failed check.
+ */
 int main() {
     testPerMatrixSlots();
     testEvaluation();

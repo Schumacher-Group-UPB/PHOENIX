@@ -2,12 +2,11 @@
 
 /**
  * @file observables_window.hpp
- * @brief Observables window: user-defined figures of merit over the grid.
+ * @brief Observables window: user-defined scalar figures of merit over the grid.
  *
  * Observables are scalar reductions of an expression over matrices and system
- * parameters (`abs2(psi) * gamma_c`, `abs(psi)`, ...). They can be declared by
- * the system's `-- Observables --` section or defined live here; the engine
- * samples and accumulates them on the `stats` channel.
+ * parameters; they are declared by the system's `-- Observables --` section or
+ * defined live here.
  */
 
 #ifdef SFML_RENDER
@@ -18,13 +17,23 @@ namespace PHOENIX::Gui {
 
 struct GuiContext;
 
-constexpr const char* kObservablesWindowId = "Observables##obs";
+constexpr const char* kObservablesWindowId = "Observables##obs"; ///< TODO
 
+/**
+ * @brief TODO
+ */
 class ObservablesWindow {
    public:
     bool open = false; ///< whether the window is shown
 
-    /** @brief Render one frame (no-op when closed). */
+    /**
+     * @brief Draws the define form and the accumulated series.
+     * A successfully added observable also turns on the stats output channel, so a
+     * short or steady run still samples it. The status line is coloured by matching
+     * the engine's error wording, which is the only failure signal the add call
+     * returns.
+     * @param[in,out] ctx [GuiContext&] TODO
+     */
     void render( GuiContext& ctx );
 
    private:
@@ -38,9 +47,16 @@ class ObservablesWindow {
     int         every_     = 1;     ///< analysis-key sample cadence
     std::string status_;            ///< last add status
 
+    /**
+     * @brief Render the series plot and per-observable selection state.
+     * Every series is snapshotted under the display lock before the table is drawn,
+     * so a row can be deleted safely once the table is closed; only the newest
+     * kMaxPlotSamples samples are plotted.
+     * @param[in,out] ctx [GuiContext&] TODO
+     */
     void renderSeries( GuiContext& ctx );
 };
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

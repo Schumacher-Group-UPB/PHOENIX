@@ -1,7 +1,7 @@
-// The allocation gate intentionally maps the GP guard names onto the
-// `use_*` booleans; unknown guards default to active so a
-// not-yet-understood declaration still allocates rather than silently
-// disappearing.
+/**
+ * @file matrix_registry.cpp
+ * @brief Builds the matrix slots and answers declarative output selection.
+ */
 
 #include "system/definition/matrix_registry.hpp"
 
@@ -14,27 +14,45 @@ namespace PHOENIX::System {
 
 namespace {
 
+/**
+ * @brief True for either complex element family.
+ * @param[in] t [DSL::VectorType] TODO
+ * @return [bool] TODO
+ */
 bool isComplexType( DSL::VectorType t ) {
     return t == DSL::VectorType::Complex32 || t == DSL::VectorType::Complex64;
 }
 
+/**
+ * @brief True when `s` ends with `suffix`.
+ * @param[in] s [const std::string&] TODO
+ * @param[in] suffix [const std::string&] TODO
+ * @return [bool] TODO
+ */
 bool endsWith( const std::string& s, const std::string& suffix ) {
     return s.size() >= suffix.size() && s.compare( s.size() - suffix.size(), suffix.size(), suffix ) == 0;
 }
 
-// A 1-D buffer rather than an N_c x N_r grid matrix: the parser-synthesized
-// temporal-amplitude pair (`<slot>_amp` / `<slot>_amp_next`) is the only such
-// declared matrix; it is excluded from the `all` output token. The noise field
-// is a normal grid matrix.
+/**
+ * @brief True for the synthesized 1-D temporal-amplitude buffers.
+ * Only the parser-synthesized `<slot>_amp` / `<slot>_amp_next` pair is 1-D; the
+ * `& regen` noise field is a normal grid matrix and must not be excluded.
+ * @param[in] name [const std::string&] TODO
+ * @return [bool] TODO
+ */
 bool isVectorBuffer( const std::string& name ) {
     return endsWith( name, "_amp" ) || endsWith( name, "_amp_next" );
 }
 
-// Group count for a declared matrix. An `& envelope` matrix takes its group
-// count from the envelope registry's resolved envelope size (absent => 0 groups,
-// so an unpopulated envelope allocates nothing) — the count is a runtime
-// property, never declared. Any other matrix is single-group unless it opts in
-// with `& count N`.
+/**
+ * @brief Group count for one declared matrix.
+ * An `& envelope` matrix takes its count from the envelope registry, and an
+ * absent entry means 0 groups so an unpopulated envelope allocates nothing. Any
+ * other matrix is single-group unless it opts in with `& count N`.
+ * @param[in] d [const MatrixDecl&] TODO
+ * @param[in] opts [const MatrixBuildOptions&] TODO
+ * @return [int] TODO
+ */
 int resolveGroupCount( const MatrixDecl& d, const MatrixBuildOptions& opts ) {
     if ( d.envelope ) {
         const auto it = opts.envelope_groups.find( d.name );
@@ -43,22 +61,16 @@ int resolveGroupCount( const MatrixDecl& d, const MatrixBuildOptions& opts ) {
     return std::max( 1, d.group_count );
 }
 
-} // namespace
+}
 
 bool MatrixRegistry::evaluateGate( const MatrixSlot& slot, const MatrixBuildOptions& opts ) {
     if ( !slot.only_when ) return true;
 
     const std::string& g = *slot.only_when;
 
-    // The evaluated guard map is the single source of truth. `evaluateGuards`
-    // emits every declared guard, so a guard-gated slot is decided by its
-    // boolean expression — never by a hardcoded guard name.
     if ( const auto it = opts.guards.find( g ); it != opts.guards.end() )
         return it->second != 0;
 
-    // Guard declared but not evaluated by the caller (e.g. the registry unit
-    // test): a declared matrix is treated as present rather than silently
-    // dropped.
     return true;
 }
 
@@ -104,16 +116,10 @@ void MatrixRegistry::build( const SystemDocument& doc, const MatrixBuildOptions&
         slots_.push_back( std::move( slot ) );
     }
 
-    // A matrix is an FFT mask when another matrix's `& fft mask` names it. Its
-    // storage is the full-grid tagged mask buffer, not a subgrid grid matrix.
     for ( MatrixSlot& s : slots_ )
         for ( const MatrixSlot& o : slots_ )
             if ( o.fft_mask && *o.fft_mask == s.name ) { s.is_fft_mask = true; break; }
 
-    // A slot named by a state's `& init envelope` / `& init copy` layer is an
-    // initial-condition HOST source: it feeds the state's initial vector and is
-    // not allocated as its own grid matrix (matching the historical behaviour
-    // where `initial_state` had no device buffer).
     for ( const MatrixSlot& st : slots_ ) {
         if ( st.role != MatrixRole::State ) continue;
         for ( const InitLayer& l : st.init ) {
@@ -123,10 +129,6 @@ void MatrixRegistry::build( const SystemDocument& doc, const MatrixBuildOptions&
             if ( it != index_.end() ) slots_[(std::size_t)it->second].init_source = true;
         }
     }
-
-    // No envelope init layers are synthesized — an `& envelope` matrix is
-    // populated by `--envelope` directly, and a state that wants it as an initial
-    // condition declares `& init envelope <slot>` / `& init copy <slot>` itself.
 }
 
 std::vector<int> MatrixRegistry::stateComponents() const {
@@ -182,11 +184,6 @@ std::vector<OutputToken> parseOutputTokens( const std::vector<std::string>& keys
 
 bool outputPatternMatches( const MatrixSlot& slot, const std::string& pattern ) {
     const bool glob = isGlobPattern( pattern );
-    // A glob without a leading wildcard also matches a whole `_`-delimited
-    // segment of the name, so `fft*` reaches the synthesized `psi_fft` (and
-    // `charge_fft`, ...) while `psi*` still means "starts with psi". The global
-    // globMatch stays anchored because --help and the benchmark filters depend
-    // on that; this is an output-selection rule only.
     const auto match = [&]( const std::string& name ) {
         if ( name.empty() ) return false;
         if ( !glob ) return pattern == name;
@@ -202,8 +199,15 @@ bool outputPatternMatches( const MatrixSlot& slot, const std::string& pattern ) 
 
 namespace {
 
-// The keyword meaning differs between the runtime and startup passes, so the
-// caller supplies the keyword match.
+/**
+ * @brief Evaluates one token against a slot for the given pass.
+ * A keyword's meaning differs between the runtime and startup passes, so the
+ * pass is a parameter rather than a per-call variant of this predicate.
+ * @param[in] slot [const MatrixSlot&] TODO
+ * @param[in] token [const OutputToken&] TODO
+ * @param[in] initial_pass [bool] TODO
+ * @return [bool] TODO
+ */
 bool tokenMatches( const MatrixSlot& slot, const OutputToken& token, bool initial_pass ) {
     const std::string& p = token.pattern;
     if ( p == "all" ) return slot.grid;
@@ -213,19 +217,23 @@ bool tokenMatches( const MatrixSlot& slot, const OutputToken& token, bool initia
     return outputPatternMatches( slot, p );
 }
 
+/**
+ * @brief Applies the token list left to right; the last matching token wins.
+ * @param[in] slot [const MatrixSlot&] TODO
+ * @param[in] keys [const std::vector<std::string>&] TODO
+ * @param[in] initial_pass [bool] TODO
+ * @return [bool] TODO
+ */
 bool select( const MatrixSlot& slot, const std::vector<std::string>& keys, bool initial_pass ) {
     bool selected = false;
     for ( const OutputToken& token : parseOutputTokens( keys ) ) {
-        // `never` is not a pattern: it deselects whatever came before it. It is
-        // the stored form of `--output never` (and of a `<phase> never` list),
-        // so a later include can still re-add a matrix.
         if ( token.pattern == "never" ) { selected = false; continue; }
         if ( tokenMatches( slot, token, initial_pass ) ) selected = !token.exclude;
     }
     return selected;
 }
 
-} // namespace
+}
 
 bool selectionSelects( const std::vector<std::string>& keys, std::initializer_list<const char*> aliases ) {
     bool selected = false;
@@ -239,11 +247,11 @@ bool selectionSelects( const std::vector<std::string>& keys, std::initializer_li
 }
 
 bool selectedForRuntimeOutput( const MatrixSlot& slot, const std::vector<std::string>& keys ) {
-    return select( slot, keys, /*initial_pass=*/false );
+    return select( slot, keys, false );
 }
 
 bool selectedForInitialOutput( const MatrixSlot& slot, const std::vector<std::string>& keys ) {
-    return select( slot, keys, /*initial_pass=*/true );
+    return select( slot, keys, true );
 }
 
-} // namespace PHOENIX::System
+}

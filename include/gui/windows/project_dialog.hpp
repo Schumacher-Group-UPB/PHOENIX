@@ -20,57 +20,72 @@ struct GuiContext;
 /**
  * @brief `.phoenix` project save modals.
  *
- * The LOAD side lives in the Setup window's Project tab (import review + diff +
- * export-at-end), so this class only owns the two save flavours:
- *   - config.txt  quick save: writes the runstring (staged or live) to a plain
- *     text file, the classic "export a shareable config" convenience.
- *   - .phoenix project save: profile-selectable Zip archive (config-only /
- *     config+state / full) writing layout/snapshots/timeline for the full one.
+ * The LOAD side lives in the Setup window's Project tab, so this class only owns the
+ * two save flavours: config.txt quick save (the runstring, staged or live, as plain
+ * text), and a profile-selectable `.phoenix` Zip archive (config-only / config+state /
+ * full, the last writing layout/snapshots/timeline).
  */
 class ProjectDialogs {
    public:
     /**
-     * @brief Stage a plain-text config save. @p content non-empty = write exactly that
-     *        (the Developer/Setup windows hand the runstring they are displaying, which
-     *        may carry staged structural overrides the live system does not have);
-     *        empty = the live system's toRunstring().
+     * @brief Stage a plain-text config save.
+     * @param[in] content [std::string] non-empty = write exactly that (the Developer/Setup windows hand the
+     * runstring they display, which may carry staged structural overrides); empty = the
+     * live system's toRunstring().
      */
     void openSaveConfig( std::string content = {} ) {
         save_config_.open = true;
         save_config_content_ = std::move( content );
     }
     /**
-     * @brief Stage a `.phoenix` project save. @p content non-empty = write that as the
-     *        config.runstring instead of the live one (rare; the Project menu uses the
-     *        live runstring).
+     * @brief Stage a `.phoenix` project save.
+     * @param[in] content [std::string] non-empty = use that as config.runstring instead of the live one.
      */
     void openSaveProject( std::string content = {} ) {
         save_project_.open = true;
         save_project_content_ = std::move( content );
     }
 
-    /** @brief Renders all outstanding modals (no-ops while closed). */
+    /**
+     * @brief Renders all outstanding modals (no-ops while closed).
+     * @param[in,out] ctx [GuiContext&] TODO
+     */
     void render( GuiContext& ctx );
 
    private:
-    /** @brief State of one save modal. */
+    /**
+     * @brief State of one save modal.
+     */
     struct SaveDialogState {
         bool open = false;                        ///< whether the modal is open
         char filepath[512];                       ///< destination path edit buffer
         int  profile = (int)PhoenixProfile::Full; ///< selected `.phoenix` profile
-        /** @brief Zero the filepath buffer. */
+        /**
+         * @brief Zero the filepath buffer.
+         */
         SaveDialogState() { std::fill( std::begin( filepath ), std::end( filepath ), '\0' ); }
     } save_config_, save_project_; ///< the config and project save modals
 
     std::string save_config_content_;  ///< staged config content (empty = live runstring)
     std::string save_project_content_; ///< staged project config content (empty = live runstring)
 
-    /** @brief Render the plain-text config save modal. */
+    /**
+     * @brief Draws the modal that writes the runstring to a plain text file.
+     * The path is seeded from the workspace only while the buffer is empty, so a
+     * reopen keeps whatever path was last used.
+     * @param[in,out] ctx [GuiContext&] TODO
+     */
     void renderSaveConfig( GuiContext& ctx );
-    /** @brief Render the `.phoenix` project save modal. */
+    /**
+     * @brief Draws the modal that archives the run under a chosen save profile.
+     * Save only stages a pending_save_project request; the frame loop performs it
+     * after Render so captureLayout() sees the finished frame and the device-to-host
+     * gather parks under a solver pause.
+     * @param[in,out] ctx [GuiContext&] TODO
+     */
     void renderSaveProject( GuiContext& ctx );
 };
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

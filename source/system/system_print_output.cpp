@@ -1,3 +1,8 @@
+/**
+ * @file system_print_output.cpp
+ * @brief The startup banner, the `--help` renderer and the run reports.
+ */
+
 #include <cctype>
 #include <cstdio>
 #include <ctime>
@@ -19,30 +24,36 @@
 #include "solver/iterator_info.hpp"
 #include "system/definition/active_system.hpp"
 #include "backend/backend.hpp"
-// No backend headers and no <cuda_runtime.h>: every device fact printed here
-// comes from the active backend through the Compute::Device seam, so this file
-// does not have to be recompiled — or even to compile at all — per backend.
 #include "compute/device.hpp"
 #include "omp.h"
 
 #ifndef PHOENIX_VERSION
+    /**
+     * @brief TODO
+     */
     #define PHOENIX_VERSION "unknown"
 #endif
 
-static char major_seperator = '=';
-static char minor_seperator = '-';
-static char seperator = '.';
+static char major_seperator = '='; ///< TODO
+static char minor_seperator = '-'; ///< TODO
+static char seperator = '.'; ///< TODO
 
-// Layout width for the presentation blocks: the terminal width minus the gutter
-// print::print() prepends to every line, so a full-width separator stays on one
-// line once the gutter is added. A function, not a static, so a late --cli width
-// still applies.
+/**
+ * @brief Width available to a presentation block once the log gutter is taken out.
+ * Deliberately a function rather than a cached constant, so a `--cli width` given
+ * later still applies. Falls back to 40 once the terminal is no wider than the
+ * gutter.
+ * @return [size_t] TODO
+ */
 static size_t content_width() {
     const size_t full   = ( size_t )PHOENIX::print::width();
     const size_t gutter = PHOENIX::print::prefixWidth();
     return full > gutter ? full - gutter : 40;
 }
 
+/**
+ * @brief Prints the version banner with its citation block.
+ */
 void print_name() {
     std::ostringstream os;
 
@@ -92,15 +103,15 @@ void print_name() {
     PHOENIX::print::print( os.str() );
 }
 
-// One renderer over one table. Every CLI flag is a ParameterRegistry entry; the
-// registry parses (applyParametersFromArgv), drives the GUI editor, backs config
-// load and timeline replay, and documents. Adding a flag means adding one entry
-// there and nothing here.
-
 namespace {
 
-// "--gammaC, --gamma_C, --gammac" — canonical key first, then the aliases, which
-// the registry stores space-separated without their dashes.
+/**
+ * @brief Canonical key followed by its aliases, dash-prefixed.
+ * The registry stores aliases space-separated and without dashes; the prefix is
+ * a single dash for one-letter flags and a double dash otherwise.
+ * @param[in] d [const PHOENIX::ParameterDescriptor&] TODO
+ * @return [std::string] TODO
+ */
 std::string flagNames( const PHOENIX::ParameterDescriptor& d ) {
     std::string out = d.cli_key ? d.cli_key : "";
     if ( !d.aliases || !*d.aliases ) return out;
@@ -110,21 +121,30 @@ std::string flagNames( const PHOENIX::ParameterDescriptor& d ) {
     std::istringstream iss( d.aliases );
     std::string alias;
     while ( iss >> alias ) {
-        if ( alias == bare_key ) continue; // alias repeats the canonical key
+        if ( alias == bare_key ) continue;
         out += ", " + prefix + alias;
     }
     return out;
 }
 
-// The "Inputs" column: an explicit signature when the flag takes something other
-// than one scalar, else the plain type label.
+/**
+ * @brief Text shown in the "Inputs" column: the explicit signature, else the type.
+ * @param[in] d [const PHOENIX::ParameterDescriptor&] TODO
+ * @return [std::string] TODO
+ */
 std::string inputSignature( const PHOENIX::ParameterDescriptor& d ) {
     if ( d.arg_signature && *d.arg_signature ) return d.arg_signature;
     return PHOENIX::paramTypeName( d.type );
 }
 
-// "Default is <value><unit>", from default_fn, else the live getter, else the
-// static default_text. Empty when the flag has no meaningful default.
+/**
+ * @brief "Default is '<value><unit>'", or empty when there is no meaningful default.
+ * The value comes from `default_fn`, else from the live getter, else from the
+ * static `default_text`; a real is printed in scientific notation.
+ * @param[in] d [const PHOENIX::ParameterDescriptor&] TODO
+ * @param[in,out] sys [PHOENIX::SystemParameters&] TODO
+ * @return [std::string] TODO
+ */
 std::string defaultText( const PHOENIX::ParameterDescriptor& d, PHOENIX::SystemParameters& sys ) {
     std::string value;
     if ( d.default_fn ) {
@@ -147,6 +167,12 @@ std::string defaultText( const PHOENIX::ParameterDescriptor& d, PHOENIX::SystemP
     return "Default is '" + value + "'" + ( d.unit ? d.unit : "" );
 }
 
+/**
+ * @brief Bare value of the default text, without the "Default is '...'" wrapper.
+ * @param[in] d [const PHOENIX::ParameterDescriptor&] TODO
+ * @param[in,out] sys [PHOENIX::SystemParameters&] TODO
+ * @return [std::string] TODO
+ */
 std::string defaultRawText( const PHOENIX::ParameterDescriptor& d, PHOENIX::SystemParameters& sys ) {
     std::string t = defaultText( d, sys );
     const std::string prefix = "Default is '";
@@ -158,7 +184,11 @@ std::string defaultRawText( const PHOENIX::ParameterDescriptor& d, PHOENIX::Syst
     return t;
 }
 
-// Annotations that only matter to someone editing at runtime.
+/**
+ * @brief The runtime-edit annotations of one flag, each in parentheses.
+ * @param[in] d [const PHOENIX::ParameterDescriptor&] TODO
+ * @return [std::string] TODO
+ */
 std::string flagNotes( const PHOENIX::ParameterDescriptor& d ) {
     std::string s;
     if ( d.requires_restart ) s += " (restart required)";
@@ -168,7 +198,11 @@ std::string flagNotes( const PHOENIX::ParameterDescriptor& d ) {
     return s;
 }
 
-// Split on '\n' without pulling in <ranges> gymnastics at every call site.
+/**
+ * @brief Splits @p s on newlines.
+ * @param[in] s [const std::string&] TODO
+ * @return [std::vector<std::string>] TODO
+ */
 std::vector<std::string> splitLines( const std::string& s ) {
     std::vector<std::string> out;
     std::string line;
@@ -177,15 +211,14 @@ std::vector<std::string> splitLines( const std::string& s ) {
     return out;
 }
 
-// The compiled-in backends and the devices each of them can see, one block per
-// backend, in that backend's accent colour (CUDA green, Vulkan red — declared
-// once in BackendRegistry, not switched on here).
-//
-// Shared by --help and the startup capability report: "which devices can this
-// binary actually use" is the same question in both places, and answering it
-// twice is how the two drift apart. `device_hint` is the run's --gpu index, so
-// the [selected] marker names the device the run would really pick — which for
-// Vulkan is not always the requested index (see VK::selectDevice).
+/**
+ * @brief One block per backend listing the devices it can see.
+ * Shared by `--help` and the startup capability report, so the two answers cannot
+ * drift apart. The marker comes from `Compute::Device::selected()`, which for
+ * Vulkan does not always honour the requested index.
+ * @param[in] device_hint [int] The run's `--gpu` index, used for the [selected] marker.
+ * @return [std::string] TODO
+ */
 std::string backendDevicesText( int device_hint ) {
     std::ostringstream os;
     for ( const auto& b : PHOENIX::BackendRegistry::all() ) {
@@ -210,24 +243,42 @@ std::string backendDevicesText( int device_hint ) {
     return os.str();
 }
 
-// ---- help filtering + block rendering ------------------------------------
-
-// Compact bound label for the Range line (0, 1, 1e+06, ...).
+/**
+ * @brief Compact bound label for the Range line.
+ * @param[in] v [double] TODO
+ * @return [std::string] TODO
+ */
 std::string fmtBound( double v ) {
     std::ostringstream ss;
     ss << v;
     return ss.str();
 }
 
+/**
+ * @brief Lower-case copy of @p s.
+ * @param[in] s [std::string] TODO
+ * @return [std::string] TODO
+ */
 std::string lowerCopy( std::string s ) {
     for ( char& c : s ) c = (char)std::tolower( (unsigned char)c );
     return s;
 }
 
+/**
+ * @brief True when @p f contains a `*` or `?` wildcard.
+ * @param[in] f [const std::string&] TODO
+ * @return [bool] TODO
+ */
 bool looksLikeGlob( const std::string& f ) { return f.find_first_of( "*?" ) != std::string::npos; }
 
-// A section is selected by its exact key or title (or a glob against either).
-// Exact, so a topic like `time` does not also drag in "Runtime & Modes".
+/**
+ * @brief True when @p f names the section @p s, exactly or as a glob.
+ * Matching is exact rather than a substring test, so the topic `time` does not
+ * also pull in "Runtime & Modes".
+ * @param[in] f [const std::string&] TODO
+ * @param[in] s [PHOENIX::HelpSection] TODO
+ * @return [bool] TODO
+ */
 bool sectionMatches( const std::string& f, PHOENIX::HelpSection s ) {
     const std::string key   = PHOENIX::helpSectionKey( s );
     const std::string title = PHOENIX::helpSectionTitle( s );
@@ -236,15 +287,24 @@ bool sectionMatches( const std::string& f, PHOENIX::HelpSection s ) {
     return lf == lowerCopy( key ) || lf == lowerCopy( title );
 }
 
-// Case-insensitive: a glob filter uses glob matching, otherwise substring.
+/**
+ * @brief Case-insensitive match: a glob filter is glob-matched, else a substring test.
+ * @param[in] filter [const std::string&] TODO
+ * @param[in] target [const std::string&] TODO
+ * @return [bool] TODO
+ */
 bool textMatches( const std::string& filter, const std::string& target ) {
     if ( filter.empty() ) return false;
     if ( looksLikeGlob( filter ) ) return PHOENIX::CLIO::globMatch( filter, target );
     return lowerCopy( target ).find( lowerCopy( filter ) ) != std::string::npos;
 }
 
-// A filter selects a descriptor when it names its key (with or without leading
-// dashes), a display name, or an alias.
+/**
+ * @brief True when @p filter names the key, the display name or an alias of @p d.
+ * @param[in] d [const PHOENIX::ParameterDescriptor&] TODO
+ * @param[in] filter [const std::string&] TODO
+ * @return [bool] TODO
+ */
 bool descriptorMatchesFilter( const PHOENIX::ParameterDescriptor& d, const std::string& filter ) {
     if ( d.cli_key ) {
         if ( textMatches( filter, d.cli_key ) ) return true;
@@ -262,7 +322,13 @@ bool descriptorMatchesFilter( const PHOENIX::ParameterDescriptor& d, const std::
     return false;
 }
 
-// "keyword<TAB>description" rows rendered as an indented two-column block.
+/**
+ * @brief Renders tab-separated `keyword<TAB>description` rows as a two-column block.
+ * @param[in,out] os [std::ostringstream&] TODO
+ * @param[in] rows [const std::string&] TODO
+ * @param[in] indent [size_t] TODO
+ * @param[in] width [size_t] TODO
+ */
 void renderSubRows( std::ostringstream& os, const std::string& rows, size_t indent, size_t width ) {
     std::vector<std::pair<std::string, std::string>> parsed;
     size_t kw = 0;
@@ -290,8 +356,16 @@ void renderSubRows( std::ostringstream& os, const std::string& rows, size_t inde
     }
 }
 
-// One option, rendered as a self-contained block. `width` is the content width;
-// the block body is indented by four columns.
+/**
+ * @brief Renders one flag as a self-contained block.
+ * A signature that fits stays on the key line, otherwise it is wrapped onto its
+ * own indented lines so the head never runs past the terminal.
+ * @param[in,out] os [std::ostringstream&] TODO
+ * @param[in] d [const PHOENIX::ParameterDescriptor&] TODO
+ * @param[in,out] sys [PHOENIX::SystemParameters&] TODO
+ * @param[in] verbose [bool] TODO
+ * @param[in] width [size_t] Content width; the body is indented by four columns.
+ */
 void renderEntry( std::ostringstream& os, const PHOENIX::ParameterDescriptor& d,
                   PHOENIX::SystemParameters& sys, bool verbose, size_t width ) {
     const size_t indent = 4;
@@ -303,8 +377,6 @@ void renderEntry( std::ostringstream& os, const PHOENIX::ParameterDescriptor& d,
     const std::string unit_suffix = ( d.unit && *d.unit ) ? "  [" + std::string( d.unit ) + "]" : "";
     const std::string notes = flagNotes( d );
 
-    // Keep short signatures on the key line; wrap a long one (--solver, --cli,
-    // --jit) onto its own indented lines so it never runs past the terminal.
     const std::string head = keys + ( sig.empty() ? "" : " " + sig ) + unit_suffix;
     if ( PHOENIX::print::displayWidth( head ) + PHOENIX::print::displayWidth( notes ) <= width ) {
         os << EscapeSequence::BOLD << head << EscapeSequence::RESET;
@@ -340,9 +412,6 @@ void renderEntry( std::ostringstream& os, const PHOENIX::ParameterDescriptor& d,
 
     if ( d.sub_rows ) renderSubRows( os, d.sub_rows, indent, width );
 
-    // The iterator list is generated, not stored — it depends on which solvers
-    // registered themselves. SSFM is hidden when the active system declares no
-    // SSFM kernel blocks. Shown under --solver.
     if ( d.cli_key && std::string( d.cli_key ) == "--solver" ) {
         os << pad << "Available schemes:\n";
         const bool ssfm_ok = PHOENIX::System::activeDocument().hasSsfm();
@@ -353,8 +422,6 @@ void renderEntry( std::ostringstream& os, const PHOENIX::ParameterDescriptor& d,
         }
     }
 
-    // `--envelope` is generic; the slot names it accepts are the declared
-    // `& envelope` matrices of the active system document.
     if ( d.cli_key && std::string( d.cli_key ) == "--envelope" ) {
         const auto& doc = PHOENIX::System::activeDocument();
         const std::vector<int> envs = doc.envelopeMatrices();
@@ -372,6 +439,11 @@ void renderEntry( std::ostringstream& os, const PHOENIX::ParameterDescriptor& d,
     }
 }
 
+/**
+ * @brief Escapes @p in for use inside a JSON string literal.
+ * @param[in] in [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string json_escape( const std::string& in ) {
     std::string out;
     out.reserve( in.size() + 8 );
@@ -394,7 +466,17 @@ std::string json_escape( const std::string& in ) {
     }
     return out;
 }
+/**
+ * @brief @p in as a quoted JSON string.
+ * @param[in] in [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string json_string( const std::string& in ) { return "\"" + json_escape( in ) + "\""; }
+/**
+ * @brief Splits a space-separated descriptor text into words.
+ * @param[in] text [const char*] TODO
+ * @return [std::vector<std::string>] TODO
+ */
 std::vector<std::string> split_words( const char* text ) {
     std::vector<std::string> out;
     if ( !text ) return out;
@@ -403,6 +485,11 @@ std::vector<std::string> split_words( const char* text ) {
     while ( iss >> word ) out.push_back( word );
     return out;
 }
+/**
+ * @brief Splits a newline-separated descriptor text into lines.
+ * @param[in] text [const char*] TODO
+ * @return [std::vector<std::string>] TODO
+ */
 std::vector<std::string> split_lines( const char* text ) {
     std::vector<std::string> out;
     if ( !text ) return out;
@@ -411,6 +498,11 @@ std::vector<std::string> split_lines( const char* text ) {
     while ( std::getline( iss, line ) ) out.push_back( line );
     return out;
 }
+/**
+ * @brief JSON spelling of a parameter type.
+ * @param[in] t [PHOENIX::ParamType] TODO
+ * @return [const char*] TODO
+ */
 const char* param_type_name( PHOENIX::ParamType t ) {
     switch ( t ) {
         case PHOENIX::ParamType::Real:   return "real";
@@ -421,15 +513,13 @@ const char* param_type_name( PHOENIX::ParamType t ) {
     return "string";
 }
 
-} // namespace
+}
 
 void PHOENIX::SystemParameters::printHelp( const HelpOptions& options ) {
     const bool verbose  = options.verbose;
     const bool markdown = options.markdown;
     const size_t width  = content_width();
 
-    // Every CLI-reachable entry, deduplicated by key (--rkvdt is registered once,
-    // once per value) and kept in registry order within each category.
     std::vector<const ParameterDescriptor*> entries;
     {
         std::set<std::string> seen;
@@ -445,17 +535,11 @@ void PHOENIX::SystemParameters::printHelp( const HelpOptions& options ) {
         return helpSectionTitle( s );
     };
 
-    // A filter that names a section selects that whole section; any other filter
-    // selects matching entries.
     std::set<HelpSection> whole_sections;
     for ( const std::string& f : options.filters )
         for ( HelpSection s : helpSectionOrder() )
             if ( sectionMatches( f, s ) ) whole_sections.insert( s );
 
-    // `-hv <system>` must select the System section: a filter that EQUALS the
-    // active document's name, the system name, or the source name/path (a glob
-    // is honoured, and the comparison is case-insensitive) names the system, not
-    // one of its parameters. Without this `-hv gpscalar` matched no topic.
     {
         const auto& doc = PHOENIX::System::activeDocument();
         const std::string& source = PHOENIX::System::activeSystemSourceName();
@@ -617,7 +701,6 @@ void PHOENIX::SystemParameters::printHelp( const HelpOptions& options ) {
             for ( const auto* d : rows ) {
                 std::string desc = d->tooltip ? d->tooltip : ( d->display_name ? d->display_name : "" );
                 desc += flagNotes( *d );
-                // Pipes would break the table; escape defensively.
                 for ( auto& c : desc )
                     if ( c == '|' ) c = '/';
                 const std::string def = defaultText( *d, *this );
@@ -690,9 +773,6 @@ void PHOENIX::SystemParameters::printHelp( const HelpOptions& options ) {
         os << EscapeSequence::RESET << "\nUse --help with no topic to list everything.\n";
     }
 
-    // What this binary can actually run on. The parameter table documents
-    // --backend and --gpu as "a name" and "an index"; without this the reader has
-    // no way to learn which names and indices are valid on THIS machine.
     os << "\n" << PHOENIX::print::fillLine( width, minor_seperator ) << "\n";
     os << EscapeSequence::ORANGE << EscapeSequence::BOLD << "Available compute devices" << EscapeSequence::RESET
        << "  (select with --backend <name> --gpu <index>)\n";
@@ -720,8 +800,6 @@ void PHOENIX::SystemParameters::printCapabilities() {
 
     os << backendDevicesText( cuda_device );
 
-    // Per backend, because the answer differs: cuRAND is a CUDA library with no
-    // Vulkan equivalent, so offering it under Vulkan would be a dead end.
     for ( const auto& b : PHOENIX::BackendRegistry::all() )
         os << b.display_name << " RNG engines: " << PHOENIX::BackendRegistry::rngEngineNames( b.name ) << "\n";
     os << PHOENIX::print::fillLine( content_width(), minor_seperator ) << "\n";
@@ -754,9 +832,6 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     os << PHOENIX::print::unifyLength( "System Configuration", "---", "---", l, l, l, " " ) << "\n";
     os << PHOENIX::print::unifyLength( "tmax", PHOENIX::CLIO::to_str( t_max ), "ps", l, l, l, " " ) << "\n";
     os << PHOENIX::print::unifyLength( "dt", PHOENIX::CLIO::to_str( p.dt ), "ps", l, l, l, " " ) << "\n";
-    // The declared system parameters, in declaration order: the summary must
-    // describe the ACTIVE system, not the GP fields. Derived parameters are
-    // solver-recomputed, so they are reported like base ones.
     for ( const PHOENIX::System::ParameterDecl& d : PHOENIX::System::activeDocument().params ) {
         if ( !hasSystemValue( d.name ) ) continue;
         const ParamValue v = systemValue( d.name );
@@ -773,7 +848,6 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     os << "Boundary Condition: " << formatBoundarySpec( p.boundary_x ) << " (x), "
        << formatBoundarySpec( p.boundary_y ) << " (y)\n";
 
-    // Envelopes (one per declared `& envelope` matrix).
     os << PHOENIX::print::centerString( " Envelope Functions ", content_width(), '-' ) << "\n";
     for ( const System::EnvelopeSlot& s : envelope_registry.slots() ) {
         if ( !s.envelope || s.envelope->size() == 0 ) continue;
@@ -781,9 +855,6 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     }
 
     os << EscapeSequence::BOLD << PHOENIX::print::centerString( " Runtime Statistics ", content_width(), '-' ) << EscapeSequence::RESET << "\n";
-    // The run's wall clock excludes the first output step (first-use JIT
-    // compilation + warm-up), which is reported separately as preparation. The
-    // steady rate is therefore derived from the steady window only.
     const double total      = PHOENIX::TimeIt::wallElapsed();
     const double prep       = PHOENIX::TimeIt::preparationSeconds();
     const double steady_sim = p.t - PHOENIX::TimeIt::wallStartSim();
@@ -829,18 +900,10 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     os << "Device kernels run with " << EscapeSequence::UNDERLINE << EscapeSequence::BLUE
        << DSL::precisionCeilingName( precision ) << EscapeSequence::RESET << " precision.\n";
 
-    // The result block is the run's outcome: `print::result` is unfiltered, so
-    // `--cli mute` still shows it.
     PHOENIX::print::result( os.str() );
     os.str( "" );
     os.clear();
 
-    // The banner above and the device report below are PRESENTATION: they rank
-    // as Info, so `--cli mute` (loglevel error) suppresses them. The active
-    // backend describes its own device. Nothing here knows what a "device" is
-    // beyond a name and some label/value pairs, which is why the Vulkan run
-    // reports Vulkan facts (API version, workgroup limits) rather than being
-    // forced into CUDA's shape.
     const auto* caps = PHOENIX::BackendRegistry::find( backend );
     const auto& accent = *( caps ? caps->accent_color : &EscapeSequence::GREEN );
     const int device_index = PHOENIX::Compute::Device::selected( backend, cuda_device );
@@ -851,9 +914,6 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     for ( const auto& [label, value] : device_info.details )
         os << "  " << label << ": " << value << "\n";
 
-    // The benchmark %peak basis is the measured copy bandwidth — unless an
-    // explicit --benchmark peak supplied a datasheet/override figure. Label the
-    // basis so it is never confused with the datasheet number above.
     const double measured_gbs = PHOENIX::KernelCostStore::peakBandwidthGBs();
     if ( measured_gbs > 0.0 ) {
         const char* basis = benchmark.peak_gbs > 0.0 ? "datasheet/override" : "measured copy";
@@ -863,28 +923,17 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
 
     PHOENIX::print::print( os.str() );
 
-    // Close the block even when the device report above was suppressed.
     PHOENIX::print::result(
         EscapeSequence::BOLD + PHOENIX::print::fillLine( content_width(), '=' ) + EscapeSequence::RESET + "\n" );
 }
 
 void PHOENIX::SystemParameters::printCMD( double complete_duration, double complete_iterations, double t_start ) {
-    // The print module owns the terminal: it decides (from --cli and whether
-    // stdout is a TTY) between the live 5-line block, 10% milestone text,
-    // JSON/plain records or nothing, and throttles the redraw itself. This
-    // call site only supplies the numbers.
-    //
-    // `complete_duration`/`complete_iterations` describe the steady-state window
-    // only: the first output step (first-use JIT compile + warm-up) is measured
-    // separately as preparation and excluded, so the rate does not ramp.
     print::Stats stats;
     stats.t            = p.t;
     stats.t_max        = t_max;
     stats.runtime_s    = complete_duration;
     stats.iterations   = complete_iterations;
     stats.dt           = p.dt;
-    // Sim time actually covered by the steady window, so the ETA uses the
-    // steady rate rather than one measured from t = 0.
     const double steady_sim_elapsed = p.t - t_start;
     stats.remaining_s  = steady_sim_elapsed > 0.0 ? complete_duration * ( t_max - p.t ) / steady_sim_elapsed : 0.0;
     stats.it_per_s     = complete_duration > 0.0 ? complete_iterations / complete_duration : 0.0;
@@ -903,7 +952,5 @@ void PHOENIX::SystemParameters::printCMD( double complete_duration, double compl
 }
 
 void PHOENIX::SystemParameters::finishCMD() {
-    // Erase the live block (if any), restore the cursor and flush every log
-    // line that was buffered while the block owned the terminal.
     print::endcli();
 }

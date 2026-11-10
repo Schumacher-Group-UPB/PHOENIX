@@ -2,16 +2,10 @@
 
 /**
  * @file dispatcher_cuda.hpp
- * @brief CUDA realization of the backend-neutral Dispatcher.
+ * @brief CUDA realisation of the backend-neutral Dispatcher.
  *
- * Everything generic — the solverSequence flow, the templated RK step verbs, the
- * halo synchronization, the named-parameter verbs, the reductions and the
- * full-grid <-> subgrid halo transfers — lives on the base class
- * (include/backend/dispatcher.hpp + include/backend/dispatcher_steps.hpp +
- * include/backend/reduce_plan.hpp).
- * What is genuinely CUDA is:
- *   - the CUDA-graph plan primitives (capture / instantiate / launch / destroy),
- *   - the Buffer / FFT / RNG factories.
+ * Only the CUDA-graph plan primitives and the Buffer / FFT / RNG factories are CUDA-specific; the
+ * step verbs, halo exchange and reductions stay backend-neutral on the base class.
  */
 
 #include <vector>
@@ -30,152 +24,180 @@
 
 namespace PHOENIX {
 
+/**
+ * @brief CUDA Dispatcher: records the execution plan as a CUDA graph.
+ */
 class DispatcherCUDA final : public Dispatcher {
    public:
     /**
-     * @brief Construct the CUDA dispatcher for one solver.
-     * @param solver  the solver whose matrices and parameters the step verbs read.
+     * @brief Creates the CUDA kernel runtime around @p solver and this dispatcher.
+     * @param[in,out] solver [Solver&] TODO
      */
     explicit DispatcherCUDA( Solver& solver );
     /**
-     * @brief Virtual destructor; tears down the CUDA graph plan and device resources.
+     * @brief Tears down the graph plan and device resources.
+     * @note The events outlive individual plans, since a re-record reuses them, so they are released
+     * here rather than in teardownPlan.
      */
     ~DispatcherCUDA() override;
 
     /**
-     * @brief Mark the recorded plan stale so the next solverSequence re-records.
+     * @brief Marks the recorded plan stale so the next solverSequence re-records.
      */
     void invalidate() override;
 
     /**
-     * @brief Create a CUDA Buffer: device allocation + on-demand host side, get()/set()
-     * per the persistence flags.
+     * @brief Creates a CUDA buffer: device allocation plus an on-demand host side.
+     * @param[in] bytes [size_t] TODO
+     * @param[in] flags [BufferPersistence] TODO
+     * @param[in] name [const std::string&] TODO
+     * @return [std::unique_ptr<Buffer>] TODO
      */
     std::unique_ptr<Buffer> getBuffer( size_t bytes, BufferPersistence flags, const std::string& name ) override;
 
     /**
-     * @brief Create the cuFFT backend of the device-FFT abstraction.
+     * @brief Creates the cuFFT backend for the run's precision ceiling.
+     * @return [std::unique_ptr<Compute::Device::FFT>] TODO
      */
     std::unique_ptr<Compute::Device::FFT> getFFT() override;
 
     /**
-     * @brief Create the CUDA autotuner (device block-size limit).
+     * @brief Creates the CUDA autotuner, capped by the device's block-size limit.
+     * @return [std::unique_ptr<Autotuner>] TODO
      */
     std::unique_ptr<Autotuner> makeAutotuner() override;
 
     /**
-     * @brief The device's static shared-memory-per-block limit, in bytes.
-     *
-     * Deliberately `cudaDevAttrMaxSharedMemoryPerBlock`, not the `...Optin`
-     * attribute: the fused-RK emitter requests STATIC `groupshared`, which the
-     * larger opt-in budget does not cover without a cudaFuncSetAttribute call.
-     * Falls back to the conservative 48 KiB when the query fails.
+     * @brief The device's static shared-memory-per-block limit, falling back to 48 KiB.
+     * Queries cudaDevAttrMaxSharedMemoryPerBlock, not the larger opt-in attribute: the fused-RK
+     * emitter requests static groupshared, which the opt-in budget does not cover without
+     * cudaFuncSetAttribute. Falls back to the conservative 48 KiB when the query fails.
+     * @return [long long] TODO
      */
     long long fusedSharedMemoryBudget() const override;
 
     /**
-     * @brief The device's streaming-multiprocessor count (fused occupancy probe).
+     * @brief The device's streaming-multiprocessor count, or 0 when the query fails.
+     * @return [int] TODO
      */
     int deviceMultiprocessorCount() const override;
 
     /**
-     * @brief Create the CUDA RNG backend of the device-RNG abstraction; engine
-     * selection follows system.rng_engine (philox default, curand opt-in).
+     * @brief Creates the CUDA RNG backend; the engine follows system.rng_engine.
+     * @return [std::unique_ptr<Compute::Device::RNG>] TODO
      */
     std::unique_ptr<Compute::Device::RNG> getRNG() override;
 
-    // The reduction verbs are not overridden here: they are backend-neutral on
-    // Dispatcher (source/backend/dispatcher.cpp). CUDA only supplies the Buffer
-    // they run on, through getBuffer().
-
     /**
-     * @brief Gather the per-subgrid buffers into one full grid (DSL kernel).
+     * @brief Gathers the per-subgrid buffers into one full grid.
+     * @param[in,out] full_grid [void*] TODO
+     * @param[in,out] subgrid_ptrs [void*] TODO
+     * @param[in] elem [DSL::VectorType] TODO
+     * @param[in] geometry [const HaloTransferGeometry&] TODO
+     * @param[in] stream [StreamHandle] TODO
      */
     void haloToFullGrid( void* full_grid, void* subgrid_ptrs, DSL::VectorType elem,
                          const HaloTransferGeometry& geometry, StreamHandle stream = nullptr ) override;
     /**
-     * @brief Scatter a full grid back into the halo-padded subgrids (DSL kernel).
+     * @brief Scatters a full grid back into the halo-padded subgrids.
+     * @param[in,out] full_grid [void*] TODO
+     * @param[in,out] subgrid_ptrs [void*] TODO
+     * @param[in] elem [DSL::VectorType] TODO
+     * @param[in] geometry [const HaloTransferGeometry&] TODO
+     * @param[in] stream [StreamHandle] TODO
      */
     void fullGridToHalos( void* full_grid, void* subgrid_ptrs, DSL::VectorType elem,
                           const HaloTransferGeometry& geometry, StreamHandle stream = nullptr ) override;
 
    protected:
     /**
-     * @brief Begin capturing kernel submissions into a CUDA graph.
+     * @brief Creates the capture stream and starts recording into a graph.
      */
     void beginPlanRecord() override;
     /**
-     * @brief End the capture, instantiate the graph and clear the dirty flag.
+     * @brief Ends the capture, instantiates the graph and clears the dirty flag.
+     * @note The node count is read into a local vector purely for the note; nothing else needs the nodes.
      */
     void endPlanRecord() override;
     /**
-     * @brief Launch the instantiated graph.
+     * @brief Launches the instantiated graph onto the plan stream.
      */
     void replayPlan() override;
     /**
-     * @brief Destroy the graph and its executable instance.
+     * @brief Destroys the graph, its instance and the capture stream.
+     * @note The cached argument lists reference the old subgrid pointer layouts, so they are dropped for
+     * the next record. The reduction scratch is a persistent Buffer and is not freed here.
      */
     void teardownPlan() override;
     /**
      * @brief The stream the recorded plan is captured on.
+     * @return [StreamHandle] TODO
      */
     StreamHandle planStream() override {
         return stream_;
     }
     /**
      * @brief Whether a graph has been instantiated and is replayable.
+     * @return [bool] TODO
      */
     bool planRecorded() const override {
         return graph_created_;
     }
 
     /**
-     * @brief Block until every submission made so far has completed.
+     * @brief Blocks until every submission made so far has completed.
      */
     void synchronizeDevice() override;
 
     /**
      * @brief CUDA timestamps are supported.
+     * @return [bool] TODO
      */
     bool supportsTimestamps() const override {
         return true;
     }
     /**
      * @brief Number of timestamp event slots available.
+     * @return [unsigned] TODO
      */
     unsigned timestampCapacity() const override;
     /**
-     * @brief Record timestamp event `index` onto the plan stream.
+     * @brief Records timestamp event @p index onto the plan stream.
+     * The event goes on the plan stream, never the default one, because recording on stream 0 while
+     * another stream is capturing makes the plan uncapturable. cudaEventRecordExternal is required
+     * during capture: without it the event becomes internal to the graph, usable only as a dependency
+     * between nodes, and an outside cudaEventElapsedTime reports 0.
+     * @param[in] index [unsigned] TODO
      */
     void recordTimestamp( unsigned index ) override;
     /**
      * @brief Whether a recording is in progress.
+     * @return [bool] TODO
      */
     bool planRecording() const override {
         return plan_recording_;
     }
     /**
-     * @brief Read elapsed times for `pair_count` timestamp pairs starting at `first`.
+     * @brief Reads elapsed times for @p pair_count timestamp pairs starting at @p first.
+     * @param[in] first [unsigned] TODO
+     * @param[in] pair_count [unsigned] TODO
+     * @param[in,out] out_us [std::vector<double>&] TODO
+     * @note A pair that was never recorded makes cudaEventElapsedTime fail rather than return a time;
+     * leaving that slot at zero is correct, since the pair simply did not run this step.
      */
     void resolveTimestampPairs( unsigned first, unsigned pair_count, std::vector<double>& out_us ) override;
 
    private:
-    /**
-     * @brief Timing events, grown on demand and reused. Recorded on the PLAN stream so
-     * stream capture turns them into event-record nodes: the graph then
-     * re-timestamps itself on every replay, which is what lets benchmarking keep
-     * the graph instead of bypassing it.
-     */
-    std::vector<cudaEvent_t> timestamps_;
+    std::vector<cudaEvent_t> timestamps_; ///< Timing event pool, grown on demand. Recorded on the plan stream so capture turns them into event-record nodes: the graph then re-timestamps itself on every replay, which lets benchmarking keep the graph.
     bool plan_recording_ = false; ///< true between beginPlanRecord and endPlanRecord
     /**
-     * @brief Grow the timestamp event pool to cover slot `index`.
+     * @brief Grows the timestamp event pool to cover slot @p index.
+     * @param[in] index [unsigned] TODO
+     * @note The events are created timing-enabled, which is the default: cudaEventDisableTiming would
+     * make them usable as dependencies only.
      */
     void ensureTimestamps( unsigned index );
 
-    /**
-     * @brief CUDA-graph state.
-     */
     bool            graph_created_ = false; ///< whether instance_ is instantiated
     cudaGraph_t     graph_         = nullptr; ///< the captured graph
     cudaGraphExec_t instance_      = nullptr; ///< the instantiated executable graph
@@ -183,4 +205,4 @@ class DispatcherCUDA final : public Dispatcher {
 
 };
 
-} // namespace PHOENIX
+}

@@ -1,3 +1,8 @@
+/**
+ * @file ptx_opcount.cpp
+ * @brief Counts the static instruction mix of a kernel from its PTX text.
+ */
+
 #include "backend/cuda/ptx_opcount.hpp"
 
 #include <cctype>
@@ -6,8 +11,14 @@ namespace PHOENIX {
 
 namespace {
 
-// True when `s` starts with `prefix` — PTX opcodes carry type suffixes
-// (`ld.global.f32`, `fma.rn.f64`), so matching is by stem, not equality.
+/**
+ * @brief Whether @p s starts with @p prefix.
+ * @param[in] s [const std::string&] TODO
+ * @param[in] prefix [const char*] TODO
+ * @return [bool] TODO
+ * @note PTX opcodes carry a type suffix (`ld.global.f32`, `fma.rn.f64`), so matching is by stem
+ * rather than equality.
+ */
 bool startsWith( const std::string& s, const char* prefix ) {
     std::size_t i = 0;
     for ( ; prefix[i]; ++i )
@@ -15,15 +26,19 @@ bool startsWith( const std::string& s, const char* prefix ) {
     return true;
 }
 
-// Only floating-point arithmetic counts toward fp_ops; PTX spells the type in
-// the suffix, so `add.s32` (an address computation) is excluded by this and
-// `add.f32` is not.
+/**
+ * @brief Whether an opcode is floating-point arithmetic.
+ * @param[in] op [const std::string&] TODO
+ * @return [bool] TODO
+ * @note The type is in the suffix, which keeps `add.s32` (an address computation) out of fp_ops
+ * while `add.f32` stays in.
+ */
 bool isFloat( const std::string& op ) {
     return op.find( ".f32" ) != std::string::npos || op.find( ".f64" ) != std::string::npos ||
            op.find( ".f16" ) != std::string::npos;
 }
 
-} // namespace
+}
 
 KernelCostStore::Cost countPtxOps( const std::string& ptx ) {
     KernelCostStore::Cost cost;
@@ -33,8 +48,6 @@ KernelCostStore::Cost countPtxOps( const std::string& ptx ) {
         std::size_t eol = ptx.find( '\n', pos );
         if ( eol == std::string::npos ) eol = ptx.size();
 
-        // First token of the line, skipping indentation and an optional
-        // predicate guard ("@%p1 add.f32 ...").
         std::size_t i = pos;
         while ( i < eol && std::isspace( (unsigned char)ptx[i] ) ) ++i;
         if ( i < eol && ptx[i] == '@' ) {
@@ -47,17 +60,13 @@ KernelCostStore::Cost countPtxOps( const std::string& ptx ) {
         if ( j > i ) {
             const std::string op = ptx.substr( i, j - i );
 
-            // Directives, labels and comments are not instructions.
             if ( op[0] != '.' && op[0] != '/' && op[0] != '{' && op[0] != '}' && op.back() != ':' ) {
                 if ( startsWith( op, "ld." ) ) {
-                    // Only global/generic traffic; ld.param and ld.shared do not
-                    // touch DRAM and would drown out the real loads.
                     if ( op.find( ".param" ) == std::string::npos && op.find( ".shared" ) == std::string::npos )
                         cost.loads++;
                 } else if ( startsWith( op, "st." ) ) {
                     if ( op.find( ".shared" ) == std::string::npos ) cost.stores++;
                 } else if ( startsWith( op, "fma." ) || startsWith( op, "mad." ) ) {
-                    // One instruction, two arithmetic operations.
                     if ( isFloat( op ) ) cost.fp_ops += 2;
                 } else if ( startsWith( op, "add." ) || startsWith( op, "sub." ) || startsWith( op, "mul." ) ||
                             startsWith( op, "div." ) || startsWith( op, "neg." ) || startsWith( op, "abs." ) ||
@@ -77,4 +86,4 @@ KernelCostStore::Cost countPtxOps( const std::string& ptx ) {
     return cost;
 }
 
-} // namespace PHOENIX
+}

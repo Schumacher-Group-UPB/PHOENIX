@@ -1,3 +1,8 @@
+/**
+ * @file topology_window.cpp
+ * @brief Topology window: vortex tracks and their charge, winding and orbit plots.
+ */
+
 #include "gui/windows/topology_window.hpp"
 
 #ifdef SFML_RENDER
@@ -33,23 +38,33 @@ namespace {
 
 constexpr int kMaxPlotSamples = 4000; ///< cap copied samples to keep the GUI smooth
 
-const char* kProcessing[] = { "complex", "abs", "abs2", "re", "im", "arg" };
+const char* kProcessing[] = { "complex", "abs", "abs2", "re", "im", "arg" }; ///< TODO
 
-/** @brief Copy the trailing @p cap samples of a double series. */
+/**
+ * @brief Copy the trailing @p cap samples of a double series.
+ * @param[in] src [const std::vector<double>&] TODO
+ * @param[in] cap [int] TODO
+ * @param[in,out] out [std::vector<double>&] TODO
+ */
 void tailDoubles( const std::vector<double>& src, int cap, std::vector<double>& out ) {
     const int n     = (int)src.size();
     const int start = std::max( 0, n - cap );
     out.assign( src.begin() + start, src.end() );
 }
 
-/** @brief Format one double with a printf spec. */
+/**
+ * @brief Format one double with a printf spec.
+ * @param[in] v [double] TODO
+ * @param[in] spec [const char*] TODO
+ * @return [std::string] TODO
+ */
 std::string fmtDouble( double v, const char* spec ) {
     char b[64];
     std::snprintf( b, sizeof( b ), spec, v );
     return std::string( b );
 }
 
-} // namespace
+}
 
 void TopologyWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
@@ -65,8 +80,6 @@ void TopologyWindow::render( GuiContext& ctx ) {
 
     auto* eng = ctx.analysisEngine();
 
-    // When the selection changes, load that track's spec into the form so it can
-    // be edited in place (Apply to selected); Add then clones the form settings.
     if ( eng && selected_ != loaded_selected_ ) {
         PHOENIX::Analysis::TopologyTrackSpec s;
         if ( eng->topologySpecAt( selected_, s ) ) {
@@ -87,7 +100,6 @@ void TopologyWindow::render( GuiContext& ctx ) {
         loaded_selected_ = selected_;
     }
 
-    // --- group bodies (moved verbatim from the former sections) -------------
     auto body_source = [&]() {
     if ( ctx.matrices.count() > 0 ) {
         matrix_ = std::clamp( matrix_, 0, ctx.matrices.count() - 1 );
@@ -236,7 +248,6 @@ void TopologyWindow::render( GuiContext& ctx ) {
 
     ImGui::Separator();
 
-    // --- track list ---
     selected_ = std::clamp( selected_, 0, eng->topologyCount() - 1 );
     int remove_row = -1;
     if ( ImGui::BeginListBox( "##topo_list", ImVec2( -1.f, 80.f ) ) ) {
@@ -264,13 +275,11 @@ void TopologyWindow::render( GuiContext& ctx ) {
     if ( remove_row >= 0 ) {
         ctx.tracked_topologies.remove( ctx, remove_row );
         selected_        = std::max( 0, selected_ - 1 );
-        loaded_selected_ = -2; // reload the (different) selected spec next frame
-        // The engine list shrank; the snapshot/plots below would be stale.
+        loaded_selected_ = -2;
         endWindow();
         return;
     }
 
-    // --- snapshot the selected track under the display lock ---
     std::vector<double> times, total_charge, vortex_count, winding;
     std::vector<std::vector<PHOENIX::Analysis::Vortex>> vortices;
     std::vector<PHOENIX::Analysis::VortexTrack>         tracks;
@@ -298,7 +307,6 @@ void TopologyWindow::render( GuiContext& ctx ) {
     }
     if ( !have ) { ImGui::TextDisabled( "No samples yet." ); endWindow(); return; }
 
-    // Plot 1: net charge and vortex count.
     (void)autoscaleButtons( "##topo_charge_auto", charge_follow_ );
     if ( ImPlot::BeginPlot( "##topo_charge", ImVec2( -1.f, 200.f ) ) ) {
         ImPlotAxisFlags xf = 0, yf = 0;
@@ -314,8 +322,6 @@ void TopologyWindow::render( GuiContext& ctx ) {
         ImPlot::EndPlot();
     }
 
-    // Plot 2: the boundary-loop winding (region loop, or the whole grid's outer
-    // loop for a whole-matrix track).
     (void)autoscaleButtons( "##topo_winding_auto", winding_follow_ );
     if ( ImPlot::BeginPlot( "##topo_winding", ImVec2( -1.f, 150.f ) ) ) {
         ImPlotAxisFlags xf = 0, yf = 0;
@@ -328,7 +334,6 @@ void TopologyWindow::render( GuiContext& ctx ) {
         ImPlot::EndPlot();
     }
 
-    // Latest-vortex table of the newest sample.
     if ( !vortices.empty() ) {
         ImGui::Text( "Latest vortices (t = %.3f ps)", times.back() );
         if ( ImGui::BeginTable( "##topo_vtx", 3,
@@ -348,8 +353,6 @@ void TopologyWindow::render( GuiContext& ctx ) {
         }
     }
 
-    // Trajectory scatter: one point cloud per continuity track, coloured by
-    // charge sign (positive red, negative blue).
     (void)toggleChip( "Show trajectories##topo_tracks", show_tracks_, Theme::accent() );
     if ( show_tracks_ ) {
         ImGui::SameLine();
@@ -384,7 +387,6 @@ void TopologyWindow::render( GuiContext& ctx ) {
 
     (void)toggleChip( "Overlay vortices##topo_ovl", ctx.tracked_topologies.show_overlay, Theme::accent() );
 
-    // --- Export CSV ---
     auto body_export = [&]() {
     if ( ghostButton( "Export CSV##topo_exp" ) ) {
         auto&       sys = ctx.system();
@@ -431,6 +433,6 @@ void TopologyWindow::render( GuiContext& ctx ) {
     endWindow();
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

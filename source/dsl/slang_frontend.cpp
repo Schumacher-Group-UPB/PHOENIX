@@ -1,3 +1,8 @@
+/**
+ * @file slang_frontend.cpp
+ * @brief Invokes slangc and post-processes its output for the requested target.
+ */
+
 #include "dsl/slang_frontend.hpp"
 
 #include <cstdio>
@@ -12,11 +17,22 @@ namespace PHOENIX::DSL {
 
 namespace {
 
+/**
+ * @brief True when @p path can be opened for reading.
+ * @param[in] path [const std::string&] TODO
+ * @return [bool] TODO
+ */
 bool fileExists( const std::string& path ) {
     std::ifstream f( path, std::ios::binary );
     return f.good();
 }
 
+/**
+ * @brief Writes @p text to @p path.
+ * @param[in] path [const std::string&] TODO
+ * @param[in] text [const std::string&] TODO
+ * @throws std::runtime_error TODO
+ */
 void writeFile( const std::string& path, const std::string& text ) {
     std::ofstream f( path, std::ios::binary );
     if ( !f )
@@ -24,6 +40,11 @@ void writeFile( const std::string& path, const std::string& text ) {
     f << text;
 }
 
+/**
+ * @brief Reads @p path as text; empty when it cannot be opened.
+ * @param[in] path [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string readTextFile( const std::string& path ) {
     std::ifstream f( path, std::ios::binary );
     if ( !f ) return {};
@@ -32,31 +53,29 @@ std::string readTextFile( const std::string& path ) {
     return ss.str();
 }
 
+/**
+ * @brief Reads @p path as bytes; empty when it cannot be opened.
+ * @param[in] path [const std::string&] TODO
+ * @return [std::vector<std::uint8_t>] TODO
+ */
 std::vector<std::uint8_t> readBinaryFile( const std::string& path ) {
     std::ifstream f( path, std::ios::binary );
     if ( !f ) return {};
     return std::vector<std::uint8_t>( std::istreambuf_iterator<char>( f ), std::istreambuf_iterator<char>() );
 }
 
-// CUDA-target codegen hints that Slang does not emit itself.
-//
-// Slang lowers `[numthreads(N)]` into the launch configuration but writes no
-// `__launch_bounds__`, and it wraps every buffer in a by-value `StructuredBuffer`
-// whose `T* data` member carries no `__restrict__`. Both are recoverable with a
-// small, deterministic textual pass over the CUDA C++ translation:
-//
-//   - `__launch_bounds__(N)` tells ptxas the real block size, so it can size
-//     registers for the occupancy the launch actually allows. Without it ptxas
-//     must assume the device maximum block, which biases it toward more
-//     registers per thread (and fewer resident blocks) than this launch needs.
-//   - `__restrict__` on the StructuredBuffer data member lets NVRTC prove the
-//     distinct buffer params do not alias, which is what lets it CSE the
-//     repeated uniform scalar loads across a store to an output buffer.
-//
-// Applied only for the CUDA target: neither spelling is valid Slang/SPIR-V, and
-// the Vulkan path consumes the SPIR-V module, not this text. The pass is a pure
-// function of the emitted source, so the disk-cache key (which hashes the
-// emitted Slang source) stays correct.
+/**
+ * @brief Adds the CUDA codegen hints Slang does not emit.
+ * Slang writes no `__launch_bounds__` and no `__restrict__` on the
+ * `StructuredBuffer::data` member, so a deterministic textual pass adds both: the
+ * former lets ptxas size registers for the real block size instead of the device
+ * maximum, the latter lets NVRTC prove distinct buffers do not alias and CSE uniform
+ * scalar loads. Applied only for the CUDA target, since neither spelling is valid for
+ * SPIR-V, and it is a pure function of the emitted source so the cache key stays right.
+ * @param[in] cu [std::string] TODO
+ * @param[in] kernel [const DslKernel&] TODO
+ * @return [std::string] TODO
+ */
 std::string injectCudaCodegenHints( std::string cu, const DslKernel& kernel ) {
     if ( const auto it = kernel.defines.find( "PHOENIX_BLOCK_SIZE" ); it != kernel.defines.end() ) {
         const std::string needle = "extern \"C\" __global__ void " + kernel.entry_name + "(";
@@ -68,8 +87,6 @@ std::string injectCudaCodegenHints( std::string cu, const DslKernel& kernel ) {
         }
     }
 
-    // __restrict__ on the StructuredBuffer data member. Anchor on the template
-    // definition so the (unrelated) other `T* data;` members are untouched.
     const std::string struct_anchor = "struct StructuredBuffer\n{";
     const std::size_t s = cu.find( struct_anchor );
     if ( s != std::string::npos ) {
@@ -81,7 +98,7 @@ std::string injectCudaCodegenHints( std::string cu, const DslKernel& kernel ) {
     return cu;
 }
 
-} // namespace
+}
 
 const char* slangTargetName( SlangTarget target ) {
     return target == SlangTarget::SpirV ? "spirv" : "cuda";
@@ -105,10 +122,6 @@ SlangOutput runSlang( const DslKernel& kernel, const JitToolchain& tool, SlangTa
     std::string cmd = tool.slangc;
     cmd += " -target ";
     cmd += slangTargetName( target );
-    // -line-directive-mode none keeps the emitted CUDA free of #line directives
-    // pointing at the scratch file; harmless (and equally wanted) for SPIR-V.
-    // No -I: the prelude is baked into kernel.source (see skeleton.cpp), so the
-    // emitted source is self-contained and no prelude directory ships.
     cmd += " -line-directive-mode none";
     if ( want_reflection ) cmd += " -reflection-json \"" + refl_path + "\"";
     cmd += " -o \"" + out_path + "\" \"" + slang_path + "\"";
@@ -128,4 +141,4 @@ SlangOutput runSlang( const DslKernel& kernel, const JitToolchain& tool, SlangTa
     return out;
 }
 
-} // namespace PHOENIX::DSL
+}

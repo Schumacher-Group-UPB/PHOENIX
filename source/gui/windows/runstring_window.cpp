@@ -1,3 +1,8 @@
+/**
+ * @file runstring_window.cpp
+ * @brief Reads back the current system state as a re-runnable CLI command line.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/windows/runstring_window.hpp"
@@ -25,7 +30,6 @@ void RunstringWindow::render( GuiContext& ctx ) {
         return;
     }
 
-    // Populate on first open so the Copy button never copies an empty cache.
     if ( buf_.empty() )
         refresh( ctx.system() );
 
@@ -47,6 +51,6 @@ void RunstringWindow::render( GuiContext& ctx ) {
     endWindow();
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

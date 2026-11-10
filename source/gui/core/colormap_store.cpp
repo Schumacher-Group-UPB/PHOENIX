@@ -1,3 +1,8 @@
+/**
+ * @file colormap_store.cpp
+ * @brief Palette loading and the index mapping into the ImPlot and ImPlot3D colormap tables.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/core/colormap_store.hpp"
@@ -21,11 +26,8 @@
 
 namespace PHOENIX::Gui {
 
-// The "auto" colormap defaults: index 0 = vik (amplitude), 1 = viko (phase).
-// Single definition used by resolve() and the plot-library id mapping so a
-// reorder of build() can never silently break auto.
-constexpr int kAutoAmplitude = 0;
-constexpr int kAutoPhase     = 1;
+constexpr int kAutoAmplitude = 0; ///< Palette indices that "auto" resolves to: vik for amplitude, viko for phase. Shared by resolve() and the plot-library id mapping so that reordering build() cannot silently change what auto means.
+constexpr int kAutoPhase     = 1; ///< TODO
 
 void ColormapStore::build() {
     auto add = [&]( const char* name, const auto& data ) {
@@ -47,8 +49,6 @@ void ColormapStore::build() {
 }
 
 void ColormapStore::registerWithPlotLibs() {
-    // Both plot libraries take the same (name, colors, count, qualitative)
-    // arguments — sample each palette once and feed both via a callback.
     constexpr int kSamples = 256;
     auto registerAll = [&]( auto&& addColormap ) {
         std::vector<ImVec4> cols;
@@ -68,10 +68,6 @@ void ColormapStore::registerWithPlotLibs() {
         }
     };
 
-    // Called once per render surface (each has its own plot contexts, and
-    // colormap ids are per-context). Every context starts from the same set of
-    // builtins and registers the same palettes in the same order, so the base
-    // indices are identical everywhere and a single stored value stays valid.
     const int implot3d_base = ImPlot3D::GetColormapCount();
     const int implot_base   = ImPlot::GetColormapCount();
     assert( ( implot3d_base_ < 0 || implot3d_base_ == implot3d_base ) &&
@@ -127,6 +123,6 @@ bool ColormapStore::combo( const char* id, int& colormap_idx ) const {
     return changed;
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

@@ -1,3 +1,8 @@
+/**
+ * @file matrix_stats.cpp
+ * @brief Strided matrix statistics scanning and envelope temporal sums.
+ */
+
 #include "analysis/matrix_stats.hpp"
 
 #include <algorithm>
@@ -90,4 +95,4 @@ void MatrixStatsSeries::clear() {
     min_re.clear(); max_re.clear(); min_im.clear(); max_im.clear(); mean_abs.clear();
 }
 
-} // namespace PHOENIX::Analysis
+}

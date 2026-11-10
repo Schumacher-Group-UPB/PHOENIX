@@ -1,13 +1,7 @@
-// integrator_plan_test.cpp — host-only unit tests for the generated stage
-// sequences (include/solver/iterator/step_plan.hpp).
-//
-// The hard correctness gate for D1 Step 1: for each representative scheme the
-// generated fixed/adaptive StepPlan must equal the pre-D1 hand-unrolled
-// sequence. The expected sequences below are transcribed from the legacy
-// source/solver/iterator/*.cpp bodies, so this test pins functional equivalence
-// independently of the generated code.
-//
-// No CUDA, no Vulkan, no device: the generator is host-only by construction.
+/**
+ * @file integrator_plan_test.cpp
+ * @brief Pins the generated step plans against the hand-unrolled stage sequences of each scheme.
+ */
 
 #include <cstdio>
 #include <iomanip>
@@ -32,12 +26,18 @@ static int g_checks = 0;
         }                                                               \
     } while ( 0 )
 
+/**
+ * @brief Formats a coefficient with enough digits to compare stage weights exactly.
+ */
 static std::string fmt( double v ) {
     std::ostringstream os;
     os << std::setprecision( 17 ) << v;
     return os.str();
 }
 
+/**
+ * @brief Formats a weight row as a bracketed list.
+ */
 static std::string fmtVec( const std::vector<double>& w ) {
     std::string s = "[";
     for ( std::size_t i = 0; i < w.size(); ++i ) {
@@ -48,6 +48,9 @@ static std::string fmtVec( const std::vector<double>& w ) {
     return s;
 }
 
+/**
+ * @brief Renders a plan's actions in the textual form the expected sequences use.
+ */
 static std::string describe( const StepPlan& p ) {
     std::ostringstream os;
     for ( std::size_t i = 0; i < p.actions.size(); ++i ) {
@@ -71,9 +74,12 @@ static std::string describe( const StepPlan& p ) {
     return os.str();
 }
 
-// A dispatch target that records the verb call order in the same textual format
-// as describe(), so dispatching a plan can be compared against the legacy
-// sequence directly. The member templates mirror Dispatcher's step verbs.
+/**
+ * @brief Dispatch target recording the verb call order in the same text as describe().
+ * @par Implementation
+ * The member templates mirror the dispatcher's step verbs, so a plan's dispatch order can be
+ * compared with its expected legacy sequence directly.
+ */
 struct FakeDispatch {
     std::string trace;
     bool first = true;
@@ -104,16 +110,18 @@ struct FakeDispatch {
     }
 };
 
-// Dispatch a generated plan through the runtime-index bridge and return the
-// recorded verb call order.
+/**
+ * @brief Dispatches a generated plan through the runtime-index bridge and returns the recorded trace.
+ */
 static std::string dispatchTrace( const StepPlan& plan ) {
     FakeDispatch target;
     dispatchPlan( target, plan );
     return target.trace;
 }
 
-// --- scheme fixtures (coefficients transcribed from the legacy iterators) ---
-
+/**
+ * @brief Classical fourth-order Runge-Kutta as a fixed-step scheme.
+ */
 static SchemeSpec rk4Spec() {
     SchemeSpec s;
     s.tableau.order = 4;
@@ -125,6 +133,9 @@ static SchemeSpec rk4Spec() {
     return s;
 }
 
+/**
+ * @brief Heun's second-order method as a fixed-step scheme.
+ */
 static SchemeSpec heun2Spec() {
     SchemeSpec s;
     s.tableau.order = 2;
@@ -136,6 +147,9 @@ static SchemeSpec heun2Spec() {
     return s;
 }
 
+/**
+ * @brief A single-stage first-order scheme, the narrowest plan shape.
+ */
 static SchemeSpec newtonSpec() {
     SchemeSpec s;
     s.tableau.order = 1;
@@ -147,6 +161,9 @@ static SchemeSpec newtonSpec() {
     return s;
 }
 
+/**
+ * @brief Cash-Karp 5(4) as an adaptive scheme whose pair needs no extra stage.
+ */
 static SchemeSpec cashKarpSpec() {
     SchemeSpec s;
     s.tableau.order = 5;
@@ -165,6 +182,9 @@ static SchemeSpec cashKarpSpec() {
     return s;
 }
 
+/**
+ * @brief Dormand-Prince 5(4) as an adaptive scheme that reuses the last stage as the error estimate.
+ */
 static SchemeSpec dp45Spec() {
     SchemeSpec s;
     s.tableau.order = 5;
@@ -187,6 +207,9 @@ static SchemeSpec dp45Spec() {
     return s;
 }
 
+/**
+ * @brief Bogacki-Shampine 3(2) as an adaptive scheme with an extra stage.
+ */
 static SchemeSpec bogackiSpec() {
     SchemeSpec s;
     s.tableau.order = 3;
@@ -201,8 +224,9 @@ static SchemeSpec bogackiSpec() {
     return s;
 }
 
-// --- expected-sequence builders (independent of buildPlan) ---
-
+/**
+ * @brief Builds the expected `CalculateK`/`IntermediateSum` run up to the given stage.
+ */
 static std::string prefix( const SchemeSpec& s, int up_to ) {
     const RKTableau& t = s.tableau;
     std::ostringstream os;
@@ -216,8 +240,9 @@ static std::string prefix( const SchemeSpec& s, int up_to ) {
     return os.str();
 }
 
-// --- tests ---
-
+/**
+ * @brief Pins the fixed-step plans of every representative scheme, including the truncated embedded row.
+ */
 static void testFixedSequences() {
     std::printf( "-- unit: fixed-step generated sequences --\n" );
 
@@ -231,13 +256,11 @@ static void testFixedSequences() {
     CHECK( describe( buildPlan( heun, false ) ) == heun_expected, "Heun2 fixed sequence" );
     CHECK( dispatchTrace( buildPlan( heun, false ) ) == heun_expected, "Heun2 fixed dispatch order" );
 
-    // Single-stage edge: the lone CalculateK reads Current, not Buffer.
     const SchemeSpec newton = newtonSpec();
     const std::string newton_expected = "K1(" + fmt( 0.0 ) + ",C);F1" + fmtVec( newton.tableau.b );
     CHECK( describe( buildPlan( newton, false ) ) == newton_expected, "Newton single-stage role" );
     CHECK( dispatchTrace( buildPlan( newton, false ) ) == newton_expected, "Newton single-stage dispatch order" );
 
-    // Fixed run of an embedded pair uses the truncated solution row.
     const SchemeSpec dp = dp45Spec();
     const std::string dp_expected = prefix( dp, 6 ) + ";F6" + fmtVec( RKTableau::firstN( dp.tableau.b, 6 ) );
     CHECK( describe( buildPlan( dp, false ) ) == dp_expected, "DP45 fixed sequence (firstN(b,6))" );
@@ -249,6 +272,9 @@ static void testFixedSequences() {
     CHECK( dispatchTrace( buildPlan( bs, false ) ) == bs_expected, "Bogacki fixed dispatch order" );
 }
 
+/**
+ * @brief Pins the adaptive plan for a pair whose error estimate needs no extra stage.
+ */
 static void testAdaptiveNoExtraStage() {
     std::printf( "-- unit: adaptive no-extra-stage sequences --\n" );
 
@@ -259,6 +285,9 @@ static void testAdaptiveNoExtraStage() {
     CHECK( buildPlan( ck, true ).adaptive, "CashKarp adaptive flag" );
 }
 
+/**
+ * @brief Pins the adaptive plan for a pair that adds a stage and re-sums the truncated row.
+ */
 static void testAdaptiveExtraStage() {
     std::printf( "-- unit: adaptive extra-stage sequences --\n" );
 
@@ -283,10 +312,14 @@ static void testAdaptiveExtraStage() {
     CHECK( dispatchTrace( buildPlan( bs, true ) ) == expected_bs, "Bogacki adaptive dispatch order" );
 }
 
+/**
+ * @brief Pins the stage-count bound: the widest scheme fits, one stage past it throws.
+ * @par Implementation
+ * NSRK78 is the widest real scheme at 13 stages, so it doubles as the bound's fixture.
+ */
 static void testStageBound() {
     std::printf( "-- unit: stage-count bound --\n" );
 
-    // NSRK78 is the widest real scheme (13 stages); it must fit the bound.
     SchemeSpec nsrk;
     nsrk.tableau.order = 8;
     nsrk.tableau.embedded_order = 7;
@@ -303,7 +336,6 @@ static void testStageBound() {
     CHECK( dispatchTrace( p ) == describe( p ), "NSRK78 dispatch order matches the plan" );
     CHECK( dispatchTrace( p ).find( "K13(" ) != std::string::npos, "NSRK78 dispatch reaches stage 13" );
 
-    // One past the bound must throw, not silently truncate.
     SchemeSpec too_wide = nsrk;
     too_wide.tableau.c.assign( 17, 0.0 );
     too_wide.tableau.b.assign( 17, 1.0 / 17.0 );
@@ -317,8 +349,6 @@ static void testStageBound() {
     }
     CHECK( threw, "17-stage scheme throws at buildPlan" );
 
-    // A hand-built over-index action must also fail loudly at dispatch, not
-    // silently no-op.
     StageAction bad;
     bad.verb = StageVerb::CalculateK;
     bad.index = kMaxStagesSupported + 1;
@@ -333,6 +363,9 @@ static void testStageBound() {
     CHECK( target.trace.empty(), "over-index dispatch records nothing" );
 }
 
+/**
+ * @brief Runs every plan case and returns non-zero on any failed check.
+ */
 int main() {
     std::printf( "PHOENIX integrator plan test\n" );
     testFixedSequences();

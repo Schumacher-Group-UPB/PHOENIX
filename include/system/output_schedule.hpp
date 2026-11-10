@@ -4,26 +4,8 @@
  * @file output_schedule.hpp
  * @brief Per-channel output/measurement cadences.
  *
- * The single `--output every <X[unit]>` cycle used to drive the GUI matrix
- * download, the scalar cache, history matrices and every analysis sample. This
- * splits that one clock into independent channels:
- *
- *    gui      full display-set device->host download (matrix panels)
- *    points   point tracks
- *    cuts     line cuts / kymographs
- *    stats    min/max reductions + the `scalar` time series
- *    history  history-matrix snapshots
- *    series   periodic full-matrix series (`--output interval`)
- *
- * A leading cadence clause (`--output every 5 ps`) is the global default; a
- * channel clause (`--output points every 1 ps`) overrides that one channel.
- * `effective()` resolves an unset channel to the global cadence.
- *
- * A `ps` cadence lands only *around* its interval by default; appending the
- * `exactly` keyword (`--output every 1 ps exactly`) makes the integrator shorten
- * one step so the run hits every output time exactly (Cadence::exact).
- *
- * Host-only and backend-neutral; it must stay free of CUDA and solver types.
+ * A leading `--output every <X>` clause sets the global default; a clause naming a channel
+ * overrides that one channel and leaves the rest inheriting the global cadence.
  */
 
 #include <array>
@@ -34,13 +16,18 @@
 
 namespace PHOENIX {
 
-/** @brief The independent output/measurement channels. */
+/**
+ * @brief The independent output/measurement channels.
+ */
 enum class OutputChannel { Gui, Points, Cuts, Stats, History, Series, Count };
 
-/** @brief Number of OutputChannel values. */
-inline constexpr int kOutputChannelCount = static_cast<int>( OutputChannel::Count );
+inline constexpr int kOutputChannelCount = static_cast<int>( OutputChannel::Count ); ///< Number of OutputChannel values.
 
-/** @brief Canonical lowercase CLI spelling of a channel. */
+/**
+ * @brief Canonical lowercase CLI spelling of a channel.
+ * @param[in] c [OutputChannel] TODO
+ * @return [const char*] TODO
+ */
 inline const char* outputChannelName( OutputChannel c ) {
     switch ( c ) {
         case OutputChannel::Gui:     return "gui";
@@ -55,8 +42,10 @@ inline const char* outputChannelName( OutputChannel c ) {
 }
 
 /**
- * @brief Parse a channel token. Accepts the canonical spelling plus a few
- *        aliases; returns false (leaving @p out untouched) for anything else.
+ * @brief Parse a channel token, accepting the canonical spelling plus a few aliases.
+ * @param[in] s [const std::string&] TODO
+ * @param[in,out] out [OutputChannel&] Left untouched when @p s is not recognised.
+ * @return [bool] false for an unrecognised token.
  */
 inline bool parseOutputChannel( const std::string& s, OutputChannel& out ) {
     if ( s == "gui" || s == "display" || s == "download" ) { out = OutputChannel::Gui; return true; }
@@ -68,7 +57,11 @@ inline bool parseOutputChannel( const std::string& s, OutputChannel& out ) {
     return false;
 }
 
-/** @brief True when @p s is a recognized channel token. */
+/**
+ * @brief True when @p s is a recognized channel token.
+ * @param[in] s [const std::string&] TODO
+ * @return [bool] TODO
+ */
 inline bool isOutputChannelToken( const std::string& s ) {
     OutputChannel c;
     return parseOutputChannel( s, c );
@@ -76,35 +69,50 @@ inline bool isOutputChannelToken( const std::string& s ) {
 
 /**
  * @brief The global cadence plus per-channel overrides.
- *
- * A channel is "inherited" while its `overridden` flag is false; editing a
- * channel sets its flag and stores an explicit cadence.
+ * @note A channel is inherited until an edit sets its `overridden` flag and stores an
+ * explicit cadence.
  */
 struct OutputSchedule {
     Cadence global{ 0.5, CadenceUnit::Seconds, true };            ///< `--output every X UNIT` default
     std::array<Cadence, kOutputChannelCount> channel{};           ///< per-channel override cadences
     std::array<bool, kOutputChannelCount> overridden{};           ///< whether channel[i] is used
 
-    /** @brief The cadence a channel actually runs at (override or global). */
+    /**
+     * @brief The cadence a channel actually runs at (override or global).
+     * @param[in] c [OutputChannel] TODO
+     * @return [const Cadence&] TODO
+     */
     const Cadence& effective( OutputChannel c ) const {
         const int i = static_cast<int>( c );
         return overridden[static_cast<std::size_t>( i )] ? channel[static_cast<std::size_t>( i )]
                                                           : global;
     }
-    /** @brief Whether a channel has an explicit override. */
+    /**
+     * @brief Whether a channel has an explicit override.
+     * @param[in] c [OutputChannel] TODO
+     * @return [bool] TODO
+     */
     bool isOverridden( OutputChannel c ) const {
         return overridden[static_cast<std::size_t>( static_cast<int>( c ) )];
     }
-    /** @brief Set a channel's explicit cadence. */
+    /**
+     * @brief Set a channel's explicit cadence.
+     * @param[in] c [OutputChannel] TODO
+     * @param[in] cad [const Cadence&] TODO
+     */
     void set( OutputChannel c, const Cadence& cad ) {
         const auto i = static_cast<std::size_t>( static_cast<int>( c ) );
         channel[i] = cad;
         overridden[i] = true;
     }
-    /** @brief Drop a channel's override so it inherits the global cadence. */
+    /**
+     * @brief Drop a channel's override so it inherits the global cadence.
+     * @param[in] c [OutputChannel] TODO
+     */
     void clear( OutputChannel c ) {
         overridden[static_cast<std::size_t>( static_cast<int>( c ) )] = false;
     }
 };
 
-} // namespace PHOENIX
+}
+

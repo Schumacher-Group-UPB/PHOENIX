@@ -41,6 +41,7 @@ set(PHOENIX_EXE_SUFFIX "" CACHE STRING "Suffix appended to the executable name (
 string(APPEND EXE_NAME "${PHOENIX_EXE_SUFFIX}")
 
 include(cmake/summary.cmake)
+include(cmake/docs.cmake)
 include(cmake/target_gpu.cmake)
 include(cmake/target_dsl_prelude_test.cmake)
 include(cmake/target_print_test.cmake)

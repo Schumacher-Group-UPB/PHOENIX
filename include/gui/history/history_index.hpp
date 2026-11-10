@@ -20,7 +20,9 @@ class FileHandler;
 
 namespace PHOENIX::Gui {
 
-/** @brief One history-matrix frame discovered on disk. */
+/**
+ * @brief One history-matrix frame discovered on disk.
+ */
 struct HistoryFrame {
     std::string key;         ///< e.g. "wavefunction_plus"
     double      t  = 0;      ///< simulation time from the file header / name
@@ -30,56 +32,89 @@ struct HistoryFrame {
 };
 
 /**
- * @brief Lazy index over PHOENIX history-matrix files (the matrices/<batch>/ subfolder).
- * scan() reads only the header of every `.txt`/`.npy`/`.ash` file (cheap);
- * matrix data is loaded on demand via loadFrame(). Physical geometry is not in a
- * binary header, so it is supplied by the caller (the run's grid); a `.txt`
- * header carries its own. Kept independent of the viewer UI so the
- * diff/derivative/multi-frame work can reuse the same data layer.
+ * @brief Lazy index over PHOENIX history-matrix files (the matrices/<batch>/ folder).
+ *
+ * scan() reads only the header of each `.txt`/`.npy`/`.ash` file; matrix data is
+ * loaded on demand. Physical geometry is not in a binary header, so the caller
+ * supplies it; a `.txt` header carries its own. Independent of the viewer UI so
+ * diff, derivative and multi-frame work can reuse the same data layer.
  */
 class HistoryIndex {
    public:
     /**
-     * @brief Scan a directory for history matrices; clears previous contents.
-     * @param dir  the `matrices/<batch>/` folder.
-     * @param Lx,Ly,dx,dy  fallback geometry for binary frames (no header).
-     * @return the number of frames found (0 when the dir is missing/empty).
+     * @brief Indexes every matrix file in @p dir without reading its data.
+     * Shape and complexity come from a cheap header probe, never from the data. A
+     * text header also carries geometry and time; a binary file carries neither, so
+     * the caller's grid geometry is used and the time is taken from the filename.
+     * The key is the stem up to its last underscore, because keys contain underscores
+     * themselves, and the suffix must parse as a complete number.
+     * @param[in] dir [const std::string&] The `matrices/<batch>/` folder.
+     * @param[in] Lx [double] Fallback geometry for binary frames, which have no header.
+     * @param[in] Ly [double] Fallback geometry for binary frames, which have no header.
+     * @param[in] dx [double] Fallback geometry for binary frames, which have no header.
+     * @param[in] dy [double] Fallback geometry for binary frames, which have no header.
+     * @return [int] The number of frames found, 0 when the directory is missing or empty.
      */
     int scan( const std::string& dir, double Lx = 0, double Ly = 0, double dx = 0, double dy = 0 );
 
-    /** @brief All discovered frames, sorted by (key, t). */
+    /**
+     * @brief All discovered frames, sorted by (key, t).
+     * @return [const std::vector<HistoryFrame>&] TODO
+     */
     const std::vector<HistoryFrame>& frames() const { return frames_; }
 
-    /** @brief Sorted unique matrix keys (e.g. "wavefunction_plus", "reservoir_plus"). */
+    /**
+     * @brief Lists the distinct matrix keys in map order.
+     * @return [std::vector<std::string>] TODO
+     */
     [[nodiscard]] std::vector<std::string> keys() const;
 
-    /** @brief Number of frames stored under @p key. */
+    /**
+     * @brief Number of consecutive frames recorded under @p key.
+     * @param[in] key [const std::string&] TODO
+     * @return [int] TODO
+     */
     int frameCount( const std::string& key ) const;
 
     /**
-     * @brief Index into the key's frames (sorted by time).
-     * @return nullptr on invalid index.
+     * @brief Returns the frame at @p index within @p key's run, or null when out of range.
+     * @param[in] key [const std::string&] TODO
+     * @param[in] index [int] TODO
+     * @return [const HistoryFrame*] nullptr on invalid index.
      */
     [[nodiscard]] const HistoryFrame* frameAt( const std::string& key, int index ) const;
 
     /**
-     * @brief Load a frame's full complex data (Nc*Nr complex values: the real block
-     * followed by the imaginary block).
-     * @return false on read failure.
+     * @brief Loads a frame's full complex data: Nc*Nr values, the real block followed
+     * by the imaginary block.
+     * @param[in] fh [const FileHandler&] TODO
+     * @param[in] f [const HistoryFrame&] TODO
+     * @param[in,out] out [std::vector<Type::complex>&] TODO
+     * @return [bool] false when the element count is unusable or the read fails.
      */
     [[nodiscard]] bool loadFrame( const FileHandler& fh, const HistoryFrame& f, std::vector<Type::complex>& out ) const;
 
     /**
-     * @brief Asynchronous equivalents: thin forwarders to FileHandler's read pool that
-     * compute Nc*Nr from the frame (so the loader never re-parses the header)
-     * and apply the kMaxFrameElements guard. requestFrame never blocks; the
-     * returned shared future becomes ready when the read completes. Prefetched
-     * paths already cached or in flight are ignored.
+     * @brief The asynchronous equivalent: a forwarder to FileHandler's read pool.
+     *
+     * Computes Nc*Nr from the frame, so the loader never re-parses the header, and
+     * applies the kMaxFrameElements guard. Never blocks: the returned shared future
+     * becomes ready when the read completes. Paths already cached or in flight are
+     * ignored.
+     * @param[in] fh [const FileHandler&] TODO
+     * @param[in] f [const HistoryFrame&] TODO
+     * @return [std::shared_future<std::shared_ptr<const FileHandler::LoadResult>>] TODO
      */
     [[nodiscard]] std::shared_future<std::shared_ptr<const FileHandler::LoadResult>>
         requestFrame( const FileHandler& fh, const HistoryFrame& f ) const;
 
-    /** @brief Queue asynchronous loads for several frames at once. */
+    /**
+     * @brief Queues reads for a list of frames in one call.
+     * The element count is taken from the first frame, so a prefetch batch is assumed
+     * to hold frames of one grid; the guard on that count also covers the whole batch.
+     * @param[in] fh [const FileHandler&] TODO
+     * @param[in] fs [const std::vector<const HistoryFrame*>&] TODO
+     */
     void prefetchFrames( const FileHandler& fh, const std::vector<const HistoryFrame*>& fs ) const;
 
    private:
@@ -87,7 +122,7 @@ class HistoryIndex {
     std::map<std::string, size_t> key_offsets_;           ///< key -> first frame index
 };
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif
 

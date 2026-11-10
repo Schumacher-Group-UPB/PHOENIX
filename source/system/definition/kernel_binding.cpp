@@ -1,3 +1,8 @@
+/**
+ * @file kernel_binding.cpp
+ * @brief Translates document kernel blocks into declared DSL sources.
+ */
+
 #include "system/definition/kernel_binding.hpp"
 
 #include "dsl/stencil_emitter.hpp"
@@ -12,27 +17,37 @@ namespace PHOENIX::System {
 
 namespace {
 
+/**
+ * @brief True for the first character of a C identifier.
+ * @param[in] c [unsigned char] TODO
+ * @return [bool] TODO
+ */
 bool isIdentStart( unsigned char c ) {
     return std::isalpha( c ) || c == '_';
 }
+
+/**
+ * @brief True for any subsequent character of a C identifier.
+ * @param[in] c [unsigned char] TODO
+ * @return [bool] TODO
+ */
 bool isIdentChar( unsigned char c ) {
     return std::isalnum( c ) || c == '_';
 }
 
 /**
- * @brief Wrap a space-diagonal RHS body into the SSFM nonlinear step.
- *
- * The generated body captures each state component's input first, runs the
- * (zeroed) compute body – which writes `out_<m>[i] = rhs` – and then advances
- * the state from it:
- *   - a `& fft` component (wavefunction) is advanced by the *diagonal*
- *     propagator `psi * exp(dt * rhs / psi)`: the compute RHS is a rate for the
- *     field, so dividing by the field yields the per-cell rate the exponential
- *     needs (every surviving term is proportional to the field);
- *   - every other component (reservoir) takes a first-order Euler step, exactly
- *     like the hand-written SSFM blocks.
- * The per-component `#if <guard>` of a gated matrix is preserved, so a
- * component compiled out never touches its (unallocated) buffer.
+ * @brief Wraps a space-diagonal RHS body into the SSFM nonlinear step.
+ * Each state component's input is captured before the zeroed compute body writes
+ * `out_<m>[i] = rhs`. An `& fft` component advances by the diagonal propagator
+ * `psi * exp(dt * rhs / psi)` — the RHS is a rate for the field, and dividing by
+ * the field yields the per-cell rate the exponential needs. Every other
+ * component takes a first-order Euler step. The division is guarded on an exact
+ * zero only (`csub(v, v)` gives a typed complex zero): the quotient is bounded
+ * because every surviving term is proportional to the field. A gated component
+ * keeps its `#if <guard>` so a compiled-out buffer is never touched.
+ * @param[in] doc [const SystemDocument&] TODO
+ * @param[in] rhs_body [const std::string&] TODO
+ * @return [std::string] TODO
  */
 std::string autoNonlinearBody( const SystemDocument& doc, const std::string& rhs_body ) {
     std::string pre;
@@ -43,15 +58,12 @@ std::string autoNonlinearBody( const SystemDocument& doc, const std::string& rhs
         const std::string out = "out_" + m.name;
         const std::string tmp = "phx_ssfm_in_" + m.name;
         const std::string rate = "phx_ssfm_rate_" + m.name;
-        const std::string zero = "csub(" + tmp + ", " + tmp + ")"; // typed complex zero
+        const std::string zero = "csub(" + tmp + ", " + tmp + ")";
         const std::string guard_open = m.only_when ? ( "#if " + *m.only_when + "\n" ) : std::string();
         const std::string guard_close = m.only_when ? std::string( "#endif\n" ) : std::string();
         pre += guard_open + "    var " + tmp + " = " + in + "[i];\n" + guard_close;
         post += guard_open;
         if ( m.fft ) {
-            // rhs / psi. The quotient is bounded (every surviving term is
-            // proportional to the field), so a tiny field is harmless; only an
-            // exact zero needs the guard, and there the update is zero anyway.
             post += "    var " + rate + " = cabs2(" + tmp + ") > 0.0 ? cdiv(" + out + "[i], " + tmp + ") : " + zero + ";\n";
             post += "    " + out + "[i] = cmul(" + tmp + ", cexp(cmul_scalar(" + rate + ", dt)));\n";
         } else {
@@ -62,14 +74,9 @@ std::string autoNonlinearBody( const SystemDocument& doc, const std::string& rhs
     return pre + "\n" + rhs_body + "\n" + post;
 }
 
-} // namespace
+}
 
 const ScalarCatalog& solverScalarCatalog() {
-    // The kernel-visible built-ins (builtin_scalars.hpp) in table order, then
-    // the legacy envelope-count tail the retired `kernels/dsl/*.dsl` copies
-    // still reference. Every physics scalar is declared by the system document
-    // and added per kernel by dslSourceFromKernelBlock(). `w` is always baked
-    // per stage; the rest are vector-loaded (or baked under -bake).
     static const ScalarCatalog catalog = [] {
         ScalarCatalog c;
         for ( const BuiltinScalar& b : builtinScalars() )
@@ -149,16 +156,10 @@ std::string rewriteKernelAccessors( const std::string& body ) {
 DSL::DslSource dslSourceFromKernelBlock( const SystemDocument& doc, const KernelBlock& block,
                                          const ScalarCatalog& catalog,
                                          const std::string& hamiltonian_stencil ) {
-    // `-- Kernel SSFM Nonlinear -- auto`: derive the step from the compute
-    // block. Every non-diagonal contribution (a built-in stencil call, or a
-    // hand-written neighbour read of a state buffer) becomes a typed zero,
-    // leaving the space-diagonal RHS, which autoNonlinearBody() advances.
     if ( block.auto_body ) {
         const KernelBlock* compute = doc.kernel( KernelKind::Compute );
         if ( !compute )
             throw std::runtime_error( "kernel binding: 'auto' needs a '-- Kernel --' (compute) block" );
-        // Reuse the compute block's binding/scalar resolution (inputs, outputs,
-        // parameters), then replace its expanded body with the zeroed one.
         DSL::DslSource src = dslSourceFromKernelBlock( doc, *compute, catalog, hamiltonian_stencil );
 
         std::string body = DSL::zeroStencilCalls( rewriteKernelAccessors( compute->body ), hamiltonian_stencil );
@@ -170,8 +171,6 @@ DSL::DslSource dslSourceFromKernelBlock( const SystemDocument& doc, const Kernel
 
         src.body = autoNonlinearBody( doc, body );
 
-        // The generated propagation line reads `dt`; declare it unless the
-        // compute body already did.
         bool has_dt = false;
         for ( const DSL::DeclaredScalar& s : src.scalars )
             if ( s.name == "dt" ) { has_dt = true; break; }
@@ -185,15 +184,11 @@ DSL::DslSource dslSourceFromKernelBlock( const SystemDocument& doc, const Kernel
     DSL::DslSource src;
     std::unordered_set<std::string> added;
 
-    // Built-in stencils are only safe in the RK compute kernel: the SSFM blocks
-    // are full-grid kernels with no halo (a stencil would read out of bounds)
-    // and the summation hook is sliced per component by the emitter.
     if ( block.kind != KernelKind::Compute && DSL::usesStencilFunction( block.body ) )
         throw std::runtime_error( "kernel binding: built-in stencil calls are only valid in the "
                                   "-- Kernel -- (compute) block, not in '" +
                                   std::string( kernelKindName( block.kind ) ) + "'" );
 
-    // Inputs: accessors become `in_<m>`, bare references keep the matrix name.
     for ( const BindingDecl& b : block.inputs ) {
         const MatrixDecl* m = doc.matrix( b.name );
         if ( !m ) continue;
@@ -201,7 +196,6 @@ DSL::DslSource dslSourceFromKernelBlock( const SystemDocument& doc, const Kernel
         if ( !added.insert( name ).second ) continue;
         src.inputs.push_back( { name, m->types, false } );
     }
-    // Outputs: always accessors, bound as `out_<m>`.
     for ( const BindingDecl& b : block.outputs ) {
         const MatrixDecl* m = doc.matrix( b.name );
         if ( !m ) continue;
@@ -210,28 +204,16 @@ DSL::DslSource dslSourceFromKernelBlock( const SystemDocument& doc, const Kernel
         src.outputs.push_back( { name, m->types, false } );
     }
 
-    // Built-in stencil calls are macro-like: expand them to plain accessor text
-    // BEFORE the emitter sees the body, so the fused-RK `in_<c>[...]` rewrite
-    // (and the sequential path) compile the same expression a hand-written body
-    // would. The expansion reports the built-in scalars it introduced; declare
-    // those in catalog order alongside the names the body already mentions.
     const DSL::StencilExpansion expanded =
         DSL::expandStencilCalls( rewriteKernelAccessors( block.body ), hamiltonian_stencil );
     std::unordered_set<std::string> forced( expanded.scalars.begin(), expanded.scalars.end() );
 
-    // Scalars: every catalog entry the body references, in catalog order.
     std::unordered_set<std::string> ids( block.identifiers.begin(), block.identifiers.end() );
     std::unordered_set<std::string> scalar_added;
     for ( const ScalarTypeEntry& e : catalog.entries )
         if ( ( ids.count( e.name ) || forced.count( e.name ) ) && scalar_added.insert( e.name ).second )
             src.scalars.push_back( { e.name, e.types } );
 
-    // Every system-declared parameter the body references (base or derived,
-    // e.g. gpscalar's `g_c` / `m_eff_scaled`, nlse2d's `g` / `m`) is declared
-    // from the document with its declared precision union, in declaration
-    // order; KernelRuntime::scalarValue() resolves its value from the generic
-    // system-value store. The parser rejects a parameter that shadows a
-    // built-in, so the two sets never collide.
     for ( const ParameterDecl& p : doc.params ) {
         if ( p.type.kind != ScalarKind::Numeric ) continue;
         if ( !ids.count( p.name ) ) continue;
@@ -239,9 +221,6 @@ DSL::DslSource dslSourceFromKernelBlock( const SystemDocument& doc, const Kernel
         src.scalars.push_back( { p.name, p.type.numeric } );
     }
 
-    // Every `& envelope` matrix gets a synthesized Int32 `n_<slot>` count scalar,
-    // resolved at codegen by KernelRuntime::scalarValue(). Declared only when the
-    // body references it.
     for ( const int mi : doc.envelopeMatrices() ) {
         const std::string n = "n_" + doc.matrices[(std::size_t)mi].name;
         if ( !ids.count( n ) ) continue;
@@ -254,7 +233,7 @@ DSL::DslSource dslSourceFromKernelBlock( const SystemDocument& doc, const Kernel
 }
 
 int requiredStencilRadius( const SystemDocument& doc, const std::string& hamiltonian_stencil ) {
-    int radius = 1; // the historical radius-1 assumption when no built-in stencil is used
+    int radius = 1;
     for ( const KernelBlock& k : doc.kernels )
         radius = std::max( radius, DSL::maxStencilRadius( k.body, hamiltonian_stencil ) );
     return radius;
@@ -262,25 +241,27 @@ int requiredStencilRadius( const SystemDocument& doc, const std::string& hamilto
 
 namespace {
 
-// A hook matrix input is declared only when the matrix is allocated. The guard
-// map is authoritative; an unknown guard keeps the matrix present (the same
-// default MatrixRegistry::evaluateGate uses).
+/**
+ * @brief Gate test for a hook matrix input.
+ * An unknown guard name keeps the matrix present, matching the default
+ * MatrixRegistry::evaluateGate.
+ * @param[in] m [const MatrixDecl&] TODO
+ * @param[in] guards [const std::map<std::string, int>&] TODO
+ * @return [bool] TODO
+ */
 bool hookMatrixActive( const MatrixDecl& m, const std::map<std::string, int>& guards ) {
     if ( !m.only_when ) return true;
     const auto it = guards.find( *m.only_when );
     return it == guards.end() ? true : it->second != 0;
 }
 
-} // namespace
+}
 
 void applySummationHook( const SystemDocument& doc, const ScalarCatalog& catalog,
                          const std::map<std::string, int>& guard_defines,
                          const std::string& component, DSL::SummationOptions& opts ) {
     if ( component.empty() || !doc.summation || doc.summation->body.empty() ) return;
 
-    // The hook is sliced per component and runs after the fused stage tiles; a
-    // built-in stencil there has no valid halo/tile semantics. Reject it
-    // instead of emitting something that silently reads the wrong buffer.
     if ( DSL::usesStencilFunction( doc.summation->body ) )
         throw std::runtime_error( "kernel binding: built-in stencil calls are not valid in the "
                                   "-- Summation Hook -- (they are only valid in -- Kernel --)" );
@@ -291,11 +272,6 @@ void applySummationHook( const SystemDocument& doc, const ScalarCatalog& catalog
     opts.hook_inputs.clear();
     opts.hook_scalars.clear();
 
-    // Extra matrix inputs: `in(<other state>)` -> in_<other>, bare auxiliary
-    // references keep their name. `in`/`out` of the target itself bind to the
-    // kernel's own input/output and are not extra inputs; `out(<other>)` cannot
-    // be served by a per-component kernel and is ignored here (the emitter
-    // throws if such a statement survives selection).
     std::unordered_set<std::string> added;
     for ( const BindingDecl& b : hook.bindings ) {
         const MatrixDecl* m = doc.matrix( b.name );
@@ -308,9 +284,6 @@ void applySummationHook( const SystemDocument& doc, const ScalarCatalog& catalog
         opts.hook_inputs.push_back( { name, m->types } );
     }
 
-    // Scalars: every catalog entry the hook body references, in catalog order,
-    // then every declared numeric parameter it references, in declaration order
-    // (the same rule dslSourceFromKernelBlock() applies to a kernel body).
     std::unordered_set<std::string> ids( hook.identifiers.begin(), hook.identifiers.end() );
     std::unordered_set<std::string> scalar_added;
     for ( const ScalarTypeEntry& e : catalog.entries )
@@ -324,4 +297,4 @@ void applySummationHook( const SystemDocument& doc, const ScalarCatalog& catalog
     }
 }
 
-} // namespace PHOENIX::System
+}

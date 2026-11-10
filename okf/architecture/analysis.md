@@ -1,0 +1,218 @@
+---
+type: Architecture
+title: Analysis
+description: How observables, tracked points and cuts, spectra, kymographs, statistics, topology and mode projections are sampled and exported.
+resource: include/analysis/analysis_engine.hpp
+tags: [analysis, observables, spectra, kymograph, topology]
+status: stable
+generated: { by: agent:phoenix-docs/1.0, at: 2026-11-10T00:00:00Z }
+---
+
+# What
+
+`PHOENIX::Analysis::AnalysisEngine` (`include/analysis/analysis_engine.hpp`) is
+the measurement layer between the solver's matrices and the CSVs a run writes.
+It owns the specs parsed from the command line and from the system document, the
+accumulated series, and the export. It is shared by the headless path and the GUI,
+so a track defined in a window and a track defined with `--trackPoint` sample the
+same way.
+
+Two kinds of work happen at two different places: the device reads run on the
+solver thread under the display lock, and the O(N²) host passes run on
+`OutputAnalysisWorker`. The file names and the CSV layout are in
+[output files](/usage/output-files.md); this concept is what is sampled and where
+it runs.
+
+# How
+
+## The transport
+
+Everything the engine reads from the solver goes through
+`Analysis::MatrixSource`:
+
+| Method | Use |
+| --- | --- |
+| `resolve(name, MatrixSlice&)` | Full host view of a matrix (complex or real, `n_c × n_r`) |
+| `stats(name, MatrixStatsFrame&)` | Device-side min/max/mean reduction |
+| `samplePoint(name, col, row, …)` | One decomposed element |
+| `sampleCut(name, axis, index, len, …)` | One line, decomposed into abs/re/im/arg |
+| `samplePointsBatch` / `sampleCutsBatch` | The same in one gather per matrix |
+| `physLenX()` / `physLenY()` | Physical extent, for k-space axes |
+
+`SolverMatrixSource` (defined in `source/session/simulation_session.cpp`) is the
+implementation: it resolves a name through
+`MatrixContainer::handleForOutput()`, so a declared matrix name and its on-disk
+`file_name` both work and no name-shape heuristic exists. Its device ports are
+`DeviceMatrix::extractPoint`, `extractPoints`, `extractLine` and the reduce maps —
+a point track costs one element read, not a download.
+
+## Solver thread versus worker
+
+`SimulationSession::solverThreadFunc` owns the sequence:
+
+```
+stats channel due:
+    under display_mutex:
+        solver.cacheValues()              (scalar.txt columns)
+        analysis_.sampleStats(t)          (per-matrix stats)
+        if analysis_.hasOffThreadWork():
+            worker_batch.t = t
+            analysis_.collectDue(worker_batch)      -- advance `every` counters
+            analysis_.resolveSnapshot(*source, worker_batch)  -- device reads
+    outside the lock:
+        worker_.submit(std::move(worker_batch))
+
+worker thread, no lock:
+    analysis_.compute(batch)              -- observables, topology, mode projection
+    under display_mutex:
+        analysis_.commit(batch, push_scalar_column)
+```
+
+`commit()` compares the batch's captured `structure_version` with the engine's
+current one and drops the whole batch when a structural edit (a GUI track added
+or removed) superseded it. A scalar-key observable's value is appended to
+`solver_->cache_map_scalar` at commit, which is why the column stays row-aligned
+with `cacheValues()`.
+
+Points and cuts have their own channels and are sampled synchronously on the
+solver thread (`samplePoints`, `sampleCuts`) because they are single reads or one
+line gather. Their cadence is the `points` and `cuts` output channels, which
+default to the global `--output every` cadence and can be overridden
+individually.
+
+## What the engine owns
+
+| Spec | Series | Written as |
+| --- | --- | --- |
+| `PointTrackSpec` | `PointSeries` — FIFO rings of abs, Re, Im, arg | `_series.csv` |
+| `PointSpectrum` + `PeakTracker` | trailing-window spectrum, frequency-continuation peak tracks | `_spectrum.csv`, `_peaks.csv` |
+| `CutTrackSpec` | `CutSeries` — one four-component frame per sample | `_kymograph.csv` |
+| `KymoSpatialFft`, `KymoTemporalFft`, `ArgmaxTrack` | spatial FFT per frame, temporal FFT per column, per-frame argmax | `_kfft.csv`, `_tfft.csv` |
+| `MatrixStatsSpec` | `MatrixStatsSeries` — 512-sample ring of extrema and means | `_stats.csv` |
+| `ObservableSpec` | `times` / `values`, or a `scalar.txt` column | `observable_<name>.csv` |
+| `TopologyTrackSpec` | `Vortex` lists, `VortexTrack` trajectories, region winding | `_topology.csv`, `_vortices.csv` |
+| `ModeTrackSpec` | overlap Re/Im/modulus/phase and population against a reference | `_mode.csv` |
+
+Every one of these carries an `every` counter (or the stats `every`) so a track
+can sample every Nth cadence hit rather than every hit; the counters advance in
+`collectDue()` and `sampleStats()`.
+
+## Observables and their expressions
+
+An observable is a named reducer over a pointwise expression:
+
+```
+norm : sum cabs2(in(psi)) & unit 1 & key scalar & every 1
+```
+
+`ObservableExpr::parse()` accepts `in(<matrix>)`, bare matrix names, declared
+parameters, the prelude helpers, `coord_x` / `coord_y`, `pi` / `e` and
+`+ - * / ^` (right-associative), and records every identifier it saw so the
+snapshot can pre-resolve them. Evaluation is host-side through an
+`ObservableContext` that resolves matrices (as complex element access) and scalars.
+
+Scalars resolve through `SystemParameters::resolveIdentifier()`, which is the same
+order the formulas and guards use: built-in scalars first (`dx`, `dV`, `pi`,
+`h_bar`, ...), then the declared `system_values`. `SimulationSession` installs that
+lookup and turns a complex or string result into a hard error rather than a
+truncated value.
+
+The reducers are `sum`, `mean`, `max`, `min` and `absmax`. `key scalar` appends a
+column to `scalar.txt`; `key analysis` accumulates its own series and is written as
+`observable_<name>.csv`. A tracker that fails to parse or whose mode reference
+cannot be read is reported through `setTrackers(..., error)` and skipped, and the
+session prints the collected warnings rather than failing the run.
+
+None of the three built-in systems declares `-- Observables --`; the section is a
+document feature that a custom system and the GUI use. A document's observables
+are copied into `SystemParameters::analysis_observables` while the run string is
+parsed, and their presence sets `analysis_requested` — so a system-declared
+observable needs no CLI flag and still exports.
+
+## Spectra
+
+`computePointSpectrum()` windows the trailing `hist_window` samples of a
+`PointSeries` and computes a one-sided spectrum; `SpectralConfig` carries the peak
+threshold, maximum peak count, tracking tolerance, `max_gap`, auto-activation and
+the window function. `analyzeSpectralPeaks()` interpolates each peak to sub-bin
+precision and reports `fwhm`, `q` and the relative band power.
+`PeakTracker::update()` matches peaks to existing tracks by frequency continuity
+(`matchPeakTracks()`), and `growthRate()` / `firstOnset()` derive the two numbers a
+decay measurement usually wants. Transform-based work goes through
+`Compute::Host::FFT`, the same library the GUI spectral panels use.
+
+## Kymographs and topology
+
+A cut is a space-time frame; the kymograph helpers turn it into a picture and two
+spectrograms. `cutDisplay()` copies the trailing `hist_window` frames into a
+frame-major buffer for the chosen `CutComp` (`Abs`, `Abs2`, `Re`, `Im`, `Arg`),
+`computeKymoSpatialFft()` transforms each frame along the cut, and
+`computeKymoTemporalFft()` transforms each column along time using the recorded
+sample spacing. Both caches remember the frame window they cover, so a repeated
+draw is free. `finish()` computes them once for the final window instead of per
+sample.
+
+Topology operates on `TopologyField`, a row-major complex view with its own origin
+and spacing, which lets the engine analyse a region of the grid rather than the
+whole of it. `windingNumber()` integrates `∮dφ/2π` around a circle;
+`findVortices()` collects candidates from the 2×2 plaquette circulation plus the
+node-diamond loop, refines each cluster with `windingNumber()` so charges past
+`|m| = 1` resolve, and applies `min_radius`, `threshold`, `min_dip`,
+`require_local_min` and `min_size`. On the engine side, each sample stores the kept
+vortices, their charges, the region's winding and the count; `VortexTrack` links
+samples across time by continuity so a trajectory keeps one id.
+
+A mode track projects the state onto a reference matrix read from a file (or, in
+the GUI, an in-memory snapshot) after applying `comp`, and reports the complex
+overlap, its modulus and phase, and the population of the transformed state, so
+the ratio stays in `[0, 1]`.
+
+## Snapshot comparison
+
+`snapshot_compare.hpp` is what the GUI's snapshot compare window uses:
+`compareFields(a, b, N_c, N_r, dx, dy, ...)` returns the L2
+difference, both norms, the maximum deviation and the normalized overlap
+`|⟨A|B⟩|² / (‖A‖²‖B‖²)`, plus an energy difference from `fieldEnergyApprox()`
+when spacing is supplied. `buildDeltaField()` produces the difference field as
+`Complex`, `|A|-|B|`, phase difference or `|A|²-|B|²`, always as a complex buffer
+so one colour path serves all four.
+
+## Export
+
+`AnalysisEngine::finish(out_dir)` creates `<out_dir>/analysis/` and writes one CSV
+per accumulated entity: points first (series, spectrum, peaks), then cuts
+(kymograph, kfft, tfft), stats, observables, topologies and modes. It returns the
+number of files written, which the session prints. GUI-only tracks are marked
+`runtime_only` and are skipped: they are sampled and displayed but never exported.
+
+The call sits in `SimulationSession::finish()` after `solver_->finalize()` and
+after `worker_.drain()`, so every queued batch has been committed before the
+columns are flushed — and only when `analysis_requested` is true and output was
+not disabled.
+
+# Why
+
+The split exists because the expensive passes are pure functions of a host
+snapshot: a topology scan or a mode projection is O(N²) on the CPU and would
+otherwise sit on the per-step critical path, stalling the device. Taking the
+snapshot on the solver thread keeps the device reads where the device lives — the
+worker never touches it — and committing under the display lock keeps the GUI's
+readers consistent without holding the lock during the arithmetic.
+
+# Examples
+
+```bash
+PHOENIX --system gpscalar --time 200 \
+  --output stats every 1ps --output points every 1ps \
+  --trackPoint psi 200 200 tagname center \
+  --trackCut psi 1 200 tagname middle \
+  --matrixStats psi tagname all --path out
+```
+
+```bash
+PHOENIX --system gpscalar --time 200 --trackMode psi reference ref.npy \
+  tagname ground --path out
+```
+
+The tracker options themselves are in [the command line](/usage/cli.md); the
+directory they land in is [output files](/usage/output-files.md).

@@ -2,33 +2,10 @@
 
 /**
  * @file step_plan.hpp
- * @brief Declarative integrator description and generated stage sequence.
+ * @brief Declarative integrator description and the generated stage sequence.
  *
- * The single source of truth for a Runge-Kutta scheme is its Butcher tableau
- * (include/solver/iterator/butcher_tableau.hpp) plus a small `SchemeSpec`
- * policy. `buildPlan()` turns those into an ordered `StepPlan` of stage
- * actions, which an ExecutionStrategy then runs (global-intermediate or
- * local/fused). No scheme hand-unrolls its stage sequence any more.
- *
- * HOST-ONLY and backend-neutral: this header pulls in nothing but the tableau
- * and the BufferRole enum, so it compiles in a CUDA-free build and in the
- * host-only integrator plan test.
- *
- * @par The generated sequences (verified against the pre-D1 hand-unrolled code)
- * Fixed:
- * @code
- *   for i in 1..S-1: CalculateK{i, c[i-1], i==1?Current:Buffer}
- *                    IntermediateSum{i, a[i+1]}
- *   CalculateK{S, c[S-1], S==1?Current:Buffer}
- *   FinalSum{S, fixed_weights}
- * @endcode
- * Adaptive, no extra stage (CashKarp / Fehlberg / NSRK78): the fixed prefix,
- * then `IntermediateSum{S, b}; Error{errorRow()}`.
- *
- * Adaptive, extra stage (Dormand-Prince / Bogacki-Shampine): the fixed prefix,
- * then `IntermediateSum{S, fixed_weights}; CalculateK{K, c[K-1], Buffer};
- * Error{errorRow()}; IntermediateSum{S, fixed_weights}` (the trailing re-sum is
- * preserved for functional equivalence with the pre-D1 code).
+ * Host-only and backend-neutral: it pulls in nothing but the tableau and the
+ * BufferRole enum, so it compiles in a CUDA-free build.
  */
 
 #include <cstddef>
@@ -43,23 +20,16 @@ namespace PHOENIX {
 
 /**
  * @brief How an embedded adaptive pair adds its error-estimate stage.
- *
- * - `None`         — fixed-step only, no embedded pair.
- * - `NoExtraStage` — the solution row already covers every stage (CashKarp,
- *                    Fehlberg, NSRK78).
- * - `ExtraStage`   — one further stage beyond the solution row is evaluated for
- *                    the error estimate (Dormand-Prince, Bogacki-Shampine).
+ * @note `NoExtraStage`'s solution row already covers every stage; `ExtraStage` evaluates one
+ * further stage beyond it.
  */
 enum class EmbeddedShape { None, ExtraStage, NoExtraStage };
 
 /**
  * @brief Everything needed to generate a scheme's stage sequence.
  *
- * The tableau is the numeric source of truth. `fixed_stages` / `fixed_weights`
- * capture the fixed-step solution row, which for an embedded pair stops at the
- * last stage that contributes to the main solution (`firstN(b, s_main)`).
- * `adaptive_power` is the exponent `adaptTimeStep` uses (per-scheme data today:
- * 1/4, 1/3, 1/8, ...).
+ * `fixed_stages` / `fixed_weights` capture the fixed-step solution row, which for an embedded
+ * pair stops at the last stage that contributes to the main solution.
  */
 struct SchemeSpec {
     RKTableau tableau;                  ///< the coefficients
@@ -71,29 +41,34 @@ struct SchemeSpec {
 
     /**
      * @brief The number of stages the main solution row spans.
-     *
-     * `ExtraStage` evaluates one stage beyond this for the error estimate, so the
-     * fixed solution stops at `tableau.stages() - 1`; every other shape uses the
-     * full solution row.
+     * @return [int] TODO
      */
     int solutionStages() const {
         if ( fixed_stages > 0 ) return fixed_stages;
         return shape == EmbeddedShape::ExtraStage ? tableau.stages() - 1 : tableau.stages();
     }
 
-    /** @return the highest K stage index the scheme dispatches. */
+    /**
+     * @brief TODO
+     * @return [int] the highest K stage index the scheme dispatches.
+     */
     int maxStage() const {
         return shape == EmbeddedShape::ExtraStage ? tableau.stages() : solutionStages();
     }
 
-    /** @return the fixed-step solution weights (defaults to firstN(b, solutionStages())). */
+    /**
+     * @brief TODO
+     * @return [std::vector<double>] the fixed-step solution weights (defaults to firstN(b, solutionStages())).
+     */
     std::vector<double> solutionWeights() const {
         if ( !fixed_weights.empty() ) return fixed_weights;
         return RKTableau::firstN( tableau.b, std::size_t( solutionStages() ) );
     }
 };
 
-/** @brief One action in a generated stage sequence. */
+/**
+ * @brief One action in a generated stage sequence.
+ */
 enum class StageVerb {
     CalculateK,      ///< evaluate the RHS into k-stage `index`
     IntermediateSum, ///< `buffer = current + dt*sum(weights . k)` for the next stage
@@ -101,7 +76,9 @@ enum class StageVerb {
     Error,           ///< accumulate the embedded error estimate
 };
 
-/** @brief One generated stage action. */
+/**
+ * @brief One generated stage action.
+ */
 struct StageAction {
     StageVerb verb = StageVerb::CalculateK; ///< which verb to dispatch
     int index = 0;                          ///< stage index (1-based); 0 for Error
@@ -110,29 +87,27 @@ struct StageAction {
     std::vector<double> weights;            ///< Butcher row (sums only)
 };
 
-/** @brief An ordered, executable stage sequence. */
+/**
+ * @brief An ordered, executable stage sequence.
+ */
 struct StepPlan {
     bool adaptive = false;            ///< true when generated for the adaptive path
     std::vector<StageAction> actions; ///< the sequence, in execution order
 };
 
-/**
- * @brief The highest stage index the runtime verb dispatch supports.
- *
- * NSRK78 uses 13; the bound is 16 to leave headroom. `buildPlan` throws when a
- * scheme exceeds it, so an unsupported scheme fails loudly at construction.
- */
-inline constexpr int kMaxStagesSupported = 16;
+inline constexpr int kMaxStagesSupported = 16; ///< The highest stage index the runtime verb dispatch supports. @note NSRK78 uses 13; the bound is 16 to leave headroom, and buildPlan throws above it.
 
 /**
  * @brief Generate the stage sequence for a scheme.
- *
- * @param spec      the scheme description.
- * @param adaptive  true for the adaptive path, false for the fixed-step path.
- *                  Ignored (treated as false) when the scheme is not adaptive.
- * @return          the ordered action list.
- * @throws std::invalid_argument when the tableau is malformed or the stage
- *         count exceeds kMaxStagesSupported.
+ * Fixed: K1..K(S-1) each followed by an intermediate sum on the next Butcher row, then KS and the
+ * final sum. Adaptive without an extra stage: an intermediate sum on b, then the error row.
+ * Adaptive with an extra stage: the fixed prefix, an intermediate sum on the fixed weights, one
+ * further K, the error row, and the fixed weights summed again. Tableau rows are 1-based and a[1]
+ * is unused, so the row for the stage after `i` is a[i+1].
+ * @param[in] spec [const SchemeSpec&] The scheme description.
+ * @param[in] adaptive [bool] true for the adaptive path; ignored when the scheme is not adaptive.
+ * @throws std::invalid_argument TODO
+ * @return [StepPlan] The ordered action list.
  */
 inline StepPlan buildPlan( const SchemeSpec& spec, bool adaptive ) {
     const RKTableau& t = spec.tableau;
@@ -178,8 +153,6 @@ inline StepPlan buildPlan( const SchemeSpec& spec, bool adaptive ) {
         a.weights = std::move( weights );
         plan.actions.push_back( std::move( a ) );
     };
-    // a[stage] builds stage `stage` from K1..K(stage-1); it is 1-based and a[1]
-    // is unused, so the row for the stage after `i` is a[i+1].
     const auto rowFor = [&]( int index ) -> std::vector<double> {
         const std::size_t at = std::size_t( index ) + 1;
         if ( at >= t.a.size() ) return {};
@@ -216,4 +189,4 @@ inline StepPlan buildPlan( const SchemeSpec& spec, bool adaptive ) {
     return plan;
 }
 
-} // namespace PHOENIX
+}

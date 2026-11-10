@@ -16,34 +16,36 @@ namespace PHOENIX {
 
 /**
  * @brief cuFFT backend of the device-FFT abstraction.
- *
- * Owns the plan cache: one cufft plan per shape, created lazily on first use and
- * destroyed on destruction. Transforms run on the default stream, matching the
- * SSFM / FFT-filter kernel streams.
- *
- * The plan TYPE follows the runtime device-precision ceiling (--precision):
- * complex32 -> CUFFT_C2C, complex64 -> CUFFT_Z2Z. Complex has no fp16 in the
- * DSL catalog, so a fp16 ceiling still uses C2C. One FFTCUDA serves a single
- * solver with a fixed ceiling, so the shape-only plan keys stay unambiguous.
+ * One lazily created plan per shape, destroyed with the backend. Transforms run on the default
+ * stream. The plan type follows the precision ceiling: complex32 maps to CUFFT_C2C and complex64
+ * to CUFFT_Z2Z; an fp16 ceiling also uses C2C, since Complex has no fp16 DSL type.
  */
 class FFTCUDA final : public Compute::Device::FFT {
    public:
     /**
-     * @brief Construct the cuFFT backend.
-     * @param ceiling  the runtime device-precision ceiling; selects the plan type.
+     * @brief Selects the plan type from @p ceiling.
+     * @param[in] ceiling [DSL::PrecisionCeiling] TODO
      */
     explicit FFTCUDA( DSL::PrecisionCeiling ceiling ) : ceiling_( ceiling ) {}
     /**
-     * @brief Virtual destructor; destroys every cached plan.
+     * @brief Destroys every cached plan.
      */
     ~FFTCUDA() override;
 
     /**
-     * @brief In-place 1-D transform of `n` elements.
+     * @brief In-place 1-D transform of @p n elements.
+     * @param[in,out] data [void*] TODO
+     * @param[in] n [Type::uint32] TODO
+     * @param[in] dir [Direction] TODO
      */
     void transform_1d( void* data, Type::uint32 n, Direction dir ) override;
     /**
-     * @brief 2-D transform of an n0 x n1 grid from `in` to `out`.
+     * @brief 2-D transform of an n0 x n1 grid from @p in to @p out.
+     * @param[in,out] in [void*] TODO
+     * @param[in,out] out [void*] TODO
+     * @param[in] n0 [Type::uint32] TODO
+     * @param[in] n1 [Type::uint32] TODO
+     * @param[in] dir [Direction] TODO
      */
     void transform_2d( void* in, void* out, Type::uint32 n0, Type::uint32 n1, Direction dir ) override;
 
@@ -51,11 +53,16 @@ class FFTCUDA final : public Compute::Device::FFT {
     DSL::PrecisionCeiling ceiling_ = DSL::PrecisionCeiling::FP32; ///< runtime precision ceiling
 
     /**
-     * @brief Cached 1-D plan lookup; creates and caches the plan on first use for a shape.
+     * @brief Returns the cached 1-D plan of length @p n, creating it on first use.
+     * @param[in] n [int] TODO
+     * @return [cufftHandle] TODO
      */
     cufftHandle getPlan1D( int n );
     /**
-     * @brief Cached 2-D plan lookup; creates and caches the plan on first use for a shape.
+     * @brief Returns the cached 2-D plan of shape n0 x n1, creating it on first use.
+     * @param[in] n0 [int] TODO
+     * @param[in] n1 [int] TODO
+     * @return [cufftHandle] TODO
      */
     cufftHandle getPlan2D( int n0, int n1 );
 
@@ -63,4 +70,4 @@ class FFTCUDA final : public Compute::Device::FFT {
     std::map<std::pair<int, int>, cufftHandle> plans_2d_; ///< 2-D plans, keyed by (n0, n1)
 };
 
-} // namespace PHOENIX
+}

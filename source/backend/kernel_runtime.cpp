@@ -1,8 +1,10 @@
-// KernelRuntime implementation (include/backend/kernel_runtime.hpp).
-// Emits + compiles + caches the DSL physics/summation/SSFM kernels, materializes
-// the per-kernel scalar buffers and owns the launch argument lists. Host-compiled
-// and backend-neutral: it must not reach for any CUDA/NVRTC header; the module/
-// launch tail and the toolchain probe are the backend's.
+/**
+ * @file kernel_runtime.cpp
+ * @brief Emits, compiles, caches and launches the DSL kernels.
+ *
+ * Backend-neutral: the module/launch tail and the toolchain probe belong to the backend, so this
+ * file must never include a CUDA/NVRTC header.
+ */
 
 #include "backend/kernel_runtime.hpp"
 
@@ -10,9 +12,15 @@
 
 #if defined(_WIN32)
     #ifndef WIN32_LEAN_AND_MEAN
+        /**
+         * @brief TODO
+         */
         #define WIN32_LEAN_AND_MEAN
     #endif
     #ifndef NOMINMAX
+        /**
+         * @brief TODO
+         */
         #define NOMINMAX
     #endif
     #include <windows.h>
@@ -56,13 +64,20 @@ namespace PHOENIX {
 
 namespace {
 
+/**
+ * @brief Strips one pair of surrounding double quotes.
+ * @param[in] s [std::string] TODO
+ * @return [std::string] TODO
+ */
 std::string unquote( std::string s ) {
     if ( s.size() >= 2 && s.front() == '"' && s.back() == '"' ) s = s.substr( 1, s.size() - 2 );
     return s;
 }
 
-// Directory of the running executable, best-effort (empty on failure). This is
-// the first place the runtime looks for bundled assets (slangc).
+/**
+ * @brief Directory of the running executable, or empty; the first place bundled assets are sought.
+ * @return [std::string] TODO
+ */
 std::string executableDir() {
 #if defined(_WIN32)
     wchar_t buf[4096];
@@ -76,20 +91,24 @@ std::string executableDir() {
 #endif
 }
 
+/**
+ * @brief Whether @p p names an existing regular file.
+ * @param[in] p [const std::string&] TODO
+ * @return [bool] TODO
+ */
 bool regularFile( const std::string& p ) {
     if ( p.empty() ) return false;
     std::error_code ec;
     return std::filesystem::is_regular_file( p, ec );
 }
 
-// Resolve the `slangc` executable. Precedence (so an extracted bundle "just
-// works", and a system install is still honoured):
-//   1. beside the executable: <exe_dir>/slangc[.exe], <exe_dir>/bin/slangc[.exe]
-//   2. PHOENIX_SLANGC (a file, or a directory containing slangc)
-//   3. `slangc` on PATH
-//   4. the build-time baked path (in-tree dev fallback)
-// Returns an empty string when nothing is found; the caller reports it.
-// `bundled` (optional) is set true when the hit came from case 1.
+/**
+ * @brief Locates the slangc executable, optionally reporting that it came from the bundle.
+ * Precedence is beside the executable, then PHOENIX_SLANGC, then PATH, then the baked in-tree
+ * path, so an extracted bundle works unchanged while a system install is still honoured.
+ * @param[in,out] bundled [bool*] Set true when the hit was beside the executable rather than from the environment.
+ * @return [std::string] The path, or an empty string when nothing was found; the caller reports that.
+ */
 std::string resolveSlangc( bool* bundled = nullptr ) {
     if ( bundled ) *bundled = false;
 #if defined(_WIN32)
@@ -137,7 +156,7 @@ std::string resolveSlangc( bool* bundled = nullptr ) {
         }
     }
 
-    candidates.push_back( { unquote( PHOENIX_SLANGC ), false } ); // baked dev fallback
+    candidates.push_back( { unquote( PHOENIX_SLANGC ), false } );
 
     for ( const Candidate& c : candidates ) {
         if ( regularFile( c.path ) ) {
@@ -148,21 +167,15 @@ std::string resolveSlangc( bool* bundled = nullptr ) {
     return {};
 }
 
-// NOTE: there is deliberately no `slangc --version` probe here. The CLI does not
-// expose a stable version flag across Slang releases (v2026.14.1 rejects
-// `--version`), so a probe would be both fragile and noisy. Releases bundle the
-// tested Slang, which removes drift; an env/PATH-supplied Slang is the user's
-// responsibility.
-
-// Identity of one launch's buffer set. A compiled kernel is SHARED across buffer
-// sets (they have identical codegen), but its argument list is not: the arglist
-// holds the device pointers themselves, so it must be cached per
-// (kernel, subgrid, bindings) and never per (kernel, subgrid) alone. Distinct
-// launches can share a Key while binding different buffers, and reusing the
-// first one's pointers would silently read unwritten device memory.
-//
-// MatrixBindings is a std::map, so iteration order — and therefore the hash — is
-// deterministic across launches.
+/**
+ * @brief Hashes one launch's buffer set: name, device pointer and element count per binding.
+ * A compiled kernel is shared across buffer sets because the codegen is identical, but its
+ * argument list holds the device pointers themselves, so the arglist cache must be keyed on this
+ * hash as well as the kernel. MatrixBindings is a std::map, so the iteration order — and therefore
+ * the hash — is deterministic.
+ * @param[in] m [const KernelRuntime::MatrixBindings&] TODO
+ * @return [std::uint64_t] TODO
+ */
 std::uint64_t bindingHash( const KernelRuntime::MatrixBindings& m ) {
     std::uint64_t h = 14695981039346656037ull;
     const auto mix = [&h]( std::uint64_t v ) { h ^= v; h *= 1099511628211ull; };
@@ -174,16 +187,24 @@ std::uint64_t bindingHash( const KernelRuntime::MatrixBindings& m ) {
     return h;
 }
 
-// Shortest-round-trip decimal literal for baked scalars (w, weights use the
-// summation emitter's own 17-digit formatter). snprintf, not ostringstream:
-// cacheKey() runs on the per-launch hot path in non-graph (benchmark/adaptive)
-// mode.
+/**
+ * @brief Shortest round-trip decimal literal for a baked scalar.
+ * snprintf rather than a stream: cacheKey() runs on the per-launch hot path in the non-recorded
+ * modes.
+ * @param[in] value [double] TODO
+ * @return [std::string] TODO
+ */
 std::string literal( double value ) {
     char buf[64];
     std::snprintf( buf, sizeof( buf ), "%.17g", value );
     return buf;
 }
 
+/**
+ * @brief DSL entry-name stem of each kernel family.
+ * @param[in] f [KernelRuntime::Family] TODO
+ * @return [const char*] TODO
+ */
 const char* familyName( KernelRuntime::Family f ) {
     switch ( f ) {
         case KernelRuntime::Family::Physics: return "gp_scalar";
@@ -216,10 +237,20 @@ const char* familyName( KernelRuntime::Family f ) {
     return "kernel";
 }
 
+/**
+ * @brief Single-letter tag for the element family, used in cache keys.
+ * @param[in] e [KernelRuntime::Elem] TODO
+ * @return [const char*] TODO
+ */
 const char* elemText( KernelRuntime::Elem e ) {
     return e == KernelRuntime::Elem::Real ? "r" : "c";
 }
 
+/**
+ * @brief Single-letter tag for the reduce map, used in cache keys.
+ * @param[in] m [KernelRuntime::ReduceMap] TODO
+ * @return [const char*] TODO
+ */
 const char* mapText( KernelRuntime::ReduceMap m ) {
     switch ( m ) {
         case KernelRuntime::ReduceMap::Abs2: return "a";
@@ -231,9 +262,13 @@ const char* mapText( KernelRuntime::ReduceMap m ) {
     return "s";
 }
 
-// The numeric map id the reduce_extrema_blocks DSL body branches on
-// (0 = |x|^2, 1 = Re, 2 = Im, 3 = |x|). Deliberately distinct from the enum's
-// storage order so the DSL contract is explicit and stable.
+/**
+ * @brief The numeric map id the reduce_extrema_blocks DSL body branches on.
+ * The ids are deliberately not the enum's storage order: they are the DSL body's contract and must
+ * stay stable across renumbering here.
+ * @param[in] m [KernelRuntime::ReduceMap] TODO
+ * @return [int] 0 for |x|^2, 1 for Re, 2 for Im, 3 for |x|.
+ */
 int dslReduceMapId( KernelRuntime::ReduceMap m ) {
     switch ( m ) {
         case KernelRuntime::ReduceMap::Re:  return 1;
@@ -245,23 +280,32 @@ int dslReduceMapId( KernelRuntime::ReduceMap m ) {
     return 0;
 }
 
+/**
+ * @brief "1" or "0", the form the emitted `#define`s expect.
+ * @param[in] value [bool] TODO
+ * @return [const char*] TODO
+ */
 const char* flagText( bool value ) {
     return value ? "1" : "0";
 }
 
-// `$T` expansion for the halo transfer/sync family (halo_sync.dsl,
-// halo_to_subgrid.dsl, halo_to_full.dsl). Those bodies only move elements, so
-// one source serves both families.
+/**
+ * @brief `$T` expansion for the halo transfer and sync family, which only moves elements.
+ * @param[in] elem [KernelRuntime::Elem] TODO
+ * @return [const char*] TODO
+ */
 const char* haloElemTypes( KernelRuntime::Elem elem ) {
     return elem == KernelRuntime::Elem::Real ? "float64 | float32 | float16"
                                              : "complex64 | complex32";
 }
 
-// Bake the active system's evaluated guard map into every physics/SSFM variant
-// as `#define <guard> 0|1`. The map is refreshed on every live edit that can
-// flip a guard (see SystemParameters::refreshGuards /
-// Solver::refreshGuardsAndReconcile), so a live feature toggle re-emits the
-// kernel with the new defines.
+/**
+ * @brief Bakes the active system's evaluated guard map into a variant as `#define <guard> 0|1`.
+ * @param[in,out] defines [std::map<std::string, std::string>&] TODO
+ * @param[in] guards [const std::map<std::string, int>&] TODO
+ * @note A live feature toggle refreshes the map, which re-emits the kernel with the new defines;
+ * an existing define is never overwritten.
+ */
 void mergeGuardDefines( std::map<std::string, std::string>& defines,
                         const std::map<std::string, int>& guards ) {
     for ( const auto& [name, value] : guards )
@@ -269,11 +313,13 @@ void mergeGuardDefines( std::map<std::string, std::string>& defines,
             defines[name] = std::to_string( value );
 }
 
-// Canonical, deterministic serialization of the device-inline envelope specs:
-// the codegen identity of a variant that carries inlined envelopes. Used both
-// as the memo fingerprint component and the variant-group digest, so a
-// cached<->device toggle or a parameter edit can never be served a stale
-// inline kernel as its async fallback.
+/**
+ * @brief Canonical serialisation of the device-inline envelope specs of one variant.
+ * Used as both the memo fingerprint component and the variant-group digest, so a cached<->device
+ * toggle or a parameter edit can never be served a stale inline kernel as its async fallback.
+ * @param[in] slots [const std::vector<DSL::EnvSlotSpec>&] TODO
+ * @return [std::string] TODO
+ */
 std::string envSpecSignature( const std::vector<DSL::EnvSlotSpec>& slots ) {
     std::string s;
     char buf[48];
@@ -308,6 +354,13 @@ std::string envSpecSignature( const std::vector<DSL::EnvSlotSpec>& slots ) {
     return s;
 }
 
+/**
+ * @brief Writes one scalar into a buffer slot in the layout the DSL vector type expects.
+ * @param[in] t [DSL::VectorType] TODO
+ * @param[in,out] out [std::uint8_t*] TODO
+ * @param[in] v [const KernelRuntime::ScalarValue&] TODO
+ * @throws std::runtime_error TODO
+ */
 void packScalar( DSL::VectorType t, std::uint8_t* out, const KernelRuntime::ScalarValue& v ) {
     switch ( t ) {
         case DSL::VectorType::Int32: {
@@ -342,44 +395,42 @@ void packScalar( DSL::VectorType t, std::uint8_t* out, const KernelRuntime::Scal
     }
 }
 
+/**
+ * @brief Milliseconds elapsed since @p start.
+ * @param[in] start [std::chrono::steady_clock::time_point] TODO
+ * @return [long long] TODO
+ */
 long long msSince( std::chrono::steady_clock::time_point start ) {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
                std::chrono::steady_clock::now() - start ).count();
 }
 
+/**
+ * @brief Prints an informational note in the secondary style.
+ * @param[in] msg [const std::string&] TODO
+ */
 void printNote( const std::string& msg ) {
     PHOENIX::print::info( msg, PHOENIX::print::Style::Secondary );
 }
 
-} // namespace
+}
 
 std::string KernelRuntime::Key::cacheKey() const {
     std::string s = std::string( familyName( family ) );
     s += "|s" + std::to_string( stage );
     s += "|ch" + std::to_string( ch );
     s += "|w" + literal( w );
-    // NOTE: the six legacy feature booleans (tetm/reservoir/pulse/pump/potential/
-    // stochastic) are deliberately NOT part of this key. Since C1 the
-    // authoritative feature selection is the system document's evaluated guard
-    // map, which emitKernel() bakes into the emitted source and folds into the
-    // variant group as a define-map hash (the `|fh` field below). The map is
-    // refreshed on live edits, so a mid-run toggle yields a new variant here.
     s += "|c" + std::string( flagText( complex_dt ) );
     s += "|rst" + std::string( flagText( reset ) );
-    // The declared state component count is part of the codegen identity (the
-    // emitted source binds one accessor pair per component).
     s += "|nc" + std::to_string( components );
     s += "|e" + std::string( elemText( elem ) );
     s += "|m" + std::string( mapText( map ) );
     s += "|a" + std::to_string( axis );
     s += "|n" + std::to_string( n );
-    // Strided reduce pass-1 domain (0/0 = contiguous).
     s += "|rc" + std::to_string( reduce_cols ) + "," + std::to_string( reduce_stride );
-    // Gather region + compact output shape (baked into the emitted body).
     s += "|gg" + std::to_string( gather_x0 ) + "," + std::to_string( gather_y0 ) + ","
          + std::to_string( gather_sx ) + "," + std::to_string( gather_sy ) + ","
          + std::to_string( gather_out_w ) + "," + std::to_string( gather_full_w );
-    // halo transfer layout (the matrix's own geometry; part of codegen)
     s += "|g" + std::to_string( grid.full_cols ) + "," + std::to_string( grid.full_rows ) + ","
          + std::to_string( grid.subgrids_columns ) + "," + std::to_string( grid.subgrids_rows ) + ","
          + std::to_string( grid.subgrid_cols ) + "," + std::to_string( grid.subgrid_rows ) + ","
@@ -389,14 +440,8 @@ std::string KernelRuntime::Key::cacheKey() const {
         if ( i ) s += ',';
         s += literal( weights[i] );
     }
-    // The summation hook is selected per state component, so the component is
-    // part of the codegen identity (empty for every other family).
     if ( !hook_target.empty() ) s += "|h:" + hook_target;
-    // EnvelopeFill: one kernel per slot (the body and generated helper differ).
     if ( !env_fill_slot.empty() ) s += "|ef:" + env_fill_slot;
-    // FusedRK: the inlined fixed-step plan and the tile shape are baked into the
-    // emitted source, so both belong to the codegen identity. Serialize the
-    // generated action list compactly (verb/index/abscissa/role/weights).
     if ( family == Family::FusedRK ) {
         s += "|ft" + std::to_string( fused_tile_c ) + "," + std::to_string( fused_tile_r );
         s += "|fp:";
@@ -416,12 +461,6 @@ std::string KernelRuntime::Key::cacheKey() const {
 KernelRuntime::KernelRuntime( Solver& solver, Dispatcher& dispatcher )
     : solver_( solver ), dispatcher_( dispatcher ) {
     toolchain_.slangc = resolveSlangc();
-    // Every compiler gets its own scratch directory under one run-unique base:
-    // slangc's input file is named after the kernel ENTRY name, which does not
-    // include the emitted-source hash, so two baked variants of the same key
-    // share a filename. As long as each thread writes into its own directory
-    // they cannot corrupt each other's input. `host` belongs to the solver
-    // thread (compileInline), `w<i>` to compile worker i.
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     const std::filesystem::path work_base =
         std::filesystem::temp_directory_path() / ( "phoenix_jit_" + std::to_string( stamp ) );
@@ -431,28 +470,16 @@ KernelRuntime::KernelRuntime( Solver& solver, Dispatcher& dispatcher )
     toolchain_.quiet = true;
 }
 
-// Second construction phase, run from the concrete backend's constructor so the
-// virtual probeToolchain() resolves to the backend override (it cannot be called
-// from the base constructor).
 void KernelRuntime::startWorkers() {
-    // The disk-cache identity needs the running device + driver, and NVRTC may
-    // need the toolkit include path — all backend-specific.
     probeToolchain( toolchain_ );
 
-    // --jit cache/nocache/alwaysrecompile. A null cache_ is the "no disk cache"
-    // state: JitCompiler::compile() falls straight through to compileSlow when
-    // setCache got a nullptr.
     const auto& jit_cfg = solverSystem( solver_ ).jit;
     if ( !jit_cfg.no_cache ) {
         cache_ = jit_cfg.cache_dir.empty() ? std::make_unique<DSL::JitCache>()
                                            : std::make_unique<DSL::JitCache>( jit_cfg.cache_dir );
-        // Set before the workers start, so every compile path sees it.
         cache_->setBypassLoad( jit_cfg.always_recompile );
     }
 
-    // --jit workers <n>: 0 means "follow --threads" (the host thread count,
-    // whose default is hardware_concurrency() - 1). At least one worker always
-    // exists so the async fallback path is never starved.
     const int worker_count = std::max(
         1, jit_cfg.workers > 0 ? jit_cfg.workers : int( solverSystem( solver_ ).omp_max_threads ) );
     for ( int i = 0; i < worker_count; ++i ) {
@@ -463,10 +490,6 @@ void KernelRuntime::startWorkers() {
     }
 }
 
-// Stop + join the compile workers. Called from the concrete backend's destructor
-// BEFORE the derived part is torn down (a worker may be inside compileProgram),
-// and again from ~KernelRuntime as a safety net — joined threads are erased, so
-// the second call is a no-op.
 void KernelRuntime::stopWorkers() {
     {
         std::lock_guard<std::mutex> lk( async_mutex_ );
@@ -480,10 +503,6 @@ void KernelRuntime::stopWorkers() {
 
 KernelRuntime::~KernelRuntime() {
     stopWorkers();
-    // Remove this run's scratch tree (<temp>/phoenix_jit_<stamp>/). The workers
-    // are joined above, so nothing can be writing into it any more. Without this
-    // every run leaks a directory (and its slangc outputs) into %TEMP%. Pure
-    // cleanup: a failure to remove must never abort teardown.
     if ( !work_base_.empty() ) {
         std::error_code ec;
         std::filesystem::remove_all( work_base_, ec );
@@ -493,14 +512,7 @@ KernelRuntime::~KernelRuntime() {
 
 void KernelRuntime::invalidate() {
     arglists_.clear();
-    // The memoized emissions are dropped too: invalidate() is the explicit "the
-    // world changed" seam (autotuner re-shape, backend migration) and re-emitting
-    // once per kernel afterwards is cheap.
     emit_memo_.clear();
-    // Compiled kernels are kept: the compiled-kernel identity
-    // includes a hash of the emitted source, so a baked-value edit yields a new
-    // key and the previous variant stays installed as the async fallback until
-    // its replacement is ready (installReadyKernels evicts it).
 }
 
 void KernelRuntime::beginPrepare() { preparing_ = true; }
@@ -512,24 +524,22 @@ void KernelRuntime::endCapture()   { capturing_ = false; }
 
 void KernelRuntime::waitAllCompiles() {
     std::unique_lock<std::mutex> lk( async_mutex_ );
-    // Workers erase from async_inflight_ on success AND on failure, so a compile
-    // error ends the wait instead of hanging it; it surfaces at the next
-    // kernel() call for that key.
     async_cv_.wait( lk, [&] {
         return async_stop_ || ( async_queue_.empty() && async_inflight_.empty() );
     } );
 }
 
 DSL::PrecisionCeiling KernelRuntime::ceiling() const {
-    // Runtime device-precision ceiling (--precision); the DSL kernels compile
-    // for it. Host-side values are always fp64 and are packed down by the
-    // DeviceArguments / scalar-buffer path.
     return solverSystem( solver_ ).precision;
 }
 
-// Bakes the strided-reduce selectors into `cfg`. Always defines
-// PHOENIX_REDUCE_STRIDED (0 = contiguous) so the DSL body's `#if` always
-// resolves; cols/stride are only needed (and only emitted) when strided.
+/**
+ * @brief Bakes the strided-reduce selectors into @p cfg.
+ * @param[in,out] cfg [DSL::EmitConfig&] TODO
+ * @param[in] key [const KernelRuntime::Key&] TODO
+ * @note PHOENIX_REDUCE_STRIDED is always defined so the DSL body's `#if` always resolves; the
+ * column and stride values are only emitted in the strided case.
+ */
 static void bakeReduceStride( DSL::EmitConfig& cfg, const KernelRuntime::Key& key ) {
     if ( key.reduce_cols > 0 && key.reduce_stride > 0 ) {
         cfg.flag_defines["PHOENIX_REDUCE_STRIDED"] = "1";
@@ -540,11 +550,13 @@ static void bakeReduceStride( DSL::EmitConfig& cfg, const KernelRuntime::Key& ke
     }
 }
 
-// Min/max identity sentinels for the extrema and stats finish kernels. The
-// literal must match the element type: Slang lexes an unsuffixed decimal as
-// `float`, so DBL_MAX would overflow to inf before the `double(...)` cast — the
-// `LF` suffix makes it a double literal. A real value can never exceed
-// max()/fall below lowest(), so the sentinel never pollutes the true min/max.
+/**
+ * @brief Bakes the min/max identity sentinels for the extrema and stats finish kernels.
+ * Slang lexes an unsuffixed decimal as `float`, so an fp64 sentinel needs the `LF` suffix or it
+ * overflows to infinity before the cast. No real value can exceed max() or fall below lowest(), so
+ * the sentinel never pollutes a true min/max.
+ * @param[in,out] cfg [DSL::EmitConfig&] TODO
+ */
 static void bakeRangeSentinels( DSL::EmitConfig& cfg ) {
     const bool wide = cfg.ceiling == DSL::PrecisionCeiling::FP64;
     const std::string lo = literal( wide ? std::numeric_limits<double>::max()
@@ -555,25 +567,9 @@ static void bakeRangeSentinels( DSL::EmitConfig& cfg ) {
     cfg.bake_set["hi_init"] = wide ? hi + "LF" : hi;
 }
 
-// `kstr` is the caller's already-built key.cacheKey(); it is passed in rather
-// than rebuilt because launch() needs the same string for the arglist lookup and
-// cacheKey() formats a dozen doubles every call.
-//
-// The compiled-kernel identity is `kstr` + the baked geometry (the Key covers
-// the codegen inputs except the geometry defines, which are baked into the
-// emitted source) + a hash of the emitted source. The source hash is what makes
-// a baked-value edit (same flags/geometry, new immediates) a NEW kernel:
-// without it the old variant would be served with stale baked constants and the
-// disk cache would collide. The identity MINUS that hash is the variant group
-// (`family_geo`) that keeps the old variant alive as the async-compile fallback:
-// two kernels may replace each other only if they differ in baked values alone.
 KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::string& kstr ) {
     auto& system = solverSystem( solver_ );
 
-    // The physics/SSFM kernels come from the ACTIVE system document (embedded or
-    // external), not from the CMake-embedded .dsl files. `in()`/`out()` accessors
-    // are resolved to concrete matrix bindings and the solver scalars are
-    // declared from the host catalog.
     const auto documentSource = [&]( System::KernelKind kind, const char* what ) -> DSL::DslSource {
         const System::SystemDocument& doc = System::activeDocument();
         const System::KernelBlock* block = doc.kernel( kind );
@@ -590,9 +586,6 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
     cfg.block_size = int( system.block_size );
     cfg.target = target();
 
-    // Envelope inline specs + geometry: the same slots feed every system-derived
-    // family (physics / SSFM / fused). No device slots -> the emitted source is
-    // byte-identical to the cached path.
     const auto applyEnvelopes = [&]() {
         cfg.env_slots = System::inlineEnvelopeSpecs( system, &solverForcedCachedLayers( solver_ ) );
         if ( cfg.env_slots.empty() ) return;
@@ -629,10 +622,6 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             cfg.geometry = { int( system.p.subgrid_N_c ), int( system.p.subgrid_N_r ),
                              int( system.p.halo_size ), key.ch,
                              int( system.p.subgrid_row_offset ) };
-            // The summation kernel carries the active system's summation hook
-            // for this component (text injected at codegen). The feature-flag
-            // defines must be baked so the hook's `#if PHOENIX_USE_*` blocks
-            // resolve exactly like the physics body.
             mergeGuardDefines( cfg.flag_defines, system.guard_defines );
             DSL::SummationOptions opts;
             opts.weights = key.weights;
@@ -643,10 +632,6 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             opts.reset = key.reset;
             opts.elements_per_thread = DSL::kSummationElementsPerThread;
             opts.buffer_types = { DSL::VectorType::Complex32, DSL::VectorType::Complex64 };
-            // Gate the hook's inputs on the same evaluated guard map the body's
-            // `#if` blocks resolve against, so the two can never disagree: a live
-            // stochastic/reservoir toggle flips the map (and this re-emit) in one
-            // step, and a mismatch would emit a reference to an undeclared matrix.
             std::map<std::string, int> hook_guards = system.guard_defines;
             System::applySummationHook( System::activeDocument(), System::solverScalarCatalog(),
                                         hook_guards, key.hook_target, opts );
@@ -657,11 +642,6 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             break;
         }
         case Family::FusedRK: {
-            // One tiled kernel computing the whole fixed-step stage sequence in
-            // groupshared memory. The physics body is inlined per stage; the
-            // system summation hook is selected per state component. The tile
-            // shape and the fixed plan ride on the Key (they are baked into the
-            // emitted source), so they are part of the codegen identity.
             const System::SystemDocument& doc = System::activeDocument();
             cfg.geometry = { int( system.p.subgrid_N_c ), int( system.p.subgrid_N_r ),
                              int( system.p.halo_size ), 0,
@@ -683,9 +663,6 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             fo.tile_r = key.fused_tile_r;
             fo.complex_dt = key.complex_dt;
             fo.ceiling = ceiling();
-            // The static groupshared ceiling is device-specific (CUDA's static
-            // per-block limit vs Vulkan's maxComputeSharedMemorySize), so the fit
-            // check must be per backend, not the emitter's 48 KiB default.
             fo.max_shared_bytes = dispatcher_.fusedSharedMemoryBudget();
             for ( int mi : doc.stateMatrices() ) {
                 const System::MatrixDecl& m = doc.matrices[(std::size_t)mi];
@@ -698,10 +675,6 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             }
             const DSL::FusedSpec fused = DSL::emitFusedSource( fo );
             applyEnvelopes();
-            // The all-stages-in-shared storage is budgeted; a variant over the
-            // static groupshared limit must never reach the compiler. The host
-            // probes chooseFusedTile() before it asks for a launch, so this is
-            // the loud backstop for a caller that skipped the probe.
             if ( !fused.geometry.fits )
                 throw std::runtime_error( "KernelRuntime: fused_rk tile (" + std::to_string( key.fused_tile_c )
                                           + "x" + std::to_string( key.fused_tile_r ) + ", " + std::to_string( fused.geometry.shared_bytes )
@@ -732,10 +705,6 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             mergeGuardDefines( cfg.flag_defines, system.guard_defines );
             mergeGuardDefines( cfg.flag_defines, system.guard_defines );
             const DSL::DslSource src = documentSource( System::KernelKind::SsfmNonlinear, "SSFM nonlinear" );
-            // An 'auto' nonlinear block is synthesized from the compute body,
-            // which interpolates envelopes over the RK stage abscissa `w`. The
-            // SSFM has no stages, so bake w = 0 (the `_amp` value at t), exactly
-            // what the hand-written SSFM bodies use.
             const System::KernelBlock* nonlinear =
                 System::activeDocument().kernel( System::KernelKind::SsfmNonlinear );
             if ( nonlinear && nonlinear->auto_body ) cfg.bake_set["w"] = literal( 0.0 );
@@ -766,9 +735,6 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             break;
         }
         case Family::HaloSync: {
-            // The map is already expanded to one entry per copied ELEMENT across
-            // every subgrid (buildHaloCopies), so its entry count IS the launch
-            // domain — one thread per element, no subgrid multiplier.
             const int halo_num = int( solverHaloMapSize( solver_ ) / kHaloCopyStride );
             cfg.geometry = { halo_num, 1, 0, 0, halo_num,
                              int( system.p.subgrid_N_c ), int( system.p.subgrid_N_r ),
@@ -776,8 +742,6 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
                              int( system.p.halo_size ) };
             cfg.flag_defines = { { "PHOENIX_PERIODIC_X", flagText( system.p.periodic_boundary_x ) },
                                  { "PHOENIX_PERIODIC_Y", flagText( system.p.periodic_boundary_y ) } };
-            // Absorber strength: integer permille for the #if gate, plus the same
-            // value spelled in the element's scalar type for the arithmetic.
             {
                 const auto pct = []( Type::real c ) {
                     const long v = std::lround( (double)c * 1000.0 );
@@ -802,10 +766,6 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
         }
         case Family::HaloToSubgrid:
         case Family::HaloToFull: {
-            // The MATRIX's own subgrid layout (HaloTransferGeometry in the
-            // Key), not the solver's: the 1x1 / halo-0 fft display matrices
-            // differ from the solver geometry and must scatter/gather against
-            // their own layout.
             const int f = key.grid.full_cols;
             cfg.geometry = { f, int( key.grid.full_rows ), 0, 0, f,
                              int( key.grid.subgrid_cols ), int( key.grid.subgrid_rows ),
@@ -823,8 +783,6 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
         case Family::ReduceExtremaFinish:
         case Family::ReduceStatsBlocks:
         case Family::ReduceStatsFinish: {
-            // Fixed block size for the two-pass reduction (matches the host's
-            // launch configuration; PHOENIX_BLOCK_SIZE sizes the groupshared).
             cfg.kind = DSL::SkeletonKind::Linear;
             cfg.block_size = int( Reduce::kBlockSize );
             cfg.geometry = { key.n, 1, 0, 0, key.n };
@@ -851,21 +809,16 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
                                             cfg.kernel_name, cfg );
                     break;
                 case Family::ReduceExtremaBlocks:
-                    // `$T` is the input field, `$P` the flat real partials
-                    // buffer. The complex instantiation never offered float16.
                     cfg.type_aliases = {
                         { "$T", key.elem == Elem::Complex ? "complex64 | complex32" : "float64 | float32 | float16" },
                         { "$P", key.elem == Elem::Complex ? "float64 | float32" : "float64 | float32 | float16" },
                     };
-                    // 0=|x|^2, 1=Re, 2=Im, 3=|x|. Baked into the pass-1 body; the
-                    // map is already in cacheKey, so each map is its own variant.
                     cfg.flag_defines["PHOENIX_REDUCE_MAP"] =
                         std::to_string( dslReduceMapId( key.map ) );
                     bakeReduceStride( cfg, key );
                     meta = DSL::emitKernel( kDslSource_reduce_extrema_blocks, cfg.kernel_name, cfg );
                     break;
                 case Family::ReduceStatsBlocks: {
-                    // `$T` is the field, `$P` the interleaved real partials.
                     cfg.type_aliases = {
                         { "$T", key.elem == Elem::Complex ? "complex64 | complex32" : "float64 | float32 | float16" },
                         { "$P", key.elem == Elem::Complex ? "float64 | float32" : "float64 | float32 | float16" },
@@ -882,7 +835,7 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
                     meta = DSL::emitKernel( kDslSource_reduce_stats_finish, cfg.kernel_name, cfg );
                     break;
                 }
-                default: { // ReduceExtremaFinish
+                default: {
                     bakeRangeSentinels( cfg );
                     meta = DSL::emitKernel( kDslSource_reduce_extrema_finish, cfg.kernel_name, cfg );
                     break;
@@ -891,15 +844,11 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             break;
         }
         case Family::BandwidthProbe: {
-            // Pure linear domain: no halo, no subgrids, just key.n elements.
             cfg.geometry = { key.n, 1, 0, 0, key.n };
             meta = DSL::emitKernel( kDslSource_bandwidth_probe, cfg.kernel_name, cfg );
             break;
         }
         case Family::Gather: {
-            // Compact output: one thread per requested element reads the
-            // full-grid staging buffer. The region (origin/stride/full row
-            // stride) and the output width are baked.
             cfg.kind = DSL::SkeletonKind::Linear;
             cfg.block_size = 256;
             cfg.geometry = { key.n, 1, 0, 0, key.n };
@@ -928,9 +877,6 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             break;
         }
         case Family::EnvelopeFill: {
-            // Device-side envelope fill: materialize the whole cached matrix from
-            // the SAME generated helper the inline path uses (single source of
-            // truth). Full-grid interior per subgrid; halos are synced after.
             const System::SystemDocument& doc = System::activeDocument();
             const System::MatrixDecl* m = doc.matrix( key.env_fill_slot );
             const Envelope* env = system.envelopeSlot( key.env_fill_slot );
@@ -938,8 +884,6 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             if ( !m || !env
                  || !System::envelopeComputeSpec( *env, key.env_fill_slot, m->types, ceiling(), spec ) )
                 throw std::runtime_error( "EnvelopeFill: slot '" + key.env_fill_slot + "' is not expressible" );
-            // Honor the adaptive detector: the layers it has switched to cached
-            // must be filled (the inline ones are computed in the physics kernel).
             {
                 const auto& forced = solverForcedCachedLayers( solver_ );
                 const auto  it     = forced.find( key.env_fill_slot );
@@ -961,12 +905,7 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             eg.row_offset = cfg.geometry.row_offset;
             eg.stage_stride = cfg.geometry.row_offset * ( cfg.geometry.N_r + 2 * cfg.geometry.halo );
             cfg.env_geometry = eg;
-            // The fill computes only the layers that are read from the matrix
-            // (the cached/static ones); inline layers are computed in the physics
-            // kernel and their fill entry is unused. The helper is emitted here
-            // (filter = CachedOnly, no cache param) rather than through the
-            // generic injection, so env_slots stays empty.
-            cfg.env_prelude = DSL::emitEnvelopeFunction( spec, eg, spec.elem, /*with_cache=*/false,
+            cfg.env_prelude = DSL::emitEnvelopeFunction( spec, eg, spec.elem, false,
                                                          DSL::EnvLayerFilter::CachedOnly );
 
             DSL::DslSource src;
@@ -982,7 +921,6 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
         }
     }
 
-    // Geometry is part of the compiled kernel's identity (baked into source).
     std::string geo = "|geo";
     geo += std::to_string( cfg.geometry.N_c ); geo += ',';
     geo += std::to_string( cfg.geometry.N_r ); geo += ',';
@@ -994,25 +932,8 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
     geo += std::to_string( cfg.geometry.subgrids_columns ); geo += ',';
     geo += std::to_string( cfg.geometry.subgrids_rows ); geo += ',';
     geo += std::to_string( cfg.geometry.subgrid_halo );
-    // The baked block size (PHOENIX_BLOCK_SIZE / numthreads) is part of codegen
-    // too. It must be in the variant GROUP (not only the emitted-source hash):
-    // a kernel baked for block size X is never a valid fallback for a launch
-    // shape requesting Y (occupancy/launch-bounds differ), so two block sizes of
-    // the same family+geometry are distinct variants, not interchangeable ones.
     geo += "|bs" + std::to_string( cfg.block_size );
-    // The active system is part of the variant GROUP: the physics/SSFM kernels
-    // come from the system document, so two different systems with the same
-    // Key emit genuinely different kernels and must never serve as each other's
-    // async fallback.
     geo += "|sys" + System::activeDocument().name;
-    // The evaluated feature/guard define map (the legacy PHOENIX_USE_* names plus
-    // arbitrary guard names) is the post-C1 source of truth for which code paths
-    // the kernel carries — it replaced the six legacy Key booleans in
-    // cacheKey(). Baked into the source, it already separates full_key via the
-    // source hash; folding a hash of it into the variant GROUP is what keeps the
-    // async fallback honest: a live stochastic/reservoir toggle must never be
-    // served a kernel compiled without its inputs. std::map iteration is sorted,
-    // so the digest is deterministic.
     {
         std::string defs;
         for ( const auto& [name, value] : cfg.flag_defines ) {
@@ -1021,42 +942,18 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
         geo += "|fh" + DSL::hex64( DSL::fnv1a64( defs ) );
     }
 
-    // Device-inline envelopes are part of the variant GROUP: a kernel with
-    // `pump` inlined and one that loads the cached `pump` matrix emit different
-    // code and must never serve as each other's async fallback. The signature is
-    // deterministic, so equal configs group and differing ones do not.
     if ( !cfg.env_slots.empty() )
         geo += "|env" + DSL::hex64( DSL::fnv1a64( envSpecSignature( cfg.env_slots ) ) );
 
-    // The variant group ("family_geo") is the FULL codegen identity minus the
-    // baked immediates: kstr (every codegen selector — family, stage, w, elem,
-    // map, axis, n, weights, hook target, fused plan) plus the geometry, block
-    // size, active system and feature-define digest. Only
-    // kernels that differ solely in their baked values may replace each other;
-    // grouping any coarser (e.g. on the family name alone) lets genuinely
-    // different kernels — the complex and real halo transfers, the reduce maps,
-    // the per-stage summations — evict one another and be served as each
-    // other's fallback.
     const std::string family_geo = kstr + geo;
     const std::string full_key = family_geo + "|src" + DSL::hex64( DSL::fnv1a64( meta.source ) );
     return Emitted{ std::move( meta ), full_key, family_geo };
 }
 
-// Everything an emitted kernel depends on EXCEPT its baked scalar values. The
-// key's cacheKey() already carries the family/stage/weights/geometry selectors,
-// so this only adds the state emitKernel reads from the live system that the
-// key does not. The feature/guard define map is fingerprinted GENERICALLY (the
-// system's evaluated guard map, exactly what emitKernel bakes), not as a
-// hardcoded list of PHOENIX_USE_* names — a custom system's arbitrary guards
-// must invalidate the memo too. Also covered: block size, precision, target,
-// active system document, solver geometry, periodic-boundary flags and the
-// halo-map size. Conservative by construction: any extra field only causes a
-// redundant re-emit, never a stale kernel.
-std::string KernelRuntime::emitContextFingerprint( const Key& /*key*/ ) const {
+std::string KernelRuntime::emitContextFingerprint( const Key& ) const {
     const auto& system = solverSystem( solver_ );
     const auto& p = system.p;
     std::string fp = "defs";
-    // Exactly the map the physics/summation/fused emitters bake.
     for ( const auto& [name, value] : system.guard_defines ) {
         fp += name;
         fp += '=';
@@ -1075,26 +972,15 @@ std::string KernelRuntime::emitContextFingerprint( const Key& /*key*/ ) const {
     fp += "|pb";
     fp += flagText( p.periodic_boundary_x );
     fp += flagText( p.periodic_boundary_y );
-    // Absorber strength is baked into halo_sync, so it must invalidate the memo.
     fp += "|ab" + std::to_string( (double)p.boundary_x.absorber ) + ',' + std::to_string( (double)p.boundary_y.absorber );
     fp += "|hm" + std::to_string( solverHaloMapSize( solver_ ) );
-    // Device-inline envelopes: a live parameter edit or a cached<->device toggle
-    // changes the emitted helper, so the memoized emission must be discarded.
     fp += "|env" + envSpecSignature( System::inlineEnvelopeSpecs( system, &solverForcedCachedLayers( solver_ ) ) );
     return fp;
 }
 
 std::string KernelRuntime::bakedScalarFingerprint( const DSL::DslKernel& meta ) const {
-    // Without -bake the emitted source is independent of every parameter value
-    // (they travel as scalar-buffer loads). The only baked defines are then the
-    // run-invariant ones, so there is nothing parameter-dependent to detect.
     if ( !solverSystem( solver_ ).bake_parameters ) return {};
 
-    // meta.bindings records the declared names and, for a baked scalar, its
-    // literal (`baked_value`) and index -1. Re-resolving the current value and
-    // hashing it is what detects a live edit under -bake: the values change but
-    // cacheKey() does not, so the entry must be discarded and the new baked
-    // variant emitted (and compiled) instead of the stale one.
     std::string fp;
     for ( const DSL::Binding& b : meta.bindings ) {
         if ( b.baked_value.empty() ) continue;
@@ -1102,8 +988,6 @@ std::string KernelRuntime::bakedScalarFingerprint( const DSL::DslKernel& meta ) 
         try {
             v = scalarValue( b.name );
         } catch ( const std::exception& ) {
-            // Not a scalar name (a baked weight/type-limit); those are key- or
-            // ceiling-derived and already covered by the context/key.
             continue;
         }
         fp += b.name;
@@ -1116,41 +1000,23 @@ std::string KernelRuntime::bakedScalarFingerprint( const DSL::DslKernel& meta ) 
     return fp;
 }
 
-// The sync-ish entry point: installed hit returns immediately; otherwise dump
-// (debug) and hand the miss to compileKernel, which decides between an async
-// compile with fallback and an inline (blocking) first-use compile.
-//
-// Emission is memoized: building the DSL source is ~1000x the cost of checking
-// the fingerprint, and every non-recorded path (--benchmark, adaptive/SSFM,
-// the isolated kernel benchmark) launches every step. On a fingerprint match
-// the cached emission is used directly; a compiled variant that is still in
-// flight resolves through compileKernel, which serves the async fallback.
 KernelRuntime::CompiledKernel& KernelRuntime::kernel( const Key& key, const std::string& kstr ) {
     if ( auto memo = emit_memo_.find( kstr ); memo != emit_memo_.end() ) {
         const EmitMemo& m = memo->second;
         if ( m.fingerprint == emitContextFingerprint( key ) + '|' + bakedScalarFingerprint( m.emitted.meta ) ) {
             if ( auto it = kernels_.find( m.emitted.full_key ); it != kernels_.end() )
                 return *it->second;
-            // Emitted and unchanged, but not installed yet (async compile in
-            // flight, or evicted): let the compiler resolve it exactly as the
-            // miss path would. compileKernel takes the emission by value, so
-            // the memo keeps its copy.
             return compileKernel( key, m.emitted );
         }
     }
 
     Emitted em = emitKernel( key, kstr );
-    // Fingerprint BEFORE handing `em` to compileKernel, which may move its meta
-    // into the async queue.
     const std::string fingerprint = emitContextFingerprint( key ) + '|' + bakedScalarFingerprint( em.meta );
     emit_memo_[kstr] = EmitMemo{ em, fingerprint };
 
     auto it = kernels_.find( em.full_key );
     if ( it != kernels_.end() ) return *it->second;
 
-    // --debug kernels: dump the emitted source BEFORE it reaches the compiler,
-    // so what you read is exactly what slangc is handed. Once per distinct
-    // kernel (we are on the cache-miss path), never per launch.
     dumpKernelSource( key, em.full_key, em.meta );
 
     return compileKernel( key, std::move( em ) );
@@ -1167,10 +1033,6 @@ void KernelRuntime::install( const std::string& full_key, const std::string& fam
                              std::unique_ptr<CompiledKernel> ck ) {
     auto it = variant_key_.find( family_geo );
     if ( it != variant_key_.end() && it->second != full_key ) {
-        // Retire, do not destroy: a recorded graph may still hold this module's
-        // CUfunctions, and install() can run inside a capture. installReadyKernels
-        // frees the retired set at a safe point. The arglists that reference it
-        // are dropped by purgeArgLists at the same point.
         if ( auto dead = kernels_.find( it->second ); dead != kernels_.end() ) {
             retired_.push_back( std::move( dead->second ) );
             kernels_.erase( dead );
@@ -1189,18 +1051,11 @@ void KernelRuntime::purgeArgLists() {
     }
 }
 
-// Enqueue a compile for `key` on the worker pool without ever compiling inline.
-// The prefetch sweep's purpose is to get every first-use variant onto the pool
-// at once so the workers compile them concurrently; the real prepare pass then
-// finds them installed. A key already installed/queued/failed is skipped: the
-// first two would be redundant, the last is surfaced by kernel() later.
 void KernelRuntime::prefetchKernel( const Key& key ) {
     const std::string key_str = key.cacheKey();
     Emitted em = emitKernel( key, key_str );
     if ( kernels_.count( em.full_key ) ) return;
 
-    // Dump on the miss path (same as kernel()), so --debug kernels still sees a
-    // prefetched kernel exactly once even though the prepare pass hits.
     dumpKernelSource( key, em.full_key, em.meta );
 
     auto& system = solverSystem( solver_ );
@@ -1218,19 +1073,6 @@ void KernelRuntime::prefetchKernel( const Key& key ) {
     async_cv_.notify_one();
 }
 
-// Compile a missed variant. Paths, in order:
-//   1. the async worker already finished it (or failed) — install / throw;
-//   2. it is being compiled and a fallback may be used — return the last variant,
-//      the solver keeps stepping on it until installReadyKernels re-records;
-//   3. it is being compiled with no usable fallback — wait for it;
-//   4. not in flight — enqueue async if a fallback may be used, else compile
-//      inline (the accepted 0.1-2 s first-use budget; disk hits are ms).
-//
-// "May be used" is the --jit stall policy: under `stall` a superseded variant is
-// never served, which turns paths 2 and 4 into 3 and the inline compile. `stall`
-// is enforced here rather than in installReadyKernels because it must stop the
-// stale kernel from being handed out in the first place; `stallfor` is a
-// deadline on an already-running fallback and so lives at the step boundary.
 KernelRuntime::CompiledKernel& KernelRuntime::compileKernel( const Key& key, Emitted em ) {
     auto& system = solverSystem( solver_ );
     const bool may_use_fallback = system.jit.stall != SystemParameters::JitConfig::Stall::Always;
@@ -1263,8 +1105,6 @@ KernelRuntime::CompiledKernel& KernelRuntime::compileKernel( const Key& key, Emi
                                                   system.jit.debug.dump_kernels && system.jit.debug.dump_asm,
                                                   system.jit.verbose,
                                                   key, std::move( em.meta ) } );
-            // The enqueue time is simulation time, not wall clock: that is what
-            // --jit stallfor <ps> measures against.
             async_inflight_[em.full_key] = system.p.t;
             async_cv_.notify_one();
             return *fb;
@@ -1274,9 +1114,6 @@ KernelRuntime::CompiledKernel& KernelRuntime::compileKernel( const Key& key, Emi
     return compileInline( key, std::move( em ) );
 }
 
-// First use of a variant with nothing to fall back on: compile on the solver
-// thread. The disk cache makes this milliseconds; a genuine miss costs the
-// accepted first-use budget.
 KernelRuntime::CompiledKernel& KernelRuntime::compileInline( const Key& key, Emitted em ) {
     auto& system = solverSystem( solver_ );
     const bool want_cuda = system.jit.debug.dump_kernels && system.jit.debug.dump_cuda;
@@ -1299,8 +1136,6 @@ KernelRuntime::CompiledKernel& KernelRuntime::compileInline( const Key& key, Emi
     return *kernels_[em.full_key];
 }
 
-// Caller holds `lk` (async_mutex_) and the result for full_key is present (and
-// not an error). Unlocks, installs and returns the installed kernel.
 KernelRuntime::CompiledKernel& KernelRuntime::takeReadyResult( std::unique_lock<std::mutex>& lk,
                                                                const std::string& full_key,
                                                                const std::string& family_geo ) {
@@ -1309,7 +1144,7 @@ KernelRuntime::CompiledKernel& KernelRuntime::takeReadyResult( std::unique_lock<
     async_results_.erase( full_key );
     lk.unlock();
     install( full_key, family_geo, std::move( ck ) );
-    if ( !note.empty() ) printNote( note ); // the worker never prints; we are the solver thread
+    if ( !note.empty() ) printNote( note );
     return *kernels_[full_key];
 }
 
@@ -1320,8 +1155,6 @@ std::unique_ptr<KernelRuntime::CompiledKernel> KernelRuntime::makeCompiledKernel
     ck->identity = full_key;
     ck->cost = cost;
 
-    // Scalar layout: the unbaked scalars in declaration order, per vector type.
-    // `-- Shared --` groupshared arrays are compile-time storage, not scalars.
     for ( const DSL::Binding& b : ck->meta.bindings ) {
         if ( b.is_matrix || b.is_shared || !b.baked_value.empty() ) continue;
         ck->scalar_slots[b.selected].push_back( b.name );
@@ -1329,17 +1162,9 @@ std::unique_ptr<KernelRuntime::CompiledKernel> KernelRuntime::makeCompiledKernel
     return ck;
 }
 
-// Install every finished async compile and force a re-record. The dispatcher
-// calls this at the top of solverSequence, outside any stream capture, so the
-// arglist purge below cannot dangle a recorded graph.
 void KernelRuntime::installReadyKernels() {
-    // Free the variants retired by the previous install round. We are outside any
-    // capture here and a full re-record has happened since, so no live graph can
-    // still reference their modules.
     retired_.clear();
 
-    // --jit stallfor <ps>: before doing anything else, block on any compile that
-    // has been running on a stale fallback for longer than the allowance.
     stallForOverdueCompiles();
 
     std::vector<AsyncResult> ready;
@@ -1351,8 +1176,6 @@ void KernelRuntime::installReadyKernels() {
     }
     for ( auto& res : ready ) {
         install( res.full_key, res.family_geo, std::move( res.kernel ) );
-        // The worker deliberately does not print; the note is emitted here, on
-        // the solver thread, so it cannot interleave with the progress bar.
         if ( !res.note.empty() ) printNote( res.note );
     }
     purgeArgLists();
@@ -1360,22 +1183,11 @@ void KernelRuntime::installReadyKernels() {
     printNote( "JIT kernel ready — re-recording execution plan" );
 }
 
-// True when no compile is queued and none is running. See the header for why
-// this exists: it is the gate the GUI needs before it may write the two
-// DebugConfig strings a compile worker reads. Deliberately a snapshot, not a
-// wait — the caller wants to know whether it may touch them RIGHT NOW.
 bool KernelRuntime::compileQueueIdle() const {
     std::lock_guard<std::mutex> lk( async_mutex_ );
-    // async_inflight_ holds queued AND in-progress requests; the queue check is
-    // redundant but free, and keeps the answer correct if that ever changes.
     return async_queue_.empty() && async_inflight_.empty();
 }
 
-// --jit stallfor <ps>: a compile queued at simulation time t0 may keep running on
-// its stale fallback until t >= t0 + stall_for; after that the solver waits for
-// it. Called from installReadyKernels (solver thread, outside any capture), so
-// blocking here is safe. Waits for ALL overdue compiles, not just the first: they
-// are all overdue and the fallbacks are all stale.
 void KernelRuntime::stallForOverdueCompiles() {
     auto& system = solverSystem( solver_ );
     const auto& cfg = system.jit;
@@ -1391,9 +1203,6 @@ void KernelRuntime::stallForOverdueCompiles() {
     if ( overdue.empty() ) return;
 
     const auto wait_start = std::chrono::steady_clock::now();
-    // The workers erase from async_inflight_ on success AND on failure, so a
-    // failed compile ends the wait instead of hanging it (the error surfaces at
-    // the next kernel() call for that key).
     async_cv_.wait( lk, [&] {
         if ( async_stop_ ) return true;
         for ( const auto& k : overdue )
@@ -1406,24 +1215,15 @@ void KernelRuntime::stallForOverdueCompiles() {
                    + PHOENIX::CLIO::to_str( now ) + " ps" );
 }
 
-// Eagerly queue the standard GPE variant (stage 1 with the solver's feature
-// flags) so the first graph capture finds it compiled or compiling. This is a
-// WARM-UP, not a promise: the stage abscissa `w` is not known here (it comes
-// from the iterator's tableau), so for an iterator whose first stage has w != 0
-// the queued variant is not the one the first launch asks for — it then costs
-// one extra compile and nothing more. It can never be served in place of the
-// real kernel: `w` is part of the variant group (see emitKernel).
 void KernelRuntime::prewarm() {
     const auto& sys = solverSystem( solver_ );
 
-    // SSFM (and anything with no halo) has no RK stage to warm; its
-    // p.halo_size is 0, so `halo - radius` would be negative.
     if ( sys.p.halo_size == 0 ) return;
 
     Key key;
     key.family = Family::Physics;
     key.stage = 1;
-    key.ch = int( sys.p.halo_size ) - int( sys.stencil_radius ); // currentHaloFor(halo_size, radius)
+    key.ch = int( sys.p.halo_size ) - int( sys.stencil_radius );
 
     Emitted em = emitKernel( key, key.cacheKey() );
     {
@@ -1440,14 +1240,9 @@ void KernelRuntime::prewarm() {
     async_cv_.notify_one();
 }
 
-// Synchronously compile (or load from disk cache) the exact kernel variant for
-// `key` and install it. The autotuner calls this per candidate launch shape so
-// it times the precise variant: `kernel()` would go through compileKernel's
-// async path and could hand back a different baked variant as a fallback.
 void KernelRuntime::kernelSync( const Key& key ) {
     Emitted em = emitKernel( key, key.cacheKey() );
     if ( kernels_.count( em.full_key ) ) return;
-    // dump BEFORE it reaches the compiler (same as the kernel() miss path).
     dumpKernelSource( key, em.full_key, em.meta );
     compileInline( key, std::move( em ) );
 }
@@ -1457,18 +1252,12 @@ std::vector<std::pair<int, int>> KernelRuntime::fusedTileCandidates( const Key& 
     const int sub_c = int( system.p.subgrid_N_c );
     const int sub_r = int( system.p.subgrid_N_r );
 
-    // Descending square candidates: the shared budget is linear in
-    // (tile + 2*halo)^2 * components * (stages + 2), so a larger tile amortises
-    // the halo read better. Probed emit-only (no compile); the result is reused
-    // for every subgrid and by the autotuner's measured sweep, so the candidate
-    // space cannot drift between the fit probe and the tuner.
     static const int kCandidates[] = { 64, 48, 32, 24, 16, 12, 8, 6, 4, 2, 1 };
     std::vector<std::pair<int, int>> out;
     for ( int t : kCandidates ) {
         const int tc = std::min( t, sub_c );
         const int tr = std::min( t, sub_r );
         if ( tc < 1 || tr < 1 ) continue;
-        // A clamped tile (tile > subgrid) is the same as the next smaller one.
         if ( !out.empty() && out.back() == std::make_pair( tc, tr ) ) continue;
         Key candidate = key;
         candidate.fused_tile_c = tc;
@@ -1477,7 +1266,6 @@ std::vector<std::pair<int, int>> KernelRuntime::fusedTileCandidates( const Key& 
             (void)emitKernel( candidate, candidate.cacheKey() );
             out.emplace_back( tc, tr );
         } catch ( const std::exception& ) {
-            // Over budget (or otherwise unemittable): skip this tile.
         }
     }
     return out;
@@ -1504,9 +1292,6 @@ std::pair<int, int> KernelRuntime::chooseFusedTile( const Key& key ) {
     const std::vector<std::pair<int, int>> tiles = fusedTileCandidates( key );
     if ( tiles.empty() ) return { 0, 0 };
 
-    // Occupancy heuristic: a very large tile can leave most SMs idle on a small
-    // subgrid, so prefer the largest tile that still gives the device at least
-    // one block per SM. 0 SMs means "unknown" -> no constraint.
     const int sm = dispatcher_.deviceMultiprocessorCount();
     if ( sm > 0 ) {
         for ( const auto& [tc, tr] : tiles ) {
@@ -1518,12 +1303,6 @@ std::pair<int, int> KernelRuntime::chooseFusedTile( const Key& key ) {
     return tiles.front();
 }
 
-// A JIT worker: compiles queued variants one at a time on its own thread (on
-// CUDA: slangc subprocess + NVRTC + cuModuleLoadData with the primary context),
-// so a recompile need not stall the solver. Results are staged in async_results_
-// and installed by the solver thread (installReadyKernels). With --jit workers
-// <n> several of these run concurrently; `tool` is this worker's own toolchain
-// (its own scratch directory) and everything else is guarded by async_mutex_.
 void KernelRuntime::workerMain( DSL::JitToolchain tool ) {
     bindWorkerThread();
 
@@ -1571,21 +1350,12 @@ std::string KernelRuntime::compileNote( const Key& key, bool baked ) const {
     return note.str();
 }
 
-// --debug kernels
-
-// Where the dumps go: an explicit --debug path, else <--path>/debug/kernels/.
-// Matches the --benchmark convention (explicit path is absolute, default hangs
-// off the run's data directory).
 std::string KernelRuntime::debugDumpDir() const {
     auto& system = solverSystem( solver_ );
     const auto& dbg = system.jit.debug;
     return dbg.path.empty() ? system.filehandler.outputPath + "debug/kernels/" : dbg.path;
 }
 
-// A kernel is dumped when the --debug filter matches either its family
-// ("gp_scalar", "sum_to_input", ...) or its generated entry name. Matching the
-// family is what makes `--debug kernels sum*` behave the way it reads, since the
-// entry name carries a content hash the user cannot predict.
 bool KernelRuntime::debugSelects( const Key& key, const DSL::DslKernel& meta ) const {
     const auto& dbg = solverSystem( solver_ ).jit.debug;
     if ( !dbg.dump_kernels ) return false;
@@ -1593,9 +1363,6 @@ bool KernelRuntime::debugSelects( const Key& key, const DSL::DslKernel& meta ) c
     return CLIO::globMatch( dbg.filter, familyName( key.family ) ) || CLIO::globMatch( dbg.filter, meta.entry_name );
 }
 
-// Writes `<dir>/<family>_<stage>_<entry>.slang` plus one line in index.txt
-// mapping the file back to the full cache key, which is the only place the
-// baked flags/weights are spelled out.
 void KernelRuntime::dumpKernelSource( const Key& key, const std::string& key_str, const DSL::DslKernel& meta ) const {
     if ( !debugSelects( key, meta ) ) return;
 
@@ -1607,13 +1374,10 @@ void KernelRuntime::dumpKernelSource( const Key& key, const std::string& key_str
         return;
     }
 
-    // The stem keys on the codegen identity AND the emitted-source hash: a
-    // cached and a device-inline variant of the same slot share a cache key but
-    // emit different source, and both must be dumped without overwriting.
     const std::string stem = std::string( familyName( key.family ) ) + "_s" + std::to_string( key.stage )
                              + "_" + meta.entry_name + "_" + DSL::hex64( DSL::fnv1a64( meta.source ) );
     const std::string file = dir + stem + ".slang";
-    { // exact source, no added header — this file is byte-identical to slangc's input
+    {
         std::ofstream out( file, std::ios::binary );
         if ( !out ) {
             PHOENIX::print::error( "--debug kernels: cannot write '" + file + "'" );
@@ -1621,7 +1385,7 @@ void KernelRuntime::dumpKernelSource( const Key& key, const std::string& key_str
         }
         out << meta.source;
     }
-    { // provenance lives beside the source so the source stays compilable as-is
+    {
         std::ofstream idx( dir + "index.txt", std::ios::app );
         if ( idx ) idx << stem << ".slang\t" << key_str << "\n";
     }
@@ -1632,26 +1396,15 @@ void KernelRuntime::dumpKernelSource( const Key& key, const std::string& key_str
     PHOENIX::print::debug( "Dumped kernel " + stem + ".slang", PHOENIX::print::Style::Secondary );
 }
 
-// `--debug kernels cuda`: the backend's low-level intermediate, i.e. what the
-// device compiler actually sees. On CUDA that is slangc's CUDA C++ translation,
-// which NVRTC compiles; the CLI keyword stays `cuda`. Written verbatim, so the
-// extension follows the CUDA case.
 void KernelRuntime::dumpKernelCuda( const Key& key, const DSL::DslKernel& meta, const std::string& aux_source ) const {
     if ( aux_source.empty() || !debugSelects( key, meta ) ) return;
     const std::string dir = debugDumpDir();
-    // Same stem as dumpKernelSource (identity + source hash) so the .cu sits
-    // beside the .slang it was translated from.
     const std::string stem = std::string( familyName( key.family ) ) + "_s" + std::to_string( key.stage )
                              + "_" + meta.entry_name + "_" + DSL::hex64( DSL::fnv1a64( meta.source ) );
     std::ofstream out( dir + stem + ".cu", std::ios::binary );
     if ( out ) out << aux_source;
 }
 
-// `--jit debug asm`: the backend assembly. On CUDA that is NVRTC's PTX plus the
-// SASS disassembled from the same compile's cubin; on Vulkan, the disassembled
-// SPIR-V module. The backend renders the text (it owns the disassembler); this
-// only writes it, one file per artifact. Like the .cu dump it is skipped on a
-// disk-cache hit, where no compile happened.
 void KernelRuntime::warnWarmCacheDumpOnce() const {
     if ( warm_dump_warned_.exchange( true ) ) return;
     PHOENIX::print::warn( "--jit debug: the kernel came from the JIT disk cache, so only the .slang source and index.txt were written; "
@@ -1677,7 +1430,6 @@ KernelRuntime::ScalarValue KernelRuntime::scalarValue( const std::string& name )
     const auto& sys = solverSystem( solver_ );
     ScalarValue v;
     auto re = [&]( double x ) { v.re = x; return v; };
-    // A ParamValue as a kernel scalar: complex -> (re, im), bool -> 0/1.
     auto fromParam = [&]( const ParamValue& value, ScalarValue& out ) -> bool {
         if ( const auto* r = std::get_if<Type::real>( &value ) ) { out.re = (double)*r; return true; }
         if ( const auto* c = std::get_if<Type::complex>( &value ) ) { out.re = c->real(); out.im = c->imag(); return true; }
@@ -1686,9 +1438,6 @@ KernelRuntime::ScalarValue KernelRuntime::scalarValue( const std::string& name )
         return false;
     };
 
-    // The system-agnostic built-ins (grid geometry, time, constants) come from
-    // the one built-in table the scalar catalog is derived from. `w` has no
-    // getter: it is baked per stage and never resolved here.
     if ( const System::BuiltinScalar* b = System::findBuiltinScalar( name ); b && b->get ) {
         fromParam( b->get( sys ), v );
         return v;
@@ -1697,21 +1446,12 @@ KernelRuntime::ScalarValue KernelRuntime::scalarValue( const std::string& name )
     if ( name == "n_pumps" ) return re( double( solverPumpCount( solver_ ) ) );
     if ( name == "n_pulses" ) return re( double( solverPulseCount( solver_ ) ) );
     if ( name == "n_potentials" ) return re( double( solverPotentialCount( solver_ ) ) );
-    // The parser synthesizes `n_<slot>` per declared `& envelope` matrix. Resolve
-    // it from the envelope registry's group size — not from the amp buffer count,
-    // which is 0 until the first updateKernelTime().
     if ( name.size() > 2 && name[0] == 'n' && name[1] == '_' ) {
         const std::string slot = name.substr( 2 );
         if ( const Envelope* e = sys.envelopeSlot( slot ) )
             return re( double( e->groupSize() ) );
     }
 
-    // Extrema-reduction sentinels: baked by kernel() into reduce_extrema_finish.dsl;
-    // also provided here so the -bake path and the explicit bake agree. Match
-    // the ceiling so an fp32 kernel bakes FLT_MAX, not a DBL_MAX that the
-    // emitted `float(...)` cast would overflow to inf. A real value can never
-    // exceed max()/fall below lowest(), so the sentinel never pollutes the true
-    // min/max.
     if ( name == "lo_init" )
         return re( ceiling() == DSL::PrecisionCeiling::FP64 ? std::numeric_limits<double>::max()
                                                             : std::numeric_limits<float>::max() );
@@ -1719,20 +1459,11 @@ KernelRuntime::ScalarValue KernelRuntime::scalarValue( const std::string& name )
         return re( ceiling() == DSL::PrecisionCeiling::FP64 ? std::numeric_limits<double>::lowest()
                                                             : std::numeric_limits<float>::lowest() );
 
-    // Every system-declared parameter (base or derived, real or complex)
-    // resolves from the generic system-value store, so a system's own scalars
-    // reach the emitted kernel without a core-code change.
     if ( sys.hasSystemValue( name ) && fromParam( sys.systemValue( name ), v ) ) return v;
 
     throw std::runtime_error( "KernelRuntime: unknown scalar parameter '" + name + "'" );
 }
 
-// Parameter baking (`-bake`): when enabled, every declared scalar of the
-// kernel's source is baked into the emitted source as an immediate — except
-// the runtime time params t/dt/t_max and the stage abscissa `w` (already baked
-// per stage). Complex scalars bake as `complex<T>(re, im)`. The baked values are
-// part of the compiled artifact, so a change recompiles (the emitted source
-// hash is part of the kernel identity).
 void KernelRuntime::bakeScalars( const DSL::DslSource& src, DSL::EmitConfig& cfg ) const {
     if ( !solverSystem( solver_ ).bake_parameters ) return;
     for ( const DSL::DeclaredScalar& s : src.scalars ) {
@@ -1740,9 +1471,6 @@ void KernelRuntime::bakeScalars( const DSL::DslSource& src, DSL::EmitConfig& cfg
         if ( s.name == "w" ) continue;
         const ScalarValue v = scalarValue( s.name );
         const DSL::VectorType sel = DSL::resolveType( s.types, cfg.ceiling, s.name );
-        // Slang lexes an unsuffixed decimal as `float`, so a bare `double(0.15)`
-        // rounds to fp32 before the cast. The `lf` suffix makes the literal
-        // double-precision; fp32 (and fp16) keep the shorter form.
         const bool wide = sel == DSL::VectorType::Float64 || sel == DSL::VectorType::Complex64;
         const std::string suffix = wide ? "lf" : "";
         if ( sel == DSL::VectorType::Complex32 || sel == DSL::VectorType::Complex64 )
@@ -1761,8 +1489,6 @@ void KernelRuntime::syncKernelScalars( CompiledKernel& ck, const std::map<std::s
                                          BufferPersistence::PersistentDevice,
                                          "jit_scalar_" + ck.meta.entry_name + "_" + DSL::vectorMemberName( type ) );
 
-        // Pack the current values; skip the device copy when nothing changed
-        // (the physics constants are constant, only dt moves per step).
         std::vector<std::uint8_t> bytes( names.size() * DSL::vectorTypeSize( type ) );
         for ( std::size_t k = 0; k < names.size(); ++k ) {
             ScalarValue v;
@@ -1783,11 +1509,6 @@ void KernelRuntime::syncKernelScalars( CompiledKernel& ck, const std::map<std::s
 }
 
 void KernelRuntime::syncPlanKernelScalars() {
-    // Re-sync every kernel the recorded plan launches. Their scalar buffers hold
-    // the values captured at record time; the plan replays without calling
-    // launch(), so without this a per-step change (a dt clamp) would never reach
-    // the GPU. syncKernelScalars()' last_scalar_bytes cache skips the copy when
-    // nothing changed, so in steady state this is a handful of byte compares.
     for ( const std::string& full_key : plan_kernel_keys_ ) {
         auto it = kernels_.find( full_key );
         if ( it != kernels_.end() )
@@ -1795,12 +1516,6 @@ void KernelRuntime::syncPlanKernelScalars() {
     }
 }
 
-// Cached per (kernel identity, bindings, subgrid). The identity is the kernel's
-// full compiled-kernel key (cacheKey + geometry + emitted-source hash), NOT the
-// caller's key.cacheKey(): distinct baked variants share a key_str but must
-// never share an arglist (an arglist built from the old variant's scalar
-// buffers would be passed to the new kernel). The buffers the kernel runs on
-// are part of the key too, so the binding hash is folded in — see bindingHash.
 DSL::KernelArgList& KernelRuntime::arglist( CompiledKernel& ck, const MatrixBindings& matrices,
                                             Type::uint32 subgrid ) {
     const std::string kstr = ck.identity + "|mb" + DSL::hex64( bindingHash( matrices ) );
@@ -1817,9 +1532,6 @@ DSL::KernelArgList& KernelRuntime::arglist( CompiledKernel& ck, const MatrixBind
     };
     const auto vector_resolver = [&]( DSL::VectorType t, DSL::SlangBuffer& out ) -> bool {
         auto b = ck.scalar_buffers.find( t );
-        // deviceAddress(), not devicePtr(): kernel bindings name allocations by
-        // address, and a backend without a flat address space returns null from
-        // devicePtr() — which would make every scalar vector look unresolvable.
         if ( b == ck.scalar_buffers.end() ) return false;
         const DeviceAddress address = b->second->deviceAddress();
         if ( address == 0 ) return false;
@@ -1832,46 +1544,19 @@ DSL::KernelArgList& KernelRuntime::arglist( CompiledKernel& ck, const MatrixBind
     return *emplaced.first->second;
 }
 
-// Bytes one launch of `ck` must move, from the buffers that were ACTUALLY bound.
-//
-// Reading the arglist rather than the kernel's declared bindings is the point:
-// the arglist is what the compiled variant really takes, so a binding the baked
-// feature flags compiled out (in_wf_minus outside twin mode, say) is absent by
-// construction instead of being guessed at from the flags a second time.
-//
-// This is COMPULSORY traffic — one pass over each bound array. A stencil that
-// reads five neighbours still moves the array once from DRAM if the cache does
-// its job, so this is the floor on traffic and therefore the ceiling on speed.
 void KernelRuntime::recordLaunchCost( const std::string& name, const Key& key, CompiledKernel& ck,
                                       const DSL::KernelArgList& al, const LaunchShape& shape ) const {
-    KernelCostStore::Cost cost = ck.cost; // static op counts from the compile
+    KernelCostStore::Cost cost = ck.cost;
 
-    // Threads dispatched. Padded up to a whole block, so it slightly overstates
-    // the logical element count — by less than one block, which does not move
-    // an arithmetic-intensity figure.
     cost.elements = std::uint64_t( shape.gx ) * shape.bx * shape.gy * shape.by * shape.gz * shape.bz;
 
-    // A summation binds the WHOLE K array (`weights.size()` stages) so the same
-    // kernel can serve any order, but the emitter skips zero-weight terms at
-    // codegen — an RK4 intermediate sum reads exactly ONE stage while its binding
-    // spans `weights.size()`. Charging the full binding made the report claim
-    // more traffic than the kernel can possibly move (Sum for K2 and K3 showed
-    // 8.25/10.31 MB for a 6.19 MB copy, i.e. "721/900 GB/s" on a 518 GB/s
-    // device), so scale the K binding by the stages the body really reads.
     std::size_t used_stages = 0;
     for ( double w : key.weights )
         if ( w != 0.0 ) ++used_stages;
 
     for ( const auto& nb : al.named() ) {
-        // A raw device address (the Ptr<Ptr<T>> subgrid array): 8 bytes of
-        // pointer, not an array the kernel streams. Counting its `count` as
-        // elements would attribute the whole grid to it.
         if ( nb.is_pointer ) continue;
 
-        // Find the declared binding to learn the element type and the
-        // direction. The `arguments.*` scalar vectors have no Binding; they are
-        // a handful of bytes per launch and are read once into registers, so
-        // they are deliberately left out of the traffic figure.
         const DSL::Binding* decl = nullptr;
         for ( const DSL::Binding& b : ck.meta.bindings )
             if ( b.name == nb.name ) {
@@ -1880,27 +1565,15 @@ void KernelRuntime::recordLaunchCost( const std::string& name, const Key& key, C
             }
         if ( !decl ) continue;
 
-        // Declared and bound, but the baked feature flags compiled its only uses
-        // out of the body -- the *_minus matrices in a scalar run. The kernel
-        // signature still carries them, so this is the ONLY way to tell; without
-        // it a scalar gp_scalar was charged for four output arrays instead of two.
         if ( !decl->used ) continue;
 
-        // The buffer's real element size when the binding site supplied it
-        // (DeviceMatrix::binding does), else the type the kernel resolved to.
         const std::size_t elem = nb.buffer.actual_elem_bytes ? nb.buffer.actual_elem_bytes
                                                              : DSL::vectorTypeSize( decl->selected );
         std::uint64_t count = std::uint64_t( nb.buffer.count );
-        // The K array is bound for the whole `weights.size()` order; only the
-        // non-zero terms are in the emitted body (see the note above).
         if ( nb.name == "k" && !key.weights.empty() && used_stages < key.weights.size() )
             count = count / key.weights.size() * used_stages;
         const std::uint64_t bytes = count * elem;
 
-        // An RWStructuredBuffer is the write side. Kernels that read AND write
-        // the same buffer through one binding are counted as writes only, which
-        // understates them — flagged rather than silently rounded, because the
-        // in-place families (AddToInput) are exactly that shape.
         if ( decl->readwrite )
             cost.write_bytes += bytes;
         else
@@ -1914,34 +1587,23 @@ void KernelRuntime::recordLaunchCost( const std::string& name, const Key& key, C
 void KernelRuntime::launch( const Key& key, const MatrixBindings& matrices, Type::uint32 subgrid,
                             LaunchShape shape, const char* prefix, Type::uint32 label_index, StreamHandle stream,
                             const std::map<std::string, ScalarValue>* overrides ) {
-    // Prefetch sweep: emit + enqueue a missing variant, never compile inline and
-    // never touch scalars/arglists (see beginPrefetch).
     if ( prefetch_ ) {
         prefetchKernel( key );
         return;
     }
 
-    // One cacheKey() build per launch, shared by the kernel and arglist lookups.
     const std::string key_str = key.cacheKey();
     CompiledKernel& ck = kernel( key, key_str );
 
-    // Recording this launch into a plan: remember the kernel so the replay path
-    // can re-sync its scalars (a replayed plan skips launch() entirely).
     if ( stream != nullptr )
         plan_kernel_keys_.insert( ck.identity );
 
-    // Fill the scalar buffers only outside a stream capture (a synchronous H2D
-    // copy is illegal there); in prepare mode this is the allocation+fill pass.
     if ( preparing_ || !capturing_ )
         syncKernelScalars( ck, overrides );
 
     DSL::KernelArgList& al = arglist( ck, matrices, subgrid );
     if ( preparing_ ) return;
 
-    // Record the descriptor, then fall through and launch normally: capture is
-    // observational (see beginLaunchCapture). Placed after the prepare
-    // early-return so a prepare pass does not double-capture, and before the
-    // launch so the list stays in issue order.
     if ( capture_sink_ ) {
         CapturedLaunch c;
         c.label = prefix;
@@ -1959,13 +1621,6 @@ void KernelRuntime::launch( const Key& key, const MatrixBindings& matrices, Type
         capture_sink_->push_back( std::move( c ) );
     }
 
-    // Publish the kernel's cost model ONCE per compiled variant: the answer
-    // cannot change while the variant lives, and a re-compile makes a new one.
-    //
-    // Deliberately NOT gated on Bench::active(): the cost is a property of the
-    // kernel, not of whether the runtime benchmark happens to be sampling. The
-    // isolated kernel benchmark reads it straight from KernelCostStore while
-    // leaving benchmark.enabled off.
     if ( !ck.cost_published ) {
         std::string name( prefix );
         if ( label_index ) name += std::to_string( label_index );
@@ -1983,6 +1638,6 @@ void KernelRuntime::launch( const Key& key, const MatrixBindings& matrices, Type
     }
 }
 
-} // namespace PHOENIX
+}
 
 

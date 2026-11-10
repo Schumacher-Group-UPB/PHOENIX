@@ -1,9 +1,7 @@
-// matrix_init_test.cpp — host-only unit tests for the layered
-// matrix initialization (include/system/definition/matrix_init.hpp): each layer
-// kind, deterministic random init, and the file read + grid interpolation for
-// the npy / ash / txt formats the solver writes.
-//
-// No CUDA, no Vulkan, no device.
+/**
+ * @file matrix_init_test.cpp
+ * @brief Pins the layered matrix initialization and the file read plus grid resampling behind it.
+ */
 
 #include <cmath>
 #include <cstdio>
@@ -30,12 +28,18 @@ static int g_checks = 0;
         }                                                               \
     } while ( 0 )
 
+/**
+ * @brief Returns the scratch directory the file-backed cases write into.
+ */
 static std::filesystem::path testDir() {
     const auto dir = std::filesystem::temp_directory_path() / "phoenix_matrix_init_test";
     std::filesystem::create_directories( dir );
     return dir;
 }
 
+/**
+ * @brief Pins that a default layer fills its value and an empty layer zero-fills over it.
+ */
 static void testDefaultAndEmpty() {
     std::printf( "-- unit: default/empty layers --\n" );
     std::vector<Type::real> real( 4, 0.0 );
@@ -54,6 +58,9 @@ static void testDefaultAndEmpty() {
     for ( double v : real ) CHECK( v == 3.25, "default fills value" );
 }
 
+/**
+ * @brief Pins that a copy layer overwrites what an envelope layer wrote.
+ */
 static void testCopyAndEnvelope() {
     std::printf( "-- unit: copy/envelope layers --\n" );
     std::vector<Type::complex> src( 3, Type::complex( 1.0, -1.0 ) );
@@ -81,6 +88,9 @@ static void testCopyAndEnvelope() {
     for ( auto v : dst ) CHECK( v == Type::complex( 1.0, -1.0 ), "copy overwrote the envelope" );
 }
 
+/**
+ * @brief Pins that the random layer is seed-reproducible and seed-sensitive.
+ */
 static void testRandomDeterministic() {
     std::printf( "-- unit: random layer determinism --\n" );
     std::vector<InitLayer> layers = { { InitKind::Random, "gaussian", "", 3 } };
@@ -104,6 +114,9 @@ static void testRandomDeterministic() {
     CHECK( differs, "different seed gives different values" );
 }
 
+/**
+ * @brief Writes the ASCII matrix format the solver emits.
+ */
 static void writeText( const std::filesystem::path& p ) {
     std::ofstream out( p );
     out << "# SIZE 2 2 LX 2 LY 2 DX 1 DY 1 TIME 0\n";
@@ -112,6 +125,9 @@ static void writeText( const std::filesystem::path& p ) {
     out.close();
 }
 
+/**
+ * @brief Pins ASCII file loading and bilinear resampling, including the exact same-shape copy.
+ */
 static void testTextReadAndInterpolate() {
     std::printf( "-- unit: text file read + interpolation --\n" );
     const auto path = testDir() / "small.txt";
@@ -124,12 +140,10 @@ static void testTextReadAndInterpolate() {
     CHECK( !data.complex, "text file is real" );
     CHECK( data.rdata.size() == 4 && data.rdata[0] == 1 && data.rdata[3] == 4, "text values" );
 
-    // Same-shape copy is exact.
     std::vector<Type::real> same( 4, 0.0 );
     resampleBilinear( data, MatrixBufferView{ false, nullptr, same.data(), same.size() }, 2 );
     CHECK( same[0] == 1 && same[1] == 2 && same[2] == 3 && same[3] == 4, "same-shape copy exact" );
 
-    // Upsample 2x2 -> 4x4: the corners are preserved.
     std::vector<Type::real> big( 16, 0.0 );
     resampleBilinear( data, MatrixBufferView{ false, nullptr, big.data(), big.size() }, 4 );
     CHECK( std::fabs( big[0] - 1.0 ) < 1e-9, "corner (0,0)" );
@@ -138,12 +152,14 @@ static void testTextReadAndInterpolate() {
     CHECK( std::fabs( big[15] - 4.0 ) < 1e-9, "corner (3,3)" );
 }
 
+/**
+ * @brief Pins the complex npy and ash round-trips through the production writer.
+ */
 static void testBinaryRoundTrip() {
     std::printf( "-- unit: npy/ash round-trip --\n" );
     const auto dir = testDir();
     std::vector<Type::complex> values = { { 1.0, 0.5 }, { -2.0, 0.25 }, { 0.0, -3.0 }, { 4.0, 1.0 } };
 
-    // npy
     {
         const auto path = dir / "m.npy";
         std::ofstream out( path, std::ios::binary );
@@ -155,7 +171,6 @@ static void testBinaryRoundTrip() {
         CHECK( data.complex && data.rows == 2 && data.cols == 2, "npy shape/type" );
         CHECK( data.cdata.size() == 4 && data.cdata[0] == values[0] && data.cdata[3] == values[3], "npy values" );
     }
-    // ash
     {
         const auto path = dir / "m.ash";
         std::ofstream out( path, std::ios::binary );
@@ -169,6 +184,9 @@ static void testBinaryRoundTrip() {
     }
 }
 
+/**
+ * @brief Pins that a file init layer resamples its source onto the target grid.
+ */
 static void testFileLayerResamples() {
     std::printf( "-- unit: file init layer resamples to the grid --\n" );
     const auto path = testDir() / "layer.txt";
@@ -185,6 +203,9 @@ static void testFileLayerResamples() {
     CHECK( std::fabs( dst[0] - 1.0 ) < 1e-9, "file layer resampled corner" );
 }
 
+/**
+ * @brief Runs every initialization case and returns non-zero on any failed check.
+ */
 int main() {
     testDefaultAndEmpty();
     testCopyAndEnvelope();

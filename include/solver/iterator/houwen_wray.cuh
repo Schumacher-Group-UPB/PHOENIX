@@ -1,21 +1,24 @@
 #pragma once
-#include "solver/solver.hpp"
 
 /**
  * @file houwen_wray.cuh
  * @brief Fixed-step van der Houwen / Wray 3rd-order Runge-Kutta stepper.
  */
 
+#include "solver/solver.hpp"
+
 namespace PHOENIX {
 
-/** @brief Fixed-step van der Houwen / Wray 3rd-order stepper. */
+/**
+ * @brief Fixed-step van der Houwen / Wray 3rd-order stepper.
+ */
 class HouwenWray : public Solver {
    public:
     /**
-     * @brief Construct the stepper.
-     * @param system  the run's parameters.
+     * @brief Constructs the stepper; @p system carries the run's parameters.
+     * @param[in,out] system [SystemParameters&] TODO
      */
     HouwenWray( SystemParameters& system );
 };
 
-} // namespace PHOENIX
+}

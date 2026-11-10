@@ -22,58 +22,58 @@ namespace PHOENIX::Gui {
 struct GuiContext;
 
 /**
- * @brief One poppable subwindow: its ImGui id string, a human label for menus,
- * the call that renders it, its open flag and its tab labels.
+ * @brief One poppable subwindow: its ImGui id string, a menu label, the call that
+ * renders it, its open flag and its tab labels.
  *
- * This is the single registration point: the dispatch table built from these
- * entries drives frame rendering, the popout menu, AND the Developer ->
- * Screenshot capture (every entry is a screenshot candidate; every label in
- * @ref tabs is a per-tab candidate). Adding a window or tab here (or via a
- * window's own tabs()) therefore needs no parallel list anywhere else.
+ * This is the single registration point: the table built from these entries drives
+ * frame rendering, the popout menu and the Developer screenshot capture, so adding a
+ * window or tab here (or via a window's own tabs()) needs no parallel list.
  */
 struct WindowEntry {
     std::string                      id;    ///< exact ImGui::Begin id, e.g. "Timeline##timeline"
     std::string                      label; ///< menu label
     std::function<void( GuiContext& )> render; ///< renders this window.
-    /**
-     * @brief The window's open flag, so a caller can transiently open/close it.
-     * nullptr for the always-present, non-closable windows (Control / Setup).
-     */
-    bool* open = nullptr;
-    /**
-     * @brief Tab labels, in display order. Empty for windows without tabs.
-     * Captured one PNG per entry by the screenshot action.
-     */
-    std::vector<std::string> tabs;
+    bool* open = nullptr; ///< The window's open flag, so a caller can transiently open/close it. nullptr for the always-present, non-closable windows (Control / Setup).
+    std::vector<std::string> tabs; ///< Tab labels, in display order. Empty for windows without tabs. Captured one PNG per entry by the screenshot action.
 };
 
-/** @brief The per-frame list of poppable subwindows. */
+/**
+ * @brief The per-frame list of poppable subwindows.
+ */
 using WindowTable = std::vector<WindowEntry>;
 
 /**
- * @brief Build the single list of poppable subwindows.
+ * @brief Builds the single list of poppable subwindows.
  *
- * Rebuilt every frame so the dynamic sets (matrix panels, envelope editors)
- * stay in sync. The menu bar and the modal config dialogs are deliberately
- * absent: neither is a dockable window, so neither can be popped out.
- *
- * @param ctx                the shared GUI context.
- * @param include_other_mode also list the mode-exclusive window of the OTHER
- *                           mode (Setup while running). Off for frame rendering
- *                           (exactly one of Control/Setup is submitted), on for
- *                           the screenshot capture so it can materialise both.
- * @return the dispatch table for this frame.
+ * Rebuilt every frame so the dynamic sets (matrix panels, envelope editors) stay in
+ * sync. The menu bar and the modal config dialogs are deliberately absent: neither
+ * is a dockable window, so neither can be popped out.
+ * Entry ids must equal each window's own Begin id: they are the keys users'
+ * imgui.ini dock layouts reference, so an existing id is never renamed. Windows
+ * fall into three tiers — mode-exclusive (one of Control/Setup), parameters-only
+ * (present in both modes, guarded internally by hasSolver()) and solver-backed
+ * (dropped from the table rather than shown empty). Benchmarking is the one
+ * solver-backed exception: it stays listed while it holds the stopped run's
+ * timings, which outlive the solver. FFT popouts are listed only while their
+ * toggle is on, and pumpAll() docks one back through findWindow()'s null check
+ * when it disappears.
+ * @param[in,out] ctx [GuiContext&] TODO
+ * @param[in] include_other_mode [bool] Also list the mode-exclusive window of the other mode
+ *        (Setup while running). Off for frame rendering, which submits exactly one
+ *        of Control and Setup; on for the screenshot capture, which materialises
+ *        both.
+ * @return [WindowTable] TODO
  */
 WindowTable buildWindowTable( GuiContext& ctx, bool include_other_mode = false );
 
 /**
- * @brief Find a dispatch entry by id.
- * @param table the table to search.
- * @param id    the ImGui id string.
- * @return the entry, or nullptr when no entry carries that id.
+ * @brief Finds the entry carrying @p id, or null when the table has none.
+ * @param[in] table [const WindowTable&] TODO
+ * @param[in] id [const std::string&] TODO
+ * @return [const WindowEntry*] The entry, or nullptr when no entry carries that id.
  */
 const WindowEntry* findWindow( const WindowTable& table, const std::string& id );
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

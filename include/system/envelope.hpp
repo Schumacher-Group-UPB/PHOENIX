@@ -22,42 +22,43 @@ namespace PHOENIX {
 /**
  * @brief A stack of spatial and temporal envelope components.
  *
- * Components are accumulated in declaration order. Each spatial component
- * belongs to a *layer* (one spatial buffer), and each temporal component is
- * summed into a layer's temporal profile; `finalizeLayers()` computes the
- * minimal layer assignment. The class is move-only because it owns the
- * `unique_ptr` cache members.
+ * Components accumulate in declaration order. Each spatial component belongs to a layer
+ * (one spatial buffer) and each temporal component is summed into a layer's temporal
+ * profile; `finalizeLayers()` computes the minimal layer assignment.
+ * @note Move-only: it owns the cache members.
  */
 class Envelope {
    public:
     /**
      * @brief User-provided default constructor.
-     *
-     * This MUST be user-provided (empty body), NOT defaulted with = default.
-     *
-     * In C++20 mode (used by nvcc), a class with only a user-declared = default
-     * constructor remains an aggregate.  When Envelope objects are embedded as
-     * members of SystemParameters, MSVC's Release-mode optimiser may then treat
-     * them as a POD and bulk-initialise the whole SystemParameters object via
-     * memset, corrupting the internal state of std::vector, std::string,
-     * std::map and std::unique_ptr members.
-     *
-     * A user-provided constructor body (even empty) makes the class non-
-     * aggregate, which forces the compiler to call the proper per-member
-     * constructors and prevents the POD shortcut.
-     *
-     * GCC and Clang do not exhibit this bug.
+     * @warning This must stay user-provided with an empty body, never `= default`. In C++20
+     * (nvcc) a `= default` constructor leaves the class an aggregate, and MSVC's Release
+     * optimiser may then bulk-initialise SystemParameters with memset, corrupting the
+     * std::vector, std::string, std::map and std::unique_ptr members.
      */
     Envelope() {}
 
-    /** @brief Move-only: owns unique_ptr cache members, so copying is deleted. */
+    /**
+     * @brief Move-only: owns unique_ptr cache members, so copying is deleted.
+     */
     Envelope( const Envelope& ) = delete;
+    /**
+     * @brief Move-only: owns unique_ptr cache members, so copying is deleted.
+     * @return [Envelope&] TODO
+     */
     Envelope& operator=( const Envelope& ) = delete;
-    /** @brief Move constructor. */
+    /**
+     * @brief Move constructor.
+     */
     Envelope( Envelope&& ) noexcept = default;
-    /** @brief Move assignment. */
+    /**
+     * @brief Move assignment.
+     * @return [Envelope&] TODO
+     */
     Envelope& operator=( Envelope&& ) noexcept = default;
-    /** @brief Destructor. */
+    /**
+     * @brief Destructor.
+     */
     ~Envelope() = default;
 
     std::vector<PHOENIX::Type::real> amp, width_x, width_y, x, y, exponent, k0_x, k0_y; ///< Per-spatial-component parameters.
@@ -65,59 +66,18 @@ class Envelope {
     std::vector<PHOENIX::Type::real> freq, sigma, t0;     ///< Per-temporal-component parameters.
     std::vector<std::string> s_type, s_behavior, s_temp; ///< Raw keyword strings per component.
     std::vector<std::string> load_path, load_path_temporal; ///< Paths to load the spatial/temporal matrix from.
-    // Either way, all of these vectors should have the same length.
 
-    /**
-     * @brief Per-layer temporal components.
-     *
-     * A `layer` is one spatial buffer: `groupSize()` layers == `groupSize()`
-     * buffers, and the kernel reads `NAME_amp[g] * NAME[i + g*stage_stride]`.
-     *
-     *   * `group_identifier[i]` — the layer spatial component i is summed into
-     *     (same length as amp/width/…). Several spatial components may share a
-     *     layer (different spatial profiles that collapse because they share a
-     *     temporal profile).
-     *   * `temporal_layer[j]` — the layer temporal component j is summed into
-     *     (same length as t0/sigma/freq/…). Several temporal components may share
-     *     a layer; `updateTemporal(g)` sums them all.
-     *   * `temporal_term[j]` — the spatial term (index into amp/…) that temporal
-     *     component j was attached to, i.e. the `add` it followed. Used by
-     *     `finalizeLayers()` to compute the minimal buffer set and by
-     *     `toRunstring()` to round-trip the per-term `time` lists.
-     */
-    std::vector<int> group_identifier;
-    std::vector<int> temporal_layer;
-    std::vector<int> temporal_term;
+    std::vector<int> group_identifier; ///< Layer each spatial component is summed into. @note A layer is one spatial buffer: `groupSize()` layers, and the kernel reads `NAME_amp[g] * NAME[i + g*stage_stride]`.
+    std::vector<int> temporal_layer;   ///< Layer each temporal component is summed into.
+    std::vector<int> temporal_term;    ///< Spatial term each temporal component was attached to.
     std::vector<std::unique_ptr<PHOENIX::Type::complex[]>> cache; ///< Cache matrices loaded from paths.
     PHOENIX::Type::host_vector<PHOENIX::Type::complex> temporal_envelope; ///< Temporal Envelope — one entry per layer, recalculated every timestep.
     std::vector<std::vector<std::vector<Type::real>>> temporal_time_points; ///< Points for interpolation (one entry per temporal component).
 
     /**
      * @brief Spatial shape flags, combinable with `|`.
-     *
-     * `Gauss` is the default radial profile. The other shape bits are mutually
-     * exclusive (the first matching one in the order below wins); `Ring`,
-     * `OuterExponent`, `Normalize` and `Local` are modifiers that may accompany a
-     * shape. Every shape is built from the same relative coordinates, so
-     * `width`, `pos`, `exponent` and `momenta` keep their usual meaning.
-     *
-     *   gauss    exp(-r^exponent), r = sqrt((x/wx)^2 + (y/wy)^2)
-     *   sech     sech(r)^exponent
-     *   lorentz  1 / (1 + r^2)^exponent
-     *   disk     1 inside r <= 1, 0 outside (hard edge)
-     *   parabola max(0, 1 - r^2)^exponent
-     *   sinc     (sin(pi r)/(pi r))^exponent
-     *   exp      exp(-r)^exponent
-     *   lattice  cos(2*pi*x/wx) * cos(2*pi*y/wy) (a periodic lattice)
-     *   cross    exp(-(|x/wx| + |y/wy|))^exponent
-     *
-     * The default amplitude is the PEAK amplitude (`amp` at the profile
-     * centre). `normalize` divides it by sqrt(2*pi*wx*wy), the historical
-     * area-style normalisation. `noDivide` is gone: peak amplitude is now the
-     * default and `normalize` is the opt-in opposite.
-     *
-     * The removed `pol` keyword has no replacement: the slot name selects the
-     * component (e.g. `initial_state_plus`).
+     * @note `Gauss` is the default radial profile; the other shape bits are mutually
+     * exclusive, while `Ring`, `OuterExponent`, `Normalize` and `Local` are modifiers.
      */
     enum class EnvType : Type::uint32 {
         Gauss = 1,              ///< Gaussian envelope (default).
@@ -137,63 +97,44 @@ class Envelope {
     std::vector<EnvType> type; ///< Spatial shape flags per component.
 
     /**
-     * Combination behaviour of a spatial term.
-     *
-     * Terms of one layer are combined in declaration order. The first term
-     * combined into an empty accumulator seeds it with a copy of its own
-     * contribution (it never reads the not-yet-seeded buffer), so every
-     * behaviour has a defined left operand:
-     *
-     *   * `add`       -> `v += c` (the first term seeds: `v = c`);
-     *   * `subtract`  -> `v -= c`;
-     *   * `multiply`  -> `v *= c`;
-     *   * `divide`    -> `v /= c` (a near-zero divisor leaves `v` unchanged);
-     *   * `replace`   -> `v = c` (reset the accumulator);
-     *   * `max`/`min` -> keep the operand with the larger/smaller magnitude;
-     *   * `average`   -> `v = (v + c)/2` (a 50/50 blend);
-     *   * `adaptive`  -> `c` is scaled by the current value before combining;
-     *   * `complex`   -> `c` becomes `i*Re(c)` before combining;
-     *   * `conjugate` -> `c` becomes `conj(c)` before combining;
-     *   * `real`/`imag` -> `c` becomes its real/imaginary part before combining.
-     *
-     * Modifiers (`adaptive`, `complex`, `conjugate`, `real`, `imag`) are applied
-     * to the term first; exactly one combine operator is then used, with the
-     * precedence replace > divide > multiply > subtract > add > max > min >
-     * average. A term with no combine bit combines as `add`.
-     *
-     * When ANY term in a slot uses a non-`add` operator the whole slot is
-     * evaluated as one ordered chain (see `isChain()`), so a later operator sees
-     * the result of every earlier term. Without that, the kernel's per-layer sum
-     * would silently turn `multiply`/`replace` into `add`.
+     * @brief Combination behaviour of a spatial term.
+     * @note Terms of one layer combine in declaration order, and the first term seeds the
+     * accumulator rather than reading it. Modifiers are applied to the term first, then
+     * exactly one combine operator, with precedence replace > divide > multiply > subtract >
+     * add > max > min > average. A term with no combine bit adds.
      */
     enum class Behavior : Type::uint32 {
-        Add = 1,
-        Multiply = 1 << 1,
-        Replace = 1 << 2,
-        Adaptive = 1 << 3,
-        Complex = 1 << 4,
-        Subtract = 1 << 5,
-        Divide = 1 << 6,
-        Max = 1 << 7,
-        Min = 1 << 8,
-        Average = 1 << 9,
-        Conjugate = 1 << 10,
-        Real = 1 << 11,
-        Imag = 1 << 12,
+        Add = 1,           ///< `v += c` (the first term seeds `v = c`).
+        Multiply = 1 << 1, ///< `v *= c`.
+        Replace = 1 << 2,  ///< `v = c`, resetting the accumulator.
+        Adaptive = 1 << 3, ///< Scale `c` by the current value first.
+        Complex = 1 << 4,  ///< Turn `c` into `i*Re(c)` first.
+        Subtract = 1 << 5, ///< `v -= c`.
+        Divide = 1 << 6,   ///< `v /= c`; a near-zero divisor leaves `v` unchanged.
+        Max = 1 << 7,      ///< Keep the operand of larger magnitude.
+        Min = 1 << 8,      ///< Keep the operand of smaller magnitude.
+        Average = 1 << 9,  ///< `v = (v + c)/2`.
+        Conjugate = 1 << 10, ///< `c = conj(c)` first.
+        Real = 1 << 11,      ///< `c = Re(c)` first.
+        Imag = 1 << 12,      ///< `c = Im(c)` first.
     };
     std::vector<Behavior> behavior; ///< Combination behaviour per component.
 
-    /** @brief Temporal profile kind of a temporal component. */
+    /**
+     * @brief Temporal profile kind of a temporal component.
+     */
     enum class Temporal : Type::uint32 {
-        IExp = 1,
-        Cos = 1 << 1,
-        Gauss = 1 << 2,
-        Constant = 1 << 3,
-        Loaded = 1 << 4,
+        IExp = 1,       ///< Imaginary exponential.
+        Cos = 1 << 1,   ///< Cosine.
+        Gauss = 1 << 2, ///< Gaussian pulse.
+        Constant = 1 << 3, ///< Constant drive.
+        Loaded = 1 << 4,   ///< Read from a `time load` file.
     };
     std::vector<Temporal> temporal; ///< Temporal profile kind per temporal component.
 
-    /** @brief Adaptive-envelope mode for a spatial component. */
+    /**
+     * @brief Adaptive-envelope mode for a spatial component.
+     */
     enum class AdsMode : Type::uint32 { None = 0, Auto = 1, Value = 2 };
     static inline std::map<std::string, AdsMode> AdsModeFromString = { ///< Keyword -> AdsMode.
         { "no", AdsMode::None }, { "none", AdsMode::None }, { "auto", AdsMode::Auto },
@@ -203,11 +144,8 @@ class Envelope {
 
     /**
      * @brief Spatial movement kind applied to a term over time.
-     *
-     * The move offsets the term's centre and (for `Rotate`) rotates the
-     * relative coordinate field around it. `linear` / `orbit` / `oscillate`
-     * translate; `rotate` spins the profile in place. Each kind has a fixed
-     * parameter arity (see `moveArity`), so the CLI grammar is unambiguous.
+     * @note `linear`, `orbit` and `oscillate` translate the centre; `rotate` spins the
+     * profile in place. Each kind has a fixed parameter arity, see `moveArity`.
      */
     enum class Move : Type::uint32 {
         None = 0,      ///< no movement (static).
@@ -223,40 +161,22 @@ class Envelope {
     };
     std::vector<Move>       move_kind;                    ///< Per-term movement kind.
     std::vector<Type::real> move_p1, move_p2, move_p3, move_p4; ///< Per-term movement parameters.
-    /**
-     * @brief Per-term `custom` move points, flat triples `t,x,y` (piecewise-linear).
-     * Empty for every non-custom term. Populated from the CLI string or, when
-     * `move_custom_path` is set, from a 3-column file in prepareCache().
-     */
-    std::vector<std::vector<Type::real>> move_points;
+    std::vector<std::vector<Type::real>> move_points; ///< Per-term `custom` move points, flat triples `t,x,y` (piecewise-linear). Empty for every non-custom term. Populated from the CLI string or, when `move_custom_path` is set, from a 3-column file in prepareCache().
     std::vector<std::string> move_custom_path; ///< Per-term custom-move file (empty = inline).
 
     /**
      * @brief How the slot's spatial envelope is materialized on the device.
-     *
-     * `Auto` (the default) resolves to `Device` when any term moves over time
-     * (a moving envelope cannot be cached) and to `Cached` otherwise. `Device`
-     * inlines the envelope computation into the physics kernel every step;
-     * `Cached` fills the device matrix once (host or device fill kernel) and the
-     * physics kernel loads it.
-     *
-     * Motion dominates the compute type: `Cached` on an envelope that moves is
-     * an INCOMPATIBLE setting combination and resolves to `Device` (see
-     * `resolvedComputeMode()` and `normalizeComputeMode()`).
+     * @note `Auto` resolves to `Device` when any term moves over time and to `Cached`
+     * otherwise. `Device` inlines the computation into the physics kernel every step;
+     * `Cached` fills the device matrix once and the kernel loads it. An explicit `Cached` on
+     * a moving envelope is incompatible and resolves to `Device`.
      */
     enum class ComputeMode : Type::uint32 { Auto = 0, Cached = 1, Device = 2 };
     static inline std::map<std::string, ComputeMode> ComputeModeFromString = { ///< Keyword -> ComputeMode.
         { "auto", ComputeMode::Auto }, { "cached", ComputeMode::Cached }, { "device", ComputeMode::Device },
     };
     ComputeMode compute_mode = ComputeMode::Auto; ///< Slot-level compute strategy.
-    /**
-     * @brief Adaptive-caching threshold (Auto slots only).
-     *
-     * After this many consecutive steps in which every moving layer's spatial
-     * profile is unchanged, those layers are filled once and switched to cached
-     * reads. 0 disables the adaptive caching. Default 10.
-     */
-    int cache_after_steps = 10;
+    int cache_after_steps = 10; ///< Adaptive-caching threshold for Auto slots; 0 disables it. @note After this many consecutive steps with an unchanged spatial profile, the moving layers are filled once and switched to cached reads.
 
     static inline std::map<std::string, Behavior> BehaviorFromString = { ///< Keyword -> Behavior.
         { "add", Behavior::Add }, { "multiply", Behavior::Multiply }, { "replace", Behavior::Replace },
@@ -281,99 +201,205 @@ class Envelope {
 
     static inline int AllGroups = -1; ///< Sentinel selecting every group.
 
-    /** @brief Add a spatial component from explicit parameters. */
+    /**
+     * @brief Appends a parametric spatial term and opens a new layer.
+     * The term is stamped with the current layer id, which finalizeLayers() later
+     * renumbers after collapsing identical profiles; movement starts out as `None`.
+     * @param[in] amp [PHOENIX::Type::real] TODO
+     * @param[in] width_x [PHOENIX::Type::real] TODO
+     * @param[in] width_y [PHOENIX::Type::real] TODO
+     * @param[in] x [PHOENIX::Type::real] TODO
+     * @param[in] y [PHOENIX::Type::real] TODO
+     * @param[in] exponent [PHOENIX::Type::real] TODO
+     * @param[in] s_type [const std::string&] TODO
+     * @param[in] s_behavior [const std::string&] TODO
+     * @param[in] s_m [const std::string&] TODO
+     * @param[in] k0_x [PHOENIX::Type::real] TODO
+     * @param[in] k0_y [PHOENIX::Type::real] TODO
+     * @param[in] p_ads_mode [AdsMode] TODO
+     * @param[in] p_ads_value [PHOENIX::Type::real] TODO
+     * @throws std::runtime_error TODO
+     * @note The removed `noDivide` type flag raises the migration error, because it
+     *       would otherwise surface as an out-of-range enum lookup.
+     */
     void addSpacial( PHOENIX::Type::real amp, PHOENIX::Type::real width_x, PHOENIX::Type::real width_y, PHOENIX::Type::real x, PHOENIX::Type::real y, PHOENIX::Type::real exponent, const std::string& s_type, const std::string& s_behavior, const std::string& s_m, PHOENIX::Type::real k0_x = 0.0, PHOENIX::Type::real k0_y = 0.0, AdsMode p_ads_mode = AdsMode::None, PHOENIX::Type::real p_ads_value = 0.0 );
-    /** @brief Add a spatial component loaded from `path`. */
+    /**
+     * @brief Appends a spatial term loaded from @p path and opens a new layer.
+     * @param[in] path [const std::string&] TODO
+     * @param[in] amp [PHOENIX::Type::real] TODO
+     * @param[in] s_behaviour [const std::string&] TODO
+     */
     void addSpacial( const std::string& path, PHOENIX::Type::real amp, const std::string& s_behaviour );
-    /** @brief Add a temporal component from explicit parameters. */
+    /**
+     * @brief Appends a temporal component to the term opened by the last addSpacial().
+     * Temporal components are not deduplicated by signature: several may attach to
+     * one layer and are summed when updateTemporal() runs.
+     * @param[in] t0 [PHOENIX::Type::real] TODO
+     * @param[in] sigma [PHOENIX::Type::real] TODO
+     * @param[in] freq [PHOENIX::Type::real] TODO
+     * @param[in] s_temp [const std::string&] TODO
+     */
     void addTemporal( PHOENIX::Type::real t0, PHOENIX::Type::real sigma, PHOENIX::Type::real freq, const std::string& s_temp );
-    /** @brief Add a temporal component loaded from `path`. */
+    /**
+     * @brief Appends a file-loaded temporal component to the previous term.
+     * @param[in] path [const std::string&] TODO
+     */
     void addTemporal( const std::string& path );
-    /** @brief Total number of components. */
+    /**
+     * @brief Total number of spatial components.
+     * @return [int] TODO
+     */
     int size() const;
-    /** @brief Number of spatial layers (buffers). */
+    /**
+     * @brief Number of layers, i.e. of spatial buffers the kernel reads.
+     * @return [int] TODO
+     */
     int groupSize() const;
-    /** @brief Number of components in layer `g`. */
+    /**
+     * @brief Number of spatial components assigned to layer @p g.
+     * @param[in] g [int] TODO
+     * @return [int] TODO
+     */
     int sizeOfGroup( int g ) const;
-    /** @brief Attach a movement kind (+ its parameters) to the most recent spatial term. */
+    /**
+     * @brief Attach a movement kind (+ its parameters) to the most recent spatial term.
+     * Attaches like addTemporal(); before any term exists it does nothing.
+     * @param[in] kind [Move] TODO
+     * @param[in] p1 [Type::real] TODO
+     * @param[in] p2 [Type::real] TODO
+     * @param[in] p3 [Type::real] TODO
+     * @param[in] p4 [Type::real] TODO
+     * @param[in] points [std::vector<Type::real>] TODO
+     * @param[in] path [const std::string&] TODO
+     */
     void addMove( Move kind, Type::real p1 = 0, Type::real p2 = 0, Type::real p3 = 0, Type::real p4 = 0,
                   std::vector<Type::real> points = {}, const std::string& path = std::string() );
-    /** @brief True when any spatial term declares a non-`None` movement. */
+    /**
+     * @brief True when any spatial term declares a non-`None` movement.
+     * @return [bool] TODO
+     */
     bool hasMove() const;
 
     /**
      * @brief True when the slot must be evaluated as one ordered operator chain.
-     *
-     * A slot containing only `add` terms keeps the fast per-layer representation
-     * (layers may be cached and summed by the kernel). As soon as one term uses
-     * `multiply`, `replace`, `divide`, `subtract`, `max`, `min`, `average` or a
-     * modifier, the operators must see the running value, so `finalizeLayers()`
-     * collapses the slot into a single layer and the solver re-evaluates it on
-     * the host each step (with per-term temporal factors folded in). Such a slot
-     * is never inlined and always resolves to `Cached`.
+     * @return [bool] TODO
+     * @note A slot of only `add` terms keeps the fast per-layer representation. One
+     * non-`add` term makes the operators depend on the running value, so
+     * `finalizeLayers()` collapses the slot into a single layer, re-evaluated on the host
+     * each step and never inlined.
      */
     bool isChain() const { return chain_; }
     /**
-     * @brief The effective compute mode (`Device` whenever a term moves).
-     *
-     * Motion dominates the compute type: an explicit `Cached` on a moving
-     * envelope resolves to `Device` because a moving envelope cannot be cached.
+     * @brief The effective compute mode: `Device` whenever a term moves.
+     * A chain is materialized on the host and always read as a matrix, because it
+     * needs the running value of the slot including its per-term temporal factors.
+     * Motion dominates: a moving envelope cannot be cached, so even an explicit
+     * `Cached` resolves to `Device`.
+     * @return [ComputeMode] TODO
      */
     ComputeMode resolvedComputeMode() const;
     /**
-     * @brief Normalise an incompatible `compute cached` + motion combination.
-     *
-     * Resolves `compute_mode` to `Device` when it is an explicit `Cached` and
-     * the envelope has motion, and (when @p warn) prints one prominent warning
-     * naming the slot. `finalizeLayers()` calls it for every parse/rebuild (CLI,
-     * runstring and snapshot rebuilds), `SystemParameters::validateInputs()` is
-     * the additional CLI/import choke point, and the GUI applies it after
-     * writing a panel back to its slot. A no-op otherwise, so calling it
-     * repeatedly never re-warns.
+     * @brief Rewrites an impossible compute mode on the object and warns once.
+     * A chain is host-evaluated, so an explicit `device` becomes `cached`. Explicit
+     * `cached` plus motion becomes `device`. Both rewrites are idempotent, so a
+     * second call never re-warns; the GUI preview rebuilds pass `warn = false`.
+     * @param[in] slot [const std::string&] TODO
+     * @param[in] warn [bool] Print one warning naming @p slot.
+     * @note A no-op otherwise, so repeated calls never re-warn.
      */
     void normalizeComputeMode( const std::string& slot = std::string(), bool warn = true );
-    /** @brief Fixed parameter arity of a movement kind. */
+    /**
+     * @brief Number of CLI parameters a movement kind takes.
+     * @param[in] kind [Move] TODO
+     * @return [int] TODO
+     */
     static int moveArity( Move kind );
 
-    // Compute the minimal layer (buffer) assignment from the added terms and
-    // log every collapse:
-    //
-    //   1. additive terms sharing an identical spatial profile collapse into one
-    //      layer (spatial written once, temporal lists concatenated);
-    //   2. additive layers sharing an identical temporal multiset merge (spatial
-    //      profiles summed, temporals kept once).
-    //
-    // Non-additive (`multiply`/`replace`/…) terms never merge — each keeps its
-    // own layer. Call once after the last addSpacial/addTemporal. `name` is the
-    // envelope slot for the transparency log (may be empty); `log` suppresses it
-    // for high-frequency GUI preview rebuilds.
+    /**
+     * @brief Compute the minimal layer (buffer) assignment from the added terms.
+     * Call once after the last addSpacial/addTemporal. Additive terms sharing an identical
+     * spatial profile collapse into one layer, and additive layers sharing an identical
+     * temporal multiset merge. Non-additive terms never merge; each keeps its own layer.
+     *
+     * Pass 2 keys a layer on its temporal multiset AND on the movement of every term,
+     * because a merged buffer is written once and then translated by a single move:
+     * a static and a moving layer, or two layers moving differently, can never share
+     * one. When any non-`add` operator is present the whole slot becomes one ordered
+     * chain instead. A term dropped by a pass-1 collapse is remapped onto its layer's
+     * kept term; the temporal arrays keep every component and only their term/layer
+     * indices move. The compute mode is normalized at the end because this is the one
+     * point every rebuild passes through, including rebuildEnvelope(), which does not
+     * reach SystemParameters::validateInputs().
+     * @param[in] name [const std::string&] Envelope slot for the transparency log; may be empty.
+     * @param[in] log [bool] false suppresses the log for high-frequency GUI preview rebuilds.
+     */
     void finalizeLayers( const std::string& name = std::string(), bool log = true );
 
-    /** @brief Grid geometry passed to `calculate()`. */
+    /**
+     * @brief Grid geometry passed to `calculate()`.
+     */
     struct Dimensions {
         Type::uint32 N_c, N_r;             ///< Grid dimensions.
         PHOENIX::Type::real L_x, L_y, dx, dy; ///< System size and spacing.
-        /** @brief Construct from geometry. */
+        /**
+         * @brief Construct from geometry.
+         * @param[in] N_c [Type::uint32] TODO
+         * @param[in] N_r [Type::uint32] TODO
+         * @param[in] L_x [PHOENIX::Type::real] TODO
+         * @param[in] L_y [PHOENIX::Type::real] TODO
+         * @param[in] dx [PHOENIX::Type::real] TODO
+         * @param[in] dy [PHOENIX::Type::real] TODO
+         */
         Dimensions( Type::uint32 N_c, Type::uint32 N_r, PHOENIX::Type::real L_x, PHOENIX::Type::real L_y, PHOENIX::Type::real dx, PHOENIX::Type::real dy ) : N_c( N_c ), N_r( N_r ), L_x( L_x ), L_y( L_y ), dx( dx ), dy( dy ) {
         }
     };
 
     /**
-     * @brief `clear` controls multi-slot stacking: the first slot that
-     * writes a matrix clears it and applies `default_value_if_no_mask` when no
-     * component matches; subsequent slots accumulate onto the existing contents
-     * and never write the default. A single evaluate keeps clear = true.
+     * @brief Evaluates the envelope into a real buffer, discarding the imaginary part.
+     * @param[in,out] buffer [PHOENIX::Type::real*] TODO
+     * @param[in] group [const int] TODO
+     * @param[in] dim [Dimensions] TODO
+     * @param[in] default_value_if_no_mask [PHOENIX::Type::real] TODO
+     * @param[in] clear [bool] Controls multi-slot stacking: the first slot that writes a matrix clears
+     * it and applies @p default_value_if_no_mask when no component matches; later slots
+     * accumulate onto the existing contents and never write the default.
+     * @param[in] t [PHOENIX::Type::real] TODO
      */
     void calculate( PHOENIX::Type::real* buffer, const int group, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0, bool clear = true, PHOENIX::Type::real t = 0.0 );
-    /** @brief Complex-buffer overload of `calculate`. */
+    /**
+     * @brief Evaluates the envelope into a complex buffer.
+     * The first term written into a zeroed buffer seeds the accumulator with its own
+     * contribution instead of combining with zero, so multiply/adaptive/complex always
+     * have a defined left operand; the seed index is precomputed once, since term order
+     * does not vary per pixel. On a stacking pass (`clear == false`) the previous
+     * slot's value is the left operand and the term combines normally. A chain folds
+     * each term's temporal factor into the term, so `replace`/`multiply` apply `B(t)`
+     * itself. `ring` multiplies by r^2, which keeps the historical r^2/2 factor on the
+     * default Gaussian.
+     * @param[in,out] buffer [PHOENIX::Type::complex*] TODO
+     * @param[in] group [const int] TODO
+     * @param[in] dim [Dimensions] TODO
+     * @param[in] default_value_if_no_mask [PHOENIX::Type::real] TODO
+     * @param[in] clear [bool] TODO
+     * @param[in] t [PHOENIX::Type::real] TODO
+     */
     void calculate( PHOENIX::Type::complex* buffer, const int group, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0, bool clear = true, PHOENIX::Type::real t = 0.0 );
 
-    /** @brief Evaluates all the current temporal envelopes and stores them in the temporal_envelope vector. */
+    /**
+     * @brief Sums every layer's temporal components into temporal_envelope.
+     * A chain folds its temporal factors into the terms inside calculate(), so the
+     * kernel must see a unit weight for the single buffer instead of a per-layer sum.
+     * @param[in] t [const PHOENIX::Type::real] TODO
+     */
     void updateTemporal( const PHOENIX::Type::real t );
 
     /**
      * @brief Load the cached spatial/temporal components through a file handler.
      * Templated to avoid a circular dependency on the FileHandler type.
+     * @tparam FH TODO
+     * @param[in,out] filehandler [FH&] TODO
+     * @param[in] dim [const Dimensions&] TODO
+     * @throws std::runtime_error TODO
      */
     template <class FH>
     void prepareCache( FH& filehandler, const Dimensions& dim ) {
@@ -383,9 +409,6 @@ class Envelope {
                 continue;
             }
             temporal_time_points[c] = filehandler.loadListFromFile( load_path_temporal[c], "temporal" );
-            // `time load` needs exactly three columns (`t real imag`). Accepting
-            // any other count used to leave a constant unity drive in place, which
-            // silently ignores the file; make it a hard error instead.
             if ( temporal_time_points[c].size() != 3 ) {
                 throw std::runtime_error(
                     "Temporal envelope file '" + load_path_temporal[c] + "' must have exactly 3 columns: t real imag "
@@ -393,7 +416,6 @@ class Envelope {
                     + " column(s). A time-loaded drive needs all three columns." );
             }
         }
-        // Custom-move files: 3 columns (time, x, y), flattened into move_points.
         for ( std::size_t c = 0; c < move_custom_path.size(); c++ ) {
             if ( move_custom_path[c].empty() || c >= move_points.size() ) continue;
             const auto cols = filehandler.loadListFromFile( move_custom_path[c], "custom_move" );
@@ -421,95 +443,183 @@ class Envelope {
             filehandler.loadMatrixFromFile( load_path[c], cache.back().get() );
         }
     }
-    /** @brief Load caches through `filehandler`, then evaluate into `buffer`. */
+    /**
+     * @brief Load caches through `filehandler`, then evaluate into `buffer`.
+     * @tparam FH TODO
+     * @tparam T TODO
+     * @param[in,out] filehandler [FH&] TODO
+     * @param[in,out] buffer [T*] TODO
+     * @param[in] group [const int] TODO
+     * @param[in] dim [Dimensions] TODO
+     * @param[in] default_value_if_no_mask [PHOENIX::Type::real] TODO
+     * @param[in] clear [bool] TODO
+     * @param[in] t [PHOENIX::Type::real] TODO
+     */
     template <class FH, typename T>
     void calculate( FH& filehandler, T* buffer, const int group, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0, bool clear = true, PHOENIX::Type::real t = 0.0 ) {
         prepareCache( filehandler, dim );
         calculate( buffer, group, dim, default_value_if_no_mask, clear, t );
     }
 
-    /** @brief True when `key` names a known temporal profile. */
+    /**
+     * @brief True when `key` names a known temporal profile.
+     * @param[in] key [const std::string&] TODO
+     * @return [bool] TODO
+     */
     bool readInTemporal( const std::string& key ) {
         return TemporalFromString.find( key ) != TemporalFromString.end();
     }
 
-    /** @brief Build an envelope from the `--<key>` argument block. */
+    /**
+     * @brief Builds one slot's envelope from its `--<key>` argument block.
+     * @param[in] argc [int] TODO
+     * @param[in,out] argv [char**] TODO
+     * @param[in] key [const std::string&] TODO
+     * @param[in] time [const bool] TODO
+     * @return [Envelope] TODO
+     */
     static Envelope fromCommandlineArguments( int argc, char** argv, const std::string& key, const bool time );
-    /** @brief Build an envelope from `all_keys` present in argv. */
+    /**
+     * @brief Build an envelope from `all_keys` present in argv.
+     * A spatial `add` may be followed by zero or more `time` clauses, all attached to
+     * that term; in named-parameter mode they are consumed inside the keyword loop,
+     * so the outer temporal block is skipped. Movement parameters are read in CLI
+     * order with per-kind units (linear in mum/ps, orbit as radius and 1/ps, rotate as
+     * 1/ps). A term without a `time` clause gets one `constant` component, and the
+     * result is finalized before it is returned.
+     * @param[in] argc [int] TODO
+     * @param[in,out] argv [char**] TODO
+     * @param[in] all_keys [const std::vector<std::string>&] TODO
+     * @param[in] time [const bool] TODO
+     * @throws std::runtime_error TODO
+     * @return [Envelope] TODO
+     */
     static Envelope fromCommandlineArguments( int argc, char** argv, const std::vector<std::string>& all_keys, const bool time );
 
     /**
      * @brief Set the unit table used to parse suffixed envelope quantities
      *        (width/pos/momenta/time). nullptr (the default) parses plain numbers
      *        only, which is what unit tests and non-unit callers want.
+     * @param[in] units [const Units::UnitSystem*] TODO
      */
     static void setUnitSystem( const Units::UnitSystem* units );
-    /** @brief Read a numeric envelope argument, honouring a unit suffix when a table is set. */
+    /**
+     * @brief Read a numeric envelope argument, honouring a unit suffix when a table is set.
+     * Without a table, or when @p unitExpr is not a known unit, the token is read as
+     * a plain number; a failed quantity conversion is reported and falls back to the
+     * same plain parse.
+     * @param[in,out] argv [char**] TODO
+     * @param[in] argc [int] TODO
+     * @param[in] name [const std::string&] TODO
+     * @param[in,out] index [int&] TODO
+     * @param[in] unitExpr [const char*] TODO
+     * @return [Type::real] TODO
+     */
     static Type::real readQuantity( char** argv, int argc, const std::string& name, int& index, const char* unitExpr );
 
-    /** @brief Human-readable dump of the envelope. */
+    /**
+     * @brief Human-readable dump of the layers and their components.
+     * @return [std::string] TODO
+     */
     std::string toString() const;
-    // Serialize back to the CLI grammar. `envelope_grammar` selects the
-    // namespaced spelling `--envelope <slot> ...` instead of the internal
-    // `--<slot> ...` form; the latter is only used where a runstring is fed
-    // straight back into Envelope::fromCommandlineArguments (reset/snapshot).
+    /**
+     * @brief Serializes the envelope back to the CLI grammar.
+     * The slot-level `compute` keywords are emitted once, on the first parametric
+     * term, because a file-loaded term cannot carry them. Temporal components are
+     * emitted as explicit `time` clauses, constants included, so a term carrying both
+     * a constant and a shaped component round-trips.
+     * @param[in] key [const std::string&] TODO
+     * @param[in] envelope_grammar [bool] Selects the namespaced `--envelope <slot> ...` spelling
+     * instead of the internal `--<slot> ...` form used where a runstring is fed straight back
+     * into Envelope::fromCommandlineArguments.
+     * @return [std::string] TODO
+     */
     std::string toRunstring( const std::string& key, bool envelope_grammar = false ) const;
 
    private:
-    // Number of layers (buffers). Maintained by addSpacial (one new layer per
-    // term until finalizeLayers() merges) and by finalizeLayers.
-    int layer_count_ = 0;
-    /** One ordered operator chain: set by finalizeLayers() when any non-add
-     *  behaviour is present. See isChain(). */
-    bool chain_ = false;
+    int layer_count_ = 0; ///< Number of layers (buffers); maintained by addSpacial and finalizeLayers().
+    bool chain_ = false; ///< One ordered operator chain, set by finalizeLayers() when any non-add behaviour is present.
 
-    /** Value of temporal component `j` at time `t` (the same formula
-     *  updateTemporal() uses, factored out so a chain can apply it per term). */
+    /**
+     * @brief Value of temporal component @p j at time @p t, as updateTemporal() computes it.
+     * A loaded drive is linearly interpolated between its cached points and held at
+     * the last value beyond the final point; prepareCache() guarantees the three
+     * `t real imag` columns exist.
+     * @param[in] j [int] TODO
+     * @param[in] t [Type::real] TODO
+     * @return [Type::complex] TODO
+     */
     Type::complex temporalComponentValue( int j, Type::real t ) const;
 
-    /** @brief Unit table for readQuantity() (nullptr = parse plain numbers). */
-    static const Units::UnitSystem* s_units_;
+    static const Units::UnitSystem* s_units_; ///< Unit table for readQuantity() (nullptr = parse plain numbers).
 };
 
-/** @brief Bitwise OR for the envelope flag enums. */
 template <typename T>
+/**
+ * @brief Bitwise OR for the envelope flag enums.
+ * @tparam T TODO
+ * @param[in] lhs [T] TODO
+ * @param[in] rhs [T] TODO
+ * @return [std::enable_if<std::is_enum<T>::value && ( std::is_same<T, Envelope::Behavior>::value || std::is_same<T, Envelope::EnvType>::value || std::is_same<T, Envelope::Temporal>::value ), T>::type] TODO
+ */
 typename std::enable_if<std::is_enum<T>::value && ( std::is_same<T, Envelope::Behavior>::value || std::is_same<T, Envelope::EnvType>::value || std::is_same<T, Envelope::Temporal>::value ), T>::type operator|( T lhs, T rhs ) {
     using underlying_type = typename std::underlying_type<T>::type;
     return static_cast<T>( static_cast<underlying_type>( lhs ) | static_cast<underlying_type>( rhs ) );
 }
 
-/**
- * @brief Bitwise AND for the envelope flag enums. Returns a boolean, because the '&'
- * operator is not otherwise needed for enums.
- */
 template <typename T>
+/**
+ * @brief Bitwise AND for the envelope flag enums.
+ * @tparam T TODO
+ * @param[in] lhs [T] TODO
+ * @param[in] rhs [T] TODO
+ * @return [std::enable_if<std::is_enum<T>::value && ( std::is_same<T, Envelope::Behavior>::value || std::is_same<T, Envelope::EnvType>::value || std::is_same<T, Envelope::Temporal>::value ), bool>::type] A boolean, because `&` is not otherwise needed for enums.
+ */
 typename std::enable_if<std::is_enum<T>::value && ( std::is_same<T, Envelope::Behavior>::value || std::is_same<T, Envelope::EnvType>::value || std::is_same<T, Envelope::Temporal>::value ), bool>::type operator&( T lhs, T rhs ) {
     using underlying_type = typename std::underlying_type<T>::type;
     return std::has_single_bit<underlying_type>( static_cast<underlying_type>( lhs ) & static_cast<underlying_type>( rhs ) );
 }
 
-/** @brief Complex Gaussian oscillator `exp(-(t-t0)^2/(2 sigma^2) + i freq (t-t0))`. */
+/**
+ * @brief Complex Gaussian oscillator `exp(-(t-t0)^2/(2 sigma^2) + i freq (t-t0))`.
+ * @param[in] t [Type::real] TODO
+ * @param[in] t0 [Type::real] TODO
+ * @param[in] sigma [Type::real] TODO
+ * @param[in] freq [Type::real] TODO
+ * @return [Type::complex] TODO
+ */
 static inline Type::complex gaussian_complex_oscillator( Type::real t, Type::real t0, Type::real sigma, Type::real freq ) {
     return Math::exp( -Type::complex( ( t - t0 ) * ( t - t0 ) / ( Type::real( 2.0 ) * sigma * sigma ), freq * ( t - t0 ) ) );
 }
-/** @brief Real Gaussian oscillator. */
+/**
+ * @brief Real Gaussian oscillator.
+ * @param[in] t [Type::real] TODO
+ * @param[in] t0 [Type::real] TODO
+ * @param[in] sigma [Type::real] TODO
+ * @param[in] freq [Type::real] TODO
+ * @return [Type::real] TODO
+ */
 static inline Type::real gaussian_oscillator( Type::real t, Type::real t0, Type::real sigma, Type::real freq ) {
     const auto p = ( t - t0 ) / sigma;
     return std::exp( -0.5 * p * p ) * ( 1.0 + std::cos( freq * ( t - t0 ) ) ) / 2.0;
 }
-/** @brief Gaussian envelope with a tunable power. */
+/**
+ * @brief Gaussian envelope with a tunable power.
+ * @param[in] t [Type::real] TODO
+ * @param[in] t0 [Type::real] TODO
+ * @param[in] sigma [Type::real] TODO
+ * @param[in] power [Type::real] TODO
+ * @return [Type::real] TODO
+ */
 static inline Type::real gaussian_envelope( Type::real t, Type::real t0, Type::real sigma, Type::real power ) {
     const auto p = ( t - t0 ) / sigma;
     return std::exp( -0.5 * std::pow( p * p, power ) );
 }
 
 /**
- * @brief The centre offset and rotation angle a movement kind produces at time `t`.
- *
- * Shared by the host `Envelope::calculate` and mirrored EXACTLY by the emitted
- * Slang envelope helper (`dsl/envelope_emitter`), so the cached matrix and the
- * device-inlined computation can never disagree. `offset_*` is added to the
- * term centre; `angle` rotates the relative coordinate field around it.
+ * @brief The centre offset and rotation angle a movement kind produces at time @p t.
+ * @note Shared by the host `Envelope::calculate` and mirrored exactly by the emitted Slang
+ * envelope helper, so the cached matrix and the inlined computation can never disagree.
  */
 struct EnvelopeMoveState {
     Type::real offset_x = 0.0; ///< centre x offset.
@@ -517,9 +627,17 @@ struct EnvelopeMoveState {
     Type::real angle = 0.0;    ///< rotation of the relative field (radians).
 };
 
-/** @brief Evaluate a movement kind (+ parameters) at time `t`. */
+/**
+ * @brief Evaluate a movement kind (+ parameters) at time `t`.
+ * @param[in] kind [Envelope::Move] TODO
+ * @param[in] p1 [Type::real] TODO
+ * @param[in] p2 [Type::real] TODO
+ * @param[in] p3 [Type::real] TODO
+ * @param[in] t [Type::real] TODO
+ * @return [EnvelopeMoveState] TODO
+ */
 static inline EnvelopeMoveState evaluateEnvelopeMove( Envelope::Move kind, Type::real p1, Type::real p2,
-                                                      Type::real p3, Type::real /*p4*/, Type::real t ) {
+                                                      Type::real p3, Type::real, Type::real t ) {
     EnvelopeMoveState s;
     switch ( kind ) {
         case Envelope::Move::Linear:
@@ -544,7 +662,11 @@ static inline EnvelopeMoveState evaluateEnvelopeMove( Envelope::Move kind, Type:
     return s;
 }
 
-/** @brief Number of parameters a movement kind takes on the CLI. */
+/**
+ * @brief Number of parameters a movement kind takes on the CLI.
+ * @param[in] kind [Envelope::Move] TODO
+ * @return [int] TODO
+ */
 static inline int envelopeMoveArity( Envelope::Move kind ) {
     switch ( kind ) {
         case Envelope::Move::Linear: return 2;
@@ -558,11 +680,14 @@ static inline int envelopeMoveArity( Envelope::Move kind ) {
 }
 
 /**
- * @brief Linear interpolation of a custom move's flat `t,x,y` triples at time `t`.
- *
- * Clamps to the first point before the first time and to the last point after
- * the last time (so the envelope is static outside the defined range). An empty
- * or malformed list yields no offset. Mirrored exactly by the emitted Slang.
+ * @brief Linear interpolation of a custom move's flat `t,x,y` triples at time @p t.
+ * @param[in] pts [const std::vector<Type::real>&] TODO
+ * @param[in] t [Type::real] TODO
+ * @param[in,out] out_x [Type::real&] TODO
+ * @param[in,out] out_y [Type::real&] TODO
+ * @note Clamps to the first point before the first time and to the last point after the last,
+ * so the envelope is static outside the defined range; an empty or malformed list yields no
+ * offset. Mirrored exactly by the emitted Slang.
  */
 static inline void evaluateCustomMove( const std::vector<Type::real>& pts, Type::real t,
                                        Type::real& out_x, Type::real& out_y ) {
@@ -594,4 +719,4 @@ static inline void evaluateCustomMove( const std::vector<Type::real>& pts, Type:
     }
 }
 
-} // namespace PHOENIX
+}

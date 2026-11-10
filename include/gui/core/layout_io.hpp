@@ -17,10 +17,11 @@ namespace PHOENIX::Gui {
 struct GuiContext;
 
 /**
- * @brief Persisted view-state of one matrix panel: every toolbar-settable field,
- * minus runtime-only artifacts (texture, min/max history, dock node, status).
- * See matrix_panel_state.hpp for the live counterpart. Layout = view state
- * only; simulation data is handled by the project files.
+ * @brief Persisted view state of one matrix panel.
+ *
+ * Every toolbar-settable field, minus runtime-only artifacts such as texture,
+ * min/max history, dock node and status. Layout is view state only; simulation
+ * data lives in the project files.
  */
 struct PanelLayoutState {
     int    panel_id = 0; ///< stable per-panel id — the "##view_<id>" suffix
@@ -57,9 +58,10 @@ struct PanelLayoutState {
 
 /**
  * @brief Persisted history-buffer settings: the retained-buffer caps plus the
- * on-screen display-window depths. Caps bound the ring buffers (drop-oldest
- * FIFO); windows bound how much each plot/FFT displays. A window always clamps
- * against its own cap on apply.
+ * on-screen display-window depths.
+ *
+ * Caps bound the ring buffers, dropping oldest first; windows bound how much each
+ * plot or FFT displays, and always clamp against their own cap on apply.
  */
 struct HistoryBufferState {
     int points_max_hist     = 1024; ///< TrackedPointSeries::max_hist (cap)
@@ -71,8 +73,8 @@ struct HistoryBufferState {
 };
 
 /**
- * @brief Snapshot of an entire workspace: the raw imgui.ini (window geometry and
- * docking) plus PHOENIX panel content state and singleton-window open flags.
+ * @brief Snapshot of an entire workspace: raw imgui.ini, panel content state and
+ * singleton-window open flags.
  */
 struct LayoutState {
     std::string                  imgui_ini_snapshot; ///< raw imgui.ini (window geometry and docking).
@@ -82,27 +84,54 @@ struct LayoutState {
 };
 
 /**
- * @brief Field copy between a live panel and its persisted state — the single source
- * of truth for what a layout captures (DRY). The matrix label is supplied
- * separately because the live panel stores a registry index.
+ * @brief Field copy between a live panel and its persisted state, the single source
+ * of truth for what a layout captures.
+ *
+ * The matrix label is supplied separately because the live panel stores a registry
+ * index.
+ * Both directions are spelled out field by field, and the clamps in
+ * applyPanelLayoutState() mirror from_json's defaults so a state is normalised
+ * identically whether it arrives from a file or from a live panel.
+ * @param[in] p [const MatrixPanel&] TODO
+ * @param[in] matrix_label [const std::string&] TODO
+ * @return [PanelLayoutState] TODO
  */
 PanelLayoutState panelLayoutStateFrom( const MatrixPanel& p, const std::string& matrix_label );
 
-/** @brief Apply a persisted panel state back onto a live panel. */
+/**
+ * @brief Writes a persisted panel state onto a live panel, clamping anything out of range.
+ * @param[in,out] p [MatrixPanel&] TODO
+ * @param[in] s [const PanelLayoutState&] TODO
+ */
 void             applyPanelLayoutState( MatrixPanel& p, const PanelLayoutState& s );
 
 /**
  * @brief Capture the whole current workspace (imgui.ini geometry + panel state +
  * window open flags). Call after ImGui::Render() so geometry is current.
+ * SaveIniSettingsToMemory() may return null when no settings are live, so the
+ * snapshot is only taken when it yields a buffer. Must run after ImGui::Render()
+ * for the geometry to be current.
+ * @param[in] ctx [const GuiContext&] TODO
+ * @return [LayoutState] TODO
  */
 LayoutState captureLayout( const GuiContext& ctx );
 
 /**
- * @brief The apply half of a layout: restore the imgui.ini snapshot (must run BEFORE
- * the next ImGui::NewFrame), rebuild the matrix panels and restore the window
- * open/closed state. Returns a status message ("" on full success, non-empty
- * on errors/warnings). Shared by loadLayout() and the GUI project-load path so
- * the .phoenix layout members and a .layout file restore identically.
+ * @brief Applies a layout: restores imgui.ini, rebuilds panels, restores window
+ * open state.
+ *
+ * Shared by loadLayout() and the GUI project-load path, so the .phoenix layout
+ * members and a .layout file restore identically.
+ * The ini snapshot is loaded first and must precede the next NewFrame. Panels
+ * whose matrix the running system does not declare are dropped, but window ids
+ * key on the panel id, so their docking survives. When every stored panel is
+ * dropped, one generic panel is added so the workspace is never empty; that
+ * fallback needs a solver, since a panel built against the pre-launch grid would
+ * carry the wrong dimensions.
+ * @param[in,out] ctx [GuiContext&] TODO
+ * @param[in] layout [const LayoutState&] TODO
+ * @return [std::string] An empty string on success, otherwise a message naming what was lost.
+ * @note The imgui.ini restore must run before the next ImGui::NewFrame.
  */
 std::string applyLayoutState( GuiContext& ctx, const LayoutState& layout );
 
@@ -110,48 +139,98 @@ std::string applyLayoutState( GuiContext& ctx, const LayoutState& layout );
  * @brief Serialize a LayoutState to the .phoenix "panels.json" member: the portable
  * part (panel content state + window open flags) only — imgui.ini travels
  * separately as the "layout.ini" member. Inverse of deserializePortableLayout.
+ * The imgui.ini snapshot is deliberately excluded; a project carries it as its own
+ * "layout.ini" member, so this stays a pure inverse of deserializePortableLayout.
+ * @param[in] layout [const LayoutState&] TODO
+ * @return [std::string] TODO
  */
 std::string serializePortableLayout( const LayoutState& layout );
 
 /**
  * @brief Parse the .phoenix "panels.json" member into a LayoutState (leaving
  * imgui_ini_snapshot empty). Returns false + a message on malformed JSON.
+ * An empty string is not an error: a project is allowed to carry no panels.
+ * @param[in] json [const std::string&] TODO
+ * @param[in,out] layout [LayoutState&] TODO
+ * @param[in,out] err [std::string&] TODO
+ * @return [bool] false with @p err set when the text is not a JSON object or fails to parse.
  */
 bool deserializePortableLayout( const std::string& json, LayoutState& layout, std::string& err );
 
-/** @brief Serialize + write the current workspace to a .layout JSON file. */
+/**
+ * @brief Serialize + write the current workspace to a .layout JSON file.
+ * @param[in] path [const std::string&] TODO
+ * @param[in] ctx [const GuiContext&] TODO
+ * @return [bool] false when the file cannot be opened or written.
+ */
 [[nodiscard]] bool saveLayout( const std::string& path, const GuiContext& ctx );
 
 /**
- * @brief Parse + validate a .layout JSON file and apply it in place: restores the
- * imgui.ini snapshot (must run before the next ImGui::NewFrame), rebuilds the
- * matrix panels and restores window open/closed state. Returns a status
- * message ("" on full success, non-empty on errors/warnings).
+ * @brief Parses a .layout JSON file and applies it in place.
+ *
+ * Restores the imgui.ini snapshot, which must run before the next
+ * ImGui::NewFrame, then rebuilds the matrix panels and restores the window
+ * open/closed state.
+ * `imgui_ini_snapshot` and `panels` are required sections. A file written by a
+ * different version family is still applied, but its version is reported as a
+ * warning so an unexpected result is attributable.
+ * @param[in] path [const std::string&] TODO
+ * @param[in,out] ctx [GuiContext&] TODO
+ * @return [std::string] An empty string on full success, otherwise an error or warning message.
  */
 std::string loadLayout( const std::string& path, GuiContext& ctx );
 
-/** @brief Native file-dialog helper for saving a .layout file. Returns "" when cancelled. */
+/**
+ * @brief Native file-dialog helper for saving a .layout file. Returns "" when cancelled.
+ * @param[in] default_dir [const std::string&] TODO
+ * @param[in] default_name [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string pickLayoutSavePath( const std::string& default_dir, const std::string& default_name );
 
-/** @brief Native file-dialog helper for opening a .layout file. Returns "" when cancelled. */
+/**
+ * @brief Native file-dialog helper for opening a .layout file. Returns "" when cancelled.
+ * @param[in] default_dir [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string pickLayoutOpenPath( const std::string& default_dir );
 
-/** @brief Native file-dialog helper for saving a .phoenix project file. Returns "" when cancelled. */
+/**
+ * @brief Native file-dialog helper for saving a .phoenix project file. Returns "" when cancelled.
+ * @param[in] default_dir [const std::string&] TODO
+ * @param[in] default_name [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string pickProjectSavePath( const std::string& default_dir, const std::string& default_name );
 
-/** @brief Native file-dialog helper for opening a .phoenix project file. Returns "" when cancelled. */
+/**
+ * @brief Native file-dialog helper for opening a .phoenix project file. Returns "" when cancelled.
+ * @param[in] default_dir [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string pickProjectOpenPath( const std::string& default_dir );
 
 /**
  * @brief Native file-dialog helper for `.system` definition files (the Setup window's
  * system picker). Returns "" when cancelled.
+ * @param[in] default_dir [const std::string&] TODO
+ * @return [std::string] TODO
  */
 std::string pickSystemOpenPath( const std::string& default_dir );
 
-/** @brief Native file-dialog helper for opening a PHOENIX matrix (.npy/.ash/.txt). Returns "" when cancelled. */
+/**
+ * @brief Native file-dialog helper for opening a PHOENIX matrix (.npy/.ash/.txt). Returns "" when cancelled.
+ * @param[in] default_dir [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string pickMatrixOpenPath( const std::string& default_dir );
 
-/** @brief Native file-dialog helper for saving a PHOENIX matrix (default .npy). Returns "" when cancelled. */
+/**
+ * @brief Native file-dialog helper for saving a PHOENIX matrix (default .npy). Returns "" when cancelled.
+ * @param[in] default_dir [const std::string&] TODO
+ * @param[in] default_name [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string pickMatrixSavePath( const std::string& default_dir, const std::string& default_name );
 
 /**
@@ -159,9 +238,11 @@ std::string pickMatrixSavePath( const std::string& default_dir, const std::strin
  * with the other NFD-backed dialogs rather than in a window's anonymous
  * namespace, so a second caller does not have to copy it. Returns "" when
  * cancelled.
+ * @param[in] default_dir [const std::string&] TODO
+ * @return [std::string] TODO
  */
 std::string pickDirectoryPath( const std::string& default_dir );
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

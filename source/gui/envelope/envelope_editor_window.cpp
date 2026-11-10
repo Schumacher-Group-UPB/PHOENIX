@@ -1,3 +1,8 @@
+/**
+ * @file envelope_editor_window.cpp
+ * @brief The envelope editor window: target selection, component editor and revisions.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/envelope/envelope_editor_window.hpp"
@@ -25,8 +30,15 @@
 namespace PHOENIX::Gui {
 
 namespace {
-// The centre offset a component's movement produces at time `t`, for the
-// trajectory plot. Mirrors Envelope::evaluateEnvelopeMove / evaluateCustomMove.
+/**
+ * @brief Centre offset a component's movement produces at time @p t.
+ * Mirrors Envelope::evaluateEnvelopeMove() and evaluateCustomMove(), which the
+ * trajectory plot must match without needing a solver.
+ * @param[in] c [const SpatialComponentEdit&] TODO
+ * @param[in] t [Type::real] TODO
+ * @param[in,out] ox [Type::real&] TODO
+ * @param[in,out] oy [Type::real&] TODO
+ */
 void moveOffsetAt( const SpatialComponentEdit& c, Type::real t, Type::real& ox, Type::real& oy ) {
     if ( c.move_idx == 5 ) {
         const std::vector<Type::real> pts( c.move_points.begin(), c.move_points.end() );
@@ -39,9 +51,13 @@ void moveOffsetAt( const SpatialComponentEdit& c, Type::real t, Type::real& ox, 
     oy = mv.offset_y;
 }
 
-// Widget set for editing a NoiseState. Used from exactly one place: the noise
-// parameters of a noise-layer component (regular layers cannot carry noise, so
-// the ids below are unambiguous per component). `markDirty` fires on any edit.
+/**
+ * @brief Draws the widgets that edit one noise layer's parameters.
+ * Called only for a noise-layer component, so the fixed widget ids below are
+ * unambiguous within the panel; markDirty fires on any edit.
+ * @param[in,out] ns [NoiseState&] TODO
+ * @param[in] markDirty [const std::function<void()>&] TODO
+ */
 void renderNoiseParams( NoiseState& ns, const std::function<void()>& markDirty ) {
     static const char* noise_type_names[] = { "Uniform", "Gaussian", "Correlated" };
     ImGui::SetNextItemWidth( 120.f );
@@ -68,9 +84,13 @@ void renderNoiseParams( NoiseState& ns, const std::function<void()>& markDirty )
         ImGui::TextDisabled( "seed: %u", ns.last_used_seed );
 }
 
-// Two-column table used by every component-editor section: a fixed 90 px label
-// column (WidthFixed) plus a stretched field column. Rows are emitted with the
-// tableFloatRow / tableIntRow / tableRadioRow helpers from plot_controls.hpp.
+/**
+ * @brief Opens the two-column table every component-editor section uses.
+ * A fixed 90 px label column and a stretched field column; rows are emitted with
+ * the tableFloatRow / tableIntRow / tableRadioRow helpers from plot_controls.hpp.
+ * @param[in] id [const char*] TODO
+ * @return [bool] false when the table cannot begin.
+ */
 bool beginComponentTable( const char* id ) {
     if ( !ImGui::BeginTable( id, 2, ImGuiTableFlags_SizingStretchProp ) ) return false;
     ImGui::TableSetupColumn( "##lbl", ImGuiTableColumnFlags_WidthFixed, 90.f );
@@ -78,17 +98,27 @@ bool beginComponentTable( const char* id ) {
     return true;
 }
 
-// Small chain-toggle shown after a linkable field's label. Highlighted while
-// the link is on. `label` must carry a unique "##id" suffix (table cells share
-// one id stack per column, so per-row uniqueness is required).
+/**
+ * @brief Draws the chain toggle that follows a linkable field's label.
+ * @param[in] label [const char*] TODO
+ * @param[in,out] link [bool&] TODO
+ * @p label must carry a unique "##id" suffix: table cells share one id stack per
+ * column, so per-row uniqueness is required for the toggle to be clickable.
+ */
 void linkToggle( const char* label, bool& link ) {
     (void)toggleChip( label, link, Theme::accent() );
     attachTooltip( "Edit both together" );
 }
 
-// Two-column row with a chain-toggle after the label. When `link` is on and the
-// field changes, the caller must propagate the value to the partner field (this
-// helper only reports the change).
+/**
+ * @brief Emits a label, its chain toggle and the value field on one table row.
+ * @param[in] label [const char*] TODO
+ * @param[in] id [const char*] TODO
+ * @param[in] link_id [const char*] TODO
+ * @param[in,out] link [bool&] TODO
+ * @param[in,out] v [float&] TODO
+ * @return [bool] Whether the value changed; this helper never copies to the partner field.
+ */
 bool tableFloatRowLinked( const char* label, const char* id, const char* link_id,
                           bool& link, float& v ) {
     ImGui::TableNextRow();
@@ -101,9 +131,13 @@ bool tableFloatRowLinked( const char* label, const char* id, const char* link_id
     return dragOrEditFloat( id, &v, 0.f, 0.f, 0.f );
 }
 
-// One flag checkbox that moves to a new line if the next one would overflow the
-// remaining row width (used for the type-flag row in the Shape section).
-// `label` must carry a "##id" suffix.
+/**
+ * @brief Draws one type-flag checkbox, wrapping to a new line when it would not fit.
+ * @param[in,out] first [bool&] Set to false after the first flag of the row; the first one never wraps.
+ * @param[in] label [const char*] TODO
+ * @param[in,out] flag [bool&] TODO
+ * @return [bool] TODO
+ */
 bool flagCheckbox( bool& first, const char* label, bool& flag ) {
     if ( !first ) {
         const float w = ImGui::GetFrameHeight()
@@ -117,7 +151,7 @@ bool flagCheckbox( bool& first, const char* label, bool& flag ) {
     return changed;
 }
 
-} // namespace
+}
 
 void EnvelopeEditorManager::add( GuiContext& ctx ) {
     const int W  = (int)ctx.system().p.N_c;
@@ -131,9 +165,6 @@ void EnvelopeEditorManager::add( GuiContext& ctx ) {
     p.saved_dock_id = ctx.dock.default_dock_id;
     p.preview.init( W, H );
 
-    // The Mode window's "Build matrix…" opens a reference-mode panel: start from
-    // an empty component list and offer "Save as mode reference…" instead of
-    // "Apply to Matrix". Keep a valid target so the preview + polarization work.
     if ( ctx.request_mode_build ) {
         ctx.request_mode_build = false;
         p.reference_mode  = true;
@@ -148,7 +179,6 @@ void EnvelopeEditorManager::add( GuiContext& ctx ) {
         return;
     }
 
-    // loadMatrixSnapshot reads host data (deviceToHostSync) — park the solver.
     p.selected_target = ctx.envelopes.firstAvailable();
     if ( ctx.envelopes.validIndex( p.selected_target ) ) {
         ScopedSolverPause pause( ctx.solver_ctl );
@@ -171,7 +201,7 @@ void EnvelopeEditorManager::renderPanel( GuiContext& ctx, EnvelopeEditorPanel& p
     const bool was_dirty = p.preview_dirty;
     rebuildPreview( ctx, p );
     if ( p.live_apply && was_dirty )
-        applyToMatrix( ctx, p, /*push_revision=*/false );
+        applyToMatrix( ctx, p, false );
 
     if ( p.saved_dock_id != 0 )
         ImGui::SetNextWindowDockID( p.saved_dock_id, ImGuiCond_Appearing );
@@ -180,9 +210,6 @@ void EnvelopeEditorManager::renderPanel( GuiContext& ctx, EnvelopeEditorPanel& p
         endWindow();
         return;
     }
-    // Keep the last real dock node: a window rendered outside the main
-    // dockspace (popped out into its own OS window) reports node 0, which
-    // would otherwise erase where it should return to.
     if ( const ImGuiID dock_id = ImGui::GetWindowDockID() )
         p.saved_dock_id = dock_id;
 
@@ -201,9 +228,6 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
 
     ImGui::BeginChild( "##enved_left", ImVec2( left_w, 0 ), false );
 
-    // Pin the footer (Apply / Live / Revisions) below a scrolling body so the
-    // apply controls never move as sections expand and a long component list
-    // can never push them off-screen.
     const int   footer_rows = p.last_apply_status.empty() ? 2 : 3;
     const float footer_h = ImGui::GetFrameHeightWithSpacing() * footer_rows
                          + ImGui::GetStyle().ItemSpacing.y;
@@ -256,9 +280,6 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
 
     {
         ImGui::TextUnformatted( "Spatial components:" );
-        // Bordered fixed-height child so a run with many components does not
-        // push the component editor off-screen; add/remove/disable are compact
-        // SmallButtons on one row.
         const float list_h = 5 * ImGui::GetTextLineHeightWithSpacing();
         ImGui::BeginChild( "##env_complist", ImVec2( 0, list_h ), ImGuiChildFlags_Borders );
         if ( ImGui::BeginListBox( "##complist", ImVec2( -1, list_h - 2 * ImGui::GetTextLineHeightWithSpacing() ) ) ) {
@@ -301,7 +322,7 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
     if ( p.selected_component >= 0 && p.selected_component < (int)p.components.size() )
         renderComponentEditor( ctx, p );
 
-    ImGui::EndChild(); // ##env_body (scrolling body)
+    ImGui::EndChild();
 
     if ( p.reference_mode ) {
         const float avail = ImGui::GetContentRegionAvail().x;
@@ -322,7 +343,6 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
                 const auto& desc = ctx.envelopes[p.selected_target];
                 if ( desc.source_env && desc.source_env->size() > 0 ) {
                     std::string key = desc.label;
-                    // Strip polarization suffix (e.g. "pulse+" → "pulse")
                     if ( !key.empty() && ( key.back() == '+' || key.back() == '-' ) )
                         key.pop_back();
                     ctx.timeline_recorder.record(
@@ -360,8 +380,6 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
     if ( !p.last_apply_status.empty() )
         ImGui::TextDisabled( "%s", p.last_apply_status.c_str() );
 
-    // "Revisions" opens the revision-list popup; a plain button keeps the footer
-    // at a fixed height no matter how many revisions exist.
     if ( ghostButton( "Revisions" ) )
         ImGui::OpenPopup( "env_revisions_popup" );
     if ( ImGui::BeginPopup( "env_revisions_popup" ) ) {
@@ -380,8 +398,6 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
         {
             ScopedDisabled lock( !has_sel );
             if ( ghostButton( "Preview##rev_prev", ImVec2( popup_w, 0 ) ) && has_sel ) {
-                // Load the revision's parameters into the editor and rebuild the preview without
-                // applying it to the GPU matrix.  The user can still Restore or discard from there.
                 applyRevision( p, p.selected_revision );
                 ImGui::CloseCurrentPopup();
             }
@@ -389,7 +405,7 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
                 ImGui::SetTooltip( "Load this revision into the editor and rebuild the preview without writing to the GPU" );
             if ( accentButton( "Restore (Apply)##rev", ImVec2( popup_w, 0 ) ) && has_sel ) {
                 applyRevision( p, p.selected_revision );
-                applyToMatrix( ctx, p, /*push_revision=*/true );
+                applyToMatrix( ctx, p, true );
                 ImGui::CloseCurrentPopup();
             }
             if ( ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) )
@@ -398,13 +414,13 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
         ImGui::EndPopup();
     }
 
-    ImGui::EndChild(); // left column
+    ImGui::EndChild();
 }
 
 void EnvelopeEditorManager::applyRevision( EnvelopeEditorPanel& p, int idx ) {
     if ( idx < 0 || idx >= (int)p.revisions.size() ) return;
     const auto& rev      = p.revisions[idx];
-    p.components         = rev.components; // temporal is embedded per-component
+    p.components         = rev.components;
     p.selected_component = p.components.empty() ? -1 : 0;
     p.preview_dirty      = true;
 }
@@ -425,9 +441,6 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
         int layer_type = c.is_noise_layer ? 1 : 0;
         const SegmentItem layer_type_items[] = { { "Regular", Theme::accent() }, { "Noise", Theme::accent() } };
         if ( segmentedSingle( "##compltype", layer_type_items, 2, layer_type ) ) {
-            // A component is EITHER a spatial envelope layer OR a noise layer,
-            // so is_noise_layer is the single source of truth (there is no
-            // NoiseState::enabled that could disagree).
             c.is_noise_layer = ( layer_type == 1 );
             markDirty();
         }
@@ -435,7 +448,6 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
 
     ScopedDisabled lock( c.locked );
 
-    // --- collapsible section bodies -------------------------------------------
     auto body_shape = [&]() {
         if ( beginComponentTable( "##env_shape" ) ) {
             if ( tableFloatRow( "Amplitude", "##amp", c.amp ) ) markDirty();
@@ -446,7 +458,6 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
             if ( tableFloatRow( "Width Y", "##wy", c.width_y ) ) markDirty();
             if ( tableFloatRow( "Exponent", "##exp", c.exponent ) ) markDirty();
             if ( tableComboRow( "Shape", "##shape", kShapeNames, 9, c.shape_idx ) ) markDirty();
-            // Type flags on one row, wrapping when narrow (each keeps its own id).
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex( 0 );
             ImGui::TextUnformatted( "Flags" );
@@ -519,7 +530,6 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
             ImGui::EndTable();
         }
 
-        // Custom path: an editable list of (t, x, y) points (or a file).
         if ( c.move_idx == 5 ) {
             ImGui::SeparatorText( "Custom path (t, x, y)" );
             if ( !c.move_path.empty() )
@@ -537,9 +547,6 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
                     if ( k < 2 ) ImGui::SameLine();
                 }
                 if ( npts > 1 ) {
-                    // Only emit the delete button AND its SameLine when it is
-                    // actually drawn: a pending SameLine with no widget would
-                    // pull the next point's first cell onto this row.
                     ImGui::SameLine();
                     if ( dangerButton( ICON_XMARK "##ptdel" ) ) remove_idx = pi;
                 }
@@ -566,7 +573,6 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
             }
         }
 
-        // Trajectory: x(t), y(t) over [0, t_max], plus a Convert-to-custom button.
         if ( c.move_idx != 0 ) {
             ImGui::Checkbox( "Trajectory##mvtog", &p.move_plot_open );
             if ( p.move_plot_open ) {
@@ -674,11 +680,6 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
                        "into that layer's single amplitude." );
     };
 
-    // --- collapsible sections: one per component, with per-panel persistence.
-    // The sec_* open flags are per panel, so sections keep their open/closed
-    // state when the user switches components. A section's body only renders
-    // while it is expanded. Phase/Placement/Shape only exist for regular
-    // (non-noise) layers.
     auto guiSection = []( const char* label, bool& open, auto&& body ) {
         ImGui::SetNextItemOpen( open, ImGuiCond_Always );
         const bool is_open = ImGui::CollapsingHeader( label );
@@ -700,6 +701,6 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
     guiSection( "Temporal components", p.sec_temporal, body_temporal );
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

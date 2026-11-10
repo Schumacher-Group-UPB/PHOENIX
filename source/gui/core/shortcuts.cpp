@@ -1,3 +1,8 @@
+/**
+ * @file shortcuts.cpp
+ * @brief Dispatch of one key press to either a direct action or the deferred shortcut flags.
+ */
+
 #include "gui/core/shortcuts.hpp"
 
 #ifdef SFML_RENDER
@@ -9,8 +14,6 @@ namespace PHOENIX::Gui {
 
 void handleShortcut( sf::Keyboard::Key key, GuiContext& ctx ) {
     switch ( key ) {
-        // Pausing touches only the solver control, so it can run from any
-        // surface's event loop. The rest need the main frame.
         case sf::Keyboard::Key::Space: ctx.solver_ctl.togglePaused();  break;
         case sf::Keyboard::Key::S:     ctx.shortcuts.snapshot   = true; break;
         case sf::Keyboard::Key::T:     ctx.shortcuts.tile       = true; break;
@@ -20,6 +23,6 @@ void handleShortcut( sf::Keyboard::Key key, GuiContext& ctx ) {
     }
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

@@ -1,3 +1,8 @@
+/**
+ * @file envelope_emitter.cpp
+ * @brief Emits the spatial-envelope helper functions and rewrites slot reads to call them.
+ */
+
 #include "dsl/envelope_emitter.hpp"
 
 #include <algorithm>
@@ -11,18 +16,38 @@ namespace PHOENIX::DSL {
 
 namespace {
 
+/**
+ * @brief True for the first character of a C identifier.
+ * @param[in] c [unsigned char] TODO
+ * @return [bool] TODO
+ */
 bool isIdentStart( unsigned char c ) { return std::isalpha( c ) || c == '_'; }
+/**
+ * @brief True for any subsequent character of a C identifier.
+ * @param[in] c [unsigned char] TODO
+ * @return [bool] TODO
+ */
 bool isIdentChar( unsigned char c ) { return std::isalnum( c ) || c == '_'; }
 
-// A round-trippable numeric literal for Slang; wrapped in the element type by
-// the call sites so the precision choice is explicit.
+/**
+ * @brief Round-trippable numeric literal for Slang.
+ * @param[in] v [double] TODO
+ * @return [std::string] TODO
+ * @note The element type is applied by the call sites, keeping the precision choice
+ *       explicit.
+ */
 std::string num( double v ) {
     char buf[48];
     std::snprintf( buf, sizeof( buf ), "%.17g", v );
     return std::string( buf );
 }
 
-// Whole-identifier presence (so `pump` does not match `pump_amp`).
+/**
+ * @brief Whole-identifier presence, so `pump` does not match `pump_amp`.
+ * @param[in] hay [const std::string&] TODO
+ * @param[in] needle [const std::string&] TODO
+ * @return [bool] TODO
+ */
 bool containsIdent( const std::string& hay, const std::string& needle ) {
     if ( needle.empty() ) return false;
     for ( std::size_t at = hay.find( needle ); at != std::string::npos; at = hay.find( needle, at + 1 ) ) {
@@ -33,10 +58,22 @@ bool containsIdent( const std::string& hay, const std::string& needle ) {
     return false;
 }
 
-// The centre-offset x/y and rotation angle a movement produces at `t`. Mirrors
-// Envelope::evaluateEnvelopeMove exactly (single source of truth for the math).
+/**
+ * @brief A baked literal in the real type @p R.
+ * @param[in] R [const std::string&] TODO
+ * @param[in] v [double] TODO
+ * @return [std::string] TODO
+ */
 std::string lit( const std::string& R, double v ) { return R + "(" + num( v ) + ")"; }
 
+/**
+ * @brief The x offset a move produces at @p t.
+ * @param[in] m [const EnvMoveSpec&] TODO
+ * @param[in] R [const std::string&] TODO
+ * @param[in] t [const std::string&] TODO
+ * @return [std::string] TODO
+ * @note Must mirror `Envelope::evaluateEnvelopeMove`, which is the reference for the math.
+ */
 std::string moveOffsetX( const EnvMoveSpec& m, const std::string& R, const std::string& t ) {
     switch ( m.kind ) {
         case 1: return lit( R, m.p1 ) + " * " + t;
@@ -45,6 +82,13 @@ std::string moveOffsetX( const EnvMoveSpec& m, const std::string& R, const std::
         default: return lit( R, 0.0 );
     }
 }
+/**
+ * @brief The y offset a move produces at @p t.
+ * @param[in] m [const EnvMoveSpec&] TODO
+ * @param[in] R [const std::string&] TODO
+ * @param[in] t [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string moveOffsetY( const EnvMoveSpec& m, const std::string& R, const std::string& t ) {
     switch ( m.kind ) {
         case 1: return lit( R, m.p2 ) + " * " + t;
@@ -53,14 +97,25 @@ std::string moveOffsetY( const EnvMoveSpec& m, const std::string& R, const std::
         default: return lit( R, 0.0 );
     }
 }
+/**
+ * @brief The rotation angle a move produces at @p t.
+ * @param[in] m [const EnvMoveSpec&] TODO
+ * @param[in] R [const std::string&] TODO
+ * @param[in] t [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string moveAngle( const EnvMoveSpec& m, const std::string& R, const std::string& t ) {
     if ( m.kind == 4 ) return lit( R, m.p1 ) + " * " + t;
     return lit( R, 0.0 );
 }
 
-// A custom move (kind 5): emit `R mox; R moy;` and a piecewise-linear if/else
-// chain over the baked t,x,y triples, clamped outside the range. Mirrors
-// Envelope::evaluateCustomMove exactly.
+/**
+ * @brief Emits the offsets of a custom move (kind 5) as a clamped piecewise-linear chain.
+ * @param[in] m [const EnvMoveSpec&] TODO
+ * @param[in] R [const std::string&] TODO
+ * @return [std::string] TODO
+ * @note Must mirror `Envelope::evaluateCustomMove`.
+ */
 std::string emitCustomMove( const EnvMoveSpec& m, const std::string& R ) {
     std::ostringstream o;
     const std::size_t n = m.points.size() / 3;
@@ -81,13 +136,22 @@ std::string emitCustomMove( const EnvMoveSpec& m, const std::string& R ) {
     return o.str();
 }
 
-// One layer: the terms are combined per `calculate`'s behaviour rules.
+/**
+ * @brief Emits one layer's accumulation body.
+ * The first term seeds the accumulator with its own contribution, so it never reads the
+ * zero-initialised `v` — which matters for `adaptive`, since it scales by the running
+ * value. Behaviours combine in the order adaptive, complex, then combine; the flags are
+ * tested rather than the value, so a combined mask such as multiply-plus-complex cannot
+ * fall through, and a bare adaptive or complex term combines as an add.
+ * @param[in] layer [const EnvLayerSpec&] TODO
+ * @param[in] geo [const EnvGeometry&] TODO
+ * @param[in] R [const std::string&] TODO
+ * @param[in] C [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string emitLayerBody( const EnvLayerSpec& layer, const EnvGeometry& geo,
                            const std::string& R, const std::string& C ) {
     std::ostringstream o;
-    // The first term of the layer seeds the accumulator with a copy of its own
-    // contribution; nothing has been accumulated yet, so it must never read the
-    // zero-initialised `v` (important for `adaptive`, which scales by it).
     bool first = true;
     for ( const EnvTermSpec& term : layer.terms ) {
         const std::string cx = term.local
@@ -148,9 +212,9 @@ std::string emitLayerBody( const EnvLayerSpec& layer, const EnvGeometry& geo,
             const double denom = std::sqrt( 2.0 * 3.1415 * term.width_x * term.width_y );
             o << "            ampl = cdiv_scalar(ampl, " << R << "(" << num( denom ) << "));\n";
         }
-        if ( ( term.behavior & 8 ) && !first )  // Adaptive: amplitude scaled by the running layer value.
+        if ( ( term.behavior & 8 ) && !first )
             o << "            ampl = cmul_scalar(v, " << R << "(" << num( term.amp ) << "));\n";
-        if ( term.behavior & 16 ) // Complex: multiply by i.
+        if ( term.behavior & 16 )
             o << "            ampl = " << C << "(" << R << "(0.0), creal(ampl));\n";
         if ( term.m != 0 )
             o << "            const " << C << " ch = cexp(" << C << "(" << R << "(0.0), " << R << "(" << term.m
@@ -163,13 +227,6 @@ std::string emitLayerBody( const EnvLayerSpec& layer, const EnvGeometry& geo,
         else
             o << "            const " << C << " mo = " << C << "(" << R << "(1.0));\n";
         o << "            const " << C << " ct = cmul(cmul(cmul_scalar(cmul_scalar(ampl, pf), exf), ch), mo);\n";
-        // Behaviours combine in the order adaptive -> complex -> combine (the
-        // latter two are already applied to `ampl`/`ch`/`mo` above); test the
-        // flags, not equality, so combined masks such as multiply+complex do not
-        // fall through silently. The first term SEEDS `v` (v = ct) so a
-        // multiply/adaptive/complex term has a defined left operand instead of
-        // combining with the zero-initialised buffer; a bare adaptive/complex
-        // combines as `add`.
         if ( first )
             o << "            v = ct;\n";
         else if ( term.behavior & 1 )
@@ -186,7 +243,15 @@ std::string emitLayerBody( const EnvLayerSpec& layer, const EnvGeometry& geo,
     return o.str();
 }
 
-// Rewrite `slot[expr]` -> `phx_env_<slot>(expr, origin[0], origin[1], t[, slot])`.
+/**
+ * @brief Rewrites `slot[expr]` reads into calls to the generated envelope helper.
+ * @param[in] body [const std::string&] TODO
+ * @param[in] slot [const std::string&] TODO
+ * @param[in] with_cache [bool] When true the helper also receives the slot as a cache argument.
+ * @return [std::string] TODO
+ * @note Skips comments, string literals and `.slot` member accesses, so only a real
+ *       matrix read is rewritten.
+ */
 std::string rewriteSlotReads( const std::string& body, const std::string& slot, bool with_cache ) {
     std::string out;
     out.reserve( body.size() + 32 );
@@ -223,7 +288,6 @@ std::string rewriteSlotReads( const std::string& body, const std::string& slot, 
             std::size_t e = p + 1;
             while ( e < n && isIdentChar( (unsigned char)body[e] ) ) ++e;
             const std::string id = body.substr( p, e - p );
-            // A member access (`.slot`) is not a matrix read.
             if ( id == slot && prev != '.' ) {
                 std::size_t k = e;
                 while ( k < n && std::isspace( (unsigned char)body[k] ) ) ++k;
@@ -255,7 +319,7 @@ std::string rewriteSlotReads( const std::string& body, const std::string& slot, 
     return out;
 }
 
-} // namespace
+}
 
 std::string envelopeRealType( VectorType elem ) {
     switch ( elem ) {
@@ -275,9 +339,12 @@ std::string envelopeCallExpression( const std::string& slot, const std::string& 
     return s + ")";
 }
 
-// A slot is "hybrid" when at least one of its layers is read from the cache
-// while another is computed inline — then the helper takes the matrix and
-// returns `cache[idx]` for the cached layers.
+/**
+ * @brief True when at least one of @p slot's layers is cached rather than inlined.
+ * @param[in] slot [const EnvSlotSpec&] TODO
+ * @return [bool] TODO
+ * @note A hybrid helper takes the matrix and returns `cache[idx]` for its cached layers.
+ */
 bool slotIsHybrid( const EnvSlotSpec& slot ) {
     for ( const EnvLayerSpec& l : slot.layers )
         if ( !l.inline_layer ) return true;
@@ -305,7 +372,6 @@ std::string emitEnvelopeFunction( const EnvSlotSpec& slot, const EnvGeometry& ge
     o << "    const " << R << " col = " << R << "(gxi);\n";
     o << "    const " << R << " row = " << R << "(gyi);\n";
 
-    // Cached layers read the matrix (hybrid only; the fill kernel has no cache).
     if ( with_cache ) {
         for ( int g = 0; g < (int)slot.layers.size(); ++g )
             if ( !slot.layers[g].inline_layer )
@@ -338,17 +404,13 @@ std::string injectEnvelopeCompute( DslSource& src, const EmitConfig& cfg ) {
 
         const auto is_slot = [&]( const DeclaredMatrix& m ) { return m.name == spec.slot; };
         const bool is_input = std::any_of( src.inputs.begin(), src.inputs.end(), is_slot );
-        if ( !is_input ) continue; // fill-kernel source: body already calls the helper.
+        if ( !is_input ) continue;
 
         src.body = rewriteSlotReads( src.body, spec.slot, hybrid );
-        // A fully-inline slot must have no leftover reference to the matrix; a
-        // hybrid slot keeps it on purpose (it is the cache argument).
         if ( !hybrid && containsIdent( src.body, spec.slot ) )
             throw std::runtime_error( "envelope '" + spec.slot
                                       + "': device compute requires every read to use '" + spec.slot
                                       + "[...]' (a bare or member reference is not supported)" );
-        // A hybrid slot still reads its cached layers from the matrix, so the
-        // input stays bound; a fully-inline slot drops the matrix entirely.
         if ( !hybrid )
             src.inputs.erase( std::remove_if( src.inputs.begin(), src.inputs.end(), is_slot ), src.inputs.end() );
         rewrote = true;
@@ -364,4 +426,4 @@ std::string injectEnvelopeCompute( DslSource& src, const EmitConfig& cfg ) {
     return prelude;
 }
 
-} // namespace PHOENIX::DSL
+}

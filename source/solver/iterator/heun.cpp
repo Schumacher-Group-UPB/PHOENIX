@@ -1,3 +1,8 @@
+/**
+ * @file heun.cpp
+ * @brief Fixed-step Heun 2nd- and 3rd-order tableaus and their solver registrations.
+ */
+
 #include "solver/iterator/heun.cuh"
 #include "solver/solver_factory.hpp"
 
@@ -35,4 +40,4 @@ Heun3::Heun3( SystemParameters& system ) : Solver( system ) {
 
 REGISTER_SOLVER( "Heun3", Heun3, false, "Heun3" );
 
-} // namespace PHOENIX
+}

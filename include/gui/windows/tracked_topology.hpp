@@ -4,10 +4,10 @@
  * @file tracked_topology.hpp
  * @brief GUI-side bookkeeping for topological (vortex) tracks.
  *
- * The heavy lifting lives in the session's AnalysisEngine (the sampled charge /
- * vortex series). This model only maps engine entities to matrix-registry rows
- * for display and caches each track's LATEST vortices under the display lock,
- * so the matrix panels can draw vortex markers without racing the solver.
+ * The heavy lifting lives in the session's AnalysisEngine. This model only maps engine
+ * entities to matrix-registry rows for display and caches each track's latest vortices
+ * under the display lock, so matrix panels can draw vortex markers without racing the
+ * solver.
  */
 
 #ifdef SFML_RENDER
@@ -21,7 +21,9 @@ namespace PHOENIX::Gui {
 
 struct GuiContext;
 
-/** @brief One topology track: engine entity + registry binding + overlay cache. */
+/**
+ * @brief One topology track: engine entity + registry binding + overlay cache.
+ */
 struct TrackedTopology {
     int         matrix_idx = 0;  ///< index into the matrix registry
     int         engine_idx = -1; ///< index into the session's AnalysisEngine
@@ -38,8 +40,7 @@ struct TrackedTopology {
 
 /**
  * @brief All tracked topology series plus per-frame overlay caching.
- *
- * Registered engine entities are sampled by the solver thread on the `stats`
+ * @note Registered engine entities are sampled by the solver thread on the `stats`
  * channel; sample() pulls each track's newest vortices under the display lock.
  */
 class TrackedTopologySeries {
@@ -47,13 +48,25 @@ class TrackedTopologySeries {
     std::vector<TrackedTopology> tracks;        ///< all tracked topology series
     bool                         show_overlay = true; ///< draw vortex markers on matrix panels
 
-    /** @brief Append a track (the caller has already registered the engine entity). */
+    /**
+     * @brief Append a track (the caller has already registered the engine entity).
+     * @param[in] t [TrackedTopology] TODO
+     */
     void add( TrackedTopology t );
 
     /**
      * @brief Create a topology track end-to-end: pause, register the engine entity,
      *        append the GUI bookkeeping and open the Topology window.
-     * @return the engine index, or -1 when there is no solver/engine.
+     * The engine call runs under ScopedSolverPause plus the display lock; the GUI row
+     * is appended only after both are released.
+     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in] matrix_idx [int] TODO
+     * @param[in] matrix_name [const std::string&] TODO
+     * @param[in] label [const std::string&] TODO
+     * @param[in] cx [double] TODO
+     * @param[in] cy [double] TODO
+     * @param[in] radius [double] TODO
+     * @return [int] Engine index of the new track, or -1 when no analysis engine is running.
      */
     int create( GuiContext& ctx, int matrix_idx, const std::string& matrix_name,
                 const std::string& label, double cx, double cy, double radius );
@@ -61,19 +74,38 @@ class TrackedTopologySeries {
     /**
      * @brief Remove engine track @p engine_idx (and its GUI entry). Pauses, drops the
      *        engine entity, erases the model row and renumbers the survivors.
+     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in] engine_idx [int] TODO
+     * @return [bool] false when the engine had no such track, in which case nothing is erased.
      */
     bool remove( GuiContext& ctx, int engine_idx );
 
-    /** @brief Update a track's region/label after an in-place engine edit (by engine index). */
+    /**
+     * @brief Update a track's region/label after an in-place engine edit (by engine index).
+     * @param[in] engine_idx [int] TODO
+     * @param[in] cx [double] TODO
+     * @param[in] cy [double] TODO
+     * @param[in] radius [double] TODO
+     * @param[in] label [const std::string&] TODO
+     */
     void updateMeta( int engine_idx, double cx, double cy, double radius, const std::string& label );
 
-    /** @brief Cache the latest vortices/charge of every track from the engine (locks display). */
+    /**
+     * @brief Cache the latest vortices/charge of every track from the engine (locks display).
+     * Skips the frame entirely when the solver holds the display lock; the next
+     * frame samples a fuller series instead of blocking the GUI thread.
+     * @param[in,out] ctx [GuiContext&] TODO
+     */
     void sample( GuiContext& ctx );
 
-    /** @brief First enabled track bound to @p matrix_name, or nullptr. */
+    /**
+     * @brief First enabled track bound to a matrix, or nullptr when none is.
+     * @param[in] matrix_name [const std::string&] TODO
+     * @return [const TrackedTopology*] TODO
+     */
     const TrackedTopology* forMatrix( const std::string& matrix_name ) const;
 };
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

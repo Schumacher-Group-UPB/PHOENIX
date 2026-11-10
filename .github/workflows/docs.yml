@@ -1,0 +1,73 @@
+name: docs
+
+on:
+  push:
+    branches: [master, main]
+    paths:
+      - "okf/**"
+      - "include/**"
+      - "source/**"
+      - "tests/**"
+      - "tools/doc_*.py"
+      - "tools/cpp_lex.py"
+      - "Doxyfile"
+      - ".github/workflows/docs.yml"
+  pull_request:
+    paths:
+      - "okf/**"
+      - "include/**"
+      - "source/**"
+      - "tests/**"
+      - "tools/doc_*.py"
+      - "tools/cpp_lex.py"
+      - "Doxyfile"
+      - ".github/workflows/docs.yml"
+
+jobs:
+  standard:
+    name: documentation standard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Lexer selftest
+        run: python tools/cpp_lex.py --selftest
+
+      - name: Lint the knowledge base and the C/C++ sources
+        run: python tools/doc_lint.py --errors-only
+
+      - name: Check that documentation edits changed no code
+        run: |
+          base="HEAD~1"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags --depth=50 origin "${{ github.base_ref }}"
+            base="origin/${{ github.base_ref }}"
+          fi
+          python tools/doc_verify.py --base "$base" include source tests
+
+  doxygen:
+    name: doxygen warnings
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install doxygen
+        run: sudo apt-get update && sudo apt-get install -y doxygen
+
+      - name: Generate API documentation
+        run: doxygen Doxyfile > doxygen.log 2>&1 || true
+
+      - name: Report warnings
+        run: |
+          if [ -s doxygen.log ]; then
+            echo "### Doxygen warnings" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 200 doxygen.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No doxygen warnings." >> "$GITHUB_STEP_SUMMARY"
+          fi

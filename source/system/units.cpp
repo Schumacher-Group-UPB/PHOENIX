@@ -1,3 +1,8 @@
+/**
+ * @file units.cpp
+ * @brief SI unit grammar, conversion factors and quantity parsing.
+ */
+
 #include "system/units.hpp"
 
 #include <cctype>
@@ -11,20 +16,18 @@ namespace PHOENIX::Units {
 
 namespace {
 
-// SI base-unit factors for the hardcoded table. Length pivots on the metre,
-// time on the second, mass on the kilogram, energy on the joule, charge on the
-// coulomb, temperature on the kelvin, angle on the radian.
-constexpr double kPi = 3.14159265358979323846;
+constexpr double kPi = 3.14159265358979323846; ///< TODO
 
+/**
+ * @brief One row of the hardcoded standard table.
+ */
 struct StdUnit {
-    const char* name;
-    Dim         dim;
-    double      factor; // to the SI base of `dim`
+    const char* name; ///< TODO
+    Dim         dim; ///< TODO
+    double      factor; ///< factor to the SI base unit of `dim`
 };
 
-// Keep the aliases together: a lookup scans linearly (table is tiny).
 const StdUnit kStandard[] = {
-    // length
     { "m", Dim::Length, 1.0 },
     { "km", Dim::Length, 1.0e3 },
     { "dm", Dim::Length, 1.0e-1 },
@@ -40,7 +43,6 @@ const StdUnit kStandard[] = {
     { "angstrom", Dim::Length, 1.0e-10 },
     { "in", Dim::Length, 0.0254 },
     { "inch", Dim::Length, 0.0254 },
-    // time
     { "s", Dim::Time, 1.0 },
     { "ms", Dim::Time, 1.0e-3 },
     { "us", Dim::Time, 1.0e-6 },
@@ -52,7 +54,6 @@ const StdUnit kStandard[] = {
     { "h", Dim::Time, 3600.0 },
     { "hr", Dim::Time, 3600.0 },
     { "day", Dim::Time, 86400.0 },
-    // mass
     { "kg", Dim::Mass, 1.0 },
     { "g", Dim::Mass, 1.0e-3 },
     { "mg", Dim::Mass, 1.0e-6 },
@@ -63,7 +64,6 @@ const StdUnit kStandard[] = {
     { "lb", Dim::Mass, 0.45359237 },
     { "amu", Dim::Mass, 1.66053906660e-27 },
     { "me", Dim::Mass, 9.1093837015e-31 },
-    // energy
     { "J", Dim::Energy, 1.0 },
     { "mJ", Dim::Energy, 1.0e-3 },
     { "uJ", Dim::Energy, 1.0e-6 },
@@ -77,25 +77,27 @@ const StdUnit kStandard[] = {
     { "keV", Dim::Energy, 1.602176634e-16 },
     { "MeV", Dim::Energy, 1.602176634e-13 },
     { "GeV", Dim::Energy, 1.602176634e-10 },
-    // charge
     { "C", Dim::Charge, 1.0 },
     { "mC", Dim::Charge, 1.0e-3 },
     { "uC", Dim::Charge, 1.0e-6 },
     { "nC", Dim::Charge, 1.0e-9 },
     { "pC", Dim::Charge, 1.0e-12 },
     { "e", Dim::Charge, 1.602176634e-19 },
-    // temperature
     { "K", Dim::Temperature, 1.0 },
     { "mK", Dim::Temperature, 1.0e-3 },
     { "uK", Dim::Temperature, 1.0e-6 },
-    // angle
     { "rad", Dim::Angle, 1.0 },
     { "mrad", Dim::Angle, 1.0e-3 },
     { "urad", Dim::Angle, 1.0e-6 },
     { "deg", Dim::Angle, kPi / 180.0 },
     { "degree", Dim::Angle, kPi / 180.0 },
-};
+}; ///< Standard SI tokens; aliases of one unit are kept together because a lookup is a linear scan over this table.
 
+/**
+ * @brief Removes leading and trailing whitespace.
+ * @param[in] s [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string trim( const std::string& s ) {
     std::size_t a = 0, b = s.size();
     while ( a < b && std::isspace( (unsigned char)s[a] ) ) ++a;
@@ -103,9 +105,15 @@ std::string trim( const std::string& s ) {
     return s.substr( a, b - a );
 }
 
-// k when `factor` is EXACTLY the double 10^k, else false. The comparison is
-// against the C library's own decimal parse of "1e<k>", so it accepts precisely
-// the values the SI table stores (1e-6, 1e-3, ...) and never a near-miss.
+/**
+ * @brief Exponent @p k when @p factor is exactly the double 10^k.
+ * The candidate is confirmed by comparing against the C library's own parse of
+ * "1e<k>", so the test accepts exactly the values the SI table stores (1e-6,
+ * 1e-3, ...) and never a near miss.
+ * @param[in] factor [double] TODO
+ * @param[in,out] k [int&] TODO
+ * @return [bool] false for a non-positive, non-finite or non-power-of-ten factor.
+ */
 bool powerOfTenExponent( double factor, int& k ) {
     if ( !( factor > 0.0 ) || !std::isfinite( factor ) ) return false;
     const double l = std::log10( factor );
@@ -118,12 +126,18 @@ bool powerOfTenExponent( double factor, int& k ) {
     return true;
 }
 
-// Shift the decimal point of a plain decimal literal by `shift` places and
-// convert the result exactly once. The shift is applied to the DECIMAL (the
-// digit string and the base-10 exponent) before any binary conversion, so
-// `0.02mm` (shift +3) becomes the integer 20 with no round-off. Returns false
-// for anything that is not a plain decimal literal (e.g. a hex float) and for
-// an out-of-range result; the caller then falls back to a floating multiply.
+/**
+ * @brief Shifts a plain decimal literal by @p shift places and converts it once.
+ * The shift is applied to the decimal digits and base-10 exponent before any
+ * binary conversion, so `0.02mm` (shift +3) becomes exactly 20. `strtod` on the
+ * resulting plain decimal is correctly rounded in both the MSVC UCRT and glibc.
+ * @param[in] literal [const std::string&] TODO
+ * @param[in] shift [int] TODO
+ * @param[in,out] out [double&] TODO
+ * @return [bool] false when @p literal is not a plain decimal (a hex float, trailing
+ *         garbage) or the result is out of range; the caller then falls back to
+ *         a floating multiply.
+ */
 bool shiftedDecimalToDouble( const std::string& literal, int shift, double& out ) {
     std::size_t i = 0;
     bool negative = false;
@@ -132,7 +146,7 @@ bool shiftedDecimalToDouble( const std::string& literal, int shift, double& out 
         ++i;
     }
     std::string digits;
-    int  frac = 0; // digits after the decimal point
+    int  frac = 0;
     bool dot  = false;
     for ( ; i < literal.size(); ++i ) {
         const char c = literal[i];
@@ -163,11 +177,9 @@ bool shiftedDecimalToDouble( const std::string& literal, int shift, double& out 
         }
         exp10 = int( esign * e );
     }
-    if ( i != literal.size() ) return false; // trailing garbage / hex float
+    if ( i != literal.size() ) return false;
     const std::string shifted =
         ( negative ? "-" : "" ) + digits + "e" + std::to_string( long( exp10 ) - frac + shift );
-    // strtod on a plain decimal is correctly rounded (both the MSVC UCRT and
-    // glibc guarantee it), and the shift above already happened in base 10.
     const char* begin = shifted.c_str();
     char*       end   = nullptr;
     const double v = std::strtod( begin, &end );
@@ -176,10 +188,14 @@ bool shiftedDecimalToDouble( const std::string& literal, int shift, double& out 
     return true;
 }
 
-// The shortest decimal with <= 15 significant digits that is within a few ulps
-// of `v`. A non-power-of-ten ratio (0.0254 / 1e-6) lands a few ulps off the
-// clean value; snapping keeps `1in` at exactly 25400 mum without inventing
-// precision beyond what a double can hold.
+/**
+ * @brief Snaps @p v to the shortest decimal within a few ulps of it.
+ * A non-power-of-ten ratio such as 0.0254 / 1e-6 lands a few ulps off the clean
+ * value; snapping keeps `1in` at exactly 25400 mum without claiming precision a
+ * double cannot hold. At most 15 significant digits are tried.
+ * @param[in] v [long double] TODO
+ * @return [double] TODO
+ */
 double snapToShortestDecimal( long double v ) {
     const double d = double( v );
     if ( !std::isfinite( d ) || d == 0.0 ) return d;
@@ -196,9 +212,17 @@ double snapToShortestDecimal( long double v ) {
     return d;
 }
 
-// `1` alone (dimensionless) or a compound expression built from unit tokens.
-// Grammar: term (('*'|'/') term)* ; term := '1' | ident ['^' int].
-// `text` must already be trimmed and non-empty.
+/**
+ * @brief Parses a compound unit expression into @p out.
+ * Grammar: `term (('*'|'/') term)*`, `term := '1' | ident ['^' int]`. A literal
+ * `1` contributes no dimension and no factor, which is what makes `1/mum^2`
+ * work. Factors multiply as `siFactor^exponent`.
+ * @param[in] us [const UnitSystem&] TODO
+ * @param[in] text [const std::string&] Already trimmed and non-empty.
+ * @param[in,out] out [UnitExpr&] TODO
+ * @param[in,out] err [std::string&] TODO
+ * @return [bool] TODO
+ */
 bool parseExprImpl( const UnitSystem& us, const std::string& text, UnitExpr& out, std::string& err ) {
     UnitExpr result;
     result.text = text;
@@ -218,14 +242,12 @@ bool parseExprImpl( const UnitSystem& us, const std::string& text, UnitExpr& out
         }
         first = false;
 
-        // A literal `1` contributes nothing (used by `1/mum^2`).
         if ( text[i] == '1' && ( i + 1 >= text.size() || std::isspace( (unsigned char)text[i + 1] )
                                  || text[i + 1] == '*' || text[i + 1] == '/' ) ) {
             ++i;
             continue;
         }
 
-        // Identifier token.
         const std::size_t start = i;
         while ( i < text.size() && ( std::isalnum( (unsigned char)text[i] ) || text[i] == '_' ) ) ++i;
         if ( i == start ) { err = "invalid unit expression '" + text + "'"; return false; }
@@ -254,7 +276,7 @@ bool parseExprImpl( const UnitSystem& us, const std::string& text, UnitExpr& out
     return true;
 }
 
-} // namespace
+}
 
 const char* dimensionName( Dim d ) {
     switch ( d ) {
@@ -311,7 +333,6 @@ UnitSystem::UnitSystem() {
         e.text = u.name;
         table_.emplace_back( u.name, std::move( e ) );
     }
-    // SI base defaults: m, s, kg, J, C, K, rad.
     const Dim defaults[kDimCount] = { Dim::Length, Dim::Time, Dim::Mass, Dim::Energy, Dim::Charge, Dim::Temperature, Dim::Angle };
     const char* names[kDimCount] = { "m", "s", "kg", "J", "C", "K", "rad" };
     for ( int d = 0; d < kDimCount; ++d ) {
@@ -319,7 +340,6 @@ UnitSystem::UnitSystem() {
         e.dims.e[(std::size_t)defaults[d]] = 1;
         e.siFactor = 1.0;
         e.text = names[d];
-        // Fetch the real factor from the table so it is never duplicated.
         UnitExpr t;
         if ( lookup( names[d], t ) ) e.siFactor = t.siFactor;
         base_[(std::size_t)defaults[d]] = std::move( e );
@@ -340,7 +360,6 @@ bool UnitSystem::hasUnit( const std::string& name ) const {
 std::optional<UnitExpr> UnitSystem::parse( const std::string& text, std::string& err ) const {
     const std::string t = trim( text );
     if ( t.empty() ) { err = "empty unit"; return std::nullopt; }
-    // A single known token is by far the common case.
     UnitExpr direct;
     if ( lookup( t, direct ) ) return direct;
     UnitExpr out;
@@ -368,7 +387,6 @@ bool UnitSystem::addCustomUnit( const std::string& name, double factor, const st
     r = *parsed;
     r.siFactor *= factor;
     r.text = name;
-    // Override an existing token or append a new one.
     for ( auto& [n, e] : table_ )
         if ( n == name ) { e = r; return true; }
     table_.emplace_back( name, std::move( r ) );
@@ -409,12 +427,6 @@ bool parseQuantity( const UnitSystem& us, const std::string& text, const UnitExp
         return false;
     }
     const double factor = se.siFactor / expected.siFactor;
-    // Exact path for power-of-ten unit pairs: shift the decimal point of the
-    // literal magnitude by the difference of the two exponents and convert once,
-    // so `0.02mm` is exactly 20 and not 19.999999999999996. Otherwise multiply
-    // the ratio in long double and snap to the shortest decimal that is still
-    // within a few ulps: a factor like 0.0254 has no exact binary form, but the
-    // physical value (one inch) is a clean decimal.
     int k_suffix = 0, k_expected = 0;
     bool exact = false;
     if ( powerOfTenExponent( se.siFactor, k_suffix ) && powerOfTenExponent( expected.siFactor, k_expected ) ) {
@@ -441,4 +453,4 @@ std::string formatNumber( double v ) {
     return ss.str();
 }
 
-} // namespace PHOENIX::Units
+}

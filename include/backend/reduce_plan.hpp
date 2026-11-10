@@ -4,13 +4,8 @@
  * @file reduce_plan.hpp
  * @brief Backend-neutral half of the deterministic two-pass block reduction.
  *
- * The reduction verbs are structurally identical across backends: pick the
- * pass-1/pass-2 kernel families from the device element type, derive the block
- * count and the two launch shapes, size the partials buffer. Only the readback
- * (a typed device -> host copy) is backend-specific. This header owns the
- * neutral half so a second backend's dispatcher reuses it verbatim.
- *
- * HOST-COMPILER SAFE (KernelRuntime::Key + LaunchShape only).
+ * Derives the block count, launch shapes, scratch size and kernel keys; only the typed
+ * readback is backend-specific.
  */
 
 #include <cstdint>
@@ -29,26 +24,26 @@ namespace PHOENIX::Reduce {
 
 /**
  * @brief What the reduction computes.
- *
- *   Norm    sum of |x|^2
- *   Abs     sum of |x| (mean magnitude)
- *   Sum     plain element sum
- *   Extrema {min, max} of the selected map (default |x|^2)
- *   Stats   the fused {abs2 min/max, Re min/max, Im min/max, sum|z|} set
+ * @note Norm sums |x|^2, Abs sums |x|, Sum is a plain element sum, Extrema is the
+ * {min, max} of the selected map (default |x|^2), Stats is the fused stats set.
  */
 enum class Kind { Norm, Abs, Sum, Extrema, Stats };
 
 /**
- * @brief Number of pass-1 blocks for `count` elements at the fixed reduce block size.
+ * @brief Number of pass-1 blocks for @p count elements at the fixed reduce block size.
+ * @param[in] count [Type::uint32] TODO
+ * @return [Type::uint32] TODO
  */
 inline Type::uint32 blockCount( Type::uint32 count ) {
     return ( count + kBlockSize - 1 ) / kBlockSize;
 }
 
 /**
- * @brief Element family (Complex vs Real) of a device element type. Type-based, not
- * size-based: a bare byte size would be ambiguous (8 bytes is both Complex32
- * and Float64), which silently selects the wrong reduce/halo kernel.
+ * @brief Element family (Complex or Real) of a device element type.
+ * @param[in] t [DSL::VectorType] TODO
+ * @return [KernelRuntime::Elem] TODO
+ * @note Type-based, not size-based: 8 bytes is both Complex32 and Float64, which would
+ * silently select the wrong reduce or halo kernel.
  */
 inline KernelRuntime::Elem elemFamily( DSL::VectorType t ) {
     return ( t == DSL::VectorType::Complex64 || t == DSL::VectorType::Complex32 )
@@ -57,10 +52,11 @@ inline KernelRuntime::Elem elemFamily( DSL::VectorType t ) {
 }
 
 /**
- * @brief The real component type a reduction of `elem` accumulates in: complex types
- * collapse to their real counterpart (Complex64 -> Float64, Complex32 ->
- * Float32), reals are themselves. One mapping, used by the plan and the
- * readback decode alike, so a backend cannot disagree about the partial type.
+ * @brief The real type a reduction of @p elem accumulates in.
+ * @param[in] elem [DSL::VectorType] TODO
+ * @return [DSL::VectorType] TODO
+ * @note Complex types collapse to their real counterpart, reals are themselves; the plan
+ * and the readback decode share this one mapping.
  */
 inline DSL::VectorType realOf( DSL::VectorType elem ) {
     switch ( elem ) {
@@ -71,11 +67,13 @@ inline DSL::VectorType realOf( DSL::VectorType elem ) {
 }
 
 /**
- * @brief Decode one device real (already copied into host bytes) as a double. The
- * partials buffer is read back as raw bytes on every backend, so this is the
- * single place that knows how the device real types are laid out. fp16 goes
- * through the shared PHOENIX::halfToFloat (core/half.hpp) — the same conversion
- * the matrix precision path uses, which also handles the subnormal case.
+ * @brief Decodes one device real, already copied into host bytes, as a double.
+ * @param[in] bytes [const void*] TODO
+ * @param[in] elem [DSL::VectorType] TODO
+ * @throws std::runtime_error TODO
+ * @return [double] TODO
+ * @note The single place that knows the device real layout. fp16 goes through
+ * PHOENIX::halfToFloat, so subnormals match the matrix precision path.
  */
 inline double decodeReal( const void* bytes, DSL::VectorType elem ) {
     switch ( elem ) {
@@ -105,10 +103,7 @@ inline double decodeReal( const void* bytes, DSL::VectorType elem ) {
  */
 struct Plan {
     Type::uint32 num_blocks = 0; ///< pass-1 block count
-    /**
-     * @brief Elements in the partials scratch buffer (2 reals per block for extrema).
-     */
-    Type::uint32 partial_count = 0;
+    Type::uint32 partial_count = 0; ///< Elements in the partials scratch buffer (2 reals per block for extrema).
     LaunchShape pass1; ///< pass-1 launch geometry (one block per partial)
     LaunchShape pass2; ///< pass-2 launch geometry (single finishing block)
     KernelRuntime::Key blocks; ///< pass 1: per-block partials
@@ -116,10 +111,20 @@ struct Plan {
 };
 
 /**
- * @brief `cols`/`row_stride` describe a 2-D interior domain packed inside a wider
- * padded row (`row_stride > cols`): pass 1 remaps its linear index so the halo
- * padding between rows is skipped. 0/0 (or a degenerate single-row domain) keeps
- * the contiguous behavior.
+ * @brief Derives the pass-1/pass-2 launches, the partial count and the kernel keys.
+ * Pass 1 remaps its linear index to skip the row padding only when the domain is wider than
+ * its interior row and spans more than one row. The stats finish key keeps the field family
+ * so its `$P` partial type matches pass 1's; the extrema finish is element-type agnostic;
+ * `|x|^2` partials are always real while a plain sum keeps the element's own family.
+ * @param[in] elem [DSL::VectorType] TODO
+ * @param[in] count [Type::uint32] TODO
+ * @param[in] kind [Kind] TODO
+ * @param[in] cols [Type::uint32] A 2-D interior packed inside a wider padded row
+ * (`row_stride > cols`); 0/0 keeps the contiguous path.
+ * @param[in] row_stride [Type::uint32] A 2-D interior packed inside a wider padded row
+ * (`row_stride > cols`); 0/0 keeps the contiguous path.
+ * @param[in] map [KernelRuntime::ReduceMap] TODO
+ * @return [Plan] TODO
  */
 inline Plan makePlan( DSL::VectorType elem, Type::uint32 count, Kind kind,
                       Type::uint32 cols = 0, Type::uint32 row_stride = 0,
@@ -133,8 +138,6 @@ inline Plan makePlan( DSL::VectorType elem, Type::uint32 count, Kind kind,
     plan.pass1 = LaunchShape{ plan.num_blocks, 1, 1, kBlockSize, 1, 1 };
     plan.pass2 = LaunchShape{ 1, 1, 1, kBlockSize, 1, 1 };
 
-    // Strided only when the domain is genuinely wider than its interior row and
-    // has more than one row (a single row is already contiguous from the origin).
     const bool strided = cols > 0 && row_stride > 0 && row_stride != cols && count != cols;
 
     if ( kind == Kind::Stats ) {
@@ -145,9 +148,6 @@ inline Plan makePlan( DSL::VectorType elem, Type::uint32 count, Kind kind,
             plan.blocks.reduce_cols = int( cols );
             plan.blocks.reduce_stride = int( row_stride );
         }
-        // The finish fold is element-type agnostic (it folds the real partials);
-        // its key carries the FIELD family so the `$P` partial type it emits
-        // matches pass 1's (a complex field's partials never include float16).
         plan.finish.family = KernelRuntime::Family::ReduceStatsFinish;
         plan.finish.elem = elemFamily( elem );
         plan.finish.n = int( plan.num_blocks );
@@ -157,14 +157,12 @@ inline Plan makePlan( DSL::VectorType elem, Type::uint32 count, Kind kind,
     if ( kind == Kind::Extrema ) {
         plan.blocks.family = KernelRuntime::Family::ReduceExtremaBlocks;
         plan.blocks.elem = elemFamily( elem );
-        plan.blocks.map = map; // baked into the emitted pass-1 body
+        plan.blocks.map = map;
         plan.blocks.n = int( count );
         if ( strided ) {
             plan.blocks.reduce_cols = int( cols );
             plan.blocks.reduce_stride = int( row_stride );
         }
-        // The extrema finish kernel is element-type agnostic (it folds reals),
-        // so its key keeps the default elem.
         plan.finish.family = KernelRuntime::Family::ReduceExtremaFinish;
         plan.finish.n = int( plan.num_blocks );
         return plan;
@@ -182,8 +180,6 @@ inline Plan makePlan( DSL::VectorType elem, Type::uint32 count, Kind kind,
     }
 
     plan.finish.family = KernelRuntime::Family::ReduceFinish;
-    // The accumulator family: |x|^2 partials are always real, a plain sum keeps
-    // the element's own family.
     plan.finish.elem = ( kind == Kind::Norm || kind == Kind::Abs )
                            ? KernelRuntime::Elem::Real
                            : elemFamily( elem );
@@ -192,11 +188,13 @@ inline Plan makePlan( DSL::VectorType elem, Type::uint32 count, Kind kind,
 }
 
 /**
- * @brief Scratch bytes the partials need. Sized for the widest kind (stats: 7
- * reals per block, each up to fp64) so one buffer serves every kind.
+ * @brief Scratch bytes the partials need, sized for the widest kind so one buffer serves
+ * every kind.
+ * @param[in] count [Type::uint32] TODO
+ * @return [size_t] TODO
  */
 inline size_t scratchBytes( Type::uint32 count ) {
     return size_t( blockCount( count ) ) * kStatsChannelCount * sizeof( double );
 }
 
-} // namespace PHOENIX::Reduce
+}

@@ -3,16 +3,6 @@
 /**
  * @file spirv_opcount.hpp
  * @brief Static instruction mix of a SPIR-V module.
- *
- * SPIR-V is a flat stream of words: a 5-word header, then instructions whose
- * first word packs {opcode in the low 16 bits, total word length in the high
- * 16}. That means the whole module can be walked without decoding any operand,
- * which is all an opcode histogram needs. Same traversal the binding-layout
- * reflection uses (vk_kernel_layout.cpp).
- *
- * The counts are PER THREAD and PRE-OPTIMIZER: the driver's SPIR-V compiler
- * still has to lower this to the GPU's real ISA, and it optimizes aggressively.
- * Use them for arithmetic intensity and relative comparison, not as FLOPs.
  */
 
 #include <cstddef>
@@ -23,10 +13,19 @@
 namespace PHOENIX::VK {
 
 /**
- * @brief Counts loads/stores/float-ops/transcendentals in `words`. The byte fields of
- * the result are left at zero — traffic is a per-launch property of the
- * bindings, not of the code.
+ * @brief Counts loads, stores, float ops and transcendentals in @p words.
+ * Requires the SPIR-V magic in the first word and stops on a zero-length
+ * instruction, so a truncated or corrupt module yields zeros or a partial count
+ * rather than a misread stream or an endless loop. Every `OpExtInst` counts as a
+ * transcendental, so the cheap GLSL.std.450 calls overstate that bucket slightly.
+ * @param[in] words [const std::uint32_t*] TODO
+ * @param[in] word_count [std::size_t] TODO
+ * @return [KernelCostStore::Cost] The cost store, with the byte fields left zero since memory traffic is a per-launch
+ * property of the bindings rather than of the code.
+ * @note The counts are per thread and pre-optimiser: the driver still lowers this to the GPU's
+ * ISA and optimises aggressively. Use them for arithmetic intensity and relative comparison,
+ * never as absolute FLOPs.
  */
 KernelCostStore::Cost countSpirvOps( const std::uint32_t* words, std::size_t word_count );
 
-} // namespace PHOENIX::VK
+}

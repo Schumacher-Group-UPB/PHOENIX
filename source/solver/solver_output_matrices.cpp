@@ -1,3 +1,8 @@
+/**
+ * @file solver_output_matrices.cpp
+ * @brief Registry-driven matrix dumps: runtime windows, spectra and the initial snapshot.
+ */
+
 #include <algorithm>
 #include <cstddef>
 #include <string>
@@ -11,25 +16,14 @@
 #include "system/definition/matrix_registry.hpp"
 #include "misc/print.hpp"
 
-// `getFullMatrix(true)` gathers through the SHARED static full-grid
-// staging buffer (DeviceMatrix::fullGridBuffer), so it must not be called
-// concurrently for two matrices. Matrix output is deliberately single-threaded
-// here, which is what makes the shared staging safe. If output is ever
-// parallelized, each worker needs its own staging buffer (a toFullCopy()-style
-// method) before doing so.
-
-// Output is driven by the declared matrix registry. A slot is written under its
-// resolved `output_name` (the declared `& file_name`, else the matrix name)
-// when the `--output` token list selects it (`System::selectedForRuntimeOutput`
-// / `selectedForInitialOutput`) — by name, on-disk alias, glob, `all`, or the
-// `& output` flag, with `not <pattern>` exclusions. Every allocated group of a
-// multi-group matrix is written (`KEY`, `KEY_1`, ...).
-
 namespace {
 
-// The first declared envelope slot that targets `matrix_name` (through its
-// `group` expansion) with a non-empty Envelope, or nullptr. The initial dump
-// uses it for the per-group oscillator header of an input envelope matrix.
+/**
+ * @brief The first declared envelope slot that targets a matrix with non-empty data.
+ * @param[in] system [const PHOENIX::SystemParameters&] TODO
+ * @param[in] matrix_name [const std::string&] TODO
+ * @return [const PHOENIX::Envelope*] nullptr when no slot targets it.
+ */
 const PHOENIX::Envelope* initialEnvelopeFor( const PHOENIX::SystemParameters& system,
                                              const std::string& matrix_name ) {
     const PHOENIX::System::SystemDocument& doc = PHOENIX::System::activeDocument();
@@ -41,9 +35,12 @@ const PHOENIX::Envelope* initialEnvelopeFor( const PHOENIX::SystemParameters& sy
     return nullptr;
 }
 
-// An input matrix is dumped at startup when it actually has initial data: a
-// non-empty targeting envelope, or a file/copy init layer. A matrix with only a
-// `default` layer (a constant) is not dumped.
+/**
+ * @brief Whether an input matrix carries initial data worth dumping.
+ * @param[in] slot [const PHOENIX::System::MatrixSlot&] TODO
+ * @param[in] env [const PHOENIX::Envelope*] TODO
+ * @return [bool] false for a matrix whose only init layer is a constant `default`.
+ */
 bool hasInitialSource( const PHOENIX::System::MatrixSlot& slot, const PHOENIX::Envelope* env ) {
     if ( env ) return true;
     for ( const PHOENIX::System::InitLayer& l : slot.init )
@@ -52,27 +49,32 @@ bool hasInitialSource( const PHOENIX::System::MatrixSlot& slot, const PHOENIX::E
     return false;
 }
 
-// A guard-gated matrix (e.g. the reservoir) is skipped when its guard is off,
-// even if it was allocated on demand. The evaluated guard map decides.
+/**
+ * @brief Whether a guard-gated matrix's guard is currently on.
+ * @param[in] system [const PHOENIX::SystemParameters&] TODO
+ * @param[in] slot [const PHOENIX::System::MatrixSlot&] TODO
+ * @return [bool] true when the slot is ungated or its define is absent or non-zero.
+ */
 bool guardAllows( const PHOENIX::SystemParameters& system, const PHOENIX::System::MatrixSlot& slot ) {
     if ( !slot.only_when ) return true;
     const auto it = system.guard_defines.find( *slot.only_when );
     return it == system.guard_defines.end() ? true : it->second != 0;
 }
 
-// The FFT spectrum is written only while the FFT transform is scheduled
-// (`--fft` given or SSFM): an allocated-but-unscheduled buffer is not a
-// meaningful spectrum.
+/**
+ * @brief Whether the FFT transform is scheduled for this run.
+ * @param[in] system [const PHOENIX::SystemParameters&] TODO
+ * @return [bool] TODO
+ * @note An allocated-but-unscheduled spectrum is not written: it would not describe anything.
+ */
 bool fftScheduled( const PHOENIX::SystemParameters& system ) {
     return system.fftScheduled();
 }
 
-} // namespace
+}
 
 void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::uint32 end_x, const Type::uint32 start_y, const Type::uint32 end_y, const Type::uint32 increment_x, const Type::uint32 increment_y, const std::string& suffix, const std::string& prefix, const std::vector<std::string>* keys, const OutputRule* rule ) {
     const std::vector<std::string>& selection = keys ? *keys : system.output_keys;
-    // Per-output format/precision. Empty/-1 means "inherit the run-global
-    // --output type/precision"; a bare selection block is the legacy fallback.
     const std::string item_format = ( rule && rule->format_set ) ? rule->format
                                   : ( system.output_plan.legacy_format_set ? system.output_plan.legacy_format : std::string() );
     const int         item_precision = ( rule && rule->precision_set ) ? rule->precision
@@ -87,16 +89,9 @@ void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::ui
         MatrixContainer::SlotHandle h = matrix.handleFor( slot.name );
         if ( !h.bound ) continue;
 
-        // FFT scratch/mask: a full-grid buffer, not a subgrid DeviceMatrix, and
-        // written with the FFT-space header. `count() == 0` means FFT is off and
-        // the buffer was never allocated; an unscheduled filter is skipped.
         if ( h.tagged ) {
             if ( slot.fft_scratch && !fftScheduled( system ) ) continue;
             if ( h.tagged->count() == 0 ) continue;
-            // On disk the spectrum is stored SHIFTED (DC centred), which is what
-            // the FFT-space header describes and what every display shows. The
-            // in-memory tagged buffer stays in native FFT order - applyFFTFilter
-            // and the GUI blit depend on it.
             const auto shift = []( auto& buf, Type::uint32 nc, Type::uint32 nr ) {
                 using Elem = typename std::decay_t<decltype( buf )>::value_type;
                 Type::host_vector<Elem> out( buf.size() );
@@ -147,15 +142,6 @@ void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::ui
             continue;
         }
 
-        // Write every allocated group. Group 0 is the plain `<output_name>`;
-        // group k>0 gets a `_k` suffix before the caller's suffix (`KEY`,
-        // `KEY_1`, ...), matching the initial dump.
-        //
-        // The region is gathered ON DEVICE into a compact buffer and only those
-        // elements are downloaded (DeviceMatrix::extractRegion), so a history
-        // sub-window/subsample never pays for a full-grid host copy. The buffer
-        // is already cropped, so it is queued as a full w x h matrix with
-        // increment 1.
         const auto clamp = []( Type::uint32 s, Type::uint32 e, Type::uint32 n ) {
             return std::pair<Type::uint32, Type::uint32>{ s > n ? n : s, e > n ? n : e };
         };
@@ -218,22 +204,16 @@ void PHOENIX::Solver::outputInitialMatrices() {
 
         const std::string key = slot.output_name;
 
-        // State components: the initial-condition host vector is the source of
-        // truth, written under the `initial_<output-name>` name.
         if ( h.state && h.initial_host ) {
             Type::host_vector<Type::complex> buffer = *h.initial_host;
             system.filehandler.outputMatrixToFile( buffer.data(), 0, system.p.N_c, 0, system.p.N_r, system.p.N_c, system.p.N_r, 1u, header_information, "initial_" + key, item_format, item_precision );
             continue;
         }
 
-        // Input envelope matrices (pump/pulse/potential/fft_mask/...): written
-        // once per group, with the envelope's oscillator header when it has one.
         if ( slot.role != System::MatrixRole::Input ) continue;
         const Envelope* env = initialEnvelopeFor( system, slot.name );
         if ( !hasInitialSource( slot, env ) ) continue;
 
-        // FFT filter masks live in a full-grid tagged buffer. Stored shifted on
-        // disk (DC centred), like the runtime FFT output.
         if ( h.tagged ) {
             if ( !fftScheduled( system ) ) continue;
             if ( h.tagged->count() == 0 ) continue;

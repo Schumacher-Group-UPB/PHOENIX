@@ -2,14 +2,7 @@
 
 /**
  * @file state_bindings.hpp
- * @brief Shared helpers for resolving a declared state component to its
- *        `in_<name>` / `out_<name>` accessor binding. Host-only,
- *        backend-neutral.
- *
- * The emitter binds `in(m)` as `in_<m>` and `out(m)` as `out_<m>`; the
- * dispatcher step verbs and the SSFM iterator use these helpers to build the
- * matching `KernelRuntime::MatrixBindings`. The component name is opaque; no
- * name shape is special-cased.
+ * @brief Builds the `in_<name>` / `out_<name>` accessor binding for a state component.
  */
 
 #include <string>
@@ -18,11 +11,15 @@ namespace PHOENIX::StateBindings {
 
 /**
  * @brief The `in(<matrix>)` accessor binding name for a component.
+ * @param[in] matrix [const std::string&] TODO
+ * @return [std::string] TODO
  */
 inline std::string in( const std::string& matrix ) { return "in_" + matrix; }
 /**
  * @brief The `out(<matrix>)` accessor binding name for a component.
+ * @param[in] matrix [const std::string&] TODO
+ * @return [std::string] TODO
  */
 inline std::string out( const std::string& matrix ) { return "out_" + matrix; }
 
-} // namespace PHOENIX::StateBindings
+}

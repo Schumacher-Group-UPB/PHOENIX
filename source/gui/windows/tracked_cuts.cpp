@@ -1,3 +1,8 @@
+/**
+ * @file tracked_cuts.cpp
+ * @brief Per-frame kymograph sampling for tracked line cuts.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/windows/tracked_cuts.hpp"
@@ -40,17 +45,14 @@ void TrackedCutSeries::sample( GuiContext& ctx ) {
 
     auto* eng  = ctx.analysisEngine();
     std::unique_lock<std::mutex> lock;
-    if ( !ctx.solver_ctl.lockDisplay( lock ) ) return; // solver publishing; retry next frame
+    if ( !ctx.solver_ctl.lockDisplay( lock ) ) return;
     const int cap = std::max( 10, max_hist );
 
     for ( auto& tc : cuts ) {
         if ( !tc.enabled ) continue;
 
-        // Preferred source: the shared store, sampled on the `cuts` channel.
         if ( const PHOENIX::Analysis::CutSeries* s = eng ? eng->cutAt( tc.engine_idx ) : nullptr ) {
             if ( s->times.empty() ) continue;
-            // Skip the whole-history copy when the store has not appended since
-            // the last frame (E1 D-E1-7).
             const std::uint64_t v = eng->cutVersion( tc.engine_idx );
             if ( v == tc.engine_version ) continue;
             tc.engine_version = v;
@@ -68,13 +70,12 @@ void TrackedCutSeries::sample( GuiContext& ctx ) {
             continue;
         }
 
-        // Fallback (no store entity): the display mirror.
         if ( !ctx.matrices.validIndex( tc.matrix_idx ) ) continue;
         const auto& desc = ctx.matrices[tc.matrix_idx];
         if ( !desc.available ) continue;
 
         const int slice_len = ( tc.slice_axis == 0 ) ? N_r : N_c;
-        if ( slice_len != tc.slice_len ) continue; // grid size changed – skip
+        if ( slice_len != tc.slice_len ) continue;
 
         const Type::complex* cdata = ( tc.is_complex && desc.complex_mat )
             ? desc.complex_mat->getDisplayData().data() : nullptr;
@@ -86,8 +87,6 @@ void TrackedCutSeries::sample( GuiContext& ctx ) {
                            im_f( slice_len ),  arg_f( slice_len );
 
         for ( int i = 0; i < slice_len; i++ ) {
-            // axis==0: fixed column (slice_index), vary row i  → data[i * N_c + slice_index]
-            // axis==1: fixed row (slice_index),   vary col i  → data[slice_index * N_c + i]
             const int didx = ( tc.slice_axis == 0 )
                 ? ( i * N_c + tc.slice_index )
                 : ( tc.slice_index * N_c + i );
@@ -130,6 +129,6 @@ void TrackedCutSeries::setMaxHist( GuiContext& ctx, int new_max ) {
     }
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

@@ -1,3 +1,8 @@
+/**
+ * @file matrix_init.cpp
+ * @brief Applies a matrix's declared init layers to a host buffer.
+ */
+
 #include "system/definition/matrix_init.hpp"
 
 #include <algorithm>
@@ -13,13 +18,8 @@
 
 namespace PHOENIX::System {
 
-// All matrix file parsing lives in misc/matrix_io.hpp; loadMatrixFile() below
-// is a thin adapter onto the shared MatrixFileData view.
-
 bool loadMatrixFile( const std::string& path, MatrixFileData& out, std::string& error ) {
     out = MatrixFileData{};
-    // Reject an unknown extension up front rather than silently treating it as
-    // text (formatFromPath()'s default).
     const std::size_t dot = path.find_last_of( '.' );
     const std::string ext = dot == std::string::npos ? std::string() : Output::toLowerCopy( path.substr( dot + 1 ) );
     if ( !ext.empty() && ext != "npy" && ext != "ash" && ext != "txt" ) {
@@ -47,7 +47,6 @@ void resampleBilinear( const MatrixFileData& src, MatrixBufferView dst, std::siz
         return src.rdata[r * src.cols + c];
     };
 
-    // Same shape: copy straight through (exact, no interpolation error).
     if ( src.rows == dst_rows && src.cols == dst_cols ) {
         if ( dst.complex ) {
             if ( src.complex ) {
@@ -63,7 +62,6 @@ void resampleBilinear( const MatrixFileData& src, MatrixBufferView dst, std::siz
         return;
     }
 
-    // Map destination cell centres onto source coordinates and bilinearly blend.
     const double scale_r = ( dst_rows > 1 && src.rows > 1 ) ? (double)( src.rows - 1 ) / (double)( dst_rows - 1 ) : 0.0;
     const double scale_c = ( dst_cols > 1 && src.cols > 1 ) ? (double)( src.cols - 1 ) / (double)( dst_cols - 1 ) : 0.0;
     for ( std::size_t dr = 0; dr < dst_rows; ++dr ) {
@@ -100,18 +98,37 @@ void resampleBilinear( const MatrixFileData& src, MatrixBufferView dst, std::siz
 
 namespace {
 
-// Deterministic splitmix64-based host RNG for `random` init layers. Reproducible
-// for a given seed, independent of <random> implementation details.
+/**
+ * @brief Deterministic splitmix64 host RNG behind `init random`.
+ * Hand-rolled rather than `<random>` so a given seed reproduces the same matrix
+ * across standard libraries.
+ */
 struct HostRng {
-    std::uint64_t state;
+    std::uint64_t state; ///< Running splitmix64 state.
+    /**
+     * @brief TODO
+     * @param[in] seed [std::uint64_t] TODO
+     */
     explicit HostRng( std::uint64_t seed ) : state( seed + 0x9E3779B97F4A7C15ull ) {}
+    /**
+     * @brief Next splitmix64 output.
+     * @return [std::uint64_t] TODO
+     */
     std::uint64_t next() {
         std::uint64_t z = ( state += 0x9E3779B97F4A7C15ull );
         z = ( z ^ ( z >> 30 ) ) * 0xBF58476D1CE4E5B9ull;
         z = ( z ^ ( z >> 27 ) ) * 0x94D049BB133111EBull;
         return z ^ ( z >> 31 );
     }
+    /**
+     * @brief Uniform draw in [0, 1).
+     * @return [double] TODO
+     */
     double uniform01() { return (double)( next() >> 11 ) * ( 1.0 / 9007199254740992.0 ); }
+    /**
+     * @brief Standard normal draw via the Box-Muller transform.
+     * @return [double] TODO
+     */
     double gaussian() {
         const double u1 = std::max( uniform01(), 1e-12 );
         const double u2 = uniform01();
@@ -119,6 +136,11 @@ struct HostRng {
     }
 };
 
+/**
+ * @brief Fills `dst` with one scalar parsed from `text`.
+ * @param[in] dst [MatrixBufferView] TODO
+ * @param[in] text [const std::string&] TODO
+ */
 void fillDefault( MatrixBufferView dst, const std::string& text ) {
     const Type::real value = (Type::real)std::strtod( text.c_str(), nullptr );
     if ( dst.complex ) {
@@ -128,6 +150,10 @@ void fillDefault( MatrixBufferView dst, const std::string& text ) {
     }
 }
 
+/**
+ * @brief Zero-fills `dst`.
+ * @param[in] dst [MatrixBufferView] TODO
+ */
 void fillEmpty( MatrixBufferView dst ) {
     if ( dst.complex ) {
         for ( std::size_t i = 0; i < dst.count; ++i ) dst.cptr[i] = Type::complex( 0, 0 );
@@ -136,6 +162,14 @@ void fillEmpty( MatrixBufferView dst ) {
     }
 }
 
+/**
+ * @brief Fills `dst` from the seeded host RNG.
+ * The stream is keyed on the run seed mixed with the layer's source line, so two
+ * `random` layers of one matrix never share a sequence.
+ * @param[in] dst [MatrixBufferView] TODO
+ * @param[in] layer [const InitLayer&] TODO
+ * @param[in] ctx [const InitLayerContext&] TODO
+ */
 void fillRandom( MatrixBufferView dst, const InitLayer& layer, const InitLayerContext& ctx ) {
     const bool gaussian = ( layer.arg == "gaussian" || layer.arg == "gauss" );
     HostRng rng( (std::uint64_t)ctx.seed + (std::uint64_t)layer.line * 2654435761ull );
@@ -154,7 +188,7 @@ void fillRandom( MatrixBufferView dst, const InitLayer& layer, const InitLayerCo
     }
 }
 
-} // namespace
+}
 
 bool applyInitLayers( const std::vector<InitLayer>& layers, MatrixBufferView dst,
                       const InitLayerContext& ctx, std::string& error ) {
@@ -207,8 +241,6 @@ bool applyInitLayers( const std::vector<InitLayer>& layers, MatrixBufferView dst
             case InitKind::File: {
                 MatrixFileData file;
                 if ( !loadMatrixFile( layer.arg, file, error ) ) return false;
-                // The destination columns define the sim-grid shape; a same-shape
-                // file is copied verbatim, anything else is bilinearly resampled.
                 resampleBilinear( file, dst, ctx.N_c > 0 ? (std::size_t)ctx.N_c : file.cols );
                 break;
             }
@@ -217,4 +249,4 @@ bool applyInitLayers( const std::vector<InitLayer>& layers, MatrixBufferView dst
     return true;
 }
 
-} // namespace PHOENIX::System
+}

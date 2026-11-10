@@ -3,15 +3,6 @@
 /**
  * @file ptx_opcount.hpp
  * @brief Static instruction mix of a PTX module.
- *
- * PTX is one instruction per line, and the opcode is the first token after any
- * predicate — so a histogram needs no real parser, just a per-line first-token
- * read.
- *
- * The counts are PER THREAD and PRE-PTXAS. ptxas is a full optimizing compiler:
- * it reassociates, folds, and fuses mul+add into FFMA, so the SASS that actually
- * runs will not match these numbers. Use them for arithmetic intensity and for
- * comparing kernels against each other, never as absolute FLOPs.
  */
 
 #include <string>
@@ -21,9 +12,18 @@
 namespace PHOENIX {
 
 /**
- * @brief Counts loads/stores/float-ops/transcendentals in `ptx`. The byte fields are
- * left at zero — traffic is a per-launch property of the bindings, not the code.
+ * @brief Counts loads, stores, float ops and transcendentals in @p ptx.
+ * Walks the text line by line and reads the first token, skipping indentation and an optional
+ * predicate guard. Directives, labels and comments are not instructions. Only global and generic
+ * memory traffic is counted, since ld.param and ld.shared never touch DRAM and would drown out the
+ * real loads; a fused multiply-add counts as two operations.
+ * @param[in] ptx [const std::string&] TODO
+ * @return [KernelCostStore::Cost] The cost store, with the byte fields left zero since memory traffic is a per-launch
+ * property of the bindings rather than of the code.
+ * @note The counts are per thread and pre-ptxas: ptxas reassociates, folds and fuses mul+add into
+ * FFMA, so the SASS that runs will not match. Use them for arithmetic intensity and for comparing
+ * kernels, never as absolute FLOPs.
  */
 KernelCostStore::Cost countPtxOps( const std::string& ptx );
 
-} // namespace PHOENIX
+}

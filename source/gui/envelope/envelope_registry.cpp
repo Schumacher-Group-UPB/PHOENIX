@@ -1,3 +1,8 @@
+/**
+ * @file envelope_registry.cpp
+ * @brief Row set and target resolution for the envelope editor's matrix registry.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/envelope/envelope_registry.hpp"
@@ -11,15 +16,21 @@ namespace PHOENIX::Gui {
 
 namespace {
 
-// Allocation gate for a target matrix, from its declared `only_when` guard.
-// Mirrors MatrixRegistry's gate so the envelope rows agree with the matrix rows.
+/**
+ * @brief Whether a target matrix passes its declared `only_when` guard.
+ * Mirrors the same gate in MatrixRegistry so the envelope rows agree with the
+ * matrix rows the user sees; an undefined guard define counts as active.
+ * @param[in] md [const System::MatrixDecl&] TODO
+ * @param[in] sys [const SystemParameters&] TODO
+ * @return [bool] TODO
+ */
 bool matrixActive( const System::MatrixDecl& md, const SystemParameters& sys ) {
     if ( !md.only_when ) return true;
     const auto it = sys.guard_defines.find( *md.only_when );
     return it == sys.guard_defines.end() || it->second != 0;
 }
 
-} // namespace
+}
 
 void EnvelopeRegistry::buildFromSystem( SystemParameters& sys ) {
     items_.clear();
@@ -27,9 +38,6 @@ void EnvelopeRegistry::buildFromSystem( SystemParameters& sys ) {
     const System::SystemDocument& doc = System::activeDocument();
     const auto&                   reg = sys.envelope_registry;
 
-    // One row per declared `& envelope` matrix (no target / polarization
-    // expansion). Targets stay null here — they are device- and solver-owned,
-    // so this half is valid without a solver.
     for ( const System::EnvelopeSlot& slot : reg.slots() ) {
         const System::MatrixDecl* md = doc.matrix( slot.name );
 
@@ -49,8 +57,6 @@ void EnvelopeRegistry::build( Solver& solver ) {
 
     buildFromSystem( sys );
 
-    // Second pass: attach the device/host targets to the rows just created, in
-    // the same slot order buildFromSystem() emitted them.
     size_t idx = 0;
     for ( const System::EnvelopeSlot& slot : sys.envelope_registry.slots() ) {
         if ( idx >= items_.size() ) break;
@@ -65,8 +71,6 @@ void EnvelopeRegistry::build( Solver& solver ) {
         } else if ( h.complex_mat ) {
             d.cmplx_target = h.complex_mat;
         } else {
-            // Unbound slot (e.g. an initial-condition envelope): the state that
-            // copies it owns the host initial vector.
             for ( const MatrixContainer::StateComponent& c : mat.components() ) {
                 if ( !c.initial ) continue;
                 const System::MatrixSlot* ms = mat.registry().slot( c.name );
@@ -97,6 +101,6 @@ int EnvelopeRegistry::firstAvailable() const {
     return -1;
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

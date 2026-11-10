@@ -4,11 +4,9 @@
  * @file parameter_registry.hpp
  * @brief The single table of CLI flags and the parsing that consumes it.
  *
- * The registry is assembled at startup from two sources: the general
- * descriptors (`generalParameters()`) and the system descriptors synthesized
- * from the selected system document (`systemParameters(doc)`). It drives the CLI
- * parser, `--help` rendering, the GUI parameter editor, config loading and
- * timeline replay.
+ * Assembled at startup from the general descriptors and the system descriptors synthesized
+ * from the selected document. It drives the CLI parser, `--help`, the GUI parameter editor,
+ * config loading and timeline replay.
  */
 
 #include <algorithm>
@@ -40,32 +38,31 @@
 namespace PHOENIX {
 
 /**
- * @brief Section headings for `--help` and for the GUI's parameter editor.
- *
- * Order here is the order sections print in. Time/Physics/Solver/Output/Misc are
- * the original set and also group the GUI editor, so an entry that has a getter
- * must NOT be moved between them — that would silently rearrange the GUI. The
- * rest exist for the documentation-only entries.
- *
- * `System` is the section for parameters declared by the active system document;
- * its rows are rendered under "System: <name>".
+ * @brief Section headings for `--help` and for the GUI's parameter editor, in print order.
+ * @note Time/Physics/Solver/Output/Misc also group the GUI editor, so moving an entry between
+ * them silently rearranges the GUI. `System` renders the active document's parameters.
  */
 enum class ParamCategory { Files, Time, Numerics, Physics, Solver, Output, Envelope, Modes, Misc, System };
-/** @brief The CLI/editor value kind of a parameter. */
+/**
+ * @brief The CLI/editor value kind of a parameter.
+ */
 enum class ParamType { Real, Int, Bool, String };
 
-/** @brief Human-readable category section header. */
+/**
+ * @brief Human-readable category section header.
+ * @param[in] c [ParamCategory] TODO
+ * @return [const char*] TODO
+ * @note The Time/Physics/Solver/Output/Misc titles are rendered verbatim by the GUI's
+ * parameter editor, so changing one changes the GUI. The remaining sections hold only
+ * documentation-only entries and appear in `--help` alone.
+ */
 inline const char* categoryTitle( ParamCategory c ) {
     switch ( c ) {
-        // The original five keep their exact titles: the GUI's parameter editor
-        // renders these same headings, so changing them changes the GUI.
         case ParamCategory::Time:      return "Time Control";
         case ParamCategory::Physics:   return "Physics";
         case ParamCategory::Solver:    return "Solver";
         case ParamCategory::Output:    return "Output";
         case ParamCategory::Misc:      return "Misc";
-        // Added for the documentation-only entries; no GUI-editable parameter
-        // lives in these, so they appear in --help only.
         case ParamCategory::Files:     return "Files & Paths";
         case ParamCategory::Numerics:  return "Numerical parameters";
         case ParamCategory::Envelope:  return "Envelopes";
@@ -77,11 +74,9 @@ inline const char* categoryTitle( ParamCategory c ) {
 
 /**
  * @brief Help-only section grouping.
- *
- * Deliberately separate from ParamCategory: the GUI parameter editor groups its
- * widgets by ParamCategory (and categoryTitle), so --help can be regrouped
- * without disturbing the GUI. `helpSection*` below are the single source of
- * truth for the --help table's sections and their order.
+ * @note Deliberately separate from ParamCategory: the GUI editor groups its widgets by
+ * ParamCategory, so `--help` can be regrouped without disturbing it. The `helpSection*`
+ * helpers are the single source of truth for the help table's sections and their order.
  */
 enum class HelpSection {
     Help,      ///< --help / --helpVerbose / --markdown and usage.
@@ -99,7 +94,11 @@ enum class HelpSection {
     Project,   ///< .phoenix project persistence.
 };
 
-/** @brief Human-readable help-section header. */
+/**
+ * @brief Human-readable help-section header.
+ * @param[in] s [HelpSection] TODO
+ * @return [const char*] TODO
+ */
 inline const char* helpSectionTitle( HelpSection s ) {
     switch ( s ) {
         case HelpSection::Help:      return "Help & Usage";
@@ -119,7 +118,11 @@ inline const char* helpSectionTitle( HelpSection s ) {
     return "Other";
 }
 
-/** @brief Short, dash-free section keyword accepted by `--help <topic>`. */
+/**
+ * @brief Short, dash-free section keyword accepted by `--help <topic>`.
+ * @param[in] s [HelpSection] TODO
+ * @return [const char*] TODO
+ */
 inline const char* helpSectionKey( HelpSection s ) {
     switch ( s ) {
         case HelpSection::Help:      return "help";
@@ -139,7 +142,10 @@ inline const char* helpSectionKey( HelpSection s ) {
     return "other";
 }
 
-/** @brief Help sections in print order. */
+/**
+ * @brief Help sections in print order.
+ * @return [const std::vector<HelpSection>&] TODO
+ */
 inline const std::vector<HelpSection>& helpSectionOrder() {
     static const std::vector<HelpSection> order = {
         HelpSection::Help,    HelpSection::System,   HelpSection::Grid,     HelpSection::Time,
@@ -150,7 +156,11 @@ inline const std::vector<HelpSection>& helpSectionOrder() {
     return order;
 }
 
-/** @brief Human-readable type label (used in --help output). */
+/**
+ * @brief Human-readable type label (used in --help output).
+ * @param[in] t [ParamType] TODO
+ * @return [const char*] TODO
+ */
 inline const char* paramTypeName( ParamType t ) {
     switch ( t ) {
         case ParamType::Real:   return "<real>";
@@ -161,7 +171,12 @@ inline const char* paramTypeName( ParamType t ) {
     return "";
 }
 
-/** @brief Deserialize a CLI/timeline value string into a typed ParamValue. */
+/**
+ * @brief Deserialize a CLI/timeline value string into a typed ParamValue.
+ * @param[in] type [ParamType] TODO
+ * @param[in] s [const std::string&] TODO
+ * @return [ParamValue] TODO
+ */
 inline ParamValue parseParamValue( ParamType type, const std::string& s ) {
     switch ( type ) {
         case ParamType::Real:   return ParamValue{ (Type::real)std::strtod( s.c_str(), nullptr ) };
@@ -178,19 +193,26 @@ inline ParamValue parseParamValue( ParamType type, const std::string& s ) {
     return ParamValue{ std::string{} };
 }
 
-/** @brief Serialize a ParamValue into a stable string (timeline events, config export). */
+/**
+ * @brief Serialize a ParamValue into a stable string (timeline events, config export).
+ * @param[in] v [const ParamValue&] TODO
+ * @return [std::string] TODO
+ */
 inline std::string paramValueToString( const ParamValue& v ) {
     if ( const auto* r = std::get_if<Type::real>( &v ) )    return std::to_string( (double)*r );
     if ( const auto* i = std::get_if<int>( &v ) )           return std::to_string( *i );
     if ( const auto* b = std::get_if<bool>( &v ) )          return *b ? "true" : "false";
     if ( const auto* s = std::get_if<std::string>( &v ) )   return *s;
-    // Derived-only (never a descriptor value); display form.
     if ( const auto* c = std::get_if<Type::complex>( &v ) )
         return "(" + std::to_string( (double)c->real() ) + ", " + std::to_string( (double)c->imag() ) + ")";
     return "";
 }
 
-/** @brief Encode the dt schedule into its `trigger,dt;trigger,dt` string form. */
+/**
+ * @brief Encode the dt schedule into its `trigger,dt;trigger,dt` string form.
+ * @param[in] sched [const std::vector<std::pair<Type::real, Type::real>>&] TODO
+ * @return [std::string] TODO
+ */
 inline std::string encodeDtSchedule( const std::vector<std::pair<Type::real, Type::real>>& sched ) {
     std::ostringstream oss;
     for ( size_t i = 0; i < sched.size(); ++i ) {
@@ -200,7 +222,11 @@ inline std::string encodeDtSchedule( const std::vector<std::pair<Type::real, Typ
     return oss.str();
 }
 
-/** @brief Decode the `trigger,dt;trigger,dt` string form into the dt schedule. */
+/**
+ * @brief Decode the `trigger,dt;trigger,dt` string form into the dt schedule.
+ * @param[in] s [const std::string&] TODO
+ * @return [std::vector<std::pair<Type::real, Type::real>>] TODO
+ */
 inline std::vector<std::pair<Type::real, Type::real>> decodeDtSchedule( const std::string& s ) {
     std::vector<std::pair<Type::real, Type::real>> out;
     std::istringstream iss( s );
@@ -214,7 +240,11 @@ inline std::vector<std::pair<Type::real, Type::real>> decodeDtSchedule( const st
     return out;
 }
 
-/** @brief Split a comma-separated string, dropping empty tokens. */
+/**
+ * @brief Split a comma-separated string, dropping empty tokens.
+ * @param[in] s [const std::string&] TODO
+ * @return [std::vector<std::string>] TODO
+ */
 inline std::vector<std::string> splitComma( const std::string& s ) {
     std::vector<std::string> out;
     std::string token;
@@ -224,7 +254,11 @@ inline std::vector<std::string> splitComma( const std::string& s ) {
     return out;
 }
 
-/** @brief Join strings with commas. */
+/**
+ * @brief Join strings with commas.
+ * @param[in] v [const std::vector<std::string>&] TODO
+ * @return [std::string] TODO
+ */
 inline std::string joinComma( const std::vector<std::string>& v ) {
     std::ostringstream oss;
     for ( size_t i = 0; i < v.size(); ++i ) {
@@ -235,12 +269,9 @@ inline std::string joinComma( const std::vector<std::string>& v ) {
 }
 
 /**
- * @brief One registry row: how a parameter is named, typed, edited, validated
- *        and documented.
- *
- * A descriptor with no `set` documents without parsing; a descriptor with a
- * `get` but no `set` prints a live default and is documented but is not parsed
- * by applyParametersFromArgv.
+ * @brief One registry row: how a parameter is named, typed, edited, validated and documented.
+ * @note A descriptor with a `get` but no `set` prints a live default and is documented, but
+ * applyParametersFromArgv does not parse it.
  */
 struct ParameterDescriptor {
     const char* cli_key = nullptr;        ///< Canonical CLI key, e.g. "--tmax".
@@ -250,136 +281,51 @@ struct ParameterDescriptor {
     ParamType type = ParamType::Real;     ///< Value kind.
     bool runtime_updatable = false;       ///< Can change during a running simulation?
 
-    /**
-     * @brief Single access path for live value: typed getter/setter on SystemParameters.
-     * NEVER bypass these (member-pointer writes would duplicate the apply logic).
-     */
-    std::function<ParamValue( SystemParameters& )> get;
-    std::function<void( SystemParameters&, const ParamValue& )> set;
+    std::function<ParamValue( SystemParameters& )> get; ///< Single access path for the live value; never bypass it by writing the member.
+    std::function<void( SystemParameters&, const ParamValue& )> set; ///< TODO
 
-    /**
-     * @brief Restart-required parameters are still editable but never applied live; the
-     * GUI shows a "requires restart" prompt instead (e.g. solver, cuda_device).
-     */
-    bool requires_restart = false;
+    bool requires_restart = false; ///< Editable but never applied live; the GUI shows a "requires restart" prompt.
 
-    /** Fixed at startup: changing it requires a relaunch, because it changes the
-     *  allocation shape (grid, subgrids, which matrices exist) or the feature
-     *  flags the kernels are code-generated against. Deliberately a separate flag
-     *  from `runtime_updatable == false`, which is also true for the ~30
-     *  documentation-only entries (envelopes, --benchmark, --harness)
-     *  that are not structural at all. */
-    bool structural = false;
+    bool structural = false; ///< Fixed at startup: changing it needs a relaunch because it changes the allocation shape or the flags the kernels are generated against. @note Distinct from `runtime_updatable == false`, which is also true for the documentation-only entries that are not structural at all.
 
-    /** Describes how to START the process, not what simulation to run: it is a
-     *  launch directive rather than configuration. Never shown in the parameter
-     *  table (in either edit context) and never emitted by toRunstring(), so a
-     *  relaunch is unaffected by how the current process happened to be started.
-     *  Such entries still need a setter, because the CLI parser writes them. */
-    bool launch_directive = false;
+    bool launch_directive = false; ///< Describes how to start the process, not what to simulate. @note Never shown in the parameter table and never emitted by toRunstring(), so a relaunch is unaffected by how the current process was started. It still needs a setter because the CLI parser writes it.
 
-    /** Declared by the active system document. Its value is set through the
-     *  `--system <name> <param> <value>` grammar, never as a top-level `--flag`,
-     *  so applyParametersFromArgv skips it. It still has a get/set (the generic
-     *  store) so the GUI and timeline replay edit it. */
-    bool system_scoped = false;
+    bool system_scoped = false; ///< Declared by the active system document, set through `--system <name> <param> <value>` rather than a top-level flag. @note applyParametersFromArgv skips it, but it keeps a get/set so the GUI and timeline replay can edit it.
 
     bool is_flag = false;       ///< CLI arg carries no value (e.g. -adaptive).
     bool multi_value = false;   ///< CLI arg consumes several tokens (rkvdt, historyMatrix, ...) — skipped by config load.
     bool gpu_only = false;      ///< Only meaningful in GPU builds (block_size, cuda_device).
     bool cpu_only = false;      ///< Only meaningful in CPU builds (omp_max_threads).
 
-    /**
-     * @brief Optional validation metadata. A value is invalid when it falls outside
-     * [min, max].
-     */
-    std::optional<Type::real> min;
-    std::optional<Type::real> max;
+    std::optional<Type::real> min; ///< Optional validation bounds; a value outside [min, max] is invalid.
+    std::optional<Type::real> max; ///< TODO
 
-    /**
-     * @brief Per-parameter drag sensitivity: the value change per pixel of mouse
-     *        travel when a numeric field is dragged (see dragOrEditDouble). Zero
-     *        means "auto": the widget derives a speed from the declared range, or
-     *        from the live value's order of magnitude when the range is open.
-     *        System parameters get a default derived from their declared range in
-     *        systemParameters(); anything can override it here.
-     */
-    Type::real step = 0;
+    Type::real step = 0; ///< Drag sensitivity: the value change per pixel of mouse travel on a numeric field. @note Zero means "auto": the drag speed follows the declared range, or the live value's order of magnitude when the range is open.
     const char* choices = nullptr; ///< "v1 v2 ..." enum for Int/String editors (rendered as combo).
 
     const char* aliases = nullptr; ///< Space-separated alternative CLI keys.
 
-    /**
-     * @brief Read-only annotation: the raw real KernelParameters field a GENERAL key
-     * edits (e.g. `--tstep` -> dt), captured by snapshots (snapshot-preview table,
-     * snapshot JSON). Never set for system parameters, which snapshots capture from
-     * `system_values`. Never used for editing — live edits go through get/set.
-     */
-    Type::real SystemParameters::KernelParameters::*kernel_member = nullptr;
+    Type::real SystemParameters::KernelParameters::*kernel_member = nullptr; ///< Read-only annotation: the raw KernelParameters field a general key edits, captured by snapshots. @note Never set for system parameters, which snapshots capture from `system_values`, and never used for editing.
 
-    /**
-     * @brief True when this parameter is reachable from the CLI (listed in --help).
-     * False for GUI-only composite keys whose real CLI form is a multi-value
-     * arg (e.g. history-matrix sub-fields are set via --historyMatrix).
-     */
-    bool cli_arg = true;
+    bool cli_arg = true; ///< True when this parameter is reachable from the CLI and listed in `--help`. @note False for GUI-only composite keys whose real CLI form is a multi-value argument.
 
     bool use_toggle = false; ///< Render Bool params as an ON/OFF toggle switch instead of a checkbox.
 
-    /**
-     * @brief Documentation (--help / --helpVerbose / --markdown).
-     * The registry is the single source of truth for the CLI: it parses
-     * (applyParametersFromArgv), drives the GUI editor, backs config load and
-     * timeline replay, and documents. Adding a flag means adding one entry here
-     * and nowhere else.
-     *
-     * An entry with no `set` documents without parsing — the structural and
-     * keyword-block flags (--N, --benchmark, the envelopes) are parsed by
-     * dedicated code in system_initialization.cpp but still belong in --help.
-     */
-    const char* arg_signature = nullptr; ///< CLI input shape shown in the "Inputs" column.
+    const char* arg_signature = nullptr; ///< The registry is the single source of truth for the CLI: it parses, drives the GUI editor, backs config load and timeline replay, and documents. @note An entry with no `set` documents without parsing, which covers the structural and keyword-block flags that dedicated code parses.
 
     const char* unit = nullptr; ///< Physical unit appended to the printed default value, e.g. "ps^-1".
 
-    /**
-     * @brief Physical dimension for unit-aware parsing (-1 = none/dimensionless).
-     *
-     * When >= 0 the CLI value may carry a unit suffix and is scaled into the
-     * active system's base unit for this dimension (`PHOENIX::Units::Dim`).
-     * Used by applyParametersFromArgv and the GUI editor. A parameter with a
-     * compound declared `unit` (a system parameter) instead parses against that
-     * whole unit expression.
-     */
-    int unit_dim = -1;
+    int unit_dim = -1; ///< Physical dimension for unit-aware parsing; -1 means none or dimensionless. @note When set, a CLI value may carry a unit suffix and is scaled into the system's base unit for this dimension. A system parameter with a compound declared `unit` instead parses against that whole expression.
 
     const char* details = nullptr; ///< Long description for --helpVerbose (newlines start a new row).
 
     const char* examples = nullptr; ///< Newline-separated example invocations.
 
-    /**
-     * @brief Keyword table for flags that take a trailing keyword block (--benchmark,
-     * --harness, --jit debug): "keyword\tdescription" per line, rendered as indented
-     * sub-rows under the flag.
-     */
-    const char* sub_rows = nullptr;
+    const char* sub_rows = nullptr; ///< Keyword table for flags that take a trailing keyword block (--benchmark, --harness, --jit debug): "keyword\tdescription" per line, rendered as indented sub-rows under the flag.
 
-    /**
-     * @brief Default shown when there is no getter to read a live value from (e.g.
-     * --config, which has no value at all).
-     */
-    const char* default_text = nullptr;
+    const char* default_text = nullptr; ///< Default shown when there is no getter to read a live value from (e.g. --config, which has no value at all).
 
-    /**
-     * @brief Live default for parameters whose value is composite and so cannot come
-     * from the single-value `get` — "--N 400 400", "--boundary zero zero".
-     * Preferred over default_text; `get` is used when neither is set.
-     *
-     * Note the useful middle case: an entry with `get` but no `set` prints a live
-     * default and is documented, yet is NOT parsed by applyParametersFromArgv
-     * (which requires `set`). Use it for a key with dedicated parsing in
-     * system_initialization.cpp.
-     */
-    std::function<std::string( SystemParameters& )> default_fn;
+    std::function<std::string( SystemParameters& )> default_fn; ///< Live default for parameters whose value is composite and so cannot come from the single-value `get`, e.g. "--N 400 400". @note Preferred over default_text; `get` is used when neither is set. The useful middle case is an entry with `get` but no `set`: it prints a live default and is documented, yet applyParametersFromArgv skips it.
 };
 
 /**
@@ -388,6 +334,8 @@ struct ParameterDescriptor {
  * Explicit and cli_key-keyed because the GUI-facing ParamCategory is too coarse
  * for the help table (it lumps e.g. RNG and launch flags into one "Solver"
  * bucket). Anything not listed falls through to Runtime.
+ * @param[in] d [const ParameterDescriptor&] TODO
+ * @return [HelpSection] TODO
  */
 inline HelpSection helpSectionOf( const ParameterDescriptor& d ) {
     const std::string k = d.cli_key ? d.cli_key : "";
@@ -422,40 +370,83 @@ inline HelpSection helpSectionOf( const ParameterDescriptor& d ) {
     return HelpSection::Runtime;
 }
 
-// Convenience accessor factories so the table below stays compact. The
-// lambdas capture the member pointer and route through the typed ParamValue.
 namespace detail {
+/**
+ * @brief TODO
+ */
 using K = SystemParameters::KernelParameters;
 
-/** @brief Getter/setter factories over a real KernelParameters field. */
+/**
+ * @brief Getter/setter factories over a real KernelParameters field.
+ * @return [auto] TODO
+ */
 inline auto getK( Type::real K::*m ) { return [m]( SystemParameters& s ) { return ParamValue{ s.p.*m }; }; }
+/**
+ * @brief Getter/setter factories over a real KernelParameters field.
+ * @return [auto] TODO
+ */
 inline auto setK( Type::real K::*m ) { return [m]( SystemParameters& s, const ParamValue& v ) { s.p.*m = std::get<Type::real>( v ); }; }
-/** @brief Getter/setter factories over a real SystemParameters field. */
+/**
+ * @brief Getter/setter factories over a real SystemParameters field.
+ * @return [auto] TODO
+ */
 inline auto getS( Type::real SystemParameters::*m ) { return [m]( SystemParameters& s ) { return ParamValue{ s.*m }; }; }
+/**
+ * @brief Getter/setter factories over a real SystemParameters field.
+ * @return [auto] TODO
+ */
 inline auto setS( Type::real SystemParameters::*m ) { return [m]( SystemParameters& s, const ParamValue& v ) { s.*m = std::get<Type::real>( v ); }; }
-/** @brief Getter/setter factories over an unsigned SystemParameters field. */
+/**
+ * @brief Getter/setter factories over an unsigned SystemParameters field.
+ * @return [auto] TODO
+ */
 inline auto getU( Type::uint32 SystemParameters::*m ) { return [m]( SystemParameters& s ) { return ParamValue{ (int)( s.*m ) }; }; }
+/**
+ * @brief Getter/setter factories over an unsigned SystemParameters field.
+ * @return [auto] TODO
+ */
 inline auto setU( Type::uint32 SystemParameters::*m ) { return [m]( SystemParameters& s, const ParamValue& v ) { s.*m = (Type::uint32)std::get<int>( v ); }; }
-/** @brief Getter/setter factories over an int SystemParameters field. */
+/**
+ * @brief Getter/setter factories over an int SystemParameters field.
+ * @return [auto] TODO
+ */
 inline auto getI( int SystemParameters::*m ) { return [m]( SystemParameters& s ) { return ParamValue{ s.*m }; }; }
+/**
+ * @brief Getter/setter factories over an int SystemParameters field.
+ * @return [auto] TODO
+ */
 inline auto setI( int SystemParameters::*m ) { return [m]( SystemParameters& s, const ParamValue& v ) { s.*m = std::get<int>( v ); }; }
-/** @brief Getter/setter factories over a bool SystemParameters field. */
+/**
+ * @brief Getter/setter factories over a bool SystemParameters field.
+ * @return [auto] TODO
+ */
 inline auto getB( bool SystemParameters::*m ) { return [m]( SystemParameters& s ) { return ParamValue{ s.*m }; }; }
+/**
+ * @brief Getter/setter factories over a bool SystemParameters field.
+ * @return [auto] TODO
+ */
 inline auto setB( bool SystemParameters::*m ) { return [m]( SystemParameters& s, const ParamValue& v ) { s.*m = std::get<bool>( v ); }; }
-/** @brief Getter/setter factories over a string SystemParameters field. */
+/**
+ * @brief Getter/setter factories over a string SystemParameters field.
+ * @return [auto] TODO
+ */
 inline auto getSt( std::string SystemParameters::*m ) { return [m]( SystemParameters& s ) { return ParamValue{ s.*m }; }; }
+/**
+ * @brief Getter/setter factories over a string SystemParameters field.
+ * @return [auto] TODO
+ */
 inline auto setSt( std::string SystemParameters::*m ) { return [m]( SystemParameters& s, const ParamValue& v ) { s.*m = std::get<std::string>( v ); }; }
-} // namespace detail
+}
 
 namespace ParameterRegistry {
 
 /**
  * @brief The built-in, system-independent descriptors.
- *
- * Files/paths, time control, numerics (grid), solver, output,
- * envelope grammar and the benchmarking/mode keyword blocks. System physics
- * parameters are NOT here — they come from the active system document via
- * systemParameters().
+ * @return [const std::vector<ParameterDescriptor>&] TODO
+ * @note System physics parameters are not here; they come from the active system document via
+ * systemParameters(). Keyword-block and multi-token flags are documented here but parsed by
+ * dedicated code, which `multi_value` and `cli_arg = false` keep out of the generic pass;
+ * launch directives are consumed before the argv is parsed into a SystemParameters.
  */
 inline const std::vector<ParameterDescriptor>& generalParameters() {
     using K = SystemParameters::KernelParameters;
@@ -463,8 +454,6 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
     using namespace detail;
 
     static const std::vector<ParameterDescriptor> registry = {
-        // Help & Usage (handled by the SystemParameters constructor before normal
-        // parsing; documented here so --help explains itself).
         { .cli_key = "--help",
           .display_name = "Show help",
           .tooltip = "Print this command-line reference; optional topics filter it",
@@ -497,10 +486,6 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .details = "With --help/--helpVerbose, emits the reference as a Markdown table instead of the aligned console layout. Topics filter it the same way.",
           .examples = "--help --markdown > reference.md" },
 
-        // System selection
-        // The declaration + the inline values are parsed by
-        // SystemParameters::resolveActiveSystem / applySystemParameterValues
-        // before the generic pass, so this entry documents without setting.
         { .cli_key = "--system",
           .display_name = "System definition",
           .tooltip = "Select the system definition and set its parameters inline",
@@ -511,7 +496,6 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .examples = "--system gpscalar gamma_c 1.5 gamma_r 0.25\n--system ./my.system\n--system gptetm",
           .default_fn = []( S& s ) { return s.system_name; } },
 
-        // Files & Paths (documentation-only: parsed by FileHandler)
         { .cli_key = "--path",
           .display_name = "Working folder",
           .tooltip = "Working folder for generated data",
@@ -578,7 +562,6 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .details = "Convenience for the common headless/HPC invocation: implies -norender/-nosfml and --cli less (linear milestone progress instead of the live status block). An explicit --cli progress/loglevel keyword still wins. File output is unaffected.",
           .examples = "-headless\n-headless --cli progress json (milestone JSON records instead of text)" },
 
-        // Time Control
         { .cli_key = "--time",
           .display_name = "Simulation time",
           .tooltip = "End time, fixed step and optional piecewise timestep schedule",
@@ -741,10 +724,6 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .examples = "--time at 5ps step 0.005ps at 12ps step 0.02ps",
           .default_fn = []( S& s ) { return encodeDtSchedule( s.dt_schedule ); } },
 
-        // Land exactly on each ps output boundary (the `exactly` keyword of
-        // `--output every <X> ps exactly`). GUI-only synthetic key: the real CLI
-        // form is the keyword on the --output line, so cli_arg=false keeps this
-        // out of the CLI help and argv parser.
         { .cli_key = "--outputExact",
           .display_name = "Output exactly",
           .tooltip = "Shorten one step to land exactly on each `ps` output time (the `exactly` keyword of `--output every <X> ps exactly`).",
@@ -757,16 +736,6 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .arg_signature = "no arguments",
           .details = "When on, the integrator shortens the step that would cross a `ps` output boundary so the run lands exactly on every output time (equivalent to adding the `exactly` keyword: `--output every 1 ps exactly`). When off (default), output fires at the first step at or after the boundary, so ps output is only approximately on the requested interval. No effect on `it` or `s` cadences." },
 
-        // Physics parameters are declared by the active system document
-        // (systemParameters() below) and set via --system <name> <param> <value>.
-
-        // Solver
-        // --solver carries a scheme token followed by keyword/argument tokens, so
-        // the descriptor documents it and the dedicated parser in init() consumes
-        // it; multi_value makes applyParametersFromArgv skip it rather than
-        // mistaking the scheme for a single value. It is the single place for
-        // kernel launch configuration (scheme, execution mode, block size,
-        // subgrid layout, fused tile).
         { .cli_key = "--solver",
           .display_name = "Solver",
           .tooltip = "Scheme + execution mode + adaptive tolerance/range + launch shape: --solver <scheme> [sequential/fused/auto] [adaptive [tol <T>] [min <dt>] [max <dt>]] [blocksize <N>] [subgrid <C> <R>] [tile <C> <R>] [batch <N>/auto/nobatch] [hamilton <stencil>]",
@@ -776,7 +745,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .structural = true,
           .multi_value = true,
           .arg_signature = "<scheme> [sequential/fused/auto] [adaptive [tol <T>] [min <dt>] [max <dt>]] [blocksize <N>] [subgrid <C> <R>] [tile <C> <R>] [batch <N>/auto/nobatch] [hamilton <5cell|9cell|9cell4th>]",
-          .details = "Selects the time-stepping scheme, how its stage sequence is executed, its adaptive error control, and the kernel launch shape. Keywords after the scheme may appear in any order:\n'sequential' (default) is the global-intermediate path; 'fused' keeps the dependent Runge-Kutta stages local to each subgrid; 'auto' lets --autotune measure both and pick the faster (without --autotune it resolves to sequential); 'adaptive' enables the embedded error estimate's variable timestep (only with adaptive solvers).\n'adaptive tol <T>' sets the error tolerance (default 1e-4, printed at startup); 'adaptive min <dt>' and 'adaptive max <dt>' set the timestep floor and ceiling (defaults 1e-4 ps and 3 ps). Giving tol/min/max implies 'adaptive'. These replaced the old --tol and --rkvdt flags.\n'blocksize <N>' pins the kernel block size (threads per block). 'subgrid <C> <R>' splits the main grid into C x R subgrids (valid in both modes; both must divide the grid). 'tile <C> <R>' pins the fused-RK interior tile (fused/auto only). Omitted launch-shape values are chosen by the autotuner / shared-memory fit probe.\n'batch <N>' folds N fixed steps into one recorded plan (one GPU submission), amortizing the per-submission driver latency that otherwise dominates small/medium steps; 'batch auto' (default) picks the largest count up to the cap that divides the interval to the next output/FFT/timeline boundary, so the block count stays constant across an interval; 'batch nobatch' (or 'batch 0') disables batching. Batching never crosses a boundary and is disabled (with a one-time warning when an explicit batch was requested) for adaptive timestepping, stochastic regeneration, imaginary time, a dt schedule, a multi-subgrid layout, a periodic or absorbing boundary, a time-referencing kernel body, a moving/inline envelope, an operator-chain envelope and benchmarking. A change requires a restart.\n'hamilton <stencil>' selects the built-in 2D Laplacian used by the generic kernel names `hamilton_2d` / `derivative_stencil_2d`: 5cell (five-point, second order, default), 9cell (3x3 isotropic, second order) or 9cell4th (nine-cell plus, fourth order, radius 2). A system body that names a concrete stencil (e.g. derivative_stencil_2d_9cell_4th) pins that stencil and ignores this keyword. The choice is expanded into the kernel source by the DSL emitter, so it is part of the JIT cache key. Radius-2 stencils enlarge the halo (and the fused tile halo) by the extra rings.",
+          .details = "Selects the time-stepping scheme, how its stage sequence is executed, its adaptive error control, and the kernel launch shape. Keywords after the scheme may appear in any order:\n'sequential' is the global-intermediate path; 'fused' (default) keeps the dependent Runge-Kutta stages local to each subgrid; 'auto' lets --autotune measure both and pick the faster (without --autotune it resolves to fused); 'adaptive' enables the embedded error estimate's variable timestep (only with adaptive solvers).\n'adaptive tol <T>' sets the error tolerance (default 1e-4, printed at startup); 'adaptive min <dt>' and 'adaptive max <dt>' set the timestep floor and ceiling (defaults 1e-4 ps and 3 ps). Giving tol/min/max implies 'adaptive'. These replaced the old --tol and --rkvdt flags.\n'blocksize <N>' pins the kernel block size (threads per block). 'subgrid <C> <R>' splits the main grid into C x R subgrids (valid in both modes; both must divide the grid). 'tile <C> <R>' pins the fused-RK interior tile (fused/auto only). Omitted launch-shape values are chosen by the autotuner / shared-memory fit probe.\n'batch <N>' folds N fixed steps into one recorded plan (one GPU submission), amortizing the per-submission driver latency that otherwise dominates small/medium steps; 'batch auto' (default) picks the largest count up to the cap that divides the interval to the next output/FFT/timeline boundary, so the block count stays constant across an interval; 'batch nobatch' (or 'batch 0') disables batching. Batching never crosses a boundary and is disabled (with a one-time warning when an explicit batch was requested) for adaptive timestepping, stochastic regeneration, imaginary time, a dt schedule, a multi-subgrid layout, a periodic or absorbing boundary, a time-referencing kernel body, a moving/inline envelope, an operator-chain envelope and benchmarking. A change requires a restart.\n'hamilton <stencil>' selects the built-in 2D Laplacian used by the generic kernel names `hamilton_2d` / `derivative_stencil_2d`: 5cell (five-point, second order, default), 9cell (3x3 isotropic, second order) or 9cell4th (nine-cell plus, fourth order, radius 2). A system body that names a concrete stencil (e.g. derivative_stencil_2d_9cell_4th) pins that stencil and ignores this keyword. The choice is expanded into the kernel source by the DSL emitter, so it is part of the JIT cache key. Radius-2 stencils enlarge the halo (and the fused tile halo) by the extra rings.",
           .examples = "--solver RK4 sequential\n--solver RK4 fused\n--solver RK4 auto --autotune\n--solver RK4 sequential blocksize 256 subgrid 2 2\n--solver DP45 fused adaptive tol 1e-6 min 1e-3 max 0.5\n--solver DP45 adaptive tol 1e-4\n--solver RK4 fused batch 32\n--solver RK4 fused batch nobatch\n--solver RK4 fused hamilton 9cell4th",
           .sub_rows = "sequential/seq	Global-intermediate path: one kernel per stage plus one per sum\nfused	Local Runge-Kutta stages: one tiled kernel per subgrid (default)\nauto	With --autotune, measure fused vs sequential and pick the faster\nadaptive	Variable timestep from the embedded error estimate\ntol <T>	Adaptive error tolerance (default 1e-4; implies adaptive)\nmin <dt>	Adaptive timestep floor in time units (default 1e-4 ps)\nmax <dt>	Adaptive timestep ceiling in time units (default 3 ps)\nblocksize <N>	Kernel block size in threads (freezes the autotuner's block axis)\nsubgrid <C> <R>	Split the main grid into C x R subgrids (must divide the grid)\ntile <C> <R>	Fused-RK interior tile (fused/auto only)\nbatch <N>/auto/nobatch	Fixed steps folded into one recorded plan (default: auto)\nhamilton <5cell|9cell|9cell4th>	Built-in 2D Laplacian for hamilton_2d / derivative_stencil_2d",
           .default_fn = []( S& s ) {
@@ -817,11 +786,6 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .get = getSt( &S::rng_engine ),
           .set = []( S& s, const ParamValue& v ) {
               const std::string e = std::get<std::string>( v );
-              // Validated against the ACTIVE BACKEND's engine list, not a fixed
-              // pair: cuRAND is a CUDA library with no Vulkan equivalent, so
-              // `--backend vulkan --rngEngine curand` has to be caught here with
-              // a clear message rather than throwing later, when the dispatcher
-              // is asked to build an engine it does not have.
               const auto& available = BackendRegistry::rngEnginesFor( s.backend );
               for ( const char* engine : available ) {
                   if ( e == engine ) {
@@ -906,10 +870,6 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .examples = "--threads 8" },
 
         { .cli_key = "--gpu",
-          // Not "CUDA device": this index selects the device for whichever
-          // backend is active, Vulkan included (see VK::selectDevice's
-          // index-first overload). The field is still named cuda_device in
-          // SystemParameters, which config files and the timeline persist.
           .display_name = "Device",
           .tooltip = "Device index for the selected compute backend (change requires restart)",
           .category = ParamCategory::Solver,
@@ -942,9 +902,6 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
 
         { .cli_key = "--backend",
           .display_name = "Backend",
-          // Built from the registry rather than written out, so it can never
-          // again claim a backend set the binary does not have. The static
-          // lifetime is required: ParameterDescriptor::tooltip is a const char*.
           .tooltip = []() -> const char* {
               static const std::string t =
                   "Compute backend (compile-time activated, runtime-selected). Compiled into this "
@@ -1002,7 +959,6 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .set = setB( &S::bake_parameters ),
           .is_flag = true },
 
-        // Output
         { .cli_key = "--output",
           .display_name = "Output: what, where, how often",
           .tooltip = "What gets written and how often, one decision per clause: matrix phases (initial, final, interval, matrices), measurement-channel cadences (gui, points, cuts, stats, history, series), a matrix selection, or `never` to switch an output off. Repeatable; every clause is WHAT-first.",
@@ -1198,7 +1154,6 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .min = Type::real( 0 ),
           .cli_arg = false },
 
-        // Output extras (documentation-only: multi-token parsing)
         { .cli_key = "--initRandom",
           .display_name = "Randomize initial state",
           .tooltip = "Randomly initialize Psi: --initRandom <amp> [<seed>|random] [uniform|gauss|perlin] [corr <length>]",
@@ -1209,9 +1164,6 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .details = "Adds noise of the given amplitude to the initial state. The distribution is chosen by an optional type token: `uniform` (default, each channel in [-amp,+amp]), `gauss` (normal, std-dev = amp) or `perlin` (spatially correlated Gaussian, rescaled so its RMS equals amp). `corr <length>` sets the perlin correlation length (optionally unit-suffixed, e.g. `2mum`). An optional seed (a number or `random`) seeds THIS INITIAL DRAW only; --seed re-seeds the time-dependent (stochastic) stream instead. This is the INITIAL state only; it does not enable the stochastic noise term (set the system's `stochastic_amplitude` for that).",
           .examples = "--initRandom 0.1 random (amplitude 0.1, random seed)\n--initRandom 1 42 (amplitude 1, fixed seed 42)\n--initRandom 0.05 42 perlin corr 2.0 (correlated initial condition)\n--initRandom 0.1 42 --seed 42 (reproducible draw AND reproducible noise stream)" },
 
-        // System observables (`-- Observables --`) are declared by the document,
-        // not set on the CLI; documented here because no other topic describes
-        // their sampling and precision semantics.
         { .cli_key = "--[observables]",
           .display_name = "System observables",
           .tooltip = "`-- Observables --` in a .system file declares named time series (reducer, expression, key, every)",
@@ -1221,7 +1173,6 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .details = "A system document may declare named observables, one per line, as `name : <reducer> <expression> & key scalar|analysis & every <n>`. They are evaluated each stats sample and written to <outputPath>/analysis/. Two details matter:\n  `& every <n>` SUBSAMPLES the stats channel: the observable is evaluated and appended every n-th stats tick, not every n-th solver step.\n  `& key scalar` appends the series to the solver's scalar cache (so it lands in scalar.txt, 6 significant digits); `& key analysis` writes its own analysis CSV (10 significant digits). The same expression can therefore show a different printed precision depending on the key.\nThere is no generic energy observable: the energy functional depends on the system's Hamiltonian, so a system that wants one must declare it.",
           .examples = "(inside a .system file)\n  interaction : sum (g_c * cabs2(psi)) & key scalar & every 4\n  peak        : max cabs2(psi) & key analysis" },
 
-        // Envelope syntax (documentation-only)
         { .cli_key = "--[envelope]",
           .display_name = "Envelope syntax",
           .tooltip = "Amplitude and behaviour are required and positional; everything else is an optional named keyword in any order. Defaults: pos=(0,0), exponent=1, charge=none, type=gauss (peak amplitude), momenta=(0,0), no temporal.",
@@ -1249,7 +1200,6 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .details = "Loaded envelope syntax. Replace either set of parameters with 'load ...' to read it from a file. A spatial load takes a matrix file; a temporal load takes a file with EXACTLY THREE whitespace-separated columns per line - `t real imag` (a leading # comment is allowed) - and the final temporal envelope is linearly interpolated between those points. A file with any other column count (including the old `t:value` spelling) is a hard error at startup, so a missing drive can never silently become a constant one.\nSpatial component: path, amp (the loaded envelope is multiplied by this), behaviour.\nTemporal component: path.",
           .examples = "--[envelope] load 'path/to/spatial/envelope' 1 add load 'path/to/temporal/envelope'" },
 
-        // Benchmarking & Modes (documentation-only: keyword blocks)
         { .cli_key = "--benchmark",
           .display_name = "Runtime benchmarking",
           .tooltip = "Sample per-kernel timings inside a live simulation (see --benchmark kernels for isolated timing)",
@@ -1342,10 +1292,6 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .examples = "--autotune (enable with the default candidates: blocks 128 256 512 1024)\n--autotune blocks 128 512 warmup 20 reps 50\n--autotune off (disable tuning; the current block size / subgrids stay)\n--autotune force (re-sweep even if a cached result exists, and replace it)\n--autotune path baselines (write the report to baselines/autotune.txt)",
            .sub_rows = "off / on	Disable / enable tuning — the default is OFF (flag present = on)\nforce	Ignore any cached result, re-run the sweep, and overwrite the cache (implies on)\nblocks <b> ...	Candidate block sizes to sweep (default 128 256 512 1024)\nwarmup <n>	Launches discarded before timing, per kernel (default 10)\nreps <n>	Timed launches per candidate; the median wins (default 30)\npath <dir>	Directory for the autotune.txt report (default: the run's --path)" },
 
-        // Headless analysis tooling (documentation-only: keyword blocks)
-        // These are parsed by dedicated code in system_initialization.cpp (each
-        // flag may repeat) and driven by the SimulationSession's AnalysisEngine;
-        // they have no single scalar value, so they are documented here only.
         { .cli_key = "--trackPoint",
           .display_name = "Track a pixel over time",
           .tooltip = "Record one pixel's /z//Re/Im/arg series and its FFT/peak spectrum, then write CSVs",
@@ -1401,12 +1347,6 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .examples = "--trackMode Psi+ reference ground_state.txt tagname gs\n--trackMode Psi+ reference modes/ground.npy tagname gs comp abs2",
           .sub_rows = "reference <file>	PHOENIX matrix file holding the reference mode\ntagname <label>	Output-series label (file component)\ncomp <c>	State transform before projection: abs / abs2 / re / im (default abs)\nevery <n>	Sample every Nth output-cadence hit (default 1)\nout <suffix>	CSV filename suffix (default mode)" },
 
-        // A RUN DIRECTIVE, not a solver parameter: it is consumed by
-        // applyProjectDirective() (phoenix_cli.cpp) BEFORE the argv is parsed into
-        // a SystemParameters, so it never reaches the registry's setter path. It
-        // is still documented here so --help explains it. launch_directive keeps
-        // it out of the GUI Parameters window (there is nothing to edit); cli_arg
-        // keeps it in --help. Deliberately no get/set.
         { .cli_key = "--project",
           .display_name = "Project persistence",
           .tooltip = "Import (resume/replay) or export a .phoenix project saved by another PHOENIX run",
@@ -1428,12 +1368,6 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .examples = "--filehandler threads 4 lru 1g\n--filehandler lru 4G\n--filehandler threads 8",
           .sub_rows = "threads <n>	Read-pool worker threads for matrix loads (default 2)\nlru <size>	History-frame cache budget, e.g. 512mb, 1g, 2G (default 2 GB)" },
 
-        // A launch directive, not configuration: it says how the process was
-        // started, not what is simulated, so toRunstring() deliberately never
-        // emits it and a relaunched run is unaffected by it. `launch_directive`
-        // is what keeps it out of the GUI Parameters window, since Setup mode
-        // otherwise surfaces every descriptor that has a setter, and this one
-        // needs a setter for -start to parse.
         { .cli_key = "-start",
           .display_name = "Start immediately",
           .tooltip = "Skip the launcher/setup workspace and construct the solver straight from the parsed command line.",
@@ -1447,7 +1381,6 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .is_flag = true,
           .arg_signature = "no arguments" },
 
-        // Structural (runtime_updatable = false)
         { .cli_key = "--N",
           .display_name = "Grid size",
           .tooltip = "Grid dimensions Nx x Ny",
@@ -1505,8 +1438,6 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
     return registry;
 }
 
-// System-derived descriptors.
-
 namespace detail {
 
 /**
@@ -1514,6 +1445,8 @@ namespace detail {
  * ParameterDescriptor stores `const char*`; system descriptors are synthesized
  * from the document, so their strings must outlive the descriptors. A deque
  * never invalidates references to existing elements on push_back.
+ * @param[in] s [const std::string&] TODO
+ * @return [const char*] TODO
  */
 inline const char* intern( const std::string& s ) {
     static std::deque<std::string> pool;
@@ -1521,11 +1454,13 @@ inline const char* intern( const std::string& s ) {
     return pool.back().c_str();
 }
 
-} // namespace detail
+}
 
 /**
  * @brief Map a declared system parameter type onto the registry's CLI/editor type.
  * The system grammar has no integer kind, so numeric declarations are reals.
+ * @param[in] d [const System::ParameterDecl&] TODO
+ * @return [ParamType] TODO
  */
 inline ParamType paramTypeForDecl( const System::ParameterDecl& d ) {
     switch ( d.type.kind ) {
@@ -1537,23 +1472,22 @@ inline ParamType paramTypeForDecl( const System::ParameterDecl& d ) {
 }
 
 /**
- * @brief One descriptor per declared (non-derived) system parameter. `get`/`set` route
- * through the generic store on SystemParameters (`system_values`), the single
- * store the kernels resolve their scalars from; a set re-evaluates the derived
- * formulas.
+ * @brief One descriptor per declared, non-derived system parameter.
+ * @param[in] doc [const System::SystemDocument&] TODO
+ * @return [std::vector<ParameterDescriptor>] TODO
+ * @note `get`/`set` route through the generic store on SystemParameters, the single store the
+ * kernels resolve their scalars from, and a set re-evaluates the derived formulas.
  */
 inline std::vector<ParameterDescriptor> systemParameters( const System::SystemDocument& doc ) {
     std::vector<ParameterDescriptor> out;
     out.reserve( doc.params.size() );
     for ( const System::ParameterDecl& d : doc.params ) {
-        if ( d.derived_formula ) continue; // computed at startup, not user-set
+        if ( d.derived_formula ) continue;
 
         const std::string name = d.name;
         ParameterDescriptor p;
         p.cli_key = detail::intern( name );
         p.display_name = detail::intern( name );
-        // The `.system` declaration may carry a `description "..."`; fall back to
-        // the generic label when it does not.
         p.tooltip = detail::intern( !d.description.empty()
                                         ? d.description
                                         : ( "System parameter '" + name + "'" +
@@ -1575,9 +1509,6 @@ inline std::vector<ParameterDescriptor> systemParameters( const System::SystemDo
         if ( d.range ) {
             if ( std::isfinite( d.range->min ) ) p.min = Type::real( d.range->min );
             if ( std::isfinite( d.range->max ) ) p.max = Type::real( d.range->max );
-            // Per-parameter drag sensitivity: 0.2% of a finite span per pixel.
-            // Open ranges keep step == 0 so the widget falls back to the live
-            // value's order of magnitude (which adapts as the value is dragged).
             if ( std::isfinite( d.range->min ) && std::isfinite( d.range->max ) ) {
                 const double span = d.range->max - d.range->min;
                 if ( span > 0.0 ) p.step = Type::real( span * 0.002 );
@@ -1590,8 +1521,6 @@ inline std::vector<ParameterDescriptor> systemParameters( const System::SystemDo
             p.choices = detail::intern( joined );
         }
         if ( !d.unit.empty() ) p.unit = detail::intern( d.unit );
-        // Fallback default (the live getter wins in --help), and the metadata a
-        // host test asserts the declared defaults against.
         p.default_text = detail::intern( d.default_text );
         p.get = [name]( SystemParameters& s ) { return s.systemValue( name ); };
         p.set = [name]( SystemParameters& s, const ParamValue& v ) { s.setSystemValue( name, v ); };
@@ -1601,9 +1530,10 @@ inline std::vector<ParameterDescriptor> systemParameters( const System::SystemDo
 }
 
 /**
- * @brief The full registry: built-in general descriptors + the active system's
- * parameters. Rebuilt whenever the active document changes (startup selection;
- * a relaunch or GUI candidate construction with the same system is a no-op).
+ * @brief The full registry: built-in general descriptors plus the active system's parameters.
+ * @return [const std::vector<ParameterDescriptor>&] TODO
+ * @note Rebuilt whenever the active document changes; a repeated call for the same system is a
+ * no-op.
  */
 inline const std::vector<ParameterDescriptor>& all() {
     static std::vector<ParameterDescriptor> registry;
@@ -1619,7 +1549,11 @@ inline const std::vector<ParameterDescriptor>& all() {
     return registry;
 }
 
-/** @brief Look up a descriptor by its canonical CLI key (first match). */
+/**
+ * @brief Look up a descriptor by its canonical CLI key (first match).
+ * @param[in] cli_key [const char*] TODO
+ * @return [const ParameterDescriptor*] TODO
+ */
 inline const ParameterDescriptor* findParameter( const char* cli_key ) {
     if ( !cli_key ) return nullptr;
     for ( const auto& d : all() )
@@ -1628,22 +1562,25 @@ inline const ParameterDescriptor* findParameter( const char* cli_key ) {
 }
 
 /**
- * @brief Apply every registry parameter whose CLI key/alias is present in argv, via the
- * descriptor setters (single source of truth for CLI parsing — used by startup
- * init(), config load, and any argv-like source). Single-value args and flags
- * are applied; multi-value args (--rkvdt, --historyMatrix, ...) are skipped and
- * must be handled by the caller. `include_restart_required` is true at startup
- * (scheme/device are set from the CLI) and false for live config loads.
+ * @brief Apply every registry parameter whose CLI key or alias is present in argv, through the
+ * descriptor setters.
+ * `--backend` is applied first because other setters validate against it and declaration order
+ * would otherwise decide whether they see the requested backend. Matching uses the last
+ * occurrence in argv, since an imported runstring is prepended as the base. A unit error is a
+ * hard failure, while an unparseable plain value leaves the default in place.
+ * @param[in,out] sys [SystemParameters&] TODO
+ * @param[in] argc [int] TODO
+ * @param[in,out] argv [char**] TODO
+ * @param[in] include_restart_required [bool] true at startup, false for live config loads.
+ * @throws std::runtime_error TODO
+ * @return [int] The number of parameters applied.
+ * @note Single-value args and flags are applied; multi-value args must be handled by the
+ * caller.
  */
 inline int applyParametersFromArgv( SystemParameters& sys, int argc, char** argv,
                                     bool include_restart_required ) {
     int applied = 0;
 
-    // --backend must be applied FIRST, before the generic pass: other setters
-    // validate against it (--rngEngine rejects an engine the chosen backend
-    // cannot build), and the registry's declaration order would otherwise decide
-    // whether they see the requested backend or the default. Applying it twice
-    // is harmless — the setter is idempotent — so the loop below need not skip it.
     const auto apply_one = [&]( const ParameterDescriptor& d, const std::string& key ) {
         const int idx = CLIO::findInArgvLast( std::vector<std::string>{ key }, argc, argv, "--" );
         if ( idx == -1 || idx + 1 >= argc ) return;
@@ -1665,18 +1602,10 @@ inline int applyParametersFromArgv( SystemParameters& sys, int argc, char** argv
 
     for ( const auto& d : all() ) {
         if ( !d.set || d.multi_value ) continue;
-        // System parameters are set through `--system <name> <param> <value>`
-        // (SystemParameters::applySystemParameterValues), never as top-level
-        // flags, so the generic pass must not look for them.
         if ( d.system_scoped ) continue;
-        // GUI-only composite keys (the --history* sub-fields, --imagTimeEnabled)
-        // carry a setter for the editor/timeline but are not top-level CLI flags;
-        // their real CLI form is a keyword block (see --historyMatrix).
         if ( !d.cli_arg ) continue;
         if ( d.requires_restart && !include_restart_required ) continue;
 
-        // Registry keys carry leading dashes; argv matching uses the bare name so
-        // the prefix is applied exactly once ("--tmax", single-dash flags).
         std::vector<std::string> keys;
         {
             std::string bare_k = d.cli_key ? d.cli_key : "";
@@ -1692,8 +1621,6 @@ inline int applyParametersFromArgv( SystemParameters& sys, int argc, char** argv
             }
         }
         const std::string prefix = d.is_flag ? "-" : "--";
-        // Last match: an explicit CLI token overrides an earlier one (the
-        // imported `.phoenix` runstring is prepended as the base).
         const int idx = CLIO::findInArgvLast( keys, argc, argv, prefix );
         if ( idx == -1 ) continue;
 
@@ -1708,11 +1635,10 @@ inline int applyParametersFromArgv( SystemParameters& sys, int argc, char** argv
                 else
                     d.set( sys, parseParamValue( d.type, argv[idx + 1] ) );
             } catch ( const std::exception& ex ) {
-                // A unit error is a hard failure: never silently keep the default.
                 if ( d.unit_dim >= 0 )
                     throw std::runtime_error( std::string( "Invalid value for " )
                                               + ( d.cli_key ? d.cli_key : std::string( "?" ) ) + ": " + ex.what() );
-                continue; // unparseable value — leave the default in place
+                continue;
             }
         }
         ++applied;
@@ -1720,7 +1646,7 @@ inline int applyParametersFromArgv( SystemParameters& sys, int argc, char** argv
     return applied;
 }
 
-} // namespace ParameterRegistry
+}
 
-} // namespace PHOENIX
+}
 

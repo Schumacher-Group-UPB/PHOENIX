@@ -1,3 +1,8 @@
+/**
+ * @file gui_context.cpp
+ * @brief Out-of-line accessors that keep gui_context.hpp free of solver and session definitions.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/core/gui_context.hpp"
@@ -7,9 +12,6 @@
 
 namespace PHOENIX::Gui {
 
-// Out-of-line so gui_context.hpp only has to forward-declare SimulationSession,
-// Solver and SystemParameters — the header is included by every window and must
-// stay free of solver/session definitions.
 SystemParameters& GuiContext::system() { return session->system(); }
 const SystemParameters& GuiContext::system() const { return session->system(); }
 
@@ -21,6 +23,6 @@ PHOENIX::Analysis::AnalysisEngine* GuiContext::analysisEngine() {
     return session ? session->analysisEngine() : nullptr;
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

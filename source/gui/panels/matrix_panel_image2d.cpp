@@ -1,3 +1,8 @@
+/**
+ * @file matrix_panel_image2d.cpp
+ * @brief The 2D matrix panel: texture quad, zoom/pan, tracking pickers and overlays.
+ */
+
 #ifdef SFML_RENDER
 
 #include <algorithm>
@@ -29,9 +34,17 @@
 namespace PHOENIX::Gui {
 
 namespace {
-// Map the dragged screen-space rectangle to raw matrix indices (undoing
-// fft_shift, clamped to the grid) and write it into the global history-matrix
-// region under a solver pause. The region end indices are exclusive.
+
+/**
+ * @brief Maps the dragged screen rectangle to grid indices and commits it as the history region.
+ * The rectangle is clamped to the grid, fft_shift undone, and the end indices stored exclusive,
+ * with the solver paused while the live parameters are written.
+ * @param[in,out] ctx [GuiContext&] TODO
+ * @param[in,out] p [MatrixPanel&] TODO
+ * @param[in] img_cursor [ImVec2] TODO
+ * @param[in] img_size [ImVec2] TODO
+ * @note Committing a region does not start history output; the user enables it in the Parameters window.
+ */
 void commitHistoryRegion( GuiContext& ctx, MatrixPanel& p, ImVec2 img_cursor, ImVec2 img_size ) {
     auto& sys = ctx.system();
     if ( p.image.width <= 0 || p.image.height <= 0 ) return;
@@ -42,7 +55,6 @@ void commitHistoryRegion( GuiContext& ctx, MatrixPanel& p, ImVec2 img_cursor, Im
         const float frac_r = ( pt.y - img_cursor.y ) / img_size.y;
         const float u      = std::clamp( p.pan_u + frac_c * uv_size, 0.f, 1.f );
         const int   ci     = std::max( 0, std::min( w - 1, (int)( u * w ) ) );
-        // Screen V counts from the top of the y-up image; the data row is its flip.
         const int   ri     = screenVToRow( p.pan_v + frac_r * uv_size, h );
         const int   sc     = fftShiftCoord( ci, w, p.fft_shift );
         const int   sr     = fftShiftCoord( ri, h, p.fft_shift );
@@ -61,17 +73,24 @@ void commitHistoryRegion( GuiContext& ctx, MatrixPanel& p, ImVec2 img_cursor, Im
     sys.history_matrix_end_y   = (Type::uint32)( y1 + 1 );
     ctx.solver_ctl.markParametersDirty();
 
-    // Done picking: exit the drag mode and make sure the new region is shown.
-    // History output is NOT started automatically — the user enables it via the
-    // Parameters window toggle.
     p.history_region_pick = false;
     p.show_history_region = true;
 }
 
-// Floating inset preview of the line cut the Line tool would commit. Drawn with
-// a tiny nested ImPlot (same cursor save/restore pattern as drawPlotMinimap)
-// and positioned in the corner AWAY from the highlighted line, so the line the
-// user is about to pick is never covered.
+/**
+ * @brief Floating inset preview of the line cut the Line tool would commit.
+ * A nested ImPlot reusing the minimap's cursor save/restore, placed in the corner away from
+ * the highlighted line so the pick target is never covered. Component colours come from
+ * standardComponents(), whose table order is 0 = |z|, 2 = Re, 3 = Im, 4 = arg.
+ * @param[in,out] ctx [GuiContext&] TODO
+ * @param[in] p [const MatrixPanel&] TODO
+ * @param[in] img_cursor [ImVec2] TODO
+ * @param[in] img_p1 [ImVec2] TODO
+ * @param[in] img_size [ImVec2] TODO
+ * @param[in] axis [int] TODO
+ * @param[in] index [int] TODO
+ * @param[in] line_pos [float] TODO
+ */
 void drawLinePreviewInset( GuiContext& ctx, const MatrixPanel& p,
                            ImVec2 img_cursor, ImVec2 img_p1, ImVec2 img_size,
                            int axis, int index, float line_pos ) {
@@ -89,12 +108,10 @@ void drawLinePreviewInset( GuiContext& ctx, const MatrixPanel& p,
 
     ImVec2 p0;
     if ( axis == 0 ) {
-        // Vertical line at line_pos: put the inset on whichever side is wider.
         const bool line_right = line_pos > ( img_cursor.x + img_size.x * 0.5f );
         p0.x = line_right ? ( img_cursor.x + margin ) : ( img_p1.x - iw - margin );
         p0.y = img_cursor.y + margin;
     } else {
-        // Horizontal line at line_pos: put the inset in the opposite half.
         const bool line_low = line_pos > ( img_cursor.y + img_size.y * 0.5f );
         p0.x = img_cursor.x + margin;
         p0.y = line_low ? ( img_cursor.y + margin ) : ( img_p1.y - ih - margin );
@@ -106,7 +123,6 @@ void drawLinePreviewInset( GuiContext& ctx, const MatrixPanel& p,
     const double coord_min = -0.5 * cs.L_along;
     const double xscale    = cs.L_along / (double)n;
     const double xstart    = coord_min + 0.5 * xscale;
-    // Table order is CompBits order: 0 = |z|, 2 = Re, 3 = Im, 4 = arg.
     const auto comps = standardComponents();
 
     const ImVec2 cursor_before = ImGui::GetCursorPos();
@@ -114,7 +130,6 @@ void drawLinePreviewInset( GuiContext& ctx, const MatrixPanel& p,
     ImGui::PushID( "cutprev" );
     if ( ImPlot::BeginPlot( "##cutprev", ImVec2( iw, ih ), ImPlotFlags_CanvasOnly ) ) {
         ImPlot::SetupAxes( nullptr, nullptr, ImPlotAxisFlags_NoTickLabels, ImPlotAxisFlags_NoTickLabels );
-        // Mirror the line-cut view's curve visibility/colours.
         if ( !cs.is_complex || p.show_abs_curve ) {
             ImPlotSpec s; s.LineColor = comps[0].col;
             ImPlot::PlotLine( "|z|", cs.abs_v.data(), n, (float)xscale, (float)xstart, s );
@@ -136,26 +151,19 @@ void drawLinePreviewInset( GuiContext& ctx, const MatrixPanel& p,
     ImGui::PopID();
     ImGui::SetCursorPos( cursor_before );
 
-    // Border on top of the nested plot's own frame.
     ImGui::GetWindowDrawList()->AddRect( p0, p1, IM_COL32( 90, 210, 255, 220 ), 0.f, 0, 1.5f );
 }
-} // namespace
+}
 
 void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     auto& sys = ctx.system();
 
-    // A docked/restored window can report a zero-width content region for a
-    // frame. ImGui asserts on a zero-size InvisibleButton and there is nothing
-    // to draw at that size, so bail out instead of feeding it a degenerate rect.
     if ( avail.x < 1.f ) return;
 
     const float full_w = avail.x;
     const float full_h = std::max( 10.f, avail.y );
-    // When axes are shown, reserve space outside the image for the ticks and
-    // their labels, so nothing is drawn over the data.
     const float axis_margin_l = p.show_axis_ticks ? 46.f : 0.f;
     const float axis_margin_b = p.show_axis_ticks ? 22.f : 0.f;
-    // Letterbox to square grid pixels via the shared layout helper.
     const auto layout = computeLetterboxLayoutInset( ImVec2( full_w, full_h ), p.image.width, p.image.height,
                                                      p.square_aspect, axis_margin_l, axis_margin_b );
     ImVec2 img_size = layout.img_size;
@@ -163,11 +171,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
 
     if ( !p.image.tex ) return;
 
-    // UV viewport for the matrix image. The texture uploads with data row 0
-    // first (row 0 = physical y = -L/2); drawing the quad V-flipped puts row 0
-    // at the BOTTOM of the image, i.e. +y points up. Every screen<->row mapping
-    // below must therefore go through rowToScreenV()/screenVToRow() (see
-    // image_overlays.hpp) so overlays land on the pixels they describe.
     const float  uv_size = 1.0f / p.zoom_scale;
     const ImVec2 uv0( p.pan_u,            1.0f - p.pan_v            );
     const ImVec2 uv1( p.pan_u + uv_size,  1.0f - p.pan_v - uv_size );
@@ -185,14 +188,12 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     ImVec2 img_cursor( pre_cursor.x + off_x, pre_cursor.y + off_y );
     ImVec2 img_p1( img_cursor.x + img_size.x, img_cursor.y + img_size.y );
 
-    // InvisibleButton covers full layout space; interaction restricted to image bounds
     ImGui::InvisibleButton( "##canvas", ImVec2( full_w, full_h ) );
     const bool is_hovered = ImGui::IsItemHovered();
     const bool is_active  = ImGui::IsItemActive();
 
     dl->AddImage( tex_id, img_cursor, img_p1, uv0, uv1 );
 
-    // Only interact when mouse is within the actual image (not the letterbox)
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     const bool in_image = mouse.x >= img_cursor.x && mouse.x <= img_p1.x
                         && mouse.y >= img_cursor.y && mouse.y <= img_p1.y;
@@ -201,8 +202,8 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     applyZoomPanInteraction( p.zoom_scale, p.pan_u, p.pan_v,
                              img_cursor, img_size,
                              is_hovered, is_active, in_image,
-                             /*allow_pan=*/!( p.history_region_pick || p.topology_tool
-                                              || p.line_tool || p.point_tool ) ); // pickers replace pan
+                             !( p.history_region_pick || p.topology_tool
+                                              || p.line_tool || p.point_tool ) );
 
     if ( p.linked_zoom &&
          ( p.zoom_scale != prev_zoom || p.pan_u != prev_u || p.pan_v != prev_v ) ) {
@@ -214,9 +215,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         }
     }
 
-    // (Result panels can never arm this — the toolbar button is disabled and the
-    // flag is cleared at stop — but the drag commits into the live system, so it
-    // is guarded here too rather than relying on that.)
     if ( !p.is_result && p.history_region_pick && in_image ) {
         if ( ImGui::IsMouseClicked( ImGuiMouseButton_Left ) ) {
             p.region_anchor   = mouse;
@@ -239,12 +237,10 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         }
     }
 
-    // --- tracking tools (mutually exclusive; preview on hover, commit on click) ---
     const bool tools_free = !p.is_result && ctx.matrices.validIndex( p.selected )
                           && p.image.width > 0 && p.image.height > 0;
     const bool fft_ok = !p.fft_shift;
 
-    // Screen -> source grid cell (undoing the fft-shift remap).
     const auto scrToCell = [&]( const ImVec2& pt, int& oc, int& orow ) {
         const float uv2 = 1.0f / p.zoom_scale;
         const float fc  = ( pt.x - img_cursor.x ) / img_size.x;
@@ -266,7 +262,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
                                           ( r + 0.5 ) * (double)sys.p.dy - 0.5 * (double)sys.p.L_y };
     };
 
-    // Point picker: crosshair + live value readout preview, click tracks pixel.
     if ( tools_free && p.point_tool && in_image ) {
         int c = 0, r = 0; scrToCell( mouse, c, r );
         float sx = 0.f, sy = 0.f; cellToScreen( c, r, sx, sy );
@@ -275,7 +270,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         dl->AddLine( ImVec2( sx, sy - 8.f ), ImVec2( sx, sy + 8.f ), col, 1.5f );
         dl->AddCircle( ImVec2( sx, sy ), 5.f, col, 0, 1.5f );
 
-        // Value preview: read the live host mirror at the hovered source cell.
         double val = 0.0;
         bool   ok  = false;
         std::unique_lock<std::mutex> lock;
@@ -324,8 +318,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         }
     }
 
-    // Line picker: hover previews the cut line + an inset of the sampled data,
-    // click starts tracking it.
     if ( tools_free && p.line_tool && in_image ) {
         int c = 0, r = 0; scrToCell( mouse, c, r );
         const ImU32 col = IM_COL32( 90, 210, 255, 235 );
@@ -357,7 +349,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         }
     }
 
-    // Topology picker: click tracks the whole matrix, drag places a circle.
     if ( tools_free && p.topology_tool && fft_ok ) {
         if ( in_image && ImGui::IsMouseClicked( ImGuiMouseButton_Left ) ) {
             p.topology_anchor   = mouse;
@@ -393,9 +384,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         }
     }
 
-    // Not on a result panel: the region lives in the LIVE SystemParameters, so
-    // drawing it over a finished run's image would place another run's rectangle
-    // on this one's pixels.
     if ( !p.is_result && ( p.show_history_region || p.history_region_pick ) ) {
         const int w = p.image.width, h = p.image.height;
         if ( w > 0 && h > 0 ) {
@@ -410,7 +398,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
                 return std::pair<int, int>{ fftShiftCoord( raw_c, w, p.fft_shift ),
                                             fftShiftCoord( raw_r, h, p.fft_shift ) };
             };
-            // end indices are exclusive — draw over [start, end-1]
             const auto [c0, r0] = toDisplay( (int)sys.history_matrix_start_x, (int)sys.history_matrix_start_y );
             const auto [c1, r1] = toDisplay( std::max( 0, (int)sys.history_matrix_end_x - 1 ),
                                              std::max( 0, (int)sys.history_matrix_end_y - 1 ) );
@@ -429,8 +416,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
                                ? ImGuiMouseCursor_ResizeAll
                                : ImGuiMouseCursor_Arrow );
 
-    // A result panel reads its retained buffer and its captured box size; a
-    // live panel reads the descriptor's host mirror under the display lock.
     if ( is_hovered && p.is_result && p.result_N_c > 0 && p.result_N_r > 0
          && p.image.width == p.result_N_c && p.image.height == p.result_N_r ) {
         const ImVec2 mpos   = ImGui::GetMousePos();
@@ -461,8 +446,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         }
     } else if ( is_hovered && ctx.matrices.validIndex( p.selected )
                 && !( p.point_tool || p.line_tool || p.topology_tool ) ) {
-        // Suppressed while a tracking tool is armed: each tool draws its own
-        // hover feedback (crosshair + value readout, line + cut inset, circle).
         const auto& desc       = ctx.matrices[p.selected];
         const bool  is_complex = desc.isComplex();
 
@@ -474,9 +457,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         const int    ci     = std::max( 0, std::min( p.image.width - 1, (int)( tex_u * p.image.width ) ) );
         const int    ri     = screenVToRow( p.pan_v + frac_r * cur_uv, p.image.height );
 
-        // Host data is written by the solver thread under display_mutex — read
-        // it under the same lock (see panel_manager.cpp blit comment). Non-
-        // blocking: a hover readout must never freeze the frame.
         double val = 0.0;
         {
             std::unique_lock<std::mutex> lock;
@@ -503,8 +483,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         ImGui::SetTooltip( "x = %.3f\ny = %.3f\nval = %.4e\nRight click to track", x_phys, y_phys, val );
     }
 
-    // Screen position of a tracked point in this panel's UV space, or empty if
-    // outside the visible image. Shared by the hit test and the marker drawing.
     auto& tracked = ctx.tracked_points.points;
     const auto pointScreen = [&]( const TrackedPoint& tp ) -> std::optional<ImVec2> {
         if ( !tp.enabled || tp.matrix_idx != p.selected ) return std::nullopt;
@@ -521,11 +499,9 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         return ImVec2( sx, sy );
     };
 
-    // Nearest tracked-point crosshair under the mouse: a single hovered point
-    // per frame (the closest wins if several crosshairs overlap).
     int  hovered_pt = -1;
     if ( is_hovered && in_image ) {
-        const float r    = 7.f * ( ImGui::GetFontSize() / 13.f ); // scale with font size
+        const float r    = 7.f * ( ImGui::GetFontSize() / 13.f );
         const float r2   = r * r;
         const ImVec2 mouse = ImGui::GetIO().MousePos;
         for ( int tp_idx = 0; tp_idx < (int)tracked.size(); ++tp_idx ) {
@@ -538,9 +514,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         }
     }
 
-    // validIndex() is not optional here: the block indexes ctx.matrices[p.selected]
-    // unconditionally below, and a result panel carries selected == -1. Skipped
-    // when a crosshair is hovered — that gesture opens the point menu instead.
     if ( is_hovered && in_image && hovered_pt < 0 && ctx.matrices.validIndex( p.selected )
          && ImGui::IsMouseClicked( ImGuiMouseButton_Right ) ) {
         const ImVec2 rmouse  = ImGui::GetMousePos();
@@ -550,7 +523,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         const float  rtex_u  = p.pan_u + rfrac_c * rcur_uv;
         const int    rci = std::max( 0, std::min( p.image.width - 1, (int)( rtex_u * p.image.width ) ) );
         const int    rri = screenVToRow( p.pan_v + rfrac_r * rcur_uv, p.image.height );
-        // Undo fft_shift so stored coords are always in original-matrix space
         const int    src_ri = fftShiftCoord( rri, p.image.height, p.fft_shift );
         const int    src_ci = fftShiftCoord( rci, p.image.width, p.fft_shift );
 
@@ -615,7 +587,7 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
 
     {
         const bool highlight = ctx.windows.tracked_points.ts_hovered;
-        int  menu_pt = -1; // tracked point this frame's popup was opened for
+        int  menu_pt = -1; ///< tracked point this frame's popup was opened for
         for ( int tp_idx = 0; tp_idx < (int)tracked.size(); ++tp_idx ) {
             const auto& tp = tracked[tp_idx];
             const auto pos = pointScreen( tp );
@@ -653,8 +625,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
             }
         }
 
-        // OpenPopup and BeginPopup must share the same ID scope — the panel id
-        // keeps the per-panel "##pt_menu" popups from colliding.
         ImGui::PushID( p.panel_id );
         if ( hovered_pt >= 0 && ctx.matrices.validIndex( p.selected ) ) {
             const auto& tp = tracked[hovered_pt];
@@ -678,8 +648,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
             ImGui::Text( "value = %.4e   samples = %d", val, (int)tp.times.size() );
             ImGui::EndTooltip();
 
-            // Right-click over a crosshair opens this menu; the point-creation
-            // path above is gated on hovered_pt < 0 so it never fires here.
             if ( ImGui::IsMouseReleased( ImGuiMouseButton_Right ) ) {
                 menu_pt = hovered_pt;
                 ImGui::OpenPopup( "##pt_menu" );
@@ -712,15 +680,10 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         ImGui::PopID();
     }
 
-    // Overlay for every enabled topology track bound to this matrix: its region
-    // circle (centre + radius) with the running charge, and the vortices inside.
-    // The engine key is the declared matrix name, not the display label.
     if ( ctx.tracked_topologies.show_overlay && !p.fft_shift && ctx.matrices.validIndex( p.selected ) ) {
         const std::string& matname = ctx.matrices[p.selected].name;
         const auto physToScreen = [&]( double px, double py, float& sx, float& sy ) {
             const float u  = (float)( ( px + 0.5 * (double)sys.p.L_x ) / (double)sys.p.L_x );
-            // Physical +y points UP on screen: the data row grows with y, and the
-            // row -> screen mapping is flipped (see rowToScreenV).
             const float rr = (float)( ( py + 0.5 * (double)sys.p.L_y ) / (double)sys.p.L_y );
             const float vv = 1.0f - rr;
             sx = img_cursor.x + ( ( u - p.pan_u ) / uv_size ) * img_size.x;
@@ -746,7 +709,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
                                    IM_COL32( 0, 0, 0, 170 ) );
                 dl->AddText( tp, IM_COL32( 120, 255, 160, 255 ), lb );
             } else {
-                // Whole-matrix track: a corner readout instead of a region ring.
                 char lb[96];
                 std::snprintf( lb, sizeof( lb ), "%s  Q=%+.0f  n=%d",
                                tt.label.c_str(), tt.latest_charge, tt.latest_count );
@@ -785,8 +747,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
 
     if ( p.show_colorbar && ( !p.hist_min.empty() || ( p.is_result && p.result_range_valid ) ) ) {
         auto& cp = ctx.colormaps.resolve( p.colormap_idx, isPhase( p.display_mode ) );
-        // A re-rendered result panel labels the bar with the range of the mode
-        // it is showing now, not with the last sample of the run's history.
         const bool   use_result_range = p.is_result && p.result_range_valid;
         const double auto_vmax = use_result_range ? p.result_vmax : (double)p.hist_max.back();
         const double auto_vmin = use_result_range ? p.result_vmin : (double)p.hist_min.back();
@@ -795,9 +755,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         drawColorbar( dl, cp, img_cursor, img_p1, img_size, cb_vmin, cb_vmax );
     }
 
-    // A result panel labels its axes with the extent of the run it came from,
-    // captured at stop. Reading the live sys.p.L_* here would relabel a kept
-    // result with a later run's box size.
     if ( p.show_axis_ticks && p.image.width > 0 && p.image.height > 0 ) {
         const float axis_L_x = p.is_result ? p.result_L_x : (float)sys.p.L_x;
         const float axis_L_y = p.is_result ? p.result_L_y : (float)sys.p.L_y;
@@ -807,6 +764,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     }
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

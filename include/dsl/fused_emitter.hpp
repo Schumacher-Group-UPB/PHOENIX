@@ -2,39 +2,11 @@
 
 /**
  * @file fused_emitter.hpp
- * @brief The fused Runge-Kutta kernel generator (D1 subplan 07).
+ * @brief Fused Runge-Kutta kernel generator: one kernel per subgrid tile.
  *
- * Given the active system's physics body (a `DslSource`), a generated fixed-step
- * `StepPlan` and the per-component summation hook, emit ONE kernel that computes
- * the whole stage sequence for a subgrid tile locally and writes only the final
- * state. The intermediate K stages and the evolving state live in `groupshared`
- * tiles, so a step does one global load and one global store per cell instead of
- * the `2*s` (or more) of the global-intermediate path.
- *
- * @par Tiling
- * A block produces a `tile_c x tile_r` interior tile. It loads the full
- * `(tile_c + 2H) x (tile_r + 2H)` padded tile (H = the solver's `halo_size`)
- * into shared memory, computes stage `s` over the region still valid after the
- * stencil has been applied `s` times — `[s, P-1-s]` in padded coordinates,
- * exactly mirroring `Dispatcher::currentHaloFor` — and writes the final sum over
- * `[S, P-1-S]`. Blocks overlap by `2H`; only the interior of each tile is written
- * back, so the overlap is benign.
- *
- * @par The index model
- * The physics body is inlined verbatim once per stage. Its `out(<c>)` accesses
- * become the stage's shared tile and its `in(<c>)` accesses the previous stage's
- * working tile, so the body text is unchanged apart from a token rewrite inside
- * the `[...]` index. The body's `i` stays the GLOBAL padded index (the auxiliary
- * envelope matrices `pump`/`pulse`/`potential`/`dW` are laid out on that index
- * with the global `stage_stride`), while the shared tiles are indexed by the
- * tile-local `phx_li`. `row_stride` / `stage_stride` keep their global values.
- *
- * The per-stage valid regions shrink by one ring per stage, which is why the
- * generated source carries each stage's region bounds as compile-time literals.
- *
- * HOST-ONLY and backend-neutral (no device headers): it builds a `DslSource` and
- * hands it to `emitKernel`, so the fused kernel gets the same skeleton, ABI and
- * bake machinery as every other kernel.
+ * The generated kernel computes the whole stage sequence locally and writes only
+ * the final state, so a step costs one global load and one global store per cell
+ * instead of the `2*s` of the global-intermediate path.
  */
 
 #include <map>
@@ -48,11 +20,10 @@
 namespace PHOENIX::DSL {
 
 /**
- * @brief One active state component of the fused kernel plus its hook.
+ * @brief One active state component of the fused kernel plus its summation hook.
  *
- * The component list is normally derived by `emitFusedSource` from the physics
- * source's `out_<name>` declarations; `hook` is looked up by `name` when the
- * caller supplied one for this component.
+ * The caller derives the list from the physics source's `out_<name>` declarations
+ * and supplies a hook only for the components that need one.
  */
 struct FusedComponent {
     std::string name;              ///< state matrix name (no `in_`/`out_` prefix)
@@ -60,7 +31,9 @@ struct FusedComponent {
     SummationOptions hook;         ///< summation hook for `out(<name>)`; empty = none
 };
 
-/** @brief Inputs for emitFusedSource(). */
+/**
+ * @brief Inputs for emitFusedSource().
+ */
 struct FusedOptions {
     DslSource physics;             ///< physics body (accessors already `in_<c>`/`out_<c>`)
     StepPlan plan;                 ///< the FIXED-step plan to inline
@@ -73,23 +46,20 @@ struct FusedOptions {
     int row_offset = 0;            ///< padded subgrid row stride (N_c + 2*halo)
     int tile_c = 0;                ///< interior tile width (cells)
     int tile_r = 0;                ///< interior tile height (cells)
-    /// Neighbour radius of the physics stencil (1 = the historical 5/3-point
-    /// bodies; 2 = a 4th-order 9-cell/5-cell stencil). Each stage consumes this
-    /// many rings, so the tile halo must be at least stages*radius.
-    int stencil_radius = 1;
+    int stencil_radius = 1; ///< Neighbour radius of the physics stencil (1 for 5/3-point bodies, 2 for a 4th-order 9-cell/5-cell one). Each stage consumes this many rings, so the tile halo must be at least stages*radius.
 
     bool complex_dt = false;       ///< apply the step as -i*dt (imaginary time)
     PrecisionCeiling ceiling = PrecisionCeiling::FP64; ///< run precision ceiling
 
-    /// Type unions for the state tiles and the real scalars.
-    std::vector<VectorType> complex_types = { VectorType::Complex64, VectorType::Complex32 };
-    std::vector<VectorType> real_types = { VectorType::Float64, VectorType::Float32 };
+    std::vector<VectorType> complex_types = { VectorType::Complex64, VectorType::Complex32 }; ///< Type unions for the state tiles and the real scalars.
+    std::vector<VectorType> real_types = { VectorType::Float64, VectorType::Float32 }; ///< TODO
 
-    /// Static `groupshared` budget; `FusedGeometry::fits` reports against it.
-    long long max_shared_bytes = 48 * 1024;
+    long long max_shared_bytes = 48 * 1024; ///< Static `groupshared` budget; `FusedGeometry::fits` reports against it.
 };
 
-/** @brief The tiling/geometry the emitted source was generated for. */
+/**
+ * @brief The tiling/geometry the emitted source was generated for.
+ */
 struct FusedGeometry {
     int tile_c = 0;        ///< interior tile width
     int tile_r = 0;        ///< interior tile height
@@ -104,22 +74,33 @@ struct FusedGeometry {
     bool fits = false;     ///< shared_bytes <= FusedOptions::max_shared_bytes
 };
 
-/** @brief The generated fused kernel source plus its tile geometry. */
+/**
+ * @brief The generated fused kernel source plus its tile geometry.
+ */
 struct FusedSpec {
     DslSource source;      ///< metadata + generated body
     FusedGeometry geometry;///< tiling the caller must bake into the EmitConfig
 };
 
 /**
- * @brief Build the fused fixed-step kernel source.
+ * @brief Builds the fused kernel's source and geometry from @p opts.
+ * A block loads the padded `(tile_c + 2H) x (tile_r + 2H)` tile into groupshared
+ * memory and computes stage `s` over `[s, P-1-s]` in padded coordinates, mirroring
+ * `Dispatcher::currentHaloFor`, so each stage's bounds are compile-time literals.
+ * Blocks overlap by `2H` and only the tile interior is written back. The inlined
+ * body keeps its global padded index `i` for the auxiliary envelope matrices while
+ * the shared tiles are indexed by the tile-local `phx_li`. Host-only and
+ * backend-neutral: it builds a `DslSource` and hands it to `emitKernel`.
  *
- * @param opts  the physics body, fixed plan, components/hooks and tile geometry.
- * @return the generated source and the geometry the caller bakes into the
- *         `EmitConfig` (`kind = Fused`, `fused_*` fields, `geometry`).
- * @throws std::runtime_error when the plan is adaptive (fused is fixed-step
- *         only), when the physics source is empty, or when no state component is
- *         active under the baked flags.
+ * A radius-R derivative consumes R rings per stage, so the tile halo must satisfy
+ * `halo >= stages * stencil_radius` or the first stage already reads outside the loaded
+ * tile. The write region is the tile interior — the intersection of all K stages, and
+ * never smaller than the tile's own halo.
+ * @param[in] opts [const FusedOptions&] TODO
+ * @throws std::runtime_error TODO
+ * @return [FusedSpec] The generated source and the geometry the caller bakes into the
+ *         `EmitConfig` (`kind = Fused`, the `fused_*` fields and `geometry`).
  */
 FusedSpec emitFusedSource( const FusedOptions& opts );
 
-} // namespace PHOENIX::DSL
+}

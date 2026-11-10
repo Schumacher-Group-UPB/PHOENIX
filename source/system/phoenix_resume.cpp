@@ -1,3 +1,8 @@
+/**
+ * @file phoenix_resume.cpp
+ * @brief Applies a loaded `.phoenix` project to a live session and gathers save data.
+ */
+
 #include "system/phoenix_resume.hpp"
 
 #include "core/types.hpp"
@@ -18,18 +23,21 @@ namespace PHOENIX {
 
 namespace {
 
-// Upload one archived matrix to the state slot it names. Matching is by the
-// declared name or its `& output` name, so it works for any system (gpscalar's
-// `wavefunction_plus`, nlse2d's `psi`, ...). Only physical state is restored:
-// the RK stage buffers are scratch and recomputed on the next iterate. A matrix
-// that matches no state slot (an input envelope, an auxiliary) is ignored —
-// those are regenerated from the runstring. setFromHost is a no-op on a matrix
-// that was never constructed, so gating by the run's feature flags is enough.
+/**
+ * @brief Uploads one archived matrix into the state slot it names.
+ * Matches the slot by declared name or `& output` name, so it is
+ * system-independent. Only a `State`-role slot is restored: RK stage buffers are
+ * scratch and an unmatched matrix (an input envelope, an auxiliary) is
+ * regenerated from the runstring. `setFromHost` is a no-op on a matrix that was
+ * never constructed, so the feature flags alone decide gating.
+ * @param[in,out] solver [Solver&] TODO
+ * @param[in] m [const PhoenixMatrix&] TODO
+ */
 void restoreStateMatrix( Solver& solver, const PhoenixMatrix& m ) {
     auto& mc = solver.matrix;
     for ( const System::MatrixSlot& slot : mc.registry().slots() ) {
         if ( slot.output_name != m.name && slot.name != m.name ) continue;
-        if ( slot.role != System::MatrixRole::State ) return; // only physical state is restorable
+        if ( slot.role != System::MatrixRole::State ) return;
         MatrixContainer::SlotHandle h = mc.handleFor( slot.name );
         if ( m.is_complex && h.complex_mat ) h.complex_mat->setFromHost( m.complex_data );
         else if ( !m.is_complex && h.real_mat ) h.real_mat->setFromHost( m.real_data );
@@ -37,6 +45,12 @@ void restoreStateMatrix( Solver& solver, const PhoenixMatrix& m ) {
     }
 }
 
+/**
+ * @brief True when any saved matrix does not fit the run's grid.
+ * @param[in] project [const PhoenixLoadData&] TODO
+ * @param[in] system [const SystemParameters&] TODO
+ * @return [bool] TODO
+ */
 bool hasMismatchedGrid( const PhoenixLoadData& project, const SystemParameters& system ) {
     const std::size_t want_nr = system.p.N_r;
     const std::size_t want_nc = system.p.N_c;
@@ -45,11 +59,14 @@ bool hasMismatchedGrid( const PhoenixLoadData& project, const SystemParameters& 
     return false;
 }
 
-// Re-parse a project's embedded system definition and reject it when it is not a
-// valid document. The active system was already selected from this text (via
-// System::registerSystemText) before the session was built, so this is a
-// load-time guard that turns a corrupt embed into a clear error rather than a
-// downstream allocation surprise.
+/**
+ * @brief Re-parses a project's embedded system text as a load-time guard.
+ * The active system was already selected from this text, so this only turns a
+ * corrupt embed into a clear error instead of a downstream allocation surprise.
+ * @param[in] project [const PhoenixLoadData&] TODO
+ * @param[in,out] err [std::string&] TODO
+ * @return [bool] false with @p err set to the formatted diagnostics when it is invalid.
+ */
 bool validateEmbeddedSystem( const PhoenixLoadData& project, std::string& err ) {
     if ( project.system_definition.empty() ) return true;
     const std::string name = project.system_name.empty() ? "embedded system" : project.system_name;
@@ -62,7 +79,7 @@ bool validateEmbeddedSystem( const PhoenixLoadData& project, std::string& err ) 
     return true;
 }
 
-} // namespace
+}
 
 bool applyLoadedProject( SimulationSession& session, const ProjectDirective& directive, std::string& err,
                          std::vector<std::string>* log ) {
@@ -81,8 +98,6 @@ bool applyLoadedProjectData( SimulationSession& session, PhoenixLoadData& projec
         return false;
     }
 
-    // Validate the embedded system definition before applying anything. The
-    // system itself was selected from this text at launch.
     if ( !validateEmbeddedSystem( project, err ) ) return false;
 
     const auto note = [&]( const std::string& m ) {
@@ -90,8 +105,6 @@ bool applyLoadedProjectData( SimulationSession& session, PhoenixLoadData& projec
         else PHOENIX::print::warn( m );
     };
 
-    // Convert-on-mismatch: if the saved grid differs from this run's, interpolate
-    // (physical equivalence, not bit-exact).
     if ( !project.matrices.empty() && hasMismatchedGrid( project, system ) ) {
         const std::vector<int> want_N = { (int)system.p.N_c, (int)system.p.N_r };
         if ( !PhoenixProject::convertMatrices( project, DSL::precisionCeilingName( system.precision ),
@@ -101,8 +114,6 @@ bool applyLoadedProjectData( SimulationSession& session, PhoenixLoadData& projec
         note( "--project import: saved grid differs from the current run; matrices were interpolated (physical equivalence)" );
     }
 
-    // Replay: recompute from t=0. The config is already applied; just load the
-    // embedded timeline so the anchors re-fire.
     if ( directive.replay ) {
         if ( !project.timeline_json.empty() && system.timeline.events.empty() ) {
             if ( !system.timeline.loadFromString( project.timeline_json ) ) {
@@ -113,7 +124,6 @@ bool applyLoadedProjectData( SimulationSession& session, PhoenixLoadData& projec
         return true;
     }
 
-    // Resume (default): restore the clock + RNG stream + matrices.
     if ( !projectExcludes( directive, "state" ) && project.state.present ) {
         system.p.t        = (Type::real)project.state.t;
         system.iteration  = (Type::uint32)project.state.iteration;
@@ -133,9 +143,6 @@ bool applyLoadedProjectData( SimulationSession& session, PhoenixLoadData& projec
         for ( const auto& m : project.matrices ) {
             restoreStateMatrix( *solver, m );
         }
-        // The recorded execution plan is keyed by geometry; the grid is unchanged
-        // after a same-grid resume, so no re-record is needed. (convertMatrices
-        // does not change the run's grid.)
     }
 
     return true;
@@ -158,20 +165,16 @@ bool buildProjectSaveData( SimulationSession& session, PhoenixProfile profile, P
     data.execution_mode = executionModeName( system.execution_mode );
     data.rng_engine  = system.rng_engine;
     data.rng_seed    = system.random_seed;
-    // The matrices are archived in the run's chosen output container.
     data.matrix_format = system.filehandler.outputFiletype.empty() ? std::string( "npy" )
                                                                   : system.filehandler.outputFiletype;
 
-    // Embed the whole active system-definition text for exact
-    // provenance/reproduction. Every profile carries it.
     data.system_name = system.system_name.empty() ? System::activeSystemSourceName() : system.system_name;
     data.system_definition = System::activeSystemText();
     data.system_hash = PhoenixProject::hashSystem( data.system_definition );
 
-    // Config-only: no live state or matrices to capture.
     if ( profile == PhoenixProfile::ConfigOnly ) return true;
 
-    if ( !solver ) return true; // no state/matrices without a solver
+    if ( !solver ) return true;
 
     data.has_state  = true;
     data.t          = system.p.t;
@@ -179,11 +182,6 @@ bool buildProjectSaveData( SimulationSession& session, PhoenixProfile profile, P
     data.iteration  = system.iteration;
     data.rng_step   = (Type::uint32)solver->rngStep();
 
-    // Gather every matrix the run actually writes: the active, guard-allowed
-    // slots selected by `--output` (the `& output` set by default), complex and
-    // real, every allocated group. FFT scratch is included when its filter is
-    // scheduled; a scratch that was never allocated is skipped. This mirrors
-    // Solver::outputMatrices() so the archive reproduces the on-disk output set.
     MatrixContainer& mc = solver->matrix;
     const bool       fft_scheduled = system.fftScheduled();
 
@@ -221,7 +219,6 @@ bool buildProjectSaveData( SimulationSession& session, PhoenixProfile profile, P
         if ( !h.bound ) continue;
         const std::string& base = slot.output_name;
 
-        // FFT scratch/mask: a full-grid tagged buffer, not a subgrid DeviceMatrix.
         if ( h.tagged ) {
             if ( slot.fft_scratch && !fft_scheduled ) continue;
             if ( h.tagged->count() == 0 ) continue;
@@ -237,18 +234,17 @@ bool buildProjectSaveData( SimulationSession& session, PhoenixProfile profile, P
             continue;
         }
 
-        // Every allocated group (`KEY`, `KEY_1`, ...).
         if ( h.complex_mat ) {
             const Type::uint32 groups = h.complex_mat->matrixCount();
             for ( Type::uint32 g = 0; g < groups; ++g ) {
                 const std::string name = g == 0 ? base : base + "_" + std::to_string( g );
-                addComplex( name, h.complex_mat->getFullMatrix( /*sync=*/true, g ) );
+                addComplex( name, h.complex_mat->getFullMatrix( true, g ) );
             }
         } else if ( h.real_mat ) {
             const Type::uint32 groups = h.real_mat->matrixCount();
             for ( Type::uint32 g = 0; g < groups; ++g ) {
                 const std::string name = g == 0 ? base : base + "_" + std::to_string( g );
-                addReal( name, h.real_mat->getFullMatrix( /*sync=*/true, g ) );
+                addReal( name, h.real_mat->getFullMatrix( true, g ) );
             }
         }
     }
@@ -259,9 +255,6 @@ bool buildProjectSaveData( SimulationSession& session, PhoenixProfile profile, P
 
 std::vector<std::string> buildProjectDiff( const std::string& project_runstring,
                                            const std::string& current_runstring ) {
-    // Parse each runstring into key -> value lines (first token = key, rest =
-    // the value; a leading '-' flag has no value). Straightforward because a
-    // config.runstring is one directive per line.
     auto parse = []( const std::string& rs, std::map<std::string, std::string>& out ) {
         std::istringstream lines( rs );
         std::string        line;
@@ -270,7 +263,7 @@ std::vector<std::string> buildProjectDiff( const std::string& project_runstring,
             std::string        key, val;
             if ( !( iss >> key ) || key[0] == '#' ) continue;
             std::getline( iss, val );
-            if ( !val.empty() && val[0] == ' ' ) val.erase( 0, 1 ); // leading space after key
+            if ( !val.empty() && val[0] == ' ' ) val.erase( 0, 1 );
             out[key] = val;
         }
     };
@@ -296,5 +289,5 @@ std::vector<std::string> buildProjectDiff( const std::string& project_runstring,
     return diff;
 }
 
-} // namespace PHOENIX
+}
 

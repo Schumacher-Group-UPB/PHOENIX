@@ -1,3 +1,8 @@
+/**
+ * @file history_index.cpp
+ * @brief Header-only scanning of history files, plus the lazy and asynchronous frame loads.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/history/history_index.hpp"
@@ -19,13 +24,17 @@
 namespace PHOENIX::Gui {
 
 namespace {
-// Sane cap for a history frame's element count (product of the file-header
-// dimensions). Grids beyond ~8192² are not a supported use case, and the value
-// guards against a crafted/corrupt header forcing a multi-GB allocation.
-constexpr size_t kMaxFrameElements = 8192ull * 8192ull;
+constexpr size_t kMaxFrameElements = 8192ull * 8192ull; ///< Upper bound on a frame's element count. Guards a crafted or corrupt header that would otherwise force a multi-GB allocation; grids beyond roughly 8192² are not a supported use case.
 
-// Parse the first line of a PHOENIX .txt matrix file:
-//   # SIZE <Nc> <Nr> LX <Lx> LY <Ly> DX <dx> DY <dy> TIME <t> [OSC ...] :: PHOENIX_ MATRIX
+/**
+ * @brief Parses the `# SIZE <Nc> <Nr> LX … TIME <t> :: PHOENIX_MATRIX` header line.
+ * Integers go through from_chars rather than atoi, so garbage such as
+ * "SIZE 12abc 4" is rejected instead of silently truncated, and both the
+ * dimensions and the resulting element count are capped.
+ * @param[in] line [const std::string&] TODO
+ * @param[in,out] out [HistoryFrame&] TODO
+ * @return [bool] false when the line is not a usable header.
+ */
 bool parseHeaderLine( const std::string& line, HistoryFrame& out ) {
     std::istringstream iss( line );
     std::vector<std::string> tok;
@@ -33,8 +42,6 @@ bool parseHeaderLine( const std::string& line, HistoryFrame& out ) {
     while ( iss >> word ) tok.push_back( word );
     if ( tok.size() < 9 || tok[0] != "#" || tok[1] != "SIZE" ) return false;
 
-    // Strict integer parse (rejects garbage like "SIZE 12abc 4" that atoi would
-    // silently accept) plus an allocation cap.
     const auto parseInt = []( const std::string& s, int& out ) {
         int v = 0;
         const auto res = std::from_chars( s.data(), s.data() + s.size(), v );
@@ -57,7 +64,7 @@ bool parseHeaderLine( const std::string& line, HistoryFrame& out ) {
     }
     return true;
 }
-} // namespace
+}
 
 int HistoryIndex::scan( const std::string& dir, double Lx, double Ly, double dx, double dy ) {
     frames_.clear();
@@ -72,7 +79,6 @@ int HistoryIndex::scan( const std::string& dir, double Lx, double Ly, double dx,
         const std::string ext = PHOENIX::Output::toLowerCopy( p.extension().string() );
         if ( ext != ".txt" && ext != ".npy" && ext != ".ash" ) continue;
 
-        // Shape (and, for a binary file, complexity) comes from the header only.
         HistoryFrame fr;
         fr.path = p.string();
         PHOENIX::Output::MatrixProbe probe;
@@ -83,8 +89,6 @@ int HistoryIndex::scan( const std::string& dir, double Lx, double Ly, double dx,
         if ( fr.Nc <= 0 || fr.Nr <= 0 ) continue;
         if ( (size_t)fr.Nc * (size_t)fr.Nr > kMaxFrameElements ) continue;
 
-        // A text file carries geometry + time in its header; a binary file has
-        // neither, so use the caller's grid geometry and the filename time.
         if ( ext == ".txt" ) {
             std::ifstream f( p );
             if ( f.is_open() ) {
@@ -99,14 +103,12 @@ int HistoryIndex::scan( const std::string& dir, double Lx, double Ly, double dx,
             fr.dy = dy;
         }
 
-        // Key from the filename: "<key>_<time>", where <time> is a number.
-        // Keys themselves may contain underscores, so split at the LAST '_'.
         const std::string stem = p.stem().string();
         const size_t us = stem.rfind( '_' );
         if ( us == std::string::npos ) continue;
         char* endp = nullptr;
         const double t_suffix = std::strtod( stem.c_str() + us + 1, &endp );
-        if ( endp == stem.c_str() + us + 1 || *endp != '\0' ) continue; // not a time suffix
+        if ( endp == stem.c_str() + us + 1 || *endp != '\0' ) continue;
         fr.key = stem.substr( 0, us );
         if ( ext != ".txt" ) fr.t = t_suffix;
 
@@ -149,20 +151,25 @@ const HistoryFrame* HistoryIndex::frameAt( const std::string& key, int index ) c
 
 bool HistoryIndex::loadFrame( const FileHandler& fh, const HistoryFrame& f, std::vector<Type::complex>& out ) const {
     const size_t n = (size_t)f.Nc * (size_t)f.Nr;
-    if ( n == 0 || n > kMaxFrameElements ) return false; // header already caps, defensive
+    if ( n == 0 || n > kMaxFrameElements ) return false;
     out.resize( n );
     return fh.loadMatrixFromFile( f.path, out.data() );
 }
 
 namespace {
-// A ready future carrying ok=false, for the guard-failure path of requestFrame.
+/**
+ * @brief Returns a ready future carrying a failed load result.
+ * Lets requestFrame() report a guard failure without making the caller branch on
+ * a different return type; the promise is fulfilled before the future is used.
+ * @return [std::shared_future<std::shared_ptr<const FileHandler::LoadResult>>] TODO
+ */
 std::shared_future<std::shared_ptr<const FileHandler::LoadResult>> failedLoad() {
     std::promise<std::shared_ptr<const FileHandler::LoadResult>> p;
     auto future = p.get_future().share();
-    p.set_value( std::make_shared<FileHandler::LoadResult>() ); // ok = false
+    p.set_value( std::make_shared<FileHandler::LoadResult>() );
     return future;
 }
-} // namespace
+}
 
 std::shared_future<std::shared_ptr<const FileHandler::LoadResult>>
 HistoryIndex::requestFrame( const FileHandler& fh, const HistoryFrame& f ) const {
@@ -184,6 +191,6 @@ void HistoryIndex::prefetchFrames( const FileHandler& fh, const std::vector<cons
     fh.prefetchMatrices( paths, n );
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

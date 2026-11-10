@@ -1,3 +1,8 @@
+/**
+ * @file stencil_emitter.cpp
+ * @brief Expands built-in stencil calls in a DSL body into explicit neighbour reads.
+ */
+
 #include "dsl/stencil_emitter.hpp"
 
 #include <algorithm>
@@ -11,11 +16,9 @@ namespace PHOENIX::DSL {
 
 namespace {
 
-// ---------------------------------------------------------------------------
-// Registry
-// ---------------------------------------------------------------------------
-
-/** @brief How a group of equivalent neighbours is grouped in the emitted text. */
+/**
+ * @brief How a group of equivalent neighbours is grouped in the emitted text.
+ */
 enum class Symmetry {
     Single, ///< the centre cell
     PairX,  ///< (i - dj, i + dj) along the column axis
@@ -26,38 +29,37 @@ enum class Symmetry {
 /**
  * @brief One stencil coefficient group.
  *
- * The weight of every cell in the group is
- * @code
- *   ( nx / dx_num ) * one_over_dx2 + ( ny / dy_num ) * one_over_dy2
- * @endcode
- * with the rationals kept as integers so the emitted literals are exact small
- * integer ratios (precision-flexible: `2.0 * one_over_dx2 / 3.0` stays fp32 on
- * an fp32 run and fp64 on an fp64 run).
+ * Its weight is `(nx / dx) * one_over_dx2 + (ny / dy) * one_over_dy2`. The rationals are
+ * kept as integer numerator and denominator so the emitted literals are exact small
+ * integer ratios and stay precision-flexible.
  */
 struct Group {
     int di = 0;              ///< row offset (y), >= 0
     int dj = 0;              ///< column offset (x), >= 0
     int nx = 0, dx = 1;      ///< x weight numerator / denominator
     int ny = 0, dy = 1;      ///< y weight numerator / denominator
-    Symmetry symmetry = Symmetry::Single;
+    Symmetry symmetry = Symmetry::Single; ///< TODO
     const char* scalar = nullptr; ///< use this built-in scalar instead of the rational weight
 };
 
-/** @brief One concrete built-in stencil. */
+/**
+ * @brief One concrete built-in stencil.
+ */
 struct Spec {
-    const char* name = "";
+    const char* name = ""; ///< TODO
     int radius = 1;          ///< max |offset| (halo rings the stencil consumes)
     int order = 2;           ///< formal order of accuracy
     bool mixed = false;      ///< 2D mixed derivative (special emitter)
     bool mixed_dydx = false; ///< mixed derivative grouping (y-then-x)
-    std::vector<Group> groups;
+    std::vector<Group> groups; ///< TODO
 };
 
+/**
+ * @brief The built-in stencil table.
+ * @return [const std::vector<Spec>&] TODO
+ */
 const std::vector<Spec>& baseSpecs() {
     static const std::vector<Spec> specs = {
-        // ---- 2D Laplacians -------------------------------------------------
-        // 5-point cross. Centre via the pre-existing composed scalar so a
-        // migrated body is textually identical to the historical inline code.
         { .name = "derivative_stencil_2d_5cell", .radius = 1, .order = 2,
           .groups = {
               { .di = 0, .dj = 0, .nx = -2, .dx = 1, .ny = -2, .dy = 1,
@@ -68,9 +70,6 @@ const std::vector<Spec>& baseSpecs() {
                 .symmetry = Symmetry::PairX },
           } },
 
-        // 3x3 isotropic 9-point: (5A-B)/6 on x, (5B-A)/6 on y, (A+B)/12 on
-        // the corners, -(5/3)(A+B) on the centre. Second order (the symbol's
-        // leading error is h^2/12 * k^4), but isotropic on a square grid.
         { .name = "derivative_stencil_2d_9cell", .radius = 1, .order = 2,
           .groups = {
               { .di = 0, .dj = 0, .nx = -5, .dx = 3, .ny = -5, .dy = 3,
@@ -83,8 +82,6 @@ const std::vector<Spec>& baseSpecs() {
                 .symmetry = Symmetry::Quad },
           } },
 
-        // 9-cell "plus", fourth order: the 5-point 1D formula applied per
-        // axis (5 + 5 - 1 = 9 cells). Radius 2.
         { .name = "derivative_stencil_2d_9cell_4th", .radius = 2, .order = 4,
           .groups = {
               { .di = 0, .dj = 0, .nx = -5, .dx = 2, .ny = -5, .dy = 2,
@@ -99,7 +96,6 @@ const std::vector<Spec>& baseSpecs() {
                 .symmetry = Symmetry::PairY },
           } },
 
-        // ---- 1D second derivatives (true d2/dx2 or d2/dy2) -----------------
         { .name = "derivative_stencil_1d_x_3cell", .radius = 1, .order = 2,
           .groups = {
               { .di = 0, .dj = 0, .nx = -2, .dx = 1, .ny = 0, .dy = 1,
@@ -133,10 +129,6 @@ const std::vector<Spec>& baseSpecs() {
                 .symmetry = Symmetry::PairY },
           } },
 
-        // ---- 2D mixed derivative (radius 1) --------------------------------
-        // (u_++ + u_-- - u_+- - u_-+) / (4 dx dy), grouped x-then-y (dxdy) or
-        // y-then-x (dydx). The two are algebraically identical; the grouping
-        // lets a body reproduce a specific floating-point op order.
         { .name = "mixed_derivative_2d_dxdy", .radius = 1, .order = 2,
           .mixed = true, .mixed_dydx = false },
         { .name = "mixed_derivative_2d_dydx", .radius = 1, .order = 2,
@@ -145,16 +137,33 @@ const std::vector<Spec>& baseSpecs() {
     return specs;
 }
 
+/**
+ * @brief Finds the built-in spec called @p name, or null.
+ * @param[in] name [const std::string&] TODO
+ * @return [const Spec*] TODO
+ */
 const Spec* findBase( const std::string& name ) {
     for ( const Spec& s : baseSpecs() )
         if ( name == s.name ) return &s;
     return nullptr;
 }
 
+/**
+ * @brief True when @p s begins with @p p.
+ * @param[in] s [const std::string&] TODO
+ * @param[in] p [const std::string&] TODO
+ * @return [bool] TODO
+ */
 bool startsWith( const std::string& s, const std::string& p ) {
     return s.size() >= p.size() && s.compare( 0, p.size(), p ) == 0;
 }
 
+/**
+ * @brief Canonicalises a Hamiltonian selector.
+ * @param[in] selector [const std::string&] TODO
+ * @throws std::runtime_error TODO
+ * @return [std::string] TODO
+ */
 std::string canonicalSelectorOrThrow( const std::string& selector ) {
     const std::string c = canonicalHamiltonianStencil( selector );
     if ( c.empty() )
@@ -163,28 +172,37 @@ std::string canonicalSelectorOrThrow( const std::string& selector ) {
     return c;
 }
 
+/**
+ * @brief The base-name suffix for a canonical @p selector.
+ * @param[in] selector [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string baseSuffix( const std::string& selector ) {
     if ( selector == "5cell" ) return "_5cell";
     if ( selector == "9cell" ) return "_9cell";
     return "_9cell_4th";
 }
 
+/**
+ * @brief The spec a call name resolves to, plus whether it carries a prefactor.
+ */
 struct Resolved {
-    const Spec* spec = nullptr;
-    bool hamiltonian = false;
+    const Spec* spec = nullptr; ///< TODO
+    bool hamiltonian = false; ///< TODO
 };
 
 /**
- * @brief Resolve a call name to a base spec.
- *
- * `hamilton_2d` / `hamiltonian_2d` (generic) -> the selected 2D Laplacian with
- * `hamiltonian = true`; `hamilton_2d_<s>` -> the same concrete Laplacian with
- * the prefactor wrapper. Concrete `derivative_stencil_*` names are exact.
+ * @brief Resolves a call name to a base spec.
+ * @param[in] name [const std::string&] TODO
+ * @param[in] selector [const std::string&] Runtime selection of the 2D Laplacian variant.
+ * @return [Resolved] The spec and whether the call carries the Hamiltonian prefactor.
+ * @note `hamilton_2d` and `hamiltonian_2d` are generic and expand through @p selector;
+ *       `hamilton_2d_<s>` names a concrete Laplacian with the prefactor wrapper, and the
+ *       concrete `derivative_stencil_*` names are exact.
  */
 Resolved resolveSpec( const std::string& name, const std::string& selector ) {
     if ( const Spec* s = findBase( name ) ) return { s, false };
 
-    // Generic Laplacian: expanded through the runtime selector.
     if ( name == "derivative_stencil_2d" ) {
         const Spec* s = findBase( "derivative_stencil_2d" + baseSuffix( canonicalSelectorOrThrow( selector ) ) );
         return { s, false };
@@ -210,10 +228,11 @@ Resolved resolveSpec( const std::string& name, const std::string& selector ) {
     return { s, hamiltonian };
 }
 
-// ---------------------------------------------------------------------------
-// Text helpers
-// ---------------------------------------------------------------------------
-
+/**
+ * @brief Copy of @p s without leading or trailing whitespace.
+ * @param[in] s [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string trim( const std::string& s ) {
     const std::size_t a = s.find_first_not_of( " \t\r\n" );
     if ( a == std::string::npos ) return {};
@@ -221,6 +240,11 @@ std::string trim( const std::string& s ) {
     return s.substr( a, b - a + 1 );
 }
 
+/**
+ * @brief True when @p s is a valid C identifier.
+ * @param[in] s [const std::string&] TODO
+ * @return [bool] TODO
+ */
 bool isIdentifier( const std::string& s ) {
     if ( s.empty() ) return false;
     if ( !( std::isalpha( static_cast<unsigned char>( s[0] ) ) || s[0] == '_' ) ) return false;
@@ -229,10 +253,26 @@ bool isIdentifier( const std::string& s ) {
     return true;
 }
 
+/**
+ * @brief True for the first character of a C identifier.
+ * @param[in] c [unsigned char] TODO
+ * @return [bool] TODO
+ */
 bool isIdentStart( unsigned char c ) { return std::isalpha( c ) || c == '_'; }
+/**
+ * @brief True for any subsequent character of a C identifier.
+ * @param[in] c [unsigned char] TODO
+ * @return [bool] TODO
+ */
 bool isIdentChar( unsigned char c ) { return std::isalnum( c ) || c == '_'; }
 
-/** @brief One coefficient term: `n/d * name`. */
+/**
+ * @brief One coefficient term: `n/d * name`.
+ * @param[in] n [int] TODO
+ * @param[in] d [int] TODO
+ * @param[in] name [const char*] TODO
+ * @return [std::string] TODO
+ */
 std::string rationalTerm( int n, int d, const char* name ) {
     if ( n == 0 ) return {};
     std::string s;
@@ -246,7 +286,12 @@ std::string rationalTerm( int n, int d, const char* name ) {
     return s;
 }
 
-/** @brief Weight expression for a group; adds the scalars it reads to @p scalars. */
+/**
+ * @brief Weight expression for a group; adds the scalars it reads to @p scalars.
+ * @param[in] g [const Group&] TODO
+ * @param[in,out] scalars [std::set<std::string>&] TODO
+ * @return [std::string] TODO
+ */
 std::string weightExpr( const Group& g, std::set<std::string>& scalars ) {
     if ( g.scalar ) {
         scalars.insert( g.scalar );
@@ -262,7 +307,11 @@ std::string weightExpr( const Group& g, std::set<std::string>& scalars ) {
     return "(" + a + " + " + b + ")";
 }
 
-/** @brief ` + <k> * row_stride` / ` - <k> * row_stride` / "" for k == 0. */
+/**
+ * @brief ` + <k> * row_stride` / ` - <k> * row_stride` / "" for k == 0.
+ * @param[in] di [int] TODO
+ * @return [std::string] TODO
+ */
 std::string rowOffset( int di ) {
     if ( di == 0 ) return {};
     const int mag = di < 0 ? -di : di;
@@ -270,17 +319,35 @@ std::string rowOffset( int di ) {
     return ( di > 0 ? " + " : " - " ) + text;
 }
 
-/** @brief ` + <k>` / ` - <k>` / "" for k == 0. */
+/**
+ * @brief ` + <k>` / ` - <k>` / "" for k == 0.
+ * @param[in] dj [int] TODO
+ * @return [std::string] TODO
+ */
 std::string colOffset( int dj ) {
     if ( dj == 0 ) return {};
     return ( dj > 0 ? " + " : " - " ) + std::to_string( dj < 0 ? -dj : dj );
 }
 
+/**
+ * @brief One indexed cell read: `buf[idx + row offset + column offset]`.
+ * @param[in] buf [const std::string&] TODO
+ * @param[in] idx [const std::string&] TODO
+ * @param[in] di [int] TODO
+ * @param[in] dj [int] TODO
+ * @return [std::string] TODO
+ */
 std::string cell( const std::string& buf, const std::string& idx, int di, int dj ) {
     return buf + "[" + idx + rowOffset( di ) + colOffset( dj ) + "]";
 }
 
-/** @brief The neighbour expression a group multiplies by its weight. */
+/**
+ * @brief The neighbour expression a group multiplies by its weight.
+ * @param[in] buf [const std::string&] TODO
+ * @param[in] idx [const std::string&] TODO
+ * @param[in] g [const Group&] TODO
+ * @return [std::string] TODO
+ */
 std::string neighbourExpr( const std::string& buf, const std::string& idx, const Group& g ) {
     switch ( g.symmetry ) {
         case Symmetry::Single:
@@ -296,7 +363,14 @@ std::string neighbourExpr( const std::string& buf, const std::string& idx, const
     return {};
 }
 
-/** @brief The 2D Laplacian expression for a concrete spec. */
+/**
+ * @brief The 2D Laplacian expression for a concrete spec.
+ * @param[in] spec [const Spec&] TODO
+ * @param[in] buf [const std::string&] TODO
+ * @param[in] idx [const std::string&] TODO
+ * @param[in,out] scalars [std::set<std::string>&] TODO
+ * @return [std::string] TODO
+ */
 std::string laplacianExpr( const Spec& spec, const std::string& buf, const std::string& idx,
                            std::set<std::string>& scalars ) {
     std::string expr;
@@ -308,7 +382,14 @@ std::string laplacianExpr( const Spec& spec, const std::string& buf, const std::
     return expr;
 }
 
-/** @brief The mixed-derivative expression; adds dx/dy to @p scalars. */
+/**
+ * @brief The mixed-derivative expression; adds dx/dy to @p scalars.
+ * @param[in] spec [const Spec&] TODO
+ * @param[in] buf [const std::string&] TODO
+ * @param[in] idx [const std::string&] TODO
+ * @param[in,out] scalars [std::set<std::string>&] TODO
+ * @return [std::string] TODO
+ */
 std::string mixedExpr( const Spec& spec, const std::string& buf, const std::string& idx,
                        std::set<std::string>& scalars ) {
     scalars.insert( "dx" );
@@ -325,10 +406,11 @@ std::string mixedExpr( const Spec& spec, const std::string& buf, const std::stri
     return "cdiv_scalar(" + diff + ", 4.0 * dx * dy)";
 }
 
-// ---------------------------------------------------------------------------
-// Argument parsing
-// ---------------------------------------------------------------------------
-
+/**
+ * @brief Splits a call's argument list on top-level commas.
+ * @param[in] inside [const std::string&] TODO
+ * @return [std::vector<std::string>] TODO
+ */
 std::vector<std::string> splitArguments( const std::string& inside ) {
     std::vector<std::string> out;
     std::string cur;
@@ -360,19 +442,18 @@ std::vector<std::string> splitArguments( const std::string& inside ) {
     return out;
 }
 
-// ---------------------------------------------------------------------------
-// Body scanner
-// ---------------------------------------------------------------------------
-
-/**
- * @brief Walk a body, calling @p onCall for every built-in stencil call.
- *
- * The callback receives the call name and its trimmed arguments, and returns
- * the replacement expression (empty means "leave the call untouched"). Comments,
- * string/char literals and `.member` accesses are skipped, exactly like
- * rewriteKernelAccessors().
- */
 template <typename F>
+/**
+ * @brief Walks @p body, calling @p onCall for every built-in stencil call.
+ * @tparam F TODO
+ * @param[in] body [const std::string&] TODO
+ * @param[in] selector [const std::string&] TODO
+ * @param[in] onCall [F&&] Receives the call name, its resolved spec and its trimmed arguments,
+ *        and returns the replacement expression; empty leaves the call untouched.
+ * @return [std::string] TODO
+ * @note Comments, string and char literals and `.member` accesses are skipped, the same
+ *       rule rewriteKernelAccessors() follows.
+ */
 std::string scanBody( const std::string& body, const std::string& selector, F&& onCall ) {
     std::string out;
     out.reserve( body.size() + 64 );
@@ -439,6 +520,14 @@ std::string scanBody( const std::string& body, const std::string& selector, F&& 
     return out;
 }
 
+/**
+ * @brief Requires exactly @p want arguments.
+ * @param[in] name [const std::string&] TODO
+ * @param[in] args [const std::vector<std::string>&] TODO
+ * @param[in] want [std::size_t] TODO
+ * @param[in] signature [const char*] The expected call shape, quoted in the error.
+ * @throws std::runtime_error TODO
+ */
 void requireArity( const std::string& name, const std::vector<std::string>& args, std::size_t want,
                    const char* signature ) {
     if ( args.size() != want )
@@ -446,6 +535,12 @@ void requireArity( const std::string& name, const std::vector<std::string>& args
                                   " argument(s): " + signature );
 }
 
+/**
+ * @brief Requires a buffer name followed by a non-empty index argument.
+ * @param[in] name [const std::string&] TODO
+ * @param[in] args [const std::vector<std::string>&] TODO
+ * @throws std::runtime_error TODO
+ */
 void requireBufferAndIndex( const std::string& name, const std::vector<std::string>& args ) {
     if ( args.empty() || !isIdentifier( args[0] ) )
         throw std::runtime_error( "stencil emitter: '" + name +
@@ -454,11 +549,7 @@ void requireBufferAndIndex( const std::string& name, const std::vector<std::stri
         throw std::runtime_error( "stencil emitter: '" + name + "': missing the cell index argument" );
 }
 
-} // namespace
-
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
+}
 
 const std::vector<std::string>& hamiltonianStencilNames() {
     static const std::vector<std::string> names = { "5cell", "9cell", "9cell4th" };
@@ -487,8 +578,6 @@ bool isStencilFunction( const std::string& name ) {
 
 int stencilRadius( const std::string& name ) {
     if ( const Spec* s = findBase( name ) ) return s->radius;
-    // A generic name selects one of the 2D variants; report the largest radius
-    // so callers that only need a conservative bound stay correct.
     if ( name == "derivative_stencil_2d" || startsWith( name, "hamilton_2d" ) ||
          startsWith( name, "hamiltonian_2d" ) )
         return 2;
@@ -496,8 +585,6 @@ int stencilRadius( const std::string& name ) {
 }
 
 StencilExpansion expandStencilCalls( const std::string& body, const std::string& hamiltonian_stencil ) {
-    // Validate the selector even when the body has no generic call: a typo in
-    // --solver hamilton should fail loudly, not silently select the default.
     canonicalSelectorOrThrow( hamiltonian_stencil );
 
     std::set<std::string> scalars;
@@ -550,15 +637,11 @@ bool usesStencilFunction( const std::string& body ) {
 }
 
 std::string zeroStencilCalls( const std::string& body, const std::string& hamiltonian_stencil ) {
-    // Validate the selector even when the body has no generic call: a typo in
-    // --solver hamilton should fail loudly, not silently select the default.
     canonicalSelectorOrThrow( hamiltonian_stencil );
 
     return scanBody(
         body, hamiltonian_stencil,
         [&]( const std::string& name, const Resolved& r, const std::vector<std::string>& args ) -> std::string {
-            // Same arity/argument checks as the real expansion, so a malformed
-            // call fails identically in both modes.
             if ( r.spec->mixed ) {
                 requireArity( name, args, 2, "(buffer, index)" );
             } else {
@@ -568,8 +651,6 @@ std::string zeroStencilCalls( const std::string& body, const std::string& hamilt
             requireBufferAndIndex( name, args );
             const std::string& buf = args[0];
             const std::string idx = args[1].empty() ? std::string( "i" ) : args[1];
-            // A complex zero of the buffer's own element type: no neighbour
-            // read, no precision-typed literal.
             return "(" + buf + "[" + idx + "] - " + buf + "[" + idx + "])";
         } );
 }
@@ -605,8 +686,6 @@ std::string zeroNeighbourReads( const std::string& body, const std::vector<std::
             p = end;
             continue;
         }
-        // A `.member` access is never a buffer read: copy the dot and the member
-        // name verbatim so a member named like a buffer is not rewritten.
         if ( c == '.' ) {
             out.push_back( c );
             ++p;
@@ -652,4 +731,4 @@ std::string zeroNeighbourReads( const std::string& body, const std::vector<std::
     return out;
 }
 
-} // namespace PHOENIX::DSL
+}

@@ -1,3 +1,8 @@
+/**
+ * @file active_system.cpp
+ * @brief Resolution, caching and versioning of the process-global active system.
+ */
+
 #include "system/definition/active_system.hpp"
 
 #include <filesystem>
@@ -11,22 +16,33 @@
 
 namespace {
 
+/**
+ * @brief TODO
+ */
 struct ActiveSystemStorage {
-    PHOENIX::System::SystemDocument document;
-    std::string source_name;
-    std::string text; // raw source the document was parsed from
-    bool loaded = false;
-    int version = 0;
-    // In-memory system texts registered by a .phoenix import, keyed by the
-    // name/path the runstring uses for `--system`.
-    std::map<std::string, std::string> registered;
+    PHOENIX::System::SystemDocument document; ///< TODO
+    std::string source_name; ///< TODO
+    std::string text; ///< raw source the document was parsed from
+    bool loaded = false; ///< TODO
+    int version = 0; ///< TODO
+    std::map<std::string, std::string> registered; ///< Texts registered by a .phoenix import, keyed by the name/path the runstring uses for `--system`.
 };
 
+/**
+ * @brief The single storage instance shared by every accessor in this file.
+ * @return [ActiveSystemStorage&] TODO
+ */
 ActiveSystemStorage& storage() {
     static ActiveSystemStorage s;
     return s;
 }
 
+/**
+ * @brief Reads a whole file as binary text.
+ * @param[in] path [const std::string&] TODO
+ * @throws std::runtime_error TODO
+ * @return [std::string] TODO
+ */
 std::string readFile( const std::string& path ) {
     std::ifstream file( path, std::ios::binary );
     if ( !file )
@@ -36,7 +52,7 @@ std::string readFile( const std::string& path ) {
     return ss.str();
 }
 
-} // namespace
+}
 
 namespace PHOENIX::System {
 
@@ -48,8 +64,6 @@ void selectActiveSystem( const std::string& name_or_path ) {
 
     std::string text;
     std::string source = name_or_path;
-    // A text registered by a .phoenix import wins over a built-in or a
-    // same-named file, so the project reproduces its exact system.
     const auto reg = s.registered.find( name_or_path );
     if ( reg != s.registered.end() ) {
         text = reg->second;
@@ -66,10 +80,6 @@ void selectActiveSystem( const std::string& name_or_path ) {
                                   "; or pass a path to a .system file)." );
     }
 
-    // Re-selecting the same source with the same text is a no-op: it is
-    // immutable, and avoiding the version bump keeps ParameterRegistry::all()
-    // from rebuilding when the GUI validates a candidate runstring for the
-    // running system.
     if ( s.loaded && s.source_name == source && s.text == text )
         return;
 
@@ -128,4 +138,4 @@ int activeSystemVersion() {
     return s.version;
 }
 
-} // namespace PHOENIX::System
+}

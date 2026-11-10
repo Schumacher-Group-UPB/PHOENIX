@@ -1,3 +1,8 @@
+/**
+ * @file explicit_mp.cpp
+ * @brief Fixed-step midpoint Runge-Kutta tableau and its solver registration.
+ */
+
 #include "solver/iterator/midpoint.cuh"
 #include "solver/solver_factory.hpp"
 
@@ -19,4 +24,4 @@ MidPoint::MidPoint( SystemParameters& system ) : Solver( system ) {
 
 REGISTER_SOLVER( "MP", MidPoint, false, "MidPoint" );
 
-} // namespace PHOENIX
+}

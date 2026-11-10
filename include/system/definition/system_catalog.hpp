@@ -4,20 +4,9 @@
  * @file system_catalog.hpp
  * @brief The catalogue of selectable system definitions.
  *
- * The catalogue is the single list the Setup window's system picker renders: the
- * embedded built-ins (always present, in selection order) plus every external
- * `.system` file the user has loaded, either from the command line
- * (`--system <path>`, registered by noteActive) or from the picker itself
- * (addFile). Each entry keeps the parsed document and the raw source text so the
- * picker can show diagnostics and the `.phoenix` writer can embed the exact
- * definition.
- *
- * `selection` is the token that goes after `--system` — a built-in name or an
- * external file path; `label` is the human-readable name shown in the picker
- * (the document's declared `-- System --` name when present, otherwise the file
- * stem). Parsing happens once, at load time: nothing here is on the hot path.
- *
- * Host-only and backend-neutral.
+ * The single list the Setup window's system picker renders: the embedded built-ins plus
+ * every external `.system` file loaded. Each entry keeps its parsed document and raw source
+ * so the `.phoenix` writer can embed the exact definition.
  */
 
 #include <string>
@@ -27,7 +16,9 @@
 
 namespace PHOENIX::System {
 
-/** @brief One selectable system definition. */
+/**
+ * @brief One selectable system definition.
+ */
 struct SystemCatalogEntry {
     std::string selection;   ///< Token for `--system` (built-in name or file path).
     std::string label;       ///< Display name for the picker (the document's `title` when set).
@@ -43,40 +34,53 @@ struct SystemCatalogEntry {
 
 /**
  * @brief An ordered list of available systems.
- *
- * The built-ins are seeded by the constructor and `reset()` and are never
- * removed; external entries append after them. Owned by the GUI (one per
- * application session) so it survives the session relaunch a system switch
- * performs.
+ * @note Built-ins are seeded by the constructor and `reset()` and are never removed;
+ * external entries append after them. Owned by the GUI so it survives a system switch.
  */
 class SystemCatalog {
    public:
-    /** @brief Construct and seed the built-in entries. */
+    /**
+     * @brief Construct and seed the built-in entries.
+     */
     SystemCatalog();
 
-    /** @brief Forget every external entry and re-seed the built-ins. */
+    /**
+     * @brief Clears the list and re-seeds the built-ins, parsing each one.
+     */
     void reset();
 
-    /** @brief The ordered entries. */
+    /**
+     * @brief The ordered entries.
+     * @return [const std::vector<SystemCatalogEntry>&] TODO
+     */
     const std::vector<SystemCatalogEntry>& entries() const { return entries_; }
 
-    /** @brief Index of the entry whose `selection` equals `selection`, or -1. */
+    /**
+     * @brief Index of the entry whose `selection` equals `selection`, or -1.
+     * @param[in] selection [const std::string&] TODO
+     * @return [int] TODO
+     */
     int indexOf( const std::string& selection ) const;
 
     /**
-     * @brief Read + parse an external system file and register it.
-     *
-     * Replaces an entry with the same path.
-     * @return false and fills `err` with the rendered diagnostics when the file
-     *         cannot be read or does not parse; no entry is added in that case,
-     *         so the picker never lists an unusable system.
+     * @brief Read and parse an external system file, replacing an entry with the same path.
+     * @param[in] path [const std::string&] TODO
+     * @param[in,out] err [std::string&] TODO
+     * @return [bool] false, with @p err carrying the diagnostics, when the file cannot be read or
+     * does not parse; no entry is added then, so the picker never lists an unusable system.
      */
     bool addFile( const std::string& path, std::string& err );
 
     /**
      * @brief Make sure the currently active system is listed and its text is current.
-     * Called once per launched session so a `--system <path>` (or a `.phoenix`
-     * embedded definition registered under a name) appears in the picker.
+     * An existing entry keeps its place but gets the new source text, because a
+     * `.phoenix` import can register an embedded definition under a name that a
+     * built-in or a same-named file already occupies, and the picker must embed the
+     * text that is actually active.
+     * @param[in] selection [const std::string&] TODO
+     * @param[in] text [const std::string&] TODO
+     * @note Called once per launched session, so a `--system <path>` or an embedded
+     * definition appears in the picker.
      */
     void noteActive( const std::string& selection, const std::string& text );
 
@@ -84,4 +88,5 @@ class SystemCatalog {
     std::vector<SystemCatalogEntry> entries_; ///< The ordered entries.
 };
 
-} // namespace PHOENIX::System
+}
+

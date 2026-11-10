@@ -1,3 +1,8 @@
+/**
+ * @file emitter.cpp
+ * @brief Resolves, substitutes and wraps a DSL body into a complete kernel.
+ */
+
 #include <map>
 #include <vector>
 #include <cctype>
@@ -14,6 +19,11 @@ namespace PHOENIX::DSL {
 
 namespace {
 
+/**
+ * @brief Appends one human-readable binding line to @p out.
+ * @param[in,out] out [std::string&] TODO
+ * @param[in] b [const Binding&] TODO
+ */
 void appendBindingLine( std::string& out, const Binding& b ) {
     out += "  ";
     out += b.name;
@@ -48,14 +58,19 @@ void appendBindingLine( std::string& out, const Binding& b ) {
     out += '\n';
 }
 
-} // namespace
+}
 
 namespace {
 
-// True when `hay` contains `needle` as a whole identifier, not as part of a
-// longer one. Required, not pedantry: `pump_amp` is a prefix of
-// `pump_amp_next`, so a plain substring search would mark the shorter binding
-// used whenever the longer one is.
+/**
+ * @brief True when @p hay contains @p needle as a whole identifier.
+ * Whole-identifier matching is required, not pedantry: `pump_amp` is a prefix of
+ * `pump_amp_next`, so a plain substring search would mark the shorter binding used
+ * whenever the longer one appears.
+ * @param[in] hay [const std::string&] TODO
+ * @param[in] needle [const std::string&] TODO
+ * @return [bool] TODO
+ */
 bool containsToken( const std::string& hay, const std::string& needle ) {
     if ( needle.empty() ) return false;
     const auto ident = []( char c ) { return std::isalnum( (unsigned char)c ) || c == '_'; };
@@ -68,43 +83,35 @@ bool containsToken( const std::string& hay, const std::string& needle ) {
     return false;
 }
 
-// The body with its `#if <SYMBOL>` / `#elif <SYMBOL>` / `#else` / `#endif`
-// blocks resolved against the baked flag values.
-//
-// This has to happen here rather than being left to the downstream compiler:
-// the flags are emitted as `#define PHOENIX_USE_* 0|1`, so the disabled text is
-// still PRESENT in the emitted source and only disappears inside slangc/NVRTC.
-// Anything that wants to know what the kernel really touches has to resolve
-// them itself.
-//
-// The grammar is deliberately only what the DSL bodies use: a bare symbol
-// condition per branch, an optional #elif/#else, and #endif. No expressions. An
-// unknown symbol counts as false, matching the C preprocessor. #elif is what
-// makes the backend-specialized sections work: `#if PHOENIX_TARGET_CUDA ...
-// #elif PHOENIX_TARGET_VULKAN ... #else ... #endif`.
+/**
+ * @brief Rewrites @p body with its `#if` / `#elif` / `#else` / `#endif` blocks resolved.
+ * This cannot be left to the downstream compiler: the flags are emitted as
+ * `#define PHOENIX_USE_* 0|1`, so disabled text is still present in the emitted source
+ * and only disappears inside slangc/NVRTC, while usage analysis has to know what the
+ * kernel really touches. Only a bare symbol condition per branch is supported — no
+ * expressions — which is all the bodies use and what makes the backend-specialised
+ * `#if ... #elif ... #else` sections work.
+ * @param[in] body [const std::string&] TODO
+ * @param[in] flags [const std::map<std::string, std::string>&] Baked flag values; an unknown symbol reads as false.
+ * @return [std::string] The body containing only the branches that survive.
+ */
 std::string resolveFlagBlocks( const std::string& body,
                                const std::map<std::string, std::string>& flags ) {
     std::string out;
     out.reserve( body.size() );
 
-    // One entry per open #if. `parent_active` is the enclosing branch's state
-    // (so a nested block inside a disabled branch stays disabled); `any_taken`
-    // records whether some branch at THIS level has already matched, which is
-    // what makes #elif/#else mutually exclusive; `active` is whether the current
-    // branch is emitting.
     struct Level {
-        bool parent_active = true;
-        bool any_taken = true;
-        bool active = true;
+        bool parent_active = true; ///< enclosing branch's state, so nesting stays disabled
+        bool any_taken = true; ///< some branch at this level already matched
+        bool active = true; ///< whether the current branch is emitting
     };
-    std::vector<Level> stack{ Level{} }; // synthetic root, always active
+    std::vector<Level> stack{ Level{} };
 
     const auto flagOn = [&flags]( const std::string& sym ) {
         const auto it = flags.find( sym );
         return it != flags.end() && it->second != "0" && !it->second.empty();
     };
     const auto symbolOf = []( const std::string& directive ) {
-        // directive starts with "#if " / "#elif " (with a trailing space).
         std::string sym = directive.substr( directive.find( ' ' ) + 1 );
         const std::size_t b = sym.find_first_not_of( " \t" );
         sym.erase( 0, b == std::string::npos ? sym.size() : b );
@@ -159,7 +166,12 @@ std::string resolveFlagBlocks( const std::string& body,
     return out;
 }
 
-// Marks each binding used/unused by whether the LIVE body still mentions it.
+/**
+ * @brief Marks every binding used when the live body still mentions its name.
+ * @param[in] body [const std::string&] TODO
+ * @param[in] flags [const std::map<std::string, std::string>&] TODO
+ * @param[in,out] b [ResolvedBindings&] TODO
+ */
 void markUsedBindings( const std::string& body, const std::map<std::string, std::string>& flags,
                        ResolvedBindings& b ) {
     const std::string live = resolveFlagBlocks( body, flags );
@@ -171,7 +183,7 @@ void markUsedBindings( const std::string& body, const std::map<std::string, std:
     mark( b.shared );
 }
 
-} // namespace
+}
 
 bool bodyMentions( const std::string& body, const std::map<std::string, std::string>& flags,
                    const std::string& token ) {
@@ -184,10 +196,6 @@ DslKernel emitKernel( const DslSource& src, const EmitConfig& cfg, SkeletonBacke
     if ( cfg.kernel_name.empty() )
         throw std::runtime_error( "emitKernel: EmitConfig.kernel_name is empty" );
 
-    // Envelope injection: rewrite `<slot>[...]` reads into generated helper
-    // calls and emit the helpers (single source of truth for the envelope math,
-    // shared with the device fill kernel). Empty env_slots leaves everything
-    // byte-identical to the cached path.
     EmitConfig effective = cfg;
     DslSource  injected_src = src;
     if ( !effective.env_slots.empty() )
@@ -195,8 +203,6 @@ DslKernel emitKernel( const DslSource& src, const EmitConfig& cfg, SkeletonBacke
 
     ResolvedBindings b = resolveBindings( injected_src, effective );
     const std::string body = substituteBody( injected_src.body, b );
-    // Usage analysis must see the same branch the compiler will: merge the
-    // backend target defines (emitted by the skeleton) with the feature flags.
     std::map<std::string, std::string> flags = effective.flag_defines;
     for ( const auto& [name, value] : targetFlagDefines( effective.target ) ) flags[name] = value;
     markUsedBindings( body, flags, b );
@@ -264,4 +270,4 @@ std::string debugReport( const DslKernel& k ) {
     return out;
 }
 
-} // namespace PHOENIX::DSL
+}

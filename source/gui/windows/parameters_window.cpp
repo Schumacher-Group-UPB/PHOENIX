@@ -1,3 +1,8 @@
+/**
+ * @file parameters_window.cpp
+ * @brief Parameters window: registry-driven editing of runtime parameter values.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/windows/parameters_window.hpp"
@@ -28,11 +33,17 @@
 namespace PHOENIX::Gui {
 namespace {
 
-// Soft warning-tinted frame marking a staged (not-yet-applied) parameter value.
+/**
+ * @brief Frame tint marking a staged (not-yet-applied) parameter value.
+ * @return [ImVec4] TODO
+ */
 ImVec4 stagedColor() { return Theme::withAlpha( Theme::warning(), 0.35f ); }
 
-// History-matrix keys live in their own window (History Matrix); the Parameters
-// window must skip them or they would be edited in two places at once.
+/**
+ * @brief Whether a key is edited by the History Matrix window instead.
+ * @param[in] cli_key [const char*] TODO
+ * @return [bool] TODO
+ */
 bool isHistoryKey( const char* cli_key ) {
     static const char* kKeys[] = {
         "--historyMatrix", "--historyStartTime", "--historyEndTime",
@@ -45,8 +56,11 @@ bool isHistoryKey( const char* cli_key ) {
     return false;
 }
 
-// Cadence magnitude/unit sub-descriptors are edited by the combined picker in
-// the Control window (value + unit), so skip them here to avoid two editors.
+/**
+ * @brief Whether a key is half of a cadence pair owned by the Control window's picker.
+ * @param[in] cli_key [const char*] TODO
+ * @return [bool] TODO
+ */
 bool isCadenceKey( const char* cli_key ) {
     static const char* kKeys[] = {
         "--outputCadence", "--outputCadenceUnit", "--fftCadence", "--fftCadenceUnit",
@@ -56,7 +70,7 @@ bool isCadenceKey( const char* cli_key ) {
         if ( std::strcmp( cli_key, k ) == 0 ) return true;
     return false;
 }
-} // namespace
+}
 
 std::string ParametersWindow::keyOf( const ParameterDescriptor& d ) {
     if ( d.cli_key ) return std::string( d.cli_key );
@@ -104,8 +118,6 @@ void ParametersWindow::renderLiveApplyHeader( GuiContext& ctx ) {
     const ImVec2    row     = ImGui::GetCursorScreenPos();
     const bool      on      = live_apply_;
 
-    // Spinner slot at the head of the row, positioned explicitly so the switch
-    // anchors to the row's top-left rather than the spinner's line box.
     spinner_nextdot_ -= on ? 0.07f : 0.010f;
     const ImColor spin_col = on ? ImColor( Theme::success() )
                                 : ImColor( Theme::withAlpha( Theme::textDim(), 0.85f ) );
@@ -118,17 +130,14 @@ void ParametersWindow::renderLiveApplyHeader( GuiContext& ctx ) {
                               : "Live Apply is off: edits are staged" );
     ImGui::SetCursorScreenPos( ImVec2( row.x + 2.f * kSpinR + spacing, row.y ) );
 
-    // Row 1: the mode switch, with a subtitle explaining what it does now.
     const bool changed = switchControlTitled(
         "##live_apply", live_apply_, "Live Apply",
         on ? "Edits apply to the running solver immediately"
            : "Edits are staged until you press Apply Now",
         "When on, parameter edits are applied to the running solver immediately.\n"
         "When off, edits are staged (soft yellow) until you press Apply Now." );
-    // Turning Live Apply on flushes anything staged while it was off.
     if ( changed && live_apply_ ) applyPending( ctx );
 
-    // Row 2: the batch action + how much is staged.
     ImGui::Spacing();
     const bool has_pending = !pending_.empty();
     {
@@ -158,16 +167,11 @@ void ParametersWindow::commitParameter( GuiContext& ctx, const ParameterDescript
     auto&                    sys      = ctx.system();
     const ParamEditContext   edit_ctx = ctx.paramEditContext();
 
-    // Mid-run a restart-required value can never be applied: say so instead of
-    // pretending (same protocol as before, now collected so Apply Now can raise
-    // one prompt for several entries).
     if ( d.requires_restart && edit_ctx == ParamEditContext::Running ) {
         const std::string name = d.display_name ? d.display_name : keyOf( d );
         pending_restart_list_.push_back( name + " (" + paramValueToString( v ) + ")" );
         return;
     }
-    // Pre-launch there is nothing to restart and nothing to pause; the value is
-    // simply what the next launch is built from.
     if ( edit_ctx == ParamEditContext::Setup ) {
         if ( d.set ) d.set( sys, v );
         return;
@@ -175,7 +179,6 @@ void ParametersWindow::commitParameter( GuiContext& ctx, const ParameterDescript
 
     ScopedSolverPause pause( ctx.solver_ctl );
 
-    // Switching the RNG engine also rebuilds the device RNG from the current seed.
     if ( d.cli_key && std::strcmp( d.cli_key, "--rngEngine" ) == 0 ) {
         const std::string chosen = std::get<std::string>( v );
         if ( ctx.hasSolver() ) ctx.solver().setRngEngine( chosen );
@@ -187,23 +190,11 @@ void ParametersWindow::commitParameter( GuiContext& ctx, const ParameterDescript
     }
     const bool noise_was_active = sys.evaluateStochastic();
     if ( d.set ) d.set( sys, v );
-    // Debounced: rapid edits / slider drags coalesce into a single re-bake +
-    // recompile + graph re-capture.
     ctx.solver_ctl.markParametersDirtyDebounced();
-    // The seed lives in SystemParameters and has just been set; re-seeding the
-    // device RNG is only meaningful when one exists. Without a solver the new
-    // seed is simply picked up when the RNG is first created.
     if ( d.cli_key && std::strcmp( d.cli_key, "--seed" ) == 0 && ctx.hasSolver() )
         ctx.solver().reseedRandomNumberGenerator( sys.random_seed );
-    // Turning the noise off (e.g. a regen field's `scale` parameter set to 0)
-    // must also clear the RNG noise buffer, or the last generated noise field
-    // stays in the matrix a later re-enable would read.
     if ( noise_was_active && !sys.evaluateStochastic() && ctx.hasSolver() )
         ctx.solver().clearRandomNumberBuffer();
-    // A guard-affecting edit (e.g. raising `stochastic_amplitude`) must
-    // re-evaluate the guard map and materialize any matrix it just activated,
-    // or the kernels keep compiling the feature out. The reconcile may have
-    // reallocated device storage, so rebuild the GUI registries in lockstep.
     if ( ctx.hasSolver() && ctx.solver().refreshGuardsAndReconcile() ) {
         ctx.matrices.build( ctx.solver() );
         ctx.envelopes.build( ctx.solver() );
@@ -218,8 +209,6 @@ void ParametersWindow::commitParameter( GuiContext& ctx, const ParameterDescript
 
 void ParametersWindow::applyPending( GuiContext& ctx ) {
     if ( pending_.empty() ) return;
-    // Walk the registry (stable order) rather than the map, so the apply order
-    // does not depend on hash ordering.
     for ( const auto& d : ParameterRegistry::all() ) {
         const auto it = pending_.find( keyOf( d ) );
         if ( it == pending_.end() ) continue;
@@ -229,15 +218,19 @@ void ParametersWindow::applyPending( GuiContext& ctx ) {
 }
 
 namespace {
-// The unit a parameter's value is expressed in: the active system's base unit
-// for its dimension (general/CLI keys) or the declared `& unit` (system params).
+/**
+ * @brief Unit a parameter is expressed in: the active base unit, or the declared one.
+ * @param[in] d [const ParameterDescriptor&] TODO
+ * @param[in] sys [const SystemParameters&] TODO
+ * @return [std::string] TODO
+ */
 std::string unitLabelFor( const ParameterDescriptor& d, const SystemParameters& sys ) {
     if ( d.unit_dim >= 0 && sys.unitsReady() )
         return sys.units().baseName( (Units::Dim)d.unit_dim );
     if ( d.unit && *d.unit ) return d.unit;
     return {};
 }
-} // namespace
+}
 
 void ParametersWindow::renderUnitEditor( GuiContext& ctx, const ParameterDescriptor& d ) {
     auto& sys = ctx.system();
@@ -269,7 +262,7 @@ void ParametersWindow::renderUnitEditor( GuiContext& ctx, const ParameterDescrip
         try {
             const Type::real v = sys.parseQuantityIn( buf, label, key );
             unit_result_[key] = "= " + formatScientific( (double)v ) + " " + label;
-            proposeParameter( ctx, d, ParamValue{ v }, /*coalesce=*/false );
+            proposeParameter( ctx, d, ParamValue{ v }, false );
         } catch ( const std::exception& ex ) {
             unit_result_[key] = std::string( "invalid: " ) + ex.what();
         }
@@ -289,32 +282,17 @@ void ParametersWindow::render( GuiContext& ctx ) {
     ImGui::SetNextWindowSizeConstraints( ImVec2( 380, 240 ), ImVec2( 10000, 10000 ) );
     beginWindow( ctx, "Parameters", &open );
 
-    // "Revert to Default" restores the values captured the first time the window
-    // opened (i.e. the CLI defaults — they are baked in, not persisted).
     if ( saved_defaults_.empty() )
         captureDefaults( sys );
 
-    // In Setup mode the run does not exist yet, so "can this be applied to a
-    // live solver?" is the wrong question — the only one that matters is whether
-    // the registry can write it at all. See editableIn() in parameter_registry.hpp.
     const ParamEditContext edit_ctx = ctx.paramEditContext();
 
-    // Editing mode card: Live Apply switch + the batch Apply Now action.
-    //
-    // Pinned ABOVE the scrolling body. Both controls apply to changes made
-    // further down the list, so a long parameter list must never be able to
-    // scroll them out of reach.
     sectionCardBegin( "##edit_card" );
     renderLiveApplyHeader( ctx );
     sectionCardEnd();
 
-    // Every category card and the defaults card live in this child; it takes
-    // the remaining height and owns the scrollbar, so the header above stays
-    // fixed while the list scrolls under it.
     ImGui::BeginChild( "##params_body", ImVec2( 0, 0 ), ImGuiChildFlags_None );
 
-    // Group the visible rows by category first, so each section's table can size
-    // its label column to the rows it will actually draw.
     struct Group {
         ParamCategory                    cat;
         std::vector<const ParameterDescriptor*> rows;
@@ -323,12 +301,9 @@ void ParametersWindow::render( GuiContext& ctx ) {
     for ( const auto& d : ParameterRegistry::all() ) {
         if ( !editableIn( d, edit_ctx ) ) continue;
         if ( d.cpu_only ) continue;
-        // Launch directives (-start) say how the process was started, not what
-        // to simulate; they must never surface as editable rows.
         if ( d.launch_directive ) continue;
         if ( isHistoryKey( d.cli_key ) ) continue;
         if ( isCadenceKey( d.cli_key ) ) continue;
-        // Adaptive-dependent fields only make sense while adaptive stepping is on.
         if ( !sys.use_adaptive_timestep &&
              ( std::strcmp( d.cli_key, "--rkvdt" ) == 0 || std::strcmp( d.cli_key, "--tol" ) == 0 ) )
             continue;
@@ -354,9 +329,6 @@ void ParametersWindow::render( GuiContext& ctx ) {
             continue;
         }
 
-        // Fixed label column: the average label width plus a few characters
-        // (your "average length + a few" rule), clamped so one long name cannot
-        // widen the whole section. Longer names are truncated with an ellipsis.
         float sum = 0.f;
         for ( const auto* d : g.rows )
             sum += ImGui::CalcTextSize( d->display_name ? d->display_name : "" ).x;
@@ -406,10 +378,6 @@ void ParametersWindow::render( GuiContext& ctx ) {
                 } else if ( std::strcmp( ck, "--dt-adaptive" ) == 0 ) {
                     renderDtScheduleEditor( ctx, *d );
                 } else {
-                    // The seed only matters while noise is active (or the initial
-                    // state is random); the perlin correlation length only matters
-                    // while perlin noise is selected; the amplitude only once the
-                    // Imaginary Time checkbox is on.
                     const bool noise_active = sys.evaluateStochastic();
                     const bool seed_disabled = std::strcmp( ck, "--seed" ) == 0 &&
                                                !noise_active && !sys.randomly_initialize_system;
@@ -432,17 +400,11 @@ void ParametersWindow::render( GuiContext& ctx ) {
                     if ( newval ) proposeParameter( ctx, *d, *newval, item_active || item_deact );
                     else if ( invalid ) any_invalid = true;
 
-                    // The widget is no longer held → any continuous-edit gesture
-                    // is complete, so the next drag starts a fresh timeline event.
                     if ( !item_active ) ctx.timeline_recorder.endGesture( key );
 
-                    // Unit-aware sub-editor (value + optional unit suffix) for real
-                    // parameters: lets the user type e.g. `1mm` and see the scaled
-                    // base-unit value. Shown only when the system defines units.
                     if ( d->type == ParamType::Real ) renderUnitEditor( ctx, *d );
                 }
 
-                // Per-row reset: only while a change is staged.
                 ImGui::TableSetColumnIndex( 2 );
                 if ( is_staged ) {
                     ImGui::PushID( key.c_str() );
@@ -457,7 +419,6 @@ void ParametersWindow::render( GuiContext& ctx ) {
         sectionCardEnd();
     }
 
-    // Defaults & actions card.
     sectionCardBegin( "##defaults_card" );
     if ( any_invalid )
         ImGui::TextColored( Theme::danger(),
@@ -474,9 +435,7 @@ void ParametersWindow::render( GuiContext& ctx ) {
             if ( it != saved_defaults_.end() ) d.set( sys, it->second );
         }
         ctx.solver_ctl.markParametersDirty();
-        pending_.clear();         // drop anything staged against the old baseline
-        // Restoring defaults can flip a guard too (e.g. stochastic amplitude
-        // back to 0, or off a non-zero default) — reconcile like any live edit.
+        pending_.clear();
         if ( ctx.hasSolver() && ctx.solver().refreshGuardsAndReconcile() ) {
             ctx.matrices.build( ctx.solver() );
             ctx.envelopes.build( ctx.solver() );
@@ -497,9 +456,6 @@ void ParametersWindow::renderBackendCombo( GuiContext& ctx, const ParameterDescr
     const ParamValue* staged = stagedValue( d );
     const std::string cur    = staged ? std::get<std::string>( *staged ) : sys.backend;
 
-    // Compile-time-activated backends, straight from BackendRegistry::all() --
-    // so a build with -DPHOENIX_BACKEND_VULKAN=ON lists Vulkan here with no GUI
-    // change at all. Any change requires a restart (matching --solver/--gpu).
     const auto&              backends = BackendRegistry::all();
     std::vector<std::string> labels;
     for ( const auto& b : backends )
@@ -527,9 +483,6 @@ void ParametersWindow::renderRngEngineCombo( GuiContext& ctx, const ParameterDes
     const ParamValue* staged = stagedValue( d );
     const std::string cur    = staged ? std::get<std::string>( *staged ) : sys.rng_engine;
 
-    // Whatever the ACTIVE backend can actually build — so Vulkan does not offer
-    // curand, which it has no way to construct. Same list the --rngEngine
-    // validator uses, so the GUI cannot present a choice the CLI would reject.
     const auto& engines = BackendRegistry::rngEnginesFor( sys.backend );
     const int   n       = (int)engines.size();
     int         sel     = 0;
@@ -577,9 +530,6 @@ void ParametersWindow::renderDeviceCombo( GuiContext& ctx, const ParameterDescri
     const ParamValue* staged = stagedValue( d );
     const int         cur    = staged ? std::get<int>( *staged ) : sys.cuda_device;
 
-    // The SELECTED backend's devices, not CUDA's. Under --backend vulkan this
-    // lists what the Vulkan loader sees, which may be a different set and a
-    // different order than CUDA's.
     const int n = Compute::Device::count( sys.backend );
 
     ImGui::SetNextItemWidth( -1.f );
@@ -608,9 +558,6 @@ void ParametersWindow::renderDeviceCombo( GuiContext& ctx, const ParameterDescri
 void ParametersWindow::renderDtScheduleEditor( GuiContext& ctx, const ParameterDescriptor& d ) {
     auto& sys = ctx.system();
 
-    // The dedicated dt Schedule window owns the editing buffer; here we only
-    // summarise the live value and offer a way in. Decode fresh every frame so
-    // the summary tracks edits made in that window.
     std::vector<std::pair<Type::real, Type::real>> sched;
     if ( d.get ) {
         const ParamValue cur = d.get( sys );
@@ -638,7 +585,6 @@ void ParametersWindow::renderDtScheduleEditor( GuiContext& ctx, const ParameterD
                            "with draggable handles. Edits apply from the next trigger time\n"
                            ">= the current t (the solver cursor is monotonic)." );
 
-    // Compact dt-profile sparkline (in schedule order, x = point index).
     if ( sched.size() >= 2 ) {
         std::vector<float> ys;
         ys.reserve( sched.size() );
@@ -669,6 +615,6 @@ void ParametersWindow::renderRestartPopup() {
                         "Restart PHOENIX with the matching CLI argument to apply it." ).c_str() );
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

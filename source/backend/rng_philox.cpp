@@ -1,6 +1,9 @@
-// Backend-neutral Philox RNG (include/backend/rng_philox.hpp).
-// Every kernel is a DSL kernel launched through KernelRuntime, so this file is
-// host-compiled and contains no backend API calls.
+/**
+ * @file rng_philox.cpp
+ * @brief Backend-neutral Philox noise generation through DSL kernels.
+ *
+ * Every kernel is launched through KernelRuntime, so this file makes no backend API calls.
+ */
 
 #include "backend/rng_philox.hpp"
 
@@ -74,9 +77,6 @@ void RngPhilox::launchNoiseScale( void* buffer, Type::uint32 count, Type::real r
 }
 
 void RngPhilox::generatePhilox( void* buffer, Type::uint32 count, DSL::VectorType elem, Type::real real_amp, Type::real imag_amp, const Compute::Device::NoiseRequest& req ) {
-    // The Philox DSL kernels resolve their buffer type at the run's precision
-    // ceiling, which is exactly `elem` (the matrix's device complex type), so
-    // the void* buffer is bound as-is.
     const auto whiteGaussian = [&]( void* dst, Type::real ra, Type::real ia ) {
         launchPhiloxFill( dst, count, ra, ia, "random_number_gen", true );
     };
@@ -96,4 +96,4 @@ void RngPhilox::generatePhilox( void* buffer, Type::uint32 count, DSL::VectorTyp
 }
 
 
-} // namespace PHOENIX
+}

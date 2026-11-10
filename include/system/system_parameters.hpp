@@ -33,17 +33,19 @@
 namespace PHOENIX {
 
 /**
- * @brief How a scheme's generated stage sequence is executed (D-D1-2).
- *
- * `Sequential` is the historical global-intermediate path: every RK stage is
- * written to its own device grid and the next stage reads it back. `Fused` keeps
- * the dependent stages local to a subgrid and writes only the final state.
- * `Auto` (D-D1-9) lets the launch-shape autotuner measure both and pick one;
- * without `--autotune` it resolves to `Sequential`.
+ * @brief How a scheme's generated stage sequence is executed.
+ * @note `Sequential` is the global-intermediate path: every RK stage is written to its own
+ * device grid. `Fused` keeps the dependent stages local to a subgrid and writes only the
+ * final state. `Auto` lets the autotuner measure both; without `--autotune` it resolves to
+ * `Sequential`.
  */
 enum class ExecutionMode { Sequential, Fused, Auto };
 
-/** @brief Lowercase CLI/JSON spelling of an execution mode ("sequential" | "fused" | "auto"). */
+/**
+ * @brief Lowercase CLI/JSON spelling of an execution mode ("sequential" | "fused" | "auto").
+ * @param[in] m [ExecutionMode] TODO
+ * @return [const char*] TODO
+ */
 inline const char* executionModeName( ExecutionMode m ) {
     switch ( m ) {
         case ExecutionMode::Fused: return "fused";
@@ -54,19 +56,19 @@ inline const char* executionModeName( ExecutionMode m ) {
 }
 
 /**
- * @brief How many fixed steps are folded into one recorded plan / GPU submission
- *        (`--solver ... batch ...`).
- *
- * The recorded plan's per-submission driver latency is the dominant cost of a
- * small step, so folding several steps under one replay gives a large speedup.
- * `Auto` picks the largest batch that divides the steps until the next output /
- * FFT / timeline boundary (so the batch length — and the plan — stays stable
- * across an interval); `Fixed` pins the count (still capped short of the next
- * boundary); `Off` submits one step at a time.
+ * @brief How many fixed steps are folded into one recorded plan or GPU submission.
+ * @note The per-submission driver latency dominates a small step, so folding several under
+ * one replay is a large speedup. `Auto` takes the largest batch that divides the steps
+ * until the next output, FFT or timeline boundary, so the plan stays stable across an
+ * interval; `Fixed` pins the count, still capped short of that boundary.
  */
 enum class BatchMode { Off, Auto, Fixed };
 
-/** @brief Lowercase CLI spelling of a batch mode ("off" | "auto" | "fixed"). */
+/**
+ * @brief Lowercase CLI spelling of a batch mode ("off" | "auto" | "fixed").
+ * @param[in] m [BatchMode] TODO
+ * @return [const char*] TODO
+ */
 inline const char* batchModeName( BatchMode m ) {
     switch ( m ) {
         case BatchMode::Off:   return "off";
@@ -79,6 +81,9 @@ inline const char* batchModeName( BatchMode m ) {
 /**
  * @brief Parse a `--solver` mode token / project-JSON value into @p out.
  * Returns false for an unrecognized token, leaving @p out untouched.
+ * @param[in] s [const std::string&] TODO
+ * @param[in,out] out [ExecutionMode&] TODO
+ * @return [bool] TODO
  */
 inline bool parseExecutionMode( const std::string& s, ExecutionMode& out ) {
     if ( s == "sequential" || s == "seq" ) { out = ExecutionMode::Sequential; return true; }
@@ -89,45 +94,33 @@ inline bool parseExecutionMode( const std::string& s, ExecutionMode& out ) {
 
 /**
  * @brief Arguments for `SystemParameters::printHelp`.
- *
- * `verbose` selects long descriptions + examples; `markdown` selects the Markdown
- * table; `filters` are the optional `--help <topic>` keywords (empty = every
- * section).
+ * @note `verbose` selects long descriptions and examples, `markdown` the Markdown table, and
+ * `filters` the optional `--help <topic>` keywords (empty means every section).
  */
 struct HelpOptions {
-    bool verbose = false;
-    bool markdown = false;
-    bool json = false;
-    std::vector<std::string> filters;
+    bool verbose = false; ///< TODO
+    bool markdown = false; ///< TODO
+    bool json = false; ///< TODO
+    std::vector<std::string> filters; ///< TODO
 };
 
 /**
- * @brief Lightweight System Class containing all of the required system variables.
- * The System class reads the inputs from the commandline and saves them. The system class
- * also contains envelope wrappers for the different system variables and provides a few
- * helper functions called by the main loop cpu functions.
+ * @brief The run's configuration: CLI input, resolved kernel parameters and system state.
  */
 class SystemParameters {
    public:
     /**
-     * @brief Solver-owned, system-agnostic state: grid and subgrid geometry, time,
-     *        and boundary flags.
-     *
-     * The kernel-visible subset is served through the built-in scalar table
-     * (system/definition/builtin_scalars.hpp). Every physics value is a declared
-     * system parameter held in `system_values`, never a field here.
+     * @brief Solver-owned, system-agnostic state: grid and subgrid geometry, time, boundaries.
+     * @note The kernel-visible subset is served through the built-in scalar table. Every
+     * physics value is a declared system parameter held in `system_values`, never a field here.
      */
     struct KernelParameters {
         /**
          * @brief User-provided default constructor.
-         *
-         * MUST not be `= default` or omitted (see the Envelope() comment in
-         * envelope.hpp). Prevents MSVC Release from treating KernelParameters as
-         * an aggregate POD and bulk-initialising SystemParameters via memset,
-         * which would corrupt the std::vector members of the neighbouring
-         * Envelope objects. The default member initializers below still apply
-         * (they run before its empty body), so a `--help` render before init()
-         * reads zeros instead of indeterminate values.
+         * @warning Must not be `= default` or omitted. As an aggregate, MSVC Release may then
+         * bulk-initialise SystemParameters with memset and corrupt the std::vector members of
+         * the neighbouring Envelope objects. The default member initializers below still
+         * apply, so a `--help` render before init() reads zeros.
          */
         KernelParameters() {}
 
@@ -139,325 +132,146 @@ class SystemParameters {
 
         Type::real L_x = 0, L_y = 0, dx = 0, dy = 0, dV = 0, one_over_dx2 = 0, one_over_dy2 = 0, m2_over_dx2_p_dy2 = 0; ///< System geometry and derived spacing terms.
 
-        /// @brief Per-axis boundary condition. `periodic_boundary_*` is kept in
-        ///        sync as the cheap flag the kernels and batching code read.
-        BoundarySpec boundary_x, boundary_y;
+        BoundarySpec boundary_x, boundary_y; ///< Per-axis boundary condition. `periodic_boundary_*` is kept in sync as the cheap flag the kernels and batching code read.
         bool periodic_boundary_x = false, periodic_boundary_y = false; ///< Derived: boundary_*.kind == Periodic.
 
     } kernel_parameters;
-    /** @brief Truncated alias for the kernel parameters so we can use p. instead of kernel_parameters. */
-    KernelParameters& p = kernel_parameters;
+    KernelParameters& p = kernel_parameters; ///< Truncated alias for the kernel parameters so we can use p. instead of kernel_parameters.
 
     Type::uint32 iteration;  ///< Current iteration index.
     bool disableRender;      ///< True when live rendering is disabled.
 
     Type::real t_max, dt_max, dt_min, tolerance, random_system_amplitude; ///< RK solver limits.
-    /**
-     * @brief The default timestep when `--tstep` is not given: the active
-     *        system's reserved parameter `dt_default` when it declares one, else
-     *        the generic `0.5 * dx * dy`. Set by resolveTimestep().
-     */
-    Type::real magic_timestep;
+    Type::real magic_timestep; ///< The default timestep when `--tstep` is not given: the system's reserved `dt_default` parameter when it declares one, else `0.5 * dx * dy`.
 
-    /**
-     * @brief FFT-filter cadence (`--fft [every <X[unit]>]`).
-     *
-     * Controls how often `applyFFTFilter` runs (and, consequently, whether the
-     * FFT scratch/mask is considered scheduled output). OFF by default: the old
-     * `--fftEvery 1` default is gone, so a configured `& fft mask <matrix>` filter is
-     * inert unless `--fft` is given.
-     */
-    Cadence fft_cadence;
+    Cadence fft_cadence; ///< FFT-filter cadence (`--fft [every <X[unit]>]`); off by default. @note A configured `& fft mask <matrix>` filter is inert unless `--fft` is given.
 
     Type::uint32 block_size, omp_max_threads; ///< Kernel block size and host thread count.
 
     int cuda_device = 0; ///< Device index for the selected backend (--gpu N).
 
-    /**
-     * @brief Compute backend selected at runtime via --backend.
-     *
-     * Must be one of BackendRegistry::all(); validated by the ParameterRegistry
-     * setter. The default is the registry's first compiled-in backend, applied in
-     * the SystemParameters constructor — NOT a literal, so a Vulkan-only build
-     * (PHOENIX_BACKEND_CUDA=OFF) without --backend still lands on "vulkan"
-     * instead of a CUDA name the binary cannot use.
-     */
-    std::string backend;
+    std::string backend; ///< Compute backend selected at runtime via --backend. @note Validated by the ParameterRegistry setter. The default is the registry's first compiled-in backend, so a Vulkan-only build without --backend still lands on "vulkan".
 
-    /**
-     * @brief True when the user passed `--backend` explicitly. Lets the
-     * auto-selected default fall back to another compiled-in backend when the
-     * preferred one's runtime is missing, without overriding an explicit choice.
-     */
-    bool backend_explicit = false;
+    bool backend_explicit = false; ///< True when the user passed `--backend` explicitly, so the auto-selected default may fall back to another compiled-in backend without overriding an explicit choice.
 
-    /**
-     * @brief Device precision ceiling: the MAX element precision the run's DSL
-     *        kernels and device matrices may use.
-     *
-     * The host side is always fp64 and converts at the matrix boundary. Each
-     * kernel binding resolves to the highest declared type <= this ceiling; the
-     * declaration is the FLOOR — an "always fp64" buffer keeps fp64 under any
-     * ceiling. fp16 demotes only real buffers that declare it; complex has no
-     * fp16 in the catalog, so it stays complex32. CLI --precision; requires a
-     * restart. Default fp32 (fastest); a single binary runs any ceiling at
-     * runtime.
-     */
-    DSL::PrecisionCeiling precision = DSL::PrecisionCeiling::FP32;
+    DSL::PrecisionCeiling precision = DSL::PrecisionCeiling::FP32; ///< Device precision ceiling: the maximum element precision this run's kernels and device matrices may use. @note The host side is always fp64 and converts at the matrix boundary. Each binding resolves to the highest declared type at or below the ceiling, so a declaration is a floor: an "always fp64" buffer stays fp64 under any ceiling. Requires a restart.
 
     bool randomly_initialize_system; ///< Randomly initialize the system.
 
     std::string iterator;         ///< Selected time-stepping iterator.
-    /**
-     * @brief Execution strategy for the selected scheme (D-D1-3).
-     *
-     * Selected with `--solver <scheme> [sequential|fused] [adaptive]`; the mode
-     * and `adaptive` keywords may follow the scheme in any order. Defaults to
-     * FUSED: for a fixed-step scheme the whole plan then runs as one tiled
-     * kernel per subgrid, which moves ~4 field passes per step instead of ~23
-     * and launches 2 kernels instead of 8. It degrades automatically and
-     * silently to the sequential path where it cannot apply (SSFM, adaptive
-     * stepping, no tile fitting shared memory) — see SolverFactory::create.
-     */
-    ExecutionMode execution_mode = ExecutionMode::Fused;
+    ExecutionMode execution_mode = ExecutionMode::Fused; ///< Execution strategy for the selected scheme. @note Defaults to `Fused`: for a fixed-step scheme the whole plan runs as one tiled kernel per subgrid, roughly four field passes per step instead of twenty-three. It degrades silently to the sequential path where it cannot apply (SSFM, adaptive stepping, no tile fitting shared memory).
     bool execution_mode_explicit = false; ///< true when the mode came from the CLI/project (gates the fallback note)
     bool use_adaptive_timestep = false; ///< True when adaptive timestepping is requested (the `adaptive` keyword).
 
-    /**
-     * @brief Built-in 2D Laplacian selected for the generic kernel names
-     *        (`hamilton_2d` / `derivative_stencil_2d`).
-     *
-     * `--solver <scheme> hamilton <5cell|9cell|9cell4th>`; default `5cell` keeps
-     * the historical five-point stencil. A system body that names a concrete
-     * stencil (`derivative_stencil_2d_9cell_4th`) pins it regardless of this
-     * setting. The DSL emitter expands the generic call to the selected
-     * stencil's code, so the choice is baked into the emitted kernel (and its
-     * JIT cache key) and changes nothing at runtime.
-     */
-    std::string hamilton_stencil = "5cell";
+    std::string hamilton_stencil = "5cell"; ///< Built-in 2D Laplacian selected for the generic kernel names. @note `--solver <scheme> hamilton <5cell|9cell|9cell4th>`; `5cell` keeps the historical stencil. A body naming a concrete stencil pins it regardless. The emitter bakes the choice into the kernel and its JIT cache key, so it changes nothing at runtime.
     bool hamilton_stencil_explicit = false; ///< true when set on the CLI (for toRunstring + logging)
-    /** @brief Neighbour radius of the selected built-in stencil (set by the solver). */
-    Type::uint32 stencil_radius = 1;
+    Type::uint32 stencil_radius = 1; ///< Neighbour radius of the selected built-in stencil (set by the solver).
 
-    /**
-     * @brief Step batching for the recorded plan (`--solver ... batch ...`).
-     *
-     * `Auto` (default) folds the largest count that divides the interval to the
-     * next boundary; `Fixed` uses batch_steps; `Off` disables batching.
-     */
-    BatchMode batch_mode = BatchMode::Auto;
+    BatchMode batch_mode = BatchMode::Auto; ///< Step batching for the recorded plan: `Auto` folds the largest count that divides the interval, `Fixed` uses batch_steps, `Off` disables batching.
     Type::uint32 batch_steps = 16;  ///< steps per plan when batch_mode == Fixed
     bool batch_explicit = false;    ///< true when set on the CLI (for toRunstring + logging)
 
     Type::uint32 random_seed; ///< Seed for the random number generator.
 
-    /**
-     * @brief RNG engine for the stochastic noise (philox | curand).
-     *
-     * The CUDA backend exposes both; philox is the cross-backend default, curand
-     * is the native-CUDA stream engine.
-     */
-    std::string rng_engine = "philox";
+    std::string rng_engine = "philox"; ///< RNG engine for the stochastic noise (philox | curand).
 
-    /**
-     * @brief Bake kernel parameters as immediates at codegen (`-bake`).
-     *
-     * When true the JIT kernels are compiled with the physics constants (all
-     * scalars except t/dt/t_max, which stay runtime) baked into the source, so a
-     * parameter change recompiles + re-records the graph. When false (default)
-     * they are vector-loaded and edits need no recompile.
-     */
-    bool bake_parameters = false;
+    bool bake_parameters = false; ///< Bake kernel parameters as immediates at codegen (`-bake`). @note Bakes every scalar except t/dt/t_max, so a parameter change recompiles and re-records the graph. Off by default, where they are vector-loaded and edits need no recompile.
 
-    /**
-     * @brief Launch directive (`-start`): construct the solver straight from the
-     *        parsed command line.
-     *
-     * Describes HOW the run was started, not WHAT is simulated, so toRunstring()
-     * never emits it.
-     */
-    bool start_immediately = false;
+    bool start_immediately = false; ///< Launch directive (`-start`): construct the solver straight from the parsed command line. @note Describes how the run was started, not what is simulated, so toRunstring() never emits it.
 
-    /**
-     * @brief Stochastic noise distribution: "gauss" (default) | "random" (uniform)
-     *        | "perlin" (spatially correlated Gaussian).
-     *
-     * Consumed by the RNG backend.
-     */
-    std::string noise_type = "gauss";
+    std::string noise_type = "gauss"; ///< Stochastic noise distribution: "gauss" (default), "random" (uniform) or "perlin" (spatially correlated Gaussian).
 
-    /**
-     * @brief Correlation length of the perlin noise in physical units (only used when
-     * noise_type == "perlin").
-     */
-    Type::real noise_correlation_length = 1.0;
+    Type::real noise_correlation_length = 1.0; ///< Correlation length of the perlin noise in physical units.
 
-    /**
-     * @brief Distribution used by `--initRandom` for the INITIAL state only:
-     *        "uniform" (default, bit-identical to the historical draw) | "gauss"
-     *        | "perlin" (spatially correlated). Independent of `noise_type`,
-     *        which controls the per-step stochastic term.
-     */
-    std::string init_noise_type = "uniform";
-    /** @brief Correlation length for `--initRandom ... perlin` (base length unit). */
-    Type::real init_noise_correlation_length = 1.0;
+    std::string init_noise_type = "uniform"; ///< Distribution for `--initRandom`, applied to the initial state only. @note "uniform" (default, bit-identical to the historical draw), "gauss" or "perlin". Independent of `noise_type`, which controls the per-step stochastic term.
+    Type::real init_noise_correlation_length = 1.0; ///< Correlation length for `--initRandom ... perlin` (base length unit).
 
-    Type::uint32 history_matrix_start_x = 0, history_matrix_start_y = 0, history_matrix_end_x = 0, history_matrix_end_y = 0;
+    Type::uint32 history_matrix_start_x = 0, history_matrix_start_y = 0, history_matrix_end_x = 0, history_matrix_end_y = 0; ///< TODO
     Type::uint32 history_matrix_output_increment = 1;   ///< Legacy/GUI single subsample (sets both axes).
     Type::uint32 history_matrix_output_increment_x = 1; ///< History x subsample (--output matrices downsample).
     Type::uint32 history_matrix_output_increment_y = 1; ///< History y subsample.
     bool do_output_history_matrix = false;            ///< True when history matrices are written.
     Type::real output_history_start_time = 0.0;       ///< Only output history matrices after this time.
-    /**
-     * @brief Stop outputting history matrices after this time (0 = until simulation end).
-     *
-     * Registry-owned (--historyEndTime) and therefore
-     * initialised HERE rather than in init(): the registry pass
-     * (applyParametersFromArgv) runs before init()'s history block, so a default
-     * assigned in that block would clobber a value given on the command line.
-     * Keep the registry the only writer for anything with a cli_arg key.
-     */
-    Type::real output_history_end_time = 0.0;
+    Type::real output_history_end_time = 0.0; ///< Stop outputting history matrices after this time; 0 means until the end. Registry-owned (`--historyEndTime`) and therefore initialised here rather than in init(): the registry pass runs before init()'s history block, which would otherwise clobber a command-line value.
     OutputSchedule output_schedule;           ///< Global + per-channel output/measurement cadences.
     OutputPlan     output_plan;               ///< Structured `--output initial/final/interval/matrices` phases.
 
-    /**
-     * @brief True when the user set an explicit global `--output ... every`
-     * cadence. Together with `do_output_history_matrix` it selects the binary
-     * default file format (D-E1-4).
-     */
-    bool output_cadence_explicit = false;
+    bool output_cadence_explicit = false; ///< True when the user set an explicit global `--output ... every` cadence. @note Together with `do_output_history_matrix` it selects the binary default file format.
 
     bool do_overwrite_dt; ///< True when the timestep may be overwritten.
 
-    /**
-     * @brief Pseudo-adaptive dt schedule: sorted (trigger_time, new_dt) pairs.
-     * At each trigger_time, p.dt is changed to new_dt.
-     */
-    std::vector<std::pair<Type::real, Type::real>> dt_schedule;
+    std::vector<std::pair<Type::real, Type::real>> dt_schedule; ///< Pseudo-adaptive dt schedule: sorted (trigger_time, new_dt) pairs. At each trigger_time, p.dt is changed to new_dt.
     Type::real base_dt = 0.0; ///< dt after resolveTimestep(); used as restore target by envelope ads.
 
     Type::real imag_time_amplitude = 0.0; ///< Amplitude of the imaginary-time propagation.
-    /**
-     * @brief Whether imaginary-time propagation is active at all.
-     *
-     * The amplitude is only applied when this is set, so the GUI can show a clear
-     * Imaginary Time checkbox independent of the amplitude value (0 already means
-     * "off", but editing the amplitude down to 0 must not silently disable the
-     * feature).
-     */
-    bool use_imaginary_time = false;
+    bool use_imaginary_time = false; ///< Whether imaginary-time propagation is active at all. @note The amplitude is only applied when this is set, so editing the amplitude to 0 does not silently disable the feature.
 
 
     bool started_without_args = false; ///< True when the program was launched with no CLI arguments.
 
-    /**
-     * @brief Test hook: exercise the backend-migration scaffold (drain -> re-record ->
-     * restore round-trip) before the simulation starts.
-     */
-    bool test_backend_migration = false;
+    bool test_backend_migration = false; ///< Test hook: exercise the backend-migration round-trip before the simulation starts.
+
+    bool test_runstring_roundtrip = false; ///< Test hook: check that toRunstring() is a fixed point. @note Set by --test-runstring-roundtrip and never emitted by toRunstring(), so the re-parsed system does not re-run the test.
 
     /**
-     * @brief Test hook: check that toRunstring() is a fixed point (see
-     * runstringRoundtripTest below). Set by --test-runstring-roundtrip; never
-     * emitted by toRunstring(), so the re-parsed system does not re-run the test.
-     */
-    bool test_runstring_roundtrip = false;
-
-    /**
-     * @brief Run-mode configuration structs, aliased from PHOENIX namespace scope.
-     *
-     * The structs live in include/system/config/ (BenchmarkConfig, CliConfig,
-     * JitConfig, AutotuneConfig, HarnessConfig), so a consumer can include just
-     * the one it needs. These aliases keep the `SystemParameters::JitConfig`
-     * spelling of every existing call site valid. DebugConfig is nested inside
-     * JitConfig (`--jit debug ...`) and is reached as `SystemParameters::jit.debug`.
+     * @brief Run-mode configuration structs, aliased from PHOENIX namespace scope so the
+     * established `SystemParameters::JitConfig` spelling keeps working.
      */
     using BenchmarkConfig = PHOENIX::BenchmarkConfig;
+    /**
+     * @brief TODO
+     */
     using CliConfig       = PHOENIX::CliConfig;
+    /**
+     * @brief TODO
+     */
     using JitConfig       = PHOENIX::JitConfig;
+    /**
+     * @brief TODO
+     */
     using AutotuneConfig  = PHOENIX::AutotuneConfig;
+    /**
+     * @brief TODO
+     */
     using HarnessConfig   = PHOENIX::HarnessConfig;
+    /**
+     * @brief TODO
+     */
     using RunsConfig      = PHOENIX::RunsConfig;
 
-    /**
-     * @brief RUNTIME benchmark configuration — see BenchmarkConfig in
-     * system/config/benchmark_config.hpp.
-     */
-    BenchmarkConfig benchmark;
+    BenchmarkConfig benchmark; ///< RUNTIME benchmark configuration — see BenchmarkConfig in system/config/benchmark_config.hpp.
 
-    /** @brief --cli — see CliConfig in system/config/cli_config.hpp. */
-    CliConfig cli;
+    CliConfig cli; ///< --cli — see CliConfig in system/config/cli_config.hpp.
 
-    /**
-     * @brief --jit — see JitConfig in system/config/jit_config.hpp.
-     *        Kernel-source dumping (`--jit debug ...`) lives in `jit.debug`.
-     */
-    JitConfig jit;
+    JitConfig jit; ///< --jit — see JitConfig in system/config/jit_config.hpp. Kernel-source dumping (`--jit debug ...`) lives in `jit.debug`.
 
-    /** @brief --autotune — see AutotuneConfig in system/config/autotune_config.hpp. */
-    AutotuneConfig autotune;
+    AutotuneConfig autotune; ///< --autotune — see AutotuneConfig in system/config/autotune_config.hpp.
 
-    /**
-     * @brief True when the user passed `--solver ... blocksize` / `... subgrid`
-     *        on the command line (or via the GUI).
-     *
-     * The autotuner treats an explicit value as an override: that axis is not
-     * swept and never changed.
-     */
-    bool block_size_explicit = false;
-    bool subgrids_explicit = false;
+    bool block_size_explicit = false; ///< True when the user passed `--solver ... blocksize` or `... subgrid` explicitly. @note The autotuner treats an explicit value as an override: that axis is not swept.
+    bool subgrids_explicit = false; ///< TODO
 
-    /**
-     * @brief `--solver ... tile <c> <r>`: force the fused-RK interior tile
-     *        (D-D1-10).
-     *
-     * Freezes the fused tile axis: the execution-mode tuner sweeps only this
-     * tile (if it fits) instead of its candidate set. 0/0 with the keyword absent.
-     */
-    Type::uint32 fused_tile_c = 0;
-    Type::uint32 fused_tile_r = 0;
-    bool fused_tile_explicit = false;
+    Type::uint32 fused_tile_c = 0; ///< `--solver ... tile <c> <r>`: force the fused-RK interior tile. @note Freezes the tile axis, so the execution-mode tuner sweeps only this tile if it fits. 0/0 with the keyword absent.
+    Type::uint32 fused_tile_r = 0; ///< TODO
+    bool fused_tile_explicit = false; ///< TODO
 
-    /** @brief --harness — see HarnessConfig in system/config/harness_config.hpp. */
-    HarnessConfig harness;
+    HarnessConfig harness; ///< --harness — see HarnessConfig in system/config/harness_config.hpp.
 
-    /**
-     * @brief --runs — see RunsConfig in system/config/runs_config.hpp.
-     *
-     * Production batch mode (M6.4): many full runstrings sequentially in one
-     * process, sharing the JIT cache.
-     */
-    RunsConfig runs;
+    RunsConfig runs; ///< --runs — see RunsConfig in system/config/runs_config.hpp.
 
-    /**
-     * @brief Headless analysis tooling (--trackPoint / --trackCut / --matrixStats).
-     *
-     * Populated by the CLI parser in system_initialization.cpp and consumed by
-     * the SimulationSession's AnalysisEngine. Empty when no analysis was asked for.
-     */
-    std::vector<PHOENIX::Analysis::PointTrackSpec>  analysis_point_tracks;
-    std::vector<PHOENIX::Analysis::CutTrackSpec>    analysis_cut_tracks;
-    std::vector<PHOENIX::Analysis::MatrixStatsSpec> analysis_matrix_stats;
+    std::vector<PHOENIX::Analysis::PointTrackSpec>  analysis_point_tracks; ///< Headless analysis tooling (--trackPoint / --trackCut / --matrixStats), populated by the CLI parser; empty when no analysis was asked for.
+    std::vector<PHOENIX::Analysis::CutTrackSpec>    analysis_cut_tracks; ///< TODO
+    std::vector<PHOENIX::Analysis::MatrixStatsSpec> analysis_matrix_stats; ///< TODO
 
-    /**
-     * @brief Analysis: `-- Observables --` (copied from the active document),
-     *        `--trackTopology` and `--trackMode` specs.
-     *
-     * Filled by init(): observables from the system document, topologies/modes
-     * from the CLI. Consumed by the AnalysisEngine through the session.
-     */
-    std::vector<PHOENIX::Analysis::ObservableSpec>    analysis_observables;
-    std::vector<PHOENIX::Analysis::TopologyTrackSpec> analysis_topology_tracks;
-    std::vector<PHOENIX::Analysis::ModeTrackSpec>     analysis_mode_tracks;
+    std::vector<PHOENIX::Analysis::ObservableSpec>    analysis_observables; ///< Analysis: the document's `-- Observables --` plus the `--trackTopology` and `--trackMode` specs. @note Filled by init() and consumed by the AnalysisEngine through the session.
+    std::vector<PHOENIX::Analysis::TopologyTrackSpec> analysis_topology_tracks; ///< TODO
+    std::vector<PHOENIX::Analysis::ModeTrackSpec>     analysis_mode_tracks; ///< TODO
 
     bool analysis_requested = false; ///< True when any headless analysis tooling was requested on the command line.
 
     /**
-     * @brief True when runtime benchmarking is active for the current step.
-     *
-     * Enabled AND inside the record window AND within the step limit AND below
-     * the cache-size cap. Evaluated per step by the kernels.
+     * @brief True when runtime benchmarking is active for the current step: enabled, inside
+     * the record window, within the step limit and below the cache cap.
+     * @return [bool] TODO
      */
     bool benchmarkingActive() const {
         if ( !benchmark.enabled ) return false;
@@ -470,189 +284,191 @@ class SystemParameters {
 
     std::string    timeline_filepath;  ///< Change-recording timeline file (--timeline).
     Type::real     timeline_offset_override = 0; ///< CLI `--timeline ... offset` (survives file load).
-    bool           timeline_offset_override_set = false;
+    bool           timeline_offset_override_set = false; ///< TODO
     ChangeTimeline timeline;           ///< Replay engine: events loaded from file.
 
-    /**
-     * @brief Snapshot of the kernel parameters as resolved at startup (after init,
-     * calculateAuto, buildDtScheduleFromEnvelopes, validateInputs). Restored by
-     * resetSimulationState() ("Reset to Initial" in the GUI).
-     */
-    KernelParameters initial_kernel_parameters;
+    KernelParameters initial_kernel_parameters; ///< Snapshot of the kernel parameters as resolved at startup, restored by resetSimulationState() ("Reset to Initial").
 
-    /**
-     * @brief Snapshot of `system_values` taken alongside initial_kernel_parameters,
-     * so "Reset to Initial" restores every declared system parameter (not only a
-     * fixed GP subset). Derived values are re-evaluated after the restore.
-     */
-    std::unordered_map<std::string, ParamValue> initial_system_values_;
+    std::unordered_map<std::string, ParamValue> initial_system_values_; ///< Snapshot of `system_values` taken alongside the kernel parameters, so a reset restores every declared system parameter and re-evaluates the derived ones.
 
-    /**
-     * @brief Startup envelope runstrings, captured at end of the argv ctor so
-     * "Reset to Initial" can rebuild pulse/pump/potential/... exactly as
-     * launched. Keyed by the envelope CLI key ("pulse", "pump", ...).
-     */
-    std::map<std::string, std::string> initial_envelopes_;
+    std::map<std::string, std::string> initial_envelopes_; ///< Startup envelope runstrings, captured at the end of the argv constructor so a reset can rebuild every envelope exactly as launched, keyed by its CLI key.
 
     std::vector<std::string> output_keys; ///< Requested output keys.
     bool output_disabled = false;         ///< `--output never`: write no files at all.
 
-    /**
-     * @brief Generic per-system parameter store: the single store for every
-     *        declared system parameter.
-     *
-     * The active system document declares the system's parameters (name, type,
-     * default, range, or a `FORMULA(...)`). Their values live here, keyed by
-     * declaration name: base values from the declared default, the
-     * `--system <name> <param> <value>` pairs and the registry setters; derived
-     * values (real or complex) from evaluateDerivedFormulas(). The
-     * ParameterRegistry's system descriptors get/set route through this store,
-     * and KernelRuntime::scalarValue() resolves kernel scalars from it.
-     */
-    std::unordered_map<std::string, ParamValue> system_values;
+    std::unordered_map<std::string, ParamValue> system_values; ///< The single store for every declared system parameter, keyed by declaration name. @note Base values come from the declared default, the `--system <name> <param> <value>` pairs and the registry setters; derived values from evaluateDerivedFormulas(). The registry's system descriptors and KernelRuntime::scalarValue() route through here.
 
-    /**
-     * @brief True once the argv constructor has evaluated the derived formulas
-     *        for the first time.
-     *
-     * Before that the grid built-ins are not resolved, so setSystemValue() only
-     * stores the value; afterwards every set re-evaluates the derived formulas.
-     */
-    bool derived_formulas_ready_ = false;
+    bool derived_formulas_ready_ = false; ///< True once the argv constructor has evaluated the derived formulas for the first time. @note Before that the grid built-ins are not resolved, so setSystemValue() only stores the value; afterwards every set re-evaluates them.
 
-    /**
-     * @brief Selected system: the name (built-in) or path (external) passed to
-     *        `--system`, and the token exactly as given (for diagnostics/round-trip).
-     */
-    std::string system_name;
-    std::string system_source;
+    std::string system_name; ///< The selected system: the name (built-in) or path (external) passed to `--system`, and the token exactly as given.
+    std::string system_source; ///< TODO
 
-    /**
-     * @brief Evaluated guard map (`name -> 0|1`).
-     *
-     * Every `-- Guards --` expression is evaluated ONCE at startup (after the
-     * system values and derived formulas resolve) by evaluateSystemGuards().
-     * The map drives matrix allocation (`only_when`), the baked kernel
-     * `#define`s, and the summation hook / `regen` gating. No per-step
-     * evaluation or string lookup: the `use_*` booleans are cached from the map,
-     * and the hot path reads those.
-     */
-    std::map<std::string, int> guard_defines;
+    std::map<std::string, int> guard_defines; ///< The evaluated guard map (`name -> 0|1`), filled once at startup by evaluateSystemGuards(). @note Drives matrix allocation, the baked kernel `#define`s and the summation-hook gating. The hot path reads the cached `use_*` booleans, never this map.
 
-    /**
-     * @brief Envelope slots: every `& envelope` matrix owns its Envelope here; the
-     * values are populated from the `--envelope <slot>` grammar.
-     */
-    System::EnvelopeRegistry envelope_registry;
+    System::EnvelopeRegistry envelope_registry; ///< Envelope slots: every `& envelope` matrix owns its Envelope here, populated from the `--envelope <slot>` grammar.
 
-    /** @brief The run's unit table (built by buildUnitSystem() from the active system). */
-    Units::UnitSystem units_;
+    Units::UnitSystem units_; ///< The run's unit table (built by buildUnitSystem() from the active system).
     bool             units_ready_ = false; ///< True once buildUnitSystem() ran.
 
     FileHandler filehandler; ///< Output-file handler.
 
-    /** @brief Default constructor; initializes all variables to their default values. */
+    /**
+     * @brief Default constructor; initializes all variables to their default values.
+     * The backend name is the registry's first entry, so a Vulkan-only build without
+     * `--backend` never names a CUDA backend that is not compiled in. The adaptive
+     * tolerance stays strict because a loose one changes the final state.
+     */
     SystemParameters();
-    /** @brief Command-line argument constructor; initializes passed variables from argv. */
+    /**
+     * @brief Resolves the whole run configuration from argv and snapshots it.
+     * Order matters: console policy first (the banner and `--help` both print), then
+     * the system document and its unit table (inline values are scaled into base
+     * units there), then the grid, the formulas that use the grid built-ins, the
+     * default timestep, the guards and the envelope schedule, and validation last.
+     * `--help` and the device-listing modes run those steps quietly, so their output
+     * holds no log lines.
+     * @param[in] argc [int] TODO
+     * @param[in,out] argv [char**] TODO
+     */
     SystemParameters( int argc, char** argv );
 
     /**
-     * @brief Non-copyable: owns a reference member (p) plus non-copyable members
-     * (Envelope, FileHandler).
+     * @brief Non-copyable: owns a reference member (p) plus non-copyable members.
      */
     SystemParameters( const SystemParameters& ) = delete;
+    /**
+     * @brief Non-copyable: owns a reference member (p) plus non-copyable members.
+     * @return [SystemParameters&] TODO
+     */
     SystemParameters& operator=( const SystemParameters& ) = delete;
-    /** @brief Destructor. */
+    /**
+     * @brief Destructor.
+     */
     ~SystemParameters() = default;
 
     /**
      * @brief True when the scalar series (`scalar.txt`) is selected.
-     *
-     * `scalar`, `max` and `all` are the pseudo-selection tokens that imply the
-     * series; `not` is honoured, so `all not scalar` and `not all` are false.
+     * The stats channel's own off switch wins over the selection: otherwise
+     * `--output stats never` would still flush the series at the end of the run.
+     * @return [bool] TODO
+     * @note `scalar`, `max` and `all` imply the series; `not` is honoured, so
+     * `all not scalar` is false.
      */
     bool scalarOutputSelected() const;
 
-    /** @brief True when `--output never` was given: write no files at all. */
+    /**
+     * @brief True when `--output never` was given: write no files at all.
+     * @return [bool] TODO
+     */
     bool outputDisabled() const { return output_disabled; }
 
-    /** @brief True when the start-up dump runs (not `--output initial never` / `--output never`). */
+    /**
+     * @brief True when the start-up dump runs (not `--output initial never` / `--output never`).
+     * @return [bool] TODO
+     */
     bool initialOutputEnabled() const {
         return !output_disabled && ( !output_plan.initial.configured || output_plan.initial.enabled );
     }
-    /** @brief True when the end-of-run dump runs (not `--output final never` / `--output never`). */
+    /**
+     * @brief True when the end-of-run dump runs (not `--output final never` / `--output never`).
+     * @return [bool] TODO
+     */
     bool finalOutputEnabled() const {
         return !output_disabled && ( !output_plan.final_rule.configured || output_plan.final_rule.enabled );
     }
-    /** @brief True when the periodic full-matrix series runs. */
+    /**
+     * @brief True when the periodic full-matrix series runs.
+     * @return [bool] TODO
+     */
     bool intervalOutputEnabled() const {
         return !output_disabled && output_plan.interval.configured && output_plan.interval.enabled;
     }
-    /** @brief True when history frames are written (`--output matrices` and not `never`). */
+    /**
+     * @brief True when history frames are written (`--output matrices` and not `never`).
+     * @return [bool] TODO
+     */
     bool historyOutputEnabled() const { return !output_disabled && do_output_history_matrix; }
 
     /**
      * @brief True when the FFT filter is scheduled (`--fft` given).
-     *
-     * Replaces the old `fft_every < t_max` sentinel. Drives FFT scratch/mask
-     * output and the `use_fft` working-buffer allocation.
+     * @return [bool] TODO
+     * @note Drives the FFT scratch/mask output and the `use_fft` working-buffer allocation.
      */
     bool fftScheduled() const { return fft_cadence.enabled; }
 
-    /** @brief True when the periodic output cycle runs (`--output every`, on by default). */
+    /**
+     * @brief True when the periodic output cycle runs (`--output every`, on by default).
+     * @return [bool] TODO
+     */
     bool outputCadenceEnabled() const { return output_schedule.global.enabled; }
 
     /**
-     * @brief Give measurement channel @p ch a simulation-time cadence when the
-     *        schedule is still at its untouched wall-clock default.
-     *
-     * A fast or steady run can finish (or sit) before the wall-clock default
-     * ticks, so a GUI-defined analysis track would never sample. A no-op once
-     * the user set a global cadence or the channel has an explicit override.
+     * @brief Give measurement channel @p ch a simulation-time cadence when the schedule is
+     * still at its untouched wall-clock default.
+     * Only the untouched 0.5 s wall-clock default is replaced, so an explicit
+     * `--output ... every` always wins. Without it a fast run ends before the first
+     * tick and a bare `--trackX` run writes empty CSVs.
+     * @param[in] ch [OutputChannel] TODO
+     * @note A fast run can finish before the wall-clock default ticks, so a GUI-defined
+     * analysis track would never sample. A no-op once the user set a global cadence or the
+     * channel has an explicit override.
      */
     void ensureAnalysisChannel( OutputChannel ch );
-    /** @brief Effective cadence of an output/measurement channel. */
+    /**
+     * @brief Effective cadence of an output/measurement channel.
+     * @param[in] c [OutputChannel] TODO
+     * @return [const Cadence&] TODO
+     */
     const Cadence& outputCadence( OutputChannel c ) const { return output_schedule.effective( c ); }
 
-    // --- Structured output phases (include/system/output_plan.hpp) ----------
-
-    /** @brief Selection used by the start-up dump: the `initial` rule, else the legacy list. */
+    /**
+     * @brief Selection used by the start-up dump: the `initial` rule, else the legacy list.
+     * @return [const std::vector<std::string>&] TODO
+     */
     const std::vector<std::string>& initialOutputKeys() const {
         return output_plan.initial.hasKeys() ? output_plan.initial.keys : output_keys;
     }
-    /** @brief Selection used by the end-of-run dump: the `final` rule, else the legacy list. */
+    /**
+     * @brief Selection used by the end-of-run dump: the `final` rule, else the legacy list.
+     * @return [const std::vector<std::string>&] TODO
+     */
     const std::vector<std::string>& finalOutputKeys() const {
         return output_plan.final_rule.hasKeys() ? output_plan.final_rule.keys : output_keys;
     }
-    /** @brief Selection used by the periodic `interval` series. */
+    /**
+     * @brief Selection used by the periodic `interval` series.
+     * @return [const std::vector<std::string>&] TODO
+     */
     const std::vector<std::string>& intervalOutputKeys() const {
         return output_plan.interval.hasKeys() ? output_plan.interval.keys : output_keys;
     }
-    /** @brief Selection used by the history frames. */
+    /**
+     * @brief Selection used by the history frames.
+     * @return [const std::vector<std::string>&] TODO
+     */
     const std::vector<std::string>& historyOutputKeys() const {
         return output_plan.matrices.hasKeys() ? output_plan.matrices.keys : output_keys;
     }
 
     /**
-     * @brief True when any declared `& regen` noise field is active.
-     *
-     * A field whose `& init random <flavour> scale <param>` layer names a scale
-     * parameter is active while that parameter's live value is non-zero (its
-     * allocation guard was decided at startup). A field without a scale
-     * parameter is active while its `only_when` guard is (or when it has none).
+     * @brief True when at least one `& regen` matrix is active at the current values.
+     * @return [bool] TODO
+     * @note A field with a `scale` parameter is active while that parameter's live value is
+     * non-zero; a field without one follows its `only_when` guard, or is always active when
+     * it has none.
      */
     bool evaluateStochastic() const;
 
     /**
-     * @brief Amplitude scale of the `& regen` matrix `matrix`: the value of the
-     *        parameter its `& init random ... scale <param>` layer names, or 1.0
-     *        when it names none.
+     * @brief Amplitude scale of the `& regen` matrix @p matrix: the value of the parameter
+     * its `scale` layer names, or 1.0 when it names none.
+     * @param[in] matrix [const std::string&] TODO
+     * @return [Type::real] TODO
      */
     Type::real regenScale( const std::string& matrix ) const;
 
     /**
-     * @brief What resetSimulationState() / "Reset to Initial" should restore.
-     * Any combination of the three.
+     * @brief What resetSimulationState() should restore; any combination of the three.
      */
     enum ResetFlag : int {
         ResetNone      = 0,      ///< Restore nothing.
@@ -663,192 +479,375 @@ class SystemParameters {
     };
 
     /**
-     * @brief Restore kernel parameters / envelopes to the startup snapshot and re-queue
-     * all timeline events for replay (backend logic; called by the GUI's
-     * "Reset to Initial"). Only restores the parts selected in `flags`.
+     * @brief Restore kernel parameters and envelopes to the startup snapshot and re-queue
+     * all timeline events, honouring @p flags.
+     * The halo size and the subgrid layout are excluded from the restore: they are
+     * derived by `Solver::initialize()` after the snapshot is taken, so reverting
+     * them to the snapshot's zero values would make every kernel read garbage.
+     * @param[in] ResetAll [int flags =] TODO
      */
     void resetSimulationState( int flags = ResetAll );
 
     /**
-     * @brief Rebuild the named envelope (e.g. "pulse") from a runstring. Used by
-     * snapshot restore and reset. No-op if `runstring` is empty (clears it).
+     * @brief Rebuild the named envelope from a runstring, as snapshot restore and reset need.
+     * Both the namespaced `--envelope <key> ...` spelling and the internal
+     * `--<key> ...` spelling used by timeline and snapshot runstrings are accepted.
+     * An empty runstring clears the slot.
+     * @param[in] key [const std::string&] TODO
+     * @param[in] runstring [const std::string&] TODO
+     * @note A no-op when @p runstring is empty.
      */
     void rebuildEnvelope( const std::string& key, const std::string& runstring );
 
-    /** @brief Initialize the system from argv. */
+    /**
+     * @brief Fills the run configuration from argv.
+     * Order is load-bearing: `--time` precedes `--output` (an unconfigured phase
+     * defaults to `t_max/50`), and the envelope slots are filled before the `use_*`
+     * flags derive from them. A precision the backend cannot run throws instead of
+     * exiting, so a GUI launch keeps its session.
+     * @param[in] argc [int] TODO
+     * @param[in,out] argv [char**] TODO
+     * @throws std::runtime_error TODO
+     */
     void init( int argc, char** argv );
-    /** @brief Derive the grid spacing and the (sub)grid layout from --N / --L / --solver. */
+    /**
+     * @brief Derive the grid spacing and the (sub)grid layout from --N / --L / --solver.
+     * SSFM indexes the whole grid and transforms it with one 2-D FFT, so a subgrid
+     * layout would read the wrong buffer and show a 2x2 seam: it is forced to 1x1.
+     * Fused and auto execution tile each subgrid internally, so they also default to
+     * 1x1 and only warn when a layout was given explicitly.
+     * @throws std::runtime_error TODO
+     */
     void calculateAuto();
     /**
-     * @brief Resolve the default timestep (`magic_timestep`), apply it to dt when
-     *        `--tstep` was not given, and record `base_dt`. Runs after
-     *        evaluateDerivedFormulas(), since the system may declare `dt_default`.
+     * @brief Resolve the default timestep (`magic_timestep`), apply it to dt when `--tstep`
+     * was not given, and record `base_dt`.
+     * `dt_default` is a reserved parameter name; a system that declares it (the GP
+     * systems derive it from m_eff) supplies its own default, otherwise
+     * `0.5 * dx * dy` applies.
+     * @note Runs after evaluateDerivedFormulas(), since the system may declare `dt_default`.
      */
     void resolveTimestep();
-    /** @brief Validate the parsed inputs. */
+    /**
+     * @brief Rejects the impossible combinations among the parsed inputs.
+     * Throws rather than exiting: the GUI constructs SystemParameters to validate a
+     * Launch runstring while windows are open. Each failure is printed and collected,
+     * so the thrown message lists everything that is wrong at once.
+     * @throws std::runtime_error TODO
+     * @note `--benchmark kernels` never integrates, so the dt/t_max relation is not
+     *       checked in that mode. A `compute cached` slot on a moving envelope is
+     *       rewritten to `device`, warning once per offending slot.
+     */
     void validateInputs();
-    /** @brief Build the pseudo-adaptive dt schedule from the temporal envelopes. */
+    /**
+     * @brief Build the pseudo-adaptive dt schedule from the temporal envelopes.
+     * Requires the final `base_dt`, so it runs after calculateAuto(). Duplicate
+     * `(t, dt)` pairs are dropped with a tolerance because toRunstring() re-parses
+     * its own output, which would otherwise re-derive them on every relaunch.
+     */
     void buildDtScheduleFromEnvelopes();
-    /** @brief Serialize the run back to a CLI runstring. */
+    /**
+     * @brief Serializes the live configuration back to a CLI runstring.
+     * Only explicitly chosen launch-shape values are emitted: calculateAuto() and
+     * the autotuner always fill the block size and subgrid layout, so emitting them
+     * would pin the axes a relaunch should re-tune. Each keyword block is the
+     * inverse of its parser, and order matters where a keyword takes trailing
+     * tokens.
+     * @return [std::string] TODO
+     */
     std::string toRunstring() const;
 
     /**
-     * @brief System parameter plumbing.
-     *
-     * resolveActiveSystem() selects the document named by `--system` (default
-     * gpscalar) and fills the store with the declared defaults.
-     * applySystemParameterValues() applies the inline `<param> <value>` pairs.
-     * evaluateDerivedFormulas() evaluates every `FORMULA(...)` in declaration
-     * order into the store; it first runs after calculateAuto() (formulas may
-     * use the grid built-ins), then again after every setSystemValue().
+     * @brief System parameter plumbing: select the document, fill the store with its declared
+     * defaults, apply the inline `<param> <value>` pairs, then evaluate every `FORMULA(...)` in
+     * declaration order.
+     * The last `--system` in argv wins, so an explicit CLI block overrides the one
+     * prepended from an imported project.
+     * @param[in] argc [int] TODO
+     * @param[in,out] argv [char**] TODO
+     * @throws std::runtime_error TODO
+     * @note The first formula evaluation runs after calculateAuto(), because a formula may use
+     * the grid built-ins; later ones run after every setSystemValue().
      */
     void resolveActiveSystem( int argc, char** argv );
+    /**
+     * @brief System parameter plumbing: select the document, fill the store with its declared
+     * defaults, apply the inline `<param> <value>` pairs, then evaluate every `FORMULA(...)` in
+     * declaration order.
+     * The last `--system` in argv wins, so an explicit CLI block overrides the one
+     * prepended from an imported project.
+     *
+     * A later block overrides an earlier one, so an explicit CLI block beats the
+     * block prepended from an imported project.
+     * @param[in] argc [int] TODO
+     * @param[in,out] argv [char**] TODO
+     * @throws std::runtime_error TODO
+     * @note The first formula evaluation runs after calculateAuto(), because a formula may use
+     * the grid built-ins; later ones run after every setSystemValue().
+     */
     void applySystemParameterValues( int argc, char** argv );
+    /**
+     * @brief System parameter plumbing: select the document, fill the store with its declared
+     * defaults, apply the inline `<param> <value>` pairs, then evaluate every `FORMULA(...)` in
+     * declaration order.
+     * The last `--system` in argv wins, so an explicit CLI block overrides the one
+     * prepended from an imported project.
+     *
+     * A later block overrides an earlier one, so an explicit CLI block beats the
+     * block prepended from an imported project.
+     * @note The first formula evaluation runs after calculateAuto(), because a formula may use
+     * the grid built-ins; later ones run after every setSystemValue().
+     */
     void initializeSystemValues();
+    /**
+     * @brief System parameter plumbing: select the document, fill the store with its declared
+     * defaults, apply the inline `<param> <value>` pairs, then evaluate every `FORMULA(...)` in
+     * declaration order.
+     * The last `--system` in argv wins, so an explicit CLI block overrides the one
+     * prepended from an imported project.
+     *
+     * A later block overrides an earlier one, so an explicit CLI block beats the
+     * block prepended from an imported project.
+     *
+     * Declaration order is enough: the parser guarantees a formula references only
+     * built-ins and earlier parameters, so one pass resolves every value. A complex
+     * result for a parameter declared real is an error.
+     * @throws std::runtime_error TODO
+     * @note The first formula evaluation runs after calculateAuto(), because a formula may use
+     * the grid built-ins; later ones run after every setSystemValue().
+     */
     void evaluateDerivedFormulas();
 
     /**
      * @brief Value of a derived-formula / guard identifier: a built-in scalar
      *        (builtin_scalars.hpp) first, then a declared system value. Throws
      *        std::runtime_error for an unknown identifier.
+     * Built-ins (grid geometry, time, constants) are consulted first; the parser
+     * rejects a declared parameter that would shadow one.
+     * @param[in] name [const std::string&] TODO
+     * @throws std::runtime_error TODO
+     * @return [ParamValue] TODO
      */
     ParamValue resolveIdentifier( const std::string& name ) const;
     /**
-     * @brief Evaluate the active document's `-- Guards --` into `guard_defines` and
-     * cache the `use_*` booleans from the corresponding guard names. Called once
-     * from the argv constructor, after evaluateDerivedFormulas() so a guard may
-     * reference a derived parameter.
+     * @brief Evaluate the document's `-- Guards --` into `guard_defines` and cache the `use_*`
+     * booleans from the guard names.
+     * A guard's identifier resolves against the declared system values first and the
+     * built-in scalars second; a complex or string value is not comparable.
+     * @note Called once from the argv constructor, after evaluateDerivedFormulas() so a guard
+     * may reference a derived parameter.
      */
     void evaluateSystemGuards();
 
     /**
-     * @brief Re-evaluate `-- Guards --` against the current parameter/envelope
-     *        state and report whether the map changed.
-     *
-     * The guard map is the gate every live feature toggle goes through
-     * (`only_when` allocation, baked `#if PHOENIX_USE_*`, summation-hook inputs,
-     * `regen`), so a live edit that may flip a guard must refresh it before the
-     * next plan re-record. Cheap (a handful of comparisons over the declared
-     * guards); called only on live mutations, never per step.
-     *
-     * @return true when any guard value changed.
+     * @brief Reports whether a fresh guard evaluation differs from the cached one.
+     * The previous map is copied first because evaluateSystemGuards() overwrites the
+     * cache in place.
+     * @return [bool] true when any guard value changed.
+     * @note Every live feature toggle is gated by this map, so a live edit that may flip a
+     * guard must refresh it before the next plan re-record. Called only on live mutations.
      */
     bool refreshGuards();
 
     /**
-     * @brief Declared envelope slots.
-     *
-     * buildEnvelopeRegistry() builds the EnvelopeRegistry from the active
-     * document: one slot per `& envelope` matrix, each owning an empty Envelope
-     * that parseEnvelopeSlots() fills from the `--envelope <slot>` grammar.
-     * Called early in init(), before parseEnvelopeSlots() and the `use_*` flags;
-     * evaluateSystemGuards() runs after.
+     * @brief Build the EnvelopeRegistry from the active document: one slot per `& envelope`
+     * matrix, each owning an empty Envelope.
+     * @param[in] argc [int] TODO
+     * @param[in,out] argv [char**] TODO
+     * @note Called early in init(), before parseEnvelopeSlots() and the `use_*` flags.
      */
     void buildEnvelopeRegistry( int argc, char** argv );
     /**
-     * @brief Parse every `--envelope <slot> <envelope arguments...>` block and store it
-     * in the matching declared slot. Must run after buildEnvelopeRegistry()
-     * (the registry owns the slots) and before the `use_*` feature flags are
-     * derived from the declared slots. Throws on an unknown slot name.
+     * @brief Parse every `--envelope <slot> <envelope arguments...>` block into its slot.
+     * Slots are ordered by first appearance so the emitted runstring is
+     * deterministic; a `NAME1+NAME2` spec gives every named slot the same block.
+     * @param[in] argc [int] TODO
+     * @param[in,out] argv [char**] TODO
+     * @throws std::runtime_error TODO
+     * @note Must run after buildEnvelopeRegistry() and before the `use_*` flags are derived
+     * from the declared slots. Throws on an unknown slot name.
      */
     void parseEnvelopeSlots( int argc, char** argv );
-    /** @brief Mutable envelope slot by name (nullptr when unknown). */
+    /**
+     * @brief Mutable envelope slot by name (nullptr when unknown).
+     * @param[in] name [const std::string&] TODO
+     * @return [Envelope*] TODO
+     */
     Envelope* envelopeSlot( const std::string& name );
-    /** @brief Const envelope slot by name (nullptr when unknown). */
+    /**
+     * @brief Const envelope slot by name (nullptr when unknown).
+     * @param[in] name [const std::string&] TODO
+     * @return [const Envelope*] TODO
+     */
     const Envelope* envelopeSlot( const std::string& name ) const;
 
-    /** @brief Guard result (0/1); 0 when the guard is not declared. */
+    /**
+     * @brief Guard result (0/1); 0 when the guard is not declared.
+     * @param[in] name [const std::string&] TODO
+     * @return [int] TODO
+     */
     int guardValue( const std::string& name ) const {
         const auto it = guard_defines.find( name );
         return it == guard_defines.end() ? 0 : it->second;
     }
     /**
-     * @brief Generic store access, used by the registry's system descriptors (GUI,
-     * timeline replay) and by kernel-scalar resolution.
-     *
-     * Once the system is resolved (derived_formulas_ready_), setSystemValue()
-     * re-evaluates the derived formulas, so a live edit of a base parameter
-     * reaches every value derived from it through the same dirty / re-sync
-     * (or -bake recompile) path as the edited value itself.
+     * @brief Stored value of @p name, or a zero real when the store has none.
+     * @param[in] name [const std::string&] TODO
+     * @return [ParamValue] TODO
+     * @note Once the system is resolved, setSystemValue() re-evaluates the derived formulas, so
+     * a live edit of a base parameter reaches every value derived from it.
      */
     ParamValue systemValue( const std::string& name ) const;
+    /**
+     * @brief Stored value of @p name, or a zero real when the store has none.
+     * Before the first evaluation the grid built-ins are unresolved, so the value is
+     * stored without deriving anything. Afterwards the write is transactional: a
+     * value whose derived formulas fail (a division by a new zero turning a real
+     * formula complex, say) is rolled back to the previous base and derived values.
+     * @param[in] name [const std::string&] TODO
+     * @param[in] v [const ParamValue&] TODO
+     * @note Once the system is resolved, setSystemValue() re-evaluates the derived formulas, so
+     * a live edit of a base parameter reaches every value derived from it.
+     */
     void setSystemValue( const std::string& name, const ParamValue& v );
+    /**
+     * @brief Stored value of @p name, or a zero real when the store has none.
+     * Before the first evaluation the grid built-ins are unresolved, so the value is
+     * stored without deriving anything. Afterwards the write is transactional: a
+     * value whose derived formulas fail (a division by a new zero turning a real
+     * formula complex, say) is rolled back to the previous base and derived values.
+     * @param[in] name [const std::string&] TODO
+     * @return [bool] TODO
+     * @note Once the system is resolved, setSystemValue() re-evaluates the derived formulas, so
+     * a live edit of a base parameter reaches every value derived from it.
+     */
     bool hasSystemValue( const std::string& name ) const;
 
-    /** @brief `--system <name> <param> <value> ...` line for toRunstring(). */
+    /**
+     * @brief `--system <name> <param> <value> ...` line for toRunstring().
+     * @return [std::string] TODO
+     */
     std::string toSystemRunstring() const;
 
     /**
      * @brief Build the run's unit table from the active system's `-- Units --`
      *        section (plus the hardcoded SI table). Safe to call more than once.
+     * A declaration is a base unit when `:` precedes `=` on the line; otherwise it
+     * is a custom unit of the form `<name> = <factor> <unit-expr>`.
+     * @throws std::runtime_error TODO
      */
     void buildUnitSystem();
 
-    /** @brief The run's unit table (valid once buildUnitSystem() has run). */
+    /**
+     * @brief The run's unit table (valid once buildUnitSystem() has run).
+     * @return [const Units::UnitSystem&] TODO
+     */
     const Units::UnitSystem& units() const { return units_; }
 
-    /** @brief True once buildUnitSystem() has populated the table. */
+    /**
+     * @brief True once buildUnitSystem() has populated the table.
+     * @return [bool] TODO
+     */
     bool unitsReady() const { return units_ready_; }
 
     /**
-     * @brief Parse a CLI quantity of dimension @p dim using the active system's
-     *        base unit for that dimension, logging any conversion.
-     *
-     * A bare number is read as already being in the base unit; a suffixed number
-     * (e.g. `1mm`, `1ns`) is scaled. Throws std::runtime_error on an unknown or
-     * mismatched unit, so trailing garbage is never silently dropped.
+     * @brief Parse a CLI quantity of dimension @p dim in the active system's base unit,
+     * logging any conversion.
+     * @param[in] text [const std::string&] TODO
+     * @param[in] dim [Units::Dim] TODO
+     * @param[in] label [const std::string&] TODO
+     * @throws std::runtime_error on an unknown or mismatched unit, so trailing garbage is never
+     * silently dropped.
+     * @return [Type::real] TODO
      */
     Type::real parseQuantityArg( const std::string& text, Units::Dim dim, const std::string& label );
 
     /**
-     * @brief Parse a CLI quantity against a declared unit expression (e.g. a
-     *        system parameter's `& unit eV*mum^2`), logging any conversion.
+     * @brief Parse a CLI quantity against a declared unit expression, logging any conversion.
+     * An unparseable declared unit falls back to a number-only parse: a legacy
+     * annotation must never reject an otherwise valid run.
+     * @param[in] text [const std::string&] TODO
+     * @param[in] expectedUnit [const std::string&] TODO
+     * @param[in] label [const std::string&] TODO
+     * @throws std::runtime_error TODO
+     * @return [Type::real] TODO
      */
     Type::real parseQuantityIn( const std::string& text, const std::string& expectedUnit,
                                 const std::string& label );
 
-    /** @brief Parse a `ParamValue` for a declared system parameter, honouring its `& unit`. */
+    /**
+     * @brief Parse a `ParamValue` for a declared system parameter, honouring its `& unit`.
+     * @param[in] decl [const System::ParameterDecl&] TODO
+     * @param[in] text [const std::string&] TODO
+     * @return [ParamValue] TODO
+     */
     ParamValue parseSystemParameterValue( const System::ParameterDecl& decl, const std::string& text );
 
-    /** @brief Print the parameter help (filtered by HelpOptions::filters). */
+    /**
+     * @brief Prints the `--help` reference in text, Markdown or JSON.
+     * Every CLI flag is a ParameterRegistry entry, so this file renders one table and
+     * adding a flag means adding one entry there. A filter that names a section (or
+     * the active system itself) selects that whole section; any other filter selects
+     * matching entries. Entries are deduplicated by key and kept in registry order.
+     * @param[in] options [const HelpOptions&] TODO
+     */
     void printHelp( const HelpOptions& options );
-    /** @brief Print the timing summary. */
+    /**
+     * @brief Prints the parameter, envelope and runtime report of a finished run.
+     * The parameter and envelope blocks go through `print::result`, which is
+     * unfiltered, so `--cli mute` still shows the run's outcome. The device report
+     * below ranks as info and is suppressed by it, and the closing rule is printed as
+     * a result again so the block closes either way. The steady rate uses the steady
+     * window only (first output step excluded, reported as preparation).
+     * @param[in] timeit_times [std::map<std::string, std::vector<double>>] TODO
+     * @param[in] timeit_times_total [std::map<std::string, double>] TODO
+     */
     void printSummary( std::map<std::string, std::vector<double>> timeit_times, std::map<std::string, double> timeit_times_total );
-    /** @brief Print the backend capabilities. */
+    /**
+     * @brief Prints the backend table and the devices each backend can see.
+     * The RNG engines are listed per backend because the answer differs: cuRAND is a
+     * CUDA library with no Vulkan equivalent.
+     */
     void printCapabilities();
     /**
-     * @brief Print the final command-line summary.
-     *
-     * @p complete_duration is the steady-state wall elapsed time (excludes the
-     * first-step preparation); @p complete_iterations the iterations in that
-     * window; @p t_start the simulation time at the steady-state origin.
+     * @brief Hands one progress sample to the print module.
+     * The print module owns the terminal: it picks the live block, milestone text,
+     * JSON records or nothing from `--cli` and the TTY state, and throttles itself.
+     * The duration and iterations describe the steady window only, so the ETA is
+     * derived from the steady rate rather than from t = 0.
+     * @param[in] complete_duration [double] Steady-state wall elapsed time, excluding the first-step
+     * preparation.
+     * @param[in] complete_iterations [double] Iterations in that window.
+     * @param[in] t_start [double] Simulation time at the steady-state origin.
      */
     void printCMD( double complete_duration, double complete_iterations, double t_start );
-    /** @brief Finalize the command-line output. */
+    /**
+     * @brief Erases the live progress block and flushes the buffered log lines.
+     */
     void finishCMD();
 };
 
 /**
- * @brief Developer hook behind --test-runstring-roundtrip.
- *
- * toRunstring() is the only way a run is rebuilt (SystemParameters is
- * non-copyable and init() is a partial reset), so it has to be a FIXED POINT:
- * serializing, re-parsing and serializing again must produce the identical
- * string. This runs exactly that and reports the differing lines if it does not.
- * It does NOT catch a value that is never emitted at all — only an emission that
- * fails to parse back to the value it came from.
- *
- * Runs no simulation and needs no device. Returns a process exit code
- * (0 = round trip is a fixed point).
+ * @brief Serializes, re-parses into a fresh SystemParameters and diffs the two.
+ * @param[in] system [const SystemParameters&] TODO
+ * @return [int] Process exit code, 0 when the round trip is a fixed point.
+ * @note toRunstring() is the only way a run is rebuilt, so serialise, re-parse and serialise
+ * must reproduce the identical string. This reports the differing lines when it does not, but
+ * cannot catch a value that is never emitted at all. Runs no simulation and needs no device.
  */
 int runstringRoundtripTest( const SystemParameters& system );
 
 /**
- * Parse the `--cli` keyword block (and the `-headless` shorthand) from argv into
- * `cli`. Called once from the SystemParameters(argc, argv) constructor before the
- * --help branch and before init(), so print::configure() can apply the requested
- * colour/progress policy to the banner and --help too.
+ * @brief Parse the `--cli` keyword block and the `-headless` shorthand from argv into @p cli.
+ * A relative `logfile` is resolved against the run workspace (`--path`), not the
+ * process cwd, and `logs` is clamped to the 20 rows the renderer supports.
+ * @param[in] argc [int] TODO
+ * @param[in,out] argv [char**] TODO
+ * @param[in,out] cli [CliConfig&] TODO
+ * @note Called before the --help branch and before init(), so the requested colour and
+ * progress policy also applies to the banner and --help.
  */
 void parseCliPolicy( int argc, char** argv, CliConfig& cli );
 
-} // namespace PHOENIX
+}
+

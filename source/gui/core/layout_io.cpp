@@ -1,3 +1,8 @@
+/**
+ * @file layout_io.cpp
+ * @brief Capture, JSON round-trip and restoration of the workspace layout, plus the native file pickers.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/core/layout_io.hpp"
@@ -21,13 +26,8 @@ namespace PHOENIX::Gui {
 
 namespace {
 
-// Stable key -> WindowRegistry open-flag accessor. A single list drives both
-// save (capture open flags) and load (restore open flags) so the keys never
-// drift. `open` is a member of a nested window object, so it is reached via a
-// captureless lambda converted to a function pointer.
 constexpr std::pair<const char*, bool& (*)( WindowRegistry& )> kOpenWindows[] = {
     { "parameters",       []( WindowRegistry& w ) -> bool& { return w.parameters.open; } },
-    // A layout saved without these keys leaves them at their default (open).
     { "snapshots",        []( WindowRegistry& w ) -> bool& { return w.snapshots.open; } },
     { "overview",         []( WindowRegistry& w ) -> bool& { return w.overview.open; } },
     { "run_summary",      []( WindowRegistry& w ) -> bool& { return w.run_summary.open; } },
@@ -40,43 +40,42 @@ constexpr std::pair<const char*, bool& (*)( WindowRegistry& )> kOpenWindows[] = 
     { "runstring",        []( WindowRegistry& w ) -> bool& { return w.runstring.open; } },
     { "timeline",         []( WindowRegistry& w ) -> bool& { return w.timeline.open; } },
     { "snapshot_preview", []( WindowRegistry& w ) -> bool& { return w.snapshot_preview.open; } },
-    // "history_viewer" and "history_matrix" both address the merged window,
-    // so either key restores the same open flag.
     { "history_viewer",   []( WindowRegistry& w ) -> bool& { return w.history_matrix.open; } },
     { "history_matrix",   []( WindowRegistry& w ) -> bool& { return w.history_matrix.open; } },
-};
+}; ///< Maps the persisted window keys to the open flags they address. The one table drives save and load, so a key cannot be written without being read or vice versa. Each entry returns a reference because the flag lives in a nested window object, hence the captureless lambdas. A file that predates a key leaves that window at its default (open); `history_viewer` and `history_matrix` deliberately address the same merged window.
 
-// Valid index ranges for the persisted enum-like fields (values come from
-// untrusted .layout files and are cast back to enums).
-constexpr int kViewModeCount  = 3; // MatrixPanel::ViewMode
-constexpr int kDisplayModeCount = 5; // DisplayMode
+constexpr int kViewModeCount  = 3; ///< Inclusive upper bounds for the enum-like fields read back from a file. The values come from untrusted .layout files and are cast back to enums, so they are clamped to these counts before the cast.
+constexpr int kDisplayModeCount = 5; ///< TODO
 
-// Same lower clamp as historyWindowRow()/bufferCapRow() (plot_controls.cpp),
-// duplicated here because the constants live in that .cpp's anonymous namespace.
-// A persisted cap has no hard ceiling (bounded only by memory / the int range);
-// a display window clamps to [this, its cap].
-constexpr int kMinHistoryWindow = 10;
+constexpr int kMinHistoryWindow = 10; ///< Lowest value a retained-history cap and a display window may take. Duplicated from plot_controls.cpp because that copy is private to its anonymous namespace. There is no upper bound on a cap beyond memory; a display window is additionally clamped to its own cap.
 
 #ifdef PHOENIX_VERSION
-constexpr const char* kPhoenixVersion = PHOENIX_VERSION;
+constexpr const char* kPhoenixVersion = PHOENIX_VERSION; ///< TODO
 #else
-constexpr const char* kPhoenixVersion = "unknown";
+constexpr const char* kPhoenixVersion = "unknown"; ///< TODO
 #endif
 
-// Compare only the pre-dash semantic prefix (e.g. "v0.4.0") so dev builds
-// (v0.0.0-development-<timestamp>) don't warn against each other.
+/**
+ * @brief Strips the pre-dash suffix from a version string.
+ * Comparing only the semantic prefix keeps development builds
+ * (v0.0.0-development-<timestamp>) from warning against each other.
+ * @param[in] v [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string versionFamily( const std::string& v ) {
     const size_t dash = v.find( '-' );
     return dash == std::string::npos ? v : v.substr( 0, dash );
 }
 
-} // namespace
+}
 
-// JSON conversion. to_json/from_json read/write raw values + defaults; the
-// per-field validation (enum range, min clamps) is applied in the single
-// field table in panelLayoutStateFrom/applyPanelLayoutState below — so it
-// lives in exactly one place.
-
+/**
+ * @brief Writes one panel's view state, keyed by its on-disk field names.
+ * The JSON carries raw values only; every range and minimum check lives in
+ * applyPanelLayoutState() so the two entry paths cannot diverge.
+ * @param[in,out] j [nlohmann::json&] TODO
+ * @param[in] s [const PanelLayoutState&] TODO
+ */
 void to_json( nlohmann::json& j, const PanelLayoutState& s ) {
     j = nlohmann::json::object();
     j["panel_id"]         = s.panel_id;
@@ -107,6 +106,11 @@ void to_json( nlohmann::json& j, const PanelLayoutState& s ) {
     j["subsample_3d"]     = s.subsample_3d;
 }
 
+/**
+ * @brief Reads one panel's view state, defaulting every missing key.
+ * @param[in] j [const nlohmann::json&] TODO
+ * @param[in,out] s [PanelLayoutState&] TODO
+ */
 void from_json( const nlohmann::json& j, PanelLayoutState& s ) {
     s.matrix_label      = j.value( "matrix", std::string() );
     s.panel_id          = j.value( "panel_id", 0 );
@@ -136,6 +140,11 @@ void from_json( const nlohmann::json& j, PanelLayoutState& s ) {
     s.subsample_3d      = j.value( "subsample_3d", 1 );
 }
 
+/**
+ * @brief Writes the retained-buffer caps and display-window depths.
+ * @param[in,out] j [nlohmann::json&] TODO
+ * @param[in] h [const HistoryBufferState&] TODO
+ */
 void to_json( nlohmann::json& j, const HistoryBufferState& h ) {
     j = nlohmann::json::object();
     j["points_max_hist"]   = h.points_max_hist;
@@ -146,6 +155,11 @@ void to_json( nlohmann::json& j, const HistoryBufferState& h ) {
     j["envelope_windows"]  = h.envelope_windows;
 }
 
+/**
+ * @brief Reads the history-buffer settings, leaving any missing key at the live default.
+ * @param[in] j [const nlohmann::json&] TODO
+ * @param[in,out] h [HistoryBufferState&] TODO
+ */
 void from_json( const nlohmann::json& j, HistoryBufferState& h ) {
     h.points_max_hist   = j.value( "points_max_hist", h.points_max_hist );
     h.points_window     = j.value( "points_window", h.points_window );
@@ -154,10 +168,6 @@ void from_json( const nlohmann::json& j, HistoryBufferState& h ) {
     h.envelope_max_hist = j.value( "envelope_max_hist", h.envelope_max_hist );
     h.envelope_windows  = j.value( "envelope_windows", h.envelope_windows );
 }
-
-// Live panel <-> persisted state. Both directions are written out explicitly;
-// the per-field normalizations below mirror from_json so the state loaded from
-// a file is clamped identically whether it goes through JSON or a live panel.
 
 PanelLayoutState panelLayoutStateFrom( const MatrixPanel& p, const std::string& matrix_label ) {
     PanelLayoutState s;
@@ -222,7 +232,7 @@ LayoutState captureLayout( const GuiContext& ctx ) {
 
     size_t ini_size = 0;
     const char* ini = ImGui::SaveIniSettingsToMemory( &ini_size );
-    if ( ini != nullptr ) // SaveIniSettingsToMemory can return null with empty settings
+    if ( ini != nullptr )
         layout.imgui_ini_snapshot.assign( ini, ini_size );
 
     for ( const auto& p : ctx.panels.panels ) {
@@ -234,7 +244,6 @@ LayoutState captureLayout( const GuiContext& ctx ) {
     for ( const auto& [name, get] : kOpenWindows )
         layout.windows_open[name] = get( ctx.windows );
 
-    // History-buffer caps + display windows.
     layout.history.points_max_hist   = ctx.tracked_points.max_hist;
     layout.history.points_window     = ctx.windows.tracked_points.windowDepth();
     layout.history.cuts_max_hist     = ctx.tracked_cuts.max_hist;
@@ -268,15 +277,10 @@ bool saveLayout( const std::string& path, const GuiContext& ctx ) {
 std::string applyLayoutState( GuiContext& ctx, const LayoutState& layout ) {
     std::string warn;
 
-    // 1) Restore window geometry/docking from the raw imgui.ini snapshot.
     if ( !layout.imgui_ini_snapshot.empty() )
         ImGui::LoadIniSettingsFromMemory( layout.imgui_ini_snapshot.c_str(),
                                           (size_t)layout.imgui_ini_snapshot.size() );
 
-    // 2) Rebuild the matrix panels from stored content state. A layout saved
-    //    against a different system references matrices that are not declared
-    //    here; those panels are dropped. Window IDs are untouched (they key on
-    //    ##view_N), so docking survives even when a panel's matrix disappears.
     ctx.panels.clear();
     int               added = 0;
     std::vector<std::string> removed;
@@ -286,9 +290,6 @@ std::string applyLayoutState( GuiContext& ctx, const LayoutState& layout ) {
         else if ( !s.matrix_label.empty() )
             removed.push_back( s.matrix_label );
     }
-    // Fall back to the generic first panel when every stored panel was removed,
-    // so the workspace is not left empty. A solver must exist (a live panel
-    // against the pre-launch grid would carry wrong dimensions).
     if ( added == 0 && !layout.panels.empty() && ctx.hasSolver() && ctx.matrices.count() > 0 )
         ctx.panels.add( ctx, 0 );
     if ( !removed.empty() ) {
@@ -297,24 +298,18 @@ std::string applyLayoutState( GuiContext& ctx, const LayoutState& layout ) {
         warn += "]";
     }
 
-    // 3) Restore singleton-window open/closed state.
     for ( const auto& [name, get] : kOpenWindows ) {
         const auto it = layout.windows_open.find( name );
         if ( it != layout.windows_open.end() )
             get( ctx.windows ) = it->second;
     }
 
-    // 4) Restore history-buffer caps + display windows.
-    // A display window always clamps against its own cap. There is NO hard
-    // ceiling on a cap (bounded only by memory / the int range); only the lower
-    // clamp is enforced here. Lowering the envelope cap trims now so a paused
-    // run does not keep the oversized deques until the next push.
     const auto& h = layout.history;
     const int p_max = std::max( h.points_max_hist, kMinHistoryWindow );
-    ctx.tracked_points.setMaxHist( ctx, p_max ); // also propagates to the store
+    ctx.tracked_points.setMaxHist( ctx, p_max );
     ctx.windows.tracked_points.setWindowDepth( std::clamp( h.points_window, kMinHistoryWindow, p_max ) );
     const int c_max = std::max( h.cuts_max_hist, kMinHistoryWindow );
-    ctx.tracked_cuts.setMaxHist( ctx, c_max ); // also propagates to the store
+    ctx.tracked_cuts.setMaxHist( ctx, c_max );
     ctx.windows.tracked_cuts.setWindowDepth( std::clamp( h.cuts_window, kMinHistoryWindow, c_max ) );
     const int e_max = std::max( h.envelope_max_hist, kMinHistoryWindow );
     ctx.env_histories.max_hist = e_max;
@@ -338,7 +333,7 @@ std::string serializePortableLayout( const LayoutState& layout ) {
 
 bool deserializePortableLayout( const std::string& json, LayoutState& layout, std::string& err ) {
     layout = LayoutState{};
-    if ( json.empty() ) return true; // a project may have none
+    if ( json.empty() ) return true;
     nlohmann::json j;
     try {
         j = nlohmann::json::parse( json );
@@ -400,8 +395,16 @@ std::string loadLayout( const std::string& path, GuiContext& ctx ) {
 }
 
 namespace {
-// Shared NFD save/open helpers so the .layout and .phoenix pickers differ only
-// in the filter name + extension.
+/**
+ * @brief Runs the native save dialog for one filter and returns the chosen path.
+ * libnfd's UTF-8 entry points exist only on Windows; elsewhere the native narrow
+ * path type is used, hence the two branches per helper.
+ * @param[in] filter_name [const char*] TODO
+ * @param[in] ext [const char*] TODO
+ * @param[in] default_dir [const std::string&] TODO
+ * @param[in] default_name [const std::string&] TODO
+ * @return [std::string] The path, or an empty string when the dialog is cancelled.
+ */
 std::string nfdSave( const char* filter_name, const char* ext, const std::string& default_dir,
                      const std::string& default_name ) {
     NFD::Guard guard;
@@ -422,6 +425,13 @@ std::string nfdSave( const char* filter_name, const char* ext, const std::string
     return std::string( out.get() );
 }
 
+/**
+ * @brief Runs the native open dialog for one filter and returns the chosen path.
+ * @param[in] filter_name [const char*] TODO
+ * @param[in] ext [const char*] TODO
+ * @param[in] default_dir [const std::string&] TODO
+ * @return [std::string] The path, or an empty string when the dialog is cancelled.
+ */
 std::string nfdOpen( const char* filter_name, const char* ext, const std::string& default_dir ) {
     NFD::Guard guard;
 #ifdef _WIN32
@@ -438,7 +448,7 @@ std::string nfdOpen( const char* filter_name, const char* ext, const std::string
     if ( res != NFD_OKAY || !out ) return {};
     return std::string( out.get() );
 }
-} // namespace
+}
 
 std::string pickLayoutSavePath( const std::string& default_dir, const std::string& default_name ) {
     return nfdSave( "PHOENIX layout", "layout", default_dir, default_name );
@@ -481,6 +491,6 @@ std::string pickDirectoryPath( const std::string& default_dir ) {
     return std::string( out.get() );
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

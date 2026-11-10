@@ -46,26 +46,32 @@ class EnvelopeHistorySet {
    public:
     std::vector<EnvelopeHistory> histories; ///< one history per active envelope type
 
-    /**
-     * @brief Shared ring-buffer capacity for every envelope history. The per-history
-     *        `hist_window` is the display window only — a distinct feature — so the
-     *        user can raise the retained depth without changing what is shown.
-     *        No hard ceiling: bounded only by memory / the int range.
-     */
-    int max_hist = 1024;
+    int max_hist = 1024; ///< Shared ring-buffer capacity for every envelope history. @note The per-history `hist_window` is the display window only, so the user can raise the retained depth without changing what is shown. No hard ceiling: bounded only by memory and the int range.
 
-    /** @brief Create one history per envelope type active in this simulation. */
+    /**
+     * @brief Create one history per envelope type active in this simulation.
+     * @param[in,out] sys [SystemParameters&] TODO
+     */
     void build( SystemParameters& sys );
 
     /**
-     * @brief Record the current temporal envelope amplitudes. Reads the solver-thread
-     *        written temporal_envelope under the display lock (see sample()).
+     * @brief Records the current temporal envelope amplitudes for every slot.
+     * temporal_envelope is rewritten by the solver thread every iteration, so the
+     * read is guarded by the display mutex: resizing only happens under
+     * ScopedSolverPause, and the guard keeps a torn read out. The lock attempt is
+     * non-blocking — a solver publishing a frame must not freeze the GUI, and a
+     * skipped sample is harmless because the next frame records the next point.
+     * @param[in,out] sys [SystemParameters&] TODO
+     * @param[in,out] ctl [SolverControl&] TODO
+     * @note Reads the solver-thread written temporal_envelope under the display lock.
      */
     void sample( SystemParameters& sys, SolverControl& ctl );
 
     /**
-     * @brief Trim every history's deques to @p cap (immediate buffer shrink — a paused
-     *        solver would otherwise keep the oversized deques until the next push).
+     * @brief Trims every history to @p cap samples immediately.
+     * @param[in] cap [int] TODO
+     * @note Shrinks the buffer immediately: a paused solver would otherwise keep the
+     * oversized deques until the next push.
      */
     void trimTo( int cap );
 };
@@ -73,9 +79,8 @@ class EnvelopeHistorySet {
 /**
  * @brief Per-matrix min/max/mean stats, sampled from the synced host mirrors.
  *
- * One entry per MatrixRegistry row (labels kept in step with the registry),
- * values FIFO-ringed so the Overview window can show both the current value and
- * a short history.
+ * One entry per MatrixRegistry row, FIFO-ringed so the Overview can show both the
+ * current value and a short history.
  */
 struct MatrixStatsEntry {
     std::string       label;       ///< matrix label
@@ -97,13 +102,25 @@ class MatrixStatsSeries {
    public:
     /**
      * @brief (Re)create one entry per registry row. Called on session launch, after
-     *        MatrixRegistry::build().
+     * MatrixRegistry::build().
+     * A stats channel is registered only for matrices the solver can reduce on
+     * device; the rest keep engine_idx = -1 and fall back to the display mirror in
+     * sample(). registered_ stays false while the window is closed, so the first
+     * open registers again.
+     * @param[in,out] ctx [GuiContext&] TODO
      */
     void rebuild( GuiContext& ctx );
 
     /**
      * @brief Record the current min/max/mean for every available matrix under the
-     *        display lock, at a bounded cadence and a bounded (strided) scan.
+     * display lock, at a bounded cadence and with a bounded (strided) scan.
+     * Nothing is needed while the window is closed, so the store copies and the
+     * mirror scan are skipped then, and the stats channels are registered on the
+     * first open frame. The display lock is taken non-blockingly: a publishing
+     * solver skips the sample instead of stalling the GUI. The store is the
+     * preferred source, gated on its append version; the display mirror is scanned
+     * as the fallback every kSampleEvery frames.
+     * @param[in,out] ctx [GuiContext&] TODO
      */
     void sample( GuiContext& ctx );
 
@@ -112,12 +129,7 @@ class MatrixStatsSeries {
    private:
     static constexpr int kSampleEvery = 2; ///< frames between scans
     int                  counter_ = 0;     ///< frame counter for the scan cadence
-    /**
-     * @brief Whether the store entities were registered for the currently open
-     * Overview. Registration happens when the window opens, so a run that never
-     * opens the Overview pays no per-matrix device reductions (E1 subplan 05).
-     */
-    bool                 registered_ = false;
+    bool                 registered_ = false; ///< Whether the store entities were registered for the currently open Overview. @note Registration happens when the window opens, so a run that never opens the Overview pays no per-matrix device reductions.
 };
 
 /**
@@ -128,53 +140,66 @@ class OverviewWindow {
    public:
     bool open = false; ///< whether the window is open
 
-    /** @brief Render the Overview window body. */
+    /**
+     * @brief Draws the tab bar of the Overview window.
+     * @param[in,out] ctx [GuiContext&] TODO
+     */
     void render( GuiContext& ctx );
 
     /**
      * @brief The window's tabs (label + body). Single source for rendering and
      *        for the screenshot candidate list.
+     * The labels keep their `##id` suffixes because those are the ImGui tab item
+     * ids; changing them would orphan the ids a saved layout refers to.
+     * @param[in,out] ctx [GuiContext&] TODO
+     * @return [std::vector<TabPage>] TODO
      */
     std::vector<TabPage> tabs( GuiContext& ctx );
 
    private:
-    /** @brief Render the envelope-history plots. */
+    /**
+     * @brief Draws the envelope-history toolbar and one plot card per envelope slot.
+     * Every visible card is built before any is drawn, because the shared-Y option
+     * needs the whole set of value ranges up front. Shrinking the capacity trims the
+     * deques under the display lock, since a paused solver would otherwise keep the
+     * oversized buffers until its next push.
+     * @param[in,out] ctx [GuiContext&] TODO
+     */
     void renderEnvelopes( GuiContext& ctx );
-    /** @brief Render the per-matrix panels. */
+    /**
+     * @brief Draws the history-window toolbar and one card per open panel.
+     * @param[in,out] ctx [GuiContext&] TODO
+     */
     void renderPanels( GuiContext& ctx );
-    /** @brief Render the per-matrix statistics table. */
+    /**
+     * @brief Draws the filter toolbar and the per-matrix statistics card list.
+     * The history-window control edits an int copy of the float member, because the
+     * inline int widget needs an int field; the copy is clamped to the retained
+     * capacity before it is written back.
+     * @param[in,out] ctx [GuiContext&] TODO
+     */
     void renderMatrices( GuiContext& ctx );
 
     bool  show_matrix_history_ = false;         ///< per-matrix history mini-plots
     float matrix_hist_window_ = 128.f;          ///< samples per matrix mini-plot
 
-    // ---- Envelopes tab ------------------------------------------------------
-    /** @brief Component toggles (CompBits) shared by every envelope card. */
-    unsigned    env_mask_    = CompAbs | CompRe | CompIm;
+    unsigned    env_mask_    = CompAbs | CompRe | CompIm; ///< Component toggles (CompBits) shared by every envelope card.
     bool        env_normalize_ = false; ///< divide each card by its own max |z|
     bool        env_shared_y_  = false; ///< one value range for all cards
     AxisFollow  env_follow_{ true, true }; ///< per-card X/Y follow (auto scale)
     int         env_window_sel_ = 0;    ///< index into envWindowPresets()
     char        env_filter_[64] = "";   ///< substring filter on the slot label
 
-    // ---- Panels tab ---------------------------------------------------------
     int        panel_window_sel_ = 0;   ///< index into envWindowPresets()
-    AxisFollow panel_follow_{ true, true };
+    AxisFollow panel_follow_{ true, true }; ///< TODO
 
-    // ---- Matrices tab -------------------------------------------------------
     char mat_filter_[64] = "";          ///< substring filter on the matrix label
 
-    /** @brief Collapsed-toolbar group flags (one per bubble; several may be open). */
-    bool card_cap_ = false;
+    bool card_cap_ = false; ///< Collapsed-toolbar group flags (one per bubble; several may be open).
 
-    /**
-     * @brief Height of the scrolling list pane below the controls, shared by the
-     *        three tabs; 0 = fill the remaining space (before the user drags the
-     *        divider).
-     */
-    float list_h_ = 0.f;
+    float list_h_ = 0.f; ///< Height of the scrolling list pane below the controls, shared by the three tabs; 0 = fill the remaining space before the user drags the divider.
 };
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

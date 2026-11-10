@@ -1,3 +1,8 @@
+/**
+ * @file timeline_window.cpp
+ * @brief Viewer and editor for the recorded parameter-change timeline.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/windows/timeline_window.hpp"
@@ -22,6 +27,11 @@ namespace PHOENIX::Gui {
 
 namespace {
 
+/**
+ * @brief Human-readable name of an event category, as shown in the table.
+ * @param[in] cat [EventCategory] TODO
+ * @return [const char*] TODO
+ */
 const char* categoryLabel( EventCategory cat ) {
     switch ( cat ) {
         case EventCategory::Envelope:   return "Envelope";
@@ -35,6 +45,9 @@ const char* categoryLabel( EventCategory cat ) {
  * @brief Unit an event's value is expressed in, from the registry descriptor for
  *        its key (the system's base unit for a dimension, else the declared
  *        `& unit`). Empty when the key has no unit.
+ * @param[in] sys [const PHOENIX::SystemParameters&] TODO
+ * @param[in] key [const std::string&] TODO
+ * @return [std::string] TODO
  */
 std::string unitSuffixFor( const PHOENIX::SystemParameters& sys, const std::string& key ) {
     for ( const auto& d : PHOENIX::ParameterRegistry::all() ) {
@@ -47,7 +60,11 @@ std::string unitSuffixFor( const PHOENIX::SystemParameters& sys, const std::stri
     return {};
 }
 
-/** @brief Vertical lane (row) each category is drawn in, top to bottom. */
+/**
+ * @brief Vertical lane (row) each category is drawn in, top to bottom.
+ * @param[in] cat [EventCategory] TODO
+ * @return [int] TODO
+ */
 int categoryLane( EventCategory cat ) {
     switch ( cat ) {
         case EventCategory::Envelope:   return 1;
@@ -57,7 +74,11 @@ int categoryLane( EventCategory cat ) {
     }
 }
 
-/** @brief Theme colour per category (also used by the strip's manual legend). */
+/**
+ * @brief Theme colour per category (also used by the strip's manual legend).
+ * @param[in] cat [EventCategory] TODO
+ * @return [ImVec4] TODO
+ */
 ImVec4 categoryColor( EventCategory cat ) {
     switch ( cat ) {
         case EventCategory::Envelope:   return Theme::success();
@@ -67,7 +88,7 @@ ImVec4 categoryColor( EventCategory cat ) {
     }
 }
 
-} // namespace
+}
 
 void TimelineWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
@@ -75,8 +96,6 @@ void TimelineWindow::render( GuiContext& ctx ) {
     auto& rec = ctx.timeline_recorder;
     auto& sys = ctx.system();
 
-    // The recorder points at SystemParameters::timeline, which the session
-    // always owns.
     if ( !rec.attached() ) return;
 
     ImGui::SetNextWindowSize( ImVec2( 700, 400 ), ImGuiCond_FirstUseEver );
@@ -85,10 +104,7 @@ void TimelineWindow::render( GuiContext& ctx ) {
         return;
     }
 
-    // --- group bodies (moved verbatim from the former action strip) ---------
     auto body_recording = [&]() {
-    // Arming only makes sense against a run that can still produce events;
-    // stopping must stay possible after a Stop.
     const bool can_toggle = ctx.hasSolver() || rec.recording;
     {
         ScopedDisabled lock( !can_toggle );
@@ -105,7 +121,7 @@ void TimelineWindow::render( GuiContext& ctx ) {
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
     if ( rec.recording )
-        ImGui::TextColored( Theme::danger(), "\xe2\x97\x8f recording" ); // ●
+        ImGui::TextColored( Theme::danger(), "\xe2\x97\x8f recording" );
     else
         ImGui::TextDisabled( "idle" );
 
@@ -127,8 +143,6 @@ void TimelineWindow::render( GuiContext& ctx ) {
             ScopedSolverPause pause( ctx.solver_ctl );
             if ( rec.timeline->loadFromFile( out ) ) {
                 selected_event_ = -1;
-                // Treat the import exactly like --timeline on the CLI: enable
-                // backend replay from this instance (shared with main.cpp).
                 rec.timeline->resetReplay();
                 sys.timeline_filepath = out;
             }
@@ -211,8 +225,6 @@ void TimelineWindow::render( GuiContext& ctx ) {
 
         auto&        events = rec.timeline->events;
         const double t_now  = (double)sys.p.t;
-        // Events are plotted at their raw sim_time (the table's frame); the
-        // replay head sits at t_now + offset so it aligns with that frame.
         const double head = t_now + (double)rec.timeline->time_offset;
 
         double x_hi = std::max<double>( (double)sys.t_max, std::max( t_now, head ) );
@@ -220,8 +232,6 @@ void TimelineWindow::render( GuiContext& ctx ) {
         if ( x_hi <= 0.0 ) x_hi = 1.0;
         x_hi *= 1.05;
 
-        // Free the left-double-click binding so it can select; middle-double-click
-        // still fits. Restored unconditionally after the plot.
         ImPlotInputMap&        imap      = ImPlot::GetInputMap();
         const ImGuiMouseButton saved_fit = imap.Fit;
         imap.Fit                         = ImGuiMouseButton_Middle;
@@ -243,8 +253,6 @@ void TimelineWindow::render( GuiContext& ctx ) {
             static const char* const lane_lbl[4] = { "Parameter", "Envelope", "Snapshot", "Manual Edit" };
             ImPlot::SetupAxisTicks( ImAxis_Y1, lane_y, 4, lane_lbl );
 
-            // Grey band = events the replay cursor has already passed; they will
-            // not fire again until Reset replay.
             if ( head > 0.0 ) {
                 const ImVec2 pos = ImPlot::GetPlotPos();
                 const ImVec2 sz  = ImPlot::GetPlotSize();
@@ -253,7 +261,6 @@ void TimelineWindow::render( GuiContext& ctx ) {
                     pos, ImVec2( xn, pos.y + sz.y ), IM_COL32( 150, 150, 150, 30 ) );
             }
 
-            // Replay head.
             {
                 double     h = head;
                 ImPlotSpec spec;
@@ -262,8 +269,6 @@ void TimelineWindow::render( GuiContext& ctx ) {
                 ImPlot::PlotInfLines( "now", &h, 1, spec );
             }
 
-            // One draggable marker per event, coloured by category. Applied events
-            // and already-passed ones are dimmed.
             for ( int i = 0; i < (int)events.size(); ++i ) {
                 double px = (double)events[i].sim_time;
                 double py = (double)categoryLane( events[i].category );
@@ -275,9 +280,6 @@ void TimelineWindow::render( GuiContext& ctx ) {
                 if ( ImPlot::DragPoint( i, &px, &py, col, ( i == selected_event_ ) ? 6.f : 4.f,
                                         ImPlotDragToolFlags_NoCursors ) ) {
                     const double nx = std::max( 0.0, px );
-                    // Horizontal only: the lane (y) is fixed by category. Write
-                    // under a pause (the solver reads the same timeline). The list
-                    // is re-sorted once, on release, so the drag id stays stable.
                     if ( nx != (double)events[i].sim_time ) {
                         ScopedSolverPause pause( ctx.solver_ctl );
                         events[i].sim_time = (Type::real)nx;
@@ -290,7 +292,6 @@ void TimelineWindow::render( GuiContext& ctx ) {
                 }
             }
 
-            // Hover/click hit test in pixel space.
             if ( ImPlot::IsPlotHovered() ) {
                 const ImVec2 mouse = ImGui::GetIO().MousePos;
                 float        best  = 10.f * 10.f;
@@ -328,9 +329,6 @@ void TimelineWindow::render( GuiContext& ctx ) {
         }
         imap.Fit = saved_fit;
 
-        // Sort once the gesture ends (keeps the drag id stable mid-drag), then
-        // re-locate the moved event by content so the selection follows it —
-        // the same re-locate the numeric t edit uses.
         if ( dragging_event_ >= 0 && ImGui::IsMouseReleased( ImGuiMouseButton_Left ) ) {
             ScopedSolverPause pause( ctx.solver_ctl );
             if ( dragging_event_ < (int)events.size() ) {
@@ -368,8 +366,6 @@ void TimelineWindow::render( GuiContext& ctx ) {
             ImGui::EndPopup();
         }
 
-        // Manual legend (DragPoint draws its own markers, so ImPlot's legend is
-        // not used).
         ImGui::AlignTextToFramePadding();
         ImGui::TextDisabled( "lanes:" );
         for ( int c = 0; c < 4; ++c ) {
@@ -431,8 +427,6 @@ void TimelineWindow::render( GuiContext& ctx ) {
     ImGui::BeginChild( "##tl_edit", ImVec2( 0, 0 ), true );
     {
         if ( selected_event_ >= 0 && selected_event_ < (int)rec.timeline->events.size() ) {
-            // A copy, not a reference: resort() below reorders the vector in
-            // place and would invalidate any held reference/index.
             TimelineEvent e = rec.timeline->events[selected_event_];
 
             ImGui::TextUnformatted( "Edit Event" );
@@ -441,10 +435,6 @@ void TimelineWindow::render( GuiContext& ctx ) {
             ImGui::Text( "iter = %llu", (unsigned long long)e.iteration );
             ImGui::Text( "Category: %s", categoryLabel( e.category ) );
 
-            // Editable simulation time — auto-saves to the shared timeline and
-            // re-sorts events so replay order stays chronological. After the
-            // resort we re-locate the edited event by content so the selection
-            // keeps pointing at it.
             {
                 double t_val = (double)e.sim_time;
                 ImGui::SetNextItemWidth( -1.f );
@@ -499,7 +489,6 @@ void TimelineWindow::render( GuiContext& ctx ) {
             if ( accentButton( "Apply to System Now", ImVec2( -1, 0 ) ) ) {
                 ScopedSolverPause pause( ctx.solver_ctl );
                 PHOENIX::applyTimelineEvent( ctx.system(), rec.timeline->events[selected_event_] );
-                // Mark it applied so replay does not fire it a second time.
                 rec.timeline->events[selected_event_].applied = true;
             }
         } else {
@@ -511,6 +500,6 @@ void TimelineWindow::render( GuiContext& ctx ) {
     endWindow();
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

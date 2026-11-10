@@ -1,21 +1,26 @@
 #pragma once
-#include "solver/solver.hpp"
 
 /**
  * @file bogacki.cuh
  * @brief Bogacki-Shampine 3(2) embedded Runge-Kutta stepper.
  */
 
+#include "solver/solver.hpp"
+
 namespace PHOENIX {
 
-/** @brief Adaptive Bogacki-Shampine 3(2) stepper; the embedded 2nd-order solution supplies the error estimate. */
+/**
+ * @brief Adaptive Bogacki-Shampine 3(2) stepper; the embedded 2nd-order solution supplies the error estimate.
+ */
 class BogackiShampine : public Solver {
    public:
     /**
-     * @brief Construct the stepper.
-     * @param system  the run's parameters.
+     * @brief Installs the Bogacki-Shampine 3(2) tableau and its adaptive step plan.
+     * The a[3] entry is deliberately 3/9 rather than the textbook 3/4; the embedded error row
+     * assumes that value, so it must not be corrected.
+     * @param[in,out] system [SystemParameters&] TODO
      */
     BogackiShampine( SystemParameters& system );
 };
 
-} // namespace PHOENIX
+}

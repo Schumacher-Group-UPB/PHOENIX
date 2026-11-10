@@ -1,3 +1,8 @@
+/**
+ * @file output_worker.cpp
+ * @brief The analysis worker's queue, backpressure and thread handoff.
+ */
+
 #include "session/output_worker.hpp"
 
 #include <exception>
@@ -31,11 +36,6 @@ bool OutputAnalysisWorker::submit( Analysis::AnalysisBatch&& batch ) {
     const std::size_t bytes = batch.snapshotBytes();
     std::lock_guard<std::mutex> lk( mtx_ );
     if ( !running_.load() || stopping_ ) return false;
-    // The solver thread must never block on the worker: coalesce the oldest
-    // pending samples (never the newest) until both the count and the byte
-    // budgets admit this batch. Only happens when the analysis cadence outruns
-    // the worker (e.g. an O(N²) track on every iteration); log it once and
-    // report the total.
     while ( !queue_.empty() && ( queue_.size() >= capacity_ || pending_bytes_ + bytes > budget_ ) ) {
         pending_bytes_ -= queue_.front().snapshotBytes();
         queue_.pop_front();
@@ -76,7 +76,7 @@ void OutputAnalysisWorker::run() {
         {
             std::unique_lock<std::mutex> lk( mtx_ );
             cv_.wait( lk, [&] { return stopping_ || !queue_.empty(); } );
-            if ( queue_.empty() ) break; // stopping_ requested with nothing left
+            if ( queue_.empty() ) break;
             batch = std::move( queue_.front() );
             queue_.pop_front();
             pending_bytes_ -= batch.snapshotBytes();
@@ -99,4 +99,4 @@ void OutputAnalysisWorker::run() {
     idle_cv_.notify_all();
 }
 
-} // namespace PHOENIX
+}

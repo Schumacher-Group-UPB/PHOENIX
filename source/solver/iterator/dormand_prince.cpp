@@ -1,3 +1,8 @@
+/**
+ * @file dormand_prince.cpp
+ * @brief Dormand-Prince 5(4) and 8(5) tableaus and their solver registrations.
+ */
+
 #include "solver/iterator/dormand_prince.cuh"
 #include "solver/solver_factory.hpp"
 
@@ -64,7 +69,6 @@ DormandPrince85::DormandPrince85( SystemParameters& system ) : Solver( system ) 
     spec.tableau.b = { 5.4293734116568762e-2, 0.0, 0.0, 0.0, 0.0, 4.4503128927524089e+0,
                        1.8915178993145004e+0, -5.8012039600105848e+0, 3.1116436695781989e-1,
                        -1.5216094966251608e-1, 2.0136540080403035e-1, 4.4710615727772591e-2 };
-    // b_hat chosen so errorRow() reproduces this scheme's error estimate exactly.
     spec.tableau.b_hat = {
         5.4293734116568762e-2 - 4.1173689122373888e-2,
         0.0, 0.0, 0.0, 0.0,
@@ -84,4 +88,4 @@ DormandPrince85::DormandPrince85( SystemParameters& system ) : Solver( system ) 
 
 REGISTER_SOLVER( "DP85", DormandPrince85, true, "Dormand–Prince 8(5) method for time integration." );
 
-} // namespace PHOENIX
+}

@@ -1,12 +1,9 @@
-// PHOENIX_vulkan_test — smoke test.
-//
-// Proves on the real machine that the two pieces that exist do what they claim:
-//   1. the capability probe enumerates devices without a Vulkan SDK install,
-//   2. VK::Context brings up a headless compute device (no surface/swapchain),
-//   3. BufferVulkan round-trips data host -> device -> host and zeroes on
-//      device, with a real buffer device address.
-// Exit code 0 on success, 1 on any mismatch, 2 when the machine has no Vulkan
-// device at all (nothing to test, not a failure of this code).
+/**
+ * @file vulkan_context_test.cpp
+ * @brief Smoke test for the capability probe, the headless context and BufferVulkan.
+ *
+ * Exits 2 when the machine has no Vulkan device, which is not a failure of this code.
+ */
 
 #include <cstdint>
 #include <iostream>
@@ -21,22 +18,21 @@ namespace {
 
 int failures = 0;
 
+/** @brief Records one check and counts a failure. */
 void check( bool condition, const std::string& what ) {
     std::cout << ( condition ? "  PASS  " : "  FAIL  " ) << what << std::endl;
     if ( !condition ) failures++;
 }
 
-// Reflection -> binding layout, pinned against the two shapes that were decoded
-// out of the emitted SPIR-V by hand (see vk_kernel_layout.hpp). These strings are
-// slangc's real output for the sum_to_input and halo_sync kernels, trimmed to the
-// fields the parser reads; they are fixtures on purpose, so this check needs no
-// device and no slangc, and fails loudly if the mapping ever drifts.
+/**
+ * @brief Checks the reflection-to-binding mapping against two decoded SPIR-V shapes.
+ * @par Implementation
+ * The JSON strings are fixtures trimmed from slangc's real output, so the check needs
+ * neither a device nor slangc and fails loudly if the mapping drifts.
+ */
 void checkKernelLayout() {
     std::cout << "--- kernel layout (reflection -> Vulkan bindings) ---" << std::endl;
 
-    // sum_to_input: three buffers plus a one-member Arguments struct. The struct
-    // is flattened, and its field index is RELATIVE to the struct's own index
-    // (3 + 0 = 3), which is what the SPIR-V shows for `arguments.float32`.
     const std::string sum_to_input = R"JSON({
       "entryPoints": [{
         "name": "sum_to_input",
@@ -68,8 +64,6 @@ void checkKernelLayout() {
         check( false, std::string( "sum_to_input layout parses: " ) + e.what() );
     }
 
-    // halo_sync: the Ptr<Ptr<T>> parameter is NOT a descriptor — slangc puts it
-    // in the push-constant block as an 8-byte device address.
     const std::string halo_sync = R"JSON({
       "entryPoints": [{
         "name": "halo_sync",
@@ -93,8 +87,6 @@ void checkKernelLayout() {
         check( false, std::string( "halo_sync layout parses: " ) + e.what() );
     }
 
-    // A binding kind the launch path cannot honour must fail loudly rather than
-    // produce a pipeline that quietly binds nothing.
     const std::string unsupported = R"JSON({
       "entryPoints": [{ "name":"x", "parameters":[
         { "name":"tex", "binding": {"kind":"varyingInput","index":0} } ] }]
@@ -108,8 +100,9 @@ void checkKernelLayout() {
     check( threw, "an unsupported binding kind is refused, not ignored" );
 }
 
-} // namespace
+}
 
+/** @brief Probes the devices, creates a context and round-trips a buffer. */
 int main( int argc, char** argv ) {
     const std::string hint = ( argc > 1 ) ? argv[1] : std::string{};
 
@@ -154,7 +147,6 @@ int main( int argc, char** argv ) {
     for ( size_t i = 0; i < count; i++ ) host[i] = (uint32_t)( i * 7 + 1 );
     buffer.set();
 
-    // Scribble over the host mirror so a no-op get() cannot pass by accident.
     for ( size_t i = 0; i < count; i++ ) host[i] = 0xdeadbeef;
     buffer.get();
 
@@ -168,7 +160,6 @@ int main( int argc, char** argv ) {
     for ( size_t i = 0; i < count; i++ ) zeroed = zeroed && ( host[i] == 0u );
     check( zeroed, "zeroDevice() clears the whole device side" );
 
-    // Partial transfers on the device side, bypassing the host mirror.
     const std::vector<uint32_t> patch( 16, 0xa5a5a5a5 );
     buffer.copyIn( 64 * sizeof( uint32_t ), patch.size() * sizeof( uint32_t ), patch.data() );
     std::vector<uint32_t> read_back( patch.size(), 0 );

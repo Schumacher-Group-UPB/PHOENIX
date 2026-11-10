@@ -1,18 +1,10 @@
-// complex_test_main.cu — CUDA comparison harness for the DSL complex prelude.
-// Runs the Slang-emitted prelude kernels (compiled to CUDA C++ by slangc and
-// nvcc in this same target) against thrust::complex reference kernels computing
-// the same expressions, and prints:
-//   - a correctness diff table (exact-match count, max ulp, max rel err)
-//   - a timing table (median µs/launch, prelude vs thrust)
-// Informal check: reports numbers, enforces no gate.
-//
-// ABI note: the Slang kernels are emitted as `extern "C" __global__` with
-// compiler-generated struct names for `complex<float>/<double>`. Those structs
-// are plain {r, i} PODs, layout-identical to float2/double2, and buffer
-// parameters are passed as `StructuredBuffer<T>` wrappers
-//   struct StructuredBuffer { T* data; size_t count; }
-// by value. The harness mirrors that layout (16 bytes) so cudaLaunchKernel
-// passes ABI-identical arguments.
+/**
+ * @file complex_test_main.cu
+ * @brief Compares the DSL complex prelude against thrust::complex on the device.
+ *
+ * Prints an agreement table (exact matches, max ulp, max relative error) and a
+ * launch timing table; it enforces no gate.
+ */
 
 #include <cuda_runtime.h>
 #include <thrust/complex.h>
@@ -28,13 +20,11 @@
 #include <type_traits>
 #include <vector>
 
-// Mirror of Slang's emitted StructuredBuffer<T> parameter layout.
+/** @brief Slang's emitted @c StructuredBuffer<T> parameter layout. */
 struct SlangBuffer {
     const void* data;
     size_t count;
 };
-
-// Slang-emitted kernel declarations (extern "C" __global__, original names)
 
 extern "C" __global__ void prelude_op_add_f32(SlangBuffer a, SlangBuffer b, SlangBuffer out);
 extern "C" __global__ void prelude_op_add_f64(SlangBuffer a, SlangBuffer b, SlangBuffer out);
@@ -71,100 +61,115 @@ extern "C" __global__ void prelude_op_exp_f64(SlangBuffer a, SlangBuffer out);
 extern "C" __global__ void prelude_op_sqrt_f32(SlangBuffer a, SlangBuffer out);
 extern "C" __global__ void prelude_op_sqrt_f64(SlangBuffer a, SlangBuffer out);
 
-// thrust::complex reference kernels (the current Type::complex semantics)
-
 template <typename R>
+/// @brief Reference addition: @c a + b componentwise.
 __global__ void ref_add(const thrust::complex<R>* a, const thrust::complex<R>* b, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = a[i] + b[i];
 }
 template <typename R>
+/// @brief Reference subtraction: @c a - b.
 __global__ void ref_sub(const thrust::complex<R>* a, const thrust::complex<R>* b, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = a[i] - b[i];
 }
 template <typename R>
+/// @brief Reference multiplication: @c a * b.
 __global__ void ref_mul(const thrust::complex<R>* a, const thrust::complex<R>* b, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = a[i] * b[i];
 }
 template <typename R>
+/// @brief Reference division: @c a / b.
 __global__ void ref_div(const thrust::complex<R>* a, const thrust::complex<R>* b, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = a[i] / b[i];
 }
 template <typename R>
+/// @brief Reference scaling by a real buffer: @c a * s.
 __global__ void ref_mul_scalar(const thrust::complex<R>* a, const R* s, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = a[i] * s[i];
 }
 template <typename R>
+/// @brief Reference division by a real buffer: @c a / s.
 __global__ void ref_div_scalar(const thrust::complex<R>* a, const R* s, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = a[i] / s[i];
 }
 template <typename R>
+/// @brief Reference complex plus real, added to the real part.
 __global__ void ref_add_real(const thrust::complex<R>* a, const R* s, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
-    out[i] = a[i] + s[i]; // thrust complex += real adds to the real part
+    out[i] = a[i] + s[i];
 }
 template <typename R>
+/// @brief Reference real plus complex, in that operand order.
 __global__ void ref_add_real_l(const thrust::complex<R>* a, const R* s, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = s[i] + a[i];
 }
 template <typename R>
+/// @brief Reference complex minus real.
 __global__ void ref_sub_real(const thrust::complex<R>* a, const R* s, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = a[i] - s[i];
 }
 template <typename R>
+/// @brief Reference negation.
 __global__ void ref_neg(const thrust::complex<R>* a, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = -a[i];
 }
 template <typename R>
+/// @brief Reference conjugate.
 __global__ void ref_conj(const thrust::complex<R>* a, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = thrust::conj(a[i]);
 }
 template <typename R>
+/// @brief Reference multiply by -i: @c (im, -re).
 __global__ void ref_mi_conjugate(const thrust::complex<R>* a, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
-    out[i] = thrust::complex<R>(a[i].imag(), -a[i].real()); // -i*z
+    out[i] = thrust::complex<R>(a[i].imag(), -a[i].real());
 }
 template <typename R>
+/// @brief Reference squared magnitude, written to a real buffer.
 __global__ void ref_abs2(const thrust::complex<R>* a, R* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = a[i].real() * a[i].real() + a[i].imag() * a[i].imag();
 }
 template <typename R>
+/// @brief Reference magnitude, written to a real buffer.
 __global__ void ref_abs(const thrust::complex<R>* a, R* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = thrust::abs(a[i]);
 }
 template <typename R>
+/// @brief Reference argument, written to a real buffer.
 __global__ void ref_arg(const thrust::complex<R>* a, R* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = thrust::arg(a[i]);
 }
 template <typename R>
+/// @brief Reference complex exponential.
 __global__ void ref_exp(const thrust::complex<R>* a, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = thrust::exp(a[i]);
 }
 template <typename R>
+/// @brief Reference complex square root.
 __global__ void ref_sqrt(const thrust::complex<R>* a, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = thrust::sqrt(a[i]);
 }
 
-// ulp helpers
-
+/// @brief Reinterprets a float's bits as an unsigned integer.
 static uint32_t f2u(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
+/// @brief Reinterprets a double's bits as an unsigned integer.
 static uint64_t d2u(double d) { uint64_t u; memcpy(&u, &d, 8); return u; }
 
-// ulp distance between two finite floats; handles ordering of sign-magnitude.
+/// @brief ULP distance between two finite floats, ordered by sign-magnitude.
 static double ulp_dist_f32(float x, float y) {
     if (x == y) return 0.0;
     if (std::isnan(x) || std::isnan(y)) return (std::isnan(x) && std::isnan(y)) ? 0.0 : 1e9;
@@ -174,6 +179,7 @@ static double ulp_dist_f32(float x, float y) {
     if (uy & 0x80000000u) uy = -(int64_t)(uy & 0x7FFFFFFFu);
     return (double)std::abs(ux - uy);
 }
+/// @brief ULP distance between two finite doubles.
 static double ulp_dist_f64(double x, double y) {
     if (x == y) return 0.0;
     if (std::isnan(x) || std::isnan(y)) return (std::isnan(x) && std::isnan(y)) ? 0.0 : 1e12;
@@ -185,19 +191,21 @@ static double ulp_dist_f64(double x, double y) {
     return (double)std::abs(ux - uy);
 }
 
-// op table + runner
-
+/// @brief Argument shape of one op row: binary, unary, unary-to-real or scalar.
 enum Kind { KBinaryCC, KUnaryCC, KUnaryCR, KScalarCC };
 
+/** @brief One prelude op paired with the thrust kernel it is compared against. */
 struct Op {
     const char* name;
     Kind kind;
     bool is64;
-    const void* slang;   // prelude kernel
-    const void* ref;     // thrust kernel
+    const void* slang;   ///< prelude kernel
+    const void* ref;     ///< thrust reference kernel
 };
 
-// Explicit table — one row per op; ref kernels instantiated for the precision.
+/**
+ * @brief One row per op and precision, pairing the prelude kernel with its reference.
+ */
 static const Op kOps[] = {
     { "add",  KBinaryCC, false, (const void*)&prelude_op_add_f32, (const void*)&ref_add<float> },
     { "sub",  KBinaryCC, false, (const void*)&prelude_op_sub_f32, (const void*)&ref_sub<float> },
@@ -237,9 +245,8 @@ static const Op kOps[] = {
 };
 static const int kOpCount = int(sizeof(kOps) / sizeof(kOps[0]));
 
-// --- deterministic input generation (edge cases + pseudo-random) ---
-
 template <typename R>
+/// @brief Fills edge cases and pseudo-random values, avoiding zero denominators.
 static void genInputs(std::vector<thrust::complex<R>>& a, std::vector<thrust::complex<R>>& b,
                       std::vector<R>& s, int n) {
     a.resize(n);
@@ -268,7 +275,6 @@ static void genInputs(std::vector<thrust::complex<R>>& a, std::vector<thrust::co
             a[i] = edge[i];
             b[i] = edge[(i * 7 + 3) % nEdge];
         } else {
-            // random in [-5, 5] for both components
             R re = R((std::rand() % 20001) / 2000.0 - 5.0);
             R im = R((std::rand() % 20001) / 2000.0 - 5.0);
             a[i] = thrust::complex<R>(re, im);
@@ -276,23 +282,22 @@ static void genInputs(std::vector<thrust::complex<R>>& a, std::vector<thrust::co
             im = R((std::rand() % 20001) / 2000.0 - 5.0);
             b[i] = thrust::complex<R>(re, im);
         }
-        s[i] = R((std::rand() % 4001) / 4000.0 + 0.0001) * (i % 2 ? R(-1) : R(1)); // |s| in (1e-4, 1+1e-4)
+        s[i] = R((std::rand() % 4001) / 4000.0 + 0.0001) * (i % 2 ? R(-1) : R(1));
     }
-    // avoid pure-zero denominators in the division rows (thrust would produce inf/nan too,
-    // but keeping the denominator off zero keeps the ulp comparison meaningful)
     for (int i = 0; i < n; ++i)
         if (b[i] == thrust::complex<R>(R(0), R(0)))
             b[i] = thrust::complex<R>(R(0.5), R(0.5));
 }
 
-// --- launchers (ABI: pointer-only args) ---
-
+/// @brief Launches @p fn with the given grid and block, without checking the error.
 static void launchKernel(const void* fn, int grid, int block, void* args[]) {
     cudaLaunchKernel(fn, grid, block, args, 0, nullptr);
 }
 
-// run one op; fills correct/ulp + timing for prelude and thrust paths
 template <typename R>
+/**
+ * @brief Runs one op on both paths and prints its agreement and timing.
+ */
 static void runOp(const Op& op, int n, int reps) {
     using C = thrust::complex<R>;
     std::vector<C> ha, hb;
@@ -313,9 +318,6 @@ static void runOp(const Op& op, int n, int reps) {
     const int block = 256;
     const int grid = (n + block - 1) / block;
 
-    // build the arg arrays. The prelude kernels expect SlangBuffer{ptr,count}
-    // wrappers (emitted StructuredBuffer<T> layout); the thrust reference
-    // kernels take the raw device pointers.
     SlangBuffer sba{ da, (size_t)n };
     SlangBuffer sbb{ db, (size_t)n };
     SlangBuffer sbs{ ds, (size_t)n };
@@ -336,8 +338,6 @@ static void runOp(const Op& op, int n, int reps) {
         return argsCC;
     };
 
-    // correctness: run the prelude kernel into dout/doutr and the thrust
-    // reference into separate drefC/drefR buffers, then compare elementwise.
     C *drefC = nullptr;
     R *drefR = nullptr;
     cudaMalloc(&drefC, sizeof(C) * n);
@@ -356,15 +356,14 @@ static void runOp(const Op& op, int n, int reps) {
         return argsRefCC;
     };
 
-    // warmup
     for (int i = 0; i < 10; ++i) {
         launchKernel(op.slang, grid, block, argsFor(op.kind));
         launchKernel(op.ref, grid, block, argsRefFor(op.kind));
     }
     cudaDeviceSynchronize();
 
-    launchKernel(op.slang, grid, block, argsFor(op.kind));      // slang -> dout
-    launchKernel(op.ref, grid, block, argsRefFor(op.kind));     // thrust -> dref
+    launchKernel(op.slang, grid, block, argsFor(op.kind));
+    launchKernel(op.ref, grid, block, argsRefFor(op.kind));
     cudaDeviceSynchronize();
 
     std::vector<C> outC(n), refC(n);
@@ -399,7 +398,6 @@ static void runOp(const Op& op, int n, int reps) {
         }
     }
 
-    // timing: median of reps launches per path
     auto timeIt = [&](const void* fn, void** args) {
         cudaEvent_t s, e;
         cudaEventCreate(&s);
@@ -415,7 +413,7 @@ static void runOp(const Op& op, int n, int reps) {
         std::sort(us.begin(), us.end());
         cudaEventDestroy(s);
         cudaEventDestroy(e);
-        return (double)us[reps / 2] * 1000.0; // ms -> us
+        return (double)us[reps / 2] * 1000.0;
     };
     double slangUs = timeIt(op.slang, argsFor(op.kind));
     double refUs = timeIt(op.ref, argsRefFor(op.kind));
@@ -429,6 +427,11 @@ static void runOp(const Op& op, int n, int reps) {
     cudaFree(drefC); cudaFree(drefR);
 }
 
+/**
+ * @brief Runs every op row and prints the agreement and timing tables.
+ * @note The element count is rounded up to the block size, because the kernels index
+ * tid.x without a bounds check.
+ */
 int main(int argc, char** argv) {
     int n = 65536;
     int reps = 200;
@@ -437,7 +440,7 @@ int main(int argc, char** argv) {
     if (n <= 0) n = 65536;
     if (reps <= 0) reps = 200;
     const int block = 256;
-    n = ((n + block - 1) / block) * block; // kernels index tid.x with no bounds check
+    n = ((n + block - 1) / block) * block;
 
     int dev = 0;
     cudaDeviceProp prop;

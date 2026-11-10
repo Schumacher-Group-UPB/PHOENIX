@@ -14,12 +14,10 @@
 
 /**
  * @file simulation_session.hpp
- * @brief One simulation run: its parameters, its solver, its worker thread.
+ * @brief One simulation run: its parameters, its solver and its worker thread.
  *
- * Host-compiler safe: SystemParameters and Solver are only forward-declared, so
- * nothing device-side leaks into includers. The implementation lives in
- * source/session/simulation_session.cpp because it constructs Solver via
- * SolverFactory.
+ * Host-compiler safe: SystemParameters and Solver are only forward-declared, so nothing
+ * device-side leaks into includers.
  */
 
 namespace PHOENIX {
@@ -29,19 +27,16 @@ class Solver;
 
 /**
  * @brief Owns one simulation run and its worker thread.
- *
- * A session ALWAYS owns a SystemParameters and OPTIONALLY owns a Solver. That
- * asymmetry is the point: a GUI setup workspace is a session whose solver does
- * not exist yet (or has already been destroyed), so parameter-only code keeps
- * working unchanged.
- *
- * SystemParameters is non-copyable and SystemParameters::init() is only a
- * PARTIAL reset, so a relaunch never reuses an instance: it serializes to a
- * runstring and constructs a fresh one, exactly as source/bench_harness.cpp does.
+ * @note A session always owns a SystemParameters and only optionally a Solver, so a GUI setup
+ * workspace keeps working before launch. A relaunch never reuses a parameter instance, since
+ * SystemParameters::init() is only a partial reset: it serialises to a runstring and constructs a
+ * fresh one.
  */
 class SimulationSession {
    public:
-    /** @brief Lifecycle of the session's run. */
+    /**
+     * @brief Lifecycle of the session's run.
+     */
     enum class State {
         Configuring, ///< parameters exist, no solver yet.
         Running,     ///< solver thread is iterating.
@@ -49,113 +44,184 @@ class SimulationSession {
         Failed,      ///< run ended with an error.
     };
 
-    /** @brief Adopts caller-owned parameters. */
+    /**
+     * @brief Adopts caller-owned parameters; the caller keeps them alive.
+     * @param[in,out] external [SystemParameters&] TODO
+     */
     explicit SimulationSession( SystemParameters& external );
-    /** @brief Owns parameters parsed from tokens. */
+    /**
+     * @brief Parses `tokens` into an owned parameter set.
+     * @param[in] tokens [std::vector<std::string>] TODO
+     */
     explicit SimulationSession( std::vector<std::string> tokens );
 
     /**
-     * @brief Adopts an ALREADY-PARSED parameter set. The GUI's launch validation has to
-     * construct one anyway (parsing is what catches a malformed envelope), and
-     * parsing the same runstring a second time would re-print the whole startup
-     * banner and re-create the workspace directory for nothing.
+     * @brief Takes ownership of an already-parsed parameter set.
+     * @param[in] owned [std::unique_ptr<SystemParameters>] TODO
+     * @note The GUI's launch validation has to construct one anyway, and parsing the same
+     * runstring twice would re-print the startup banner and recreate the workspace directory.
      */
     explicit SimulationSession( std::unique_ptr<SystemParameters> owned );
 
-    /** @brief stop(), then destroy solver. */
+    /**
+     * @brief Stops the run so nothing is still touching the solver during teardown.
+     */
     ~SimulationSession();
 
-    /** @brief Deleted copy constructor. */
+    /**
+     * @brief Deleted copy constructor.
+     */
     SimulationSession( const SimulationSession& ) = delete;
-    /** @brief Deleted copy assignment. */
+    /**
+     * @brief Deleted copy assignment.
+     * @return [SimulationSession&] TODO
+     */
     SimulationSession& operator=( const SimulationSession& ) = delete;
 
-    /** @brief The session's parameter set. */
+    /**
+     * @brief The session's parameter set.
+     * @return [SystemParameters&] TODO
+     */
     SystemParameters& system() {
         return system_;
     }
-    /** @brief The solver, or null before launch / after stop. */
+    /**
+     * @brief The solver, or null before launch / after stop.
+     * @return [Solver*] TODO
+     */
     Solver* solver() {
         return solver_.get();
     }
-    /** @brief Whether a solver currently exists. */
+    /**
+     * @brief Whether a solver currently exists.
+     * @return [bool] TODO
+     */
     bool hasSolver() const {
         return solver_ != nullptr;
     }
-    /** @brief The session's current lifecycle state. */
+    /**
+     * @brief The session's current lifecycle state.
+     * @return [State] TODO
+     */
     State state() const {
         return state_;
     }
-    /** @brief The error message recorded when the run failed. */
+    /**
+     * @brief The error message recorded when the run failed.
+     * @return [const std::string&] TODO
+     */
     const std::string& error() const {
         return error_;
     }
-    /** @brief The solver/GUI thread handshake state. */
+    /**
+     * @brief The solver/GUI thread handshake state.
+     * @return [SolverThreadState&] TODO
+     */
     SolverThreadState& threadState() {
         return thread_state_;
     }
 
-    /** @brief cudaSetDevice, clear global stores, create + initialize solver. */
+    /**
+     * @brief Creates and initialises the solver, then wires the analysis pipeline.
+     * The output directory is resolved before anything creates a file, and the
+     * process-global instrumentation stores are cleared so a second run in the same
+     * process does not report the first run's samples. A failed construction resets
+     * the solver, so `false` always means there is no solver to use.
+     * @return [bool] TODO
+     * @note The analysis transport and engine are always created, even with an empty
+     *       spec set, because the GUI registers tracks at runtime and the shared store
+     *       must be sample-ready from the first channel tick.
+     */
     bool initializeSolver();
-    /** @brief Precondition: hasSolver(). */
+    /**
+     * @brief Starts the worker thread; the caller must hold a solver.
+     * @note Requires a successfully initialised solver: the worker body dereferences
+     *       it immediately.
+     */
     void startThread();
-    /** @brief Join the worker thread. */
+    /**
+     * @brief Joins the solver thread and folds its outcome into the session state.
+     * `state_` is a plain member and is only written by the thread that owns the
+     * session; the worker reports through the atomics instead. The join is the
+     * happens-before edge that makes those flags visible here.
+     */
     void join();
 
     /**
-     * @brief Stop the worker and wait for it, but KEEP the solver. finish() (finalize +
-     * benchmark export + summary) needs a live solver and must not run against a
-     * thread that is still iterating, so every caller that wants to end a run
-     * cleanly does halt() -> finish() -> stop(). Idempotent.
+     * @brief Stops the worker and waits for it, keeping the solver.
+     * The stop flag alone would never reach a worker blocked in the pause handshake's
+     * condition variable, so it is broadcast too. The solver stays alive on purpose:
+     * finish() still needs it for finalize().
+     * @note finish() needs a live solver and must not run against an iterating thread, so a clean
+     * end of run is halt() -> finish() -> stop(). Idempotent.
      */
     void halt();
 
-    /** @brief halt(), then destroy the solver. */
+    /**
+     * @brief Halts the run, stops the analysis worker, then destroys the solver.
+     * The analysis worker stops before the solver because its handler dereferences
+     * solver_->cache_map_scalar; stop() drains remaining batches first, so no sample
+     * is lost. Destroying the solver under a still-running thread would be a
+     * use-after-free, so the join happens first. The JIT compile workers need no
+     * separate drain: the backend runtime destructors call stopWorkers().
+     */
     void stop();
-    /** @brief Non-blocking poll (for the GUI frame loop). */
+    /**
+     * @brief Non-blocking end-of-run poll for a GUI frame loop.
+     * @return [bool] TODO
+     */
     bool threadFinished() const;
-    /** @brief finalize + benchmark export + summary (shared with headless). */
+    /**
+     * @brief Finalises, exports the benchmark and prints the summary; shared with headless.
+     * The analysis worker is drained before finalize(), because it may still hold the
+     * last batches' observable results and their scalar-key pushes; finalize() flushes
+     * cacheToFiles(), and every accumulated column must be complete by then.
+     */
     void finish();
 
     /**
-     * @brief When set, finish() writes a .phoenix project. The headless run mode
-     * enables it by default; the GUI's own Setup "Export at end" toggle and Save
-     * Project dialog drive it off its own state.
+     * @brief Makes finish() write a .phoenix project.
+     * @param[in] enabled [bool] TODO
      */
     void setSaveOnFinish( bool enabled );
-    /** @brief Whether finish() will write a .phoenix project. */
+    /**
+     * @brief Whether finish() will write a .phoenix project.
+     * @return [bool] TODO
+     */
     bool saveOnFinish() const;
 
     /**
-     * @brief Configure the end-of-run .phoenix write: path ("" = default
-     * <--path>/<name>.phoenix) and profile (default Full). Implies
-     * setSaveOnFinish(true). Shared by the CLI --project export and the GUI
-     * Setup "Export at end".
+     * @brief Configures the end-of-run .phoenix write, implying setSaveOnFinish(true).
+     * @param[in] path [std::string] Empty means <--path>/<name>.phoenix.
+     * @param[in] profile [PhoenixProfile] Archive profile; defaults to Full.
      */
     void setProjectExport( std::string path, PhoenixProfile profile );
 
     /**
-     * @brief Optional provider that attaches GUI-only members (layout/snapshots/timeline)
-     * to the end-of-run save for a Full archive. Headless never sets it; the GUI
-     * registers one so its end-export is a complete archive.
+     * @brief Attaches GUI-only layout, snapshot and timeline members to a Full end-of-run save.
+     * @param[in,out] extras [std::function<void( PhoenixSaveData& )>] TODO
      */
     void setProjectExportExtras( std::function<void( PhoenixSaveData& )> extras );
 
     /**
-     * @brief Opt-in per-launch output suffixing: when enabled, initializeSolver()
-     * redirects the run's output into <workspace>/run_NNN/ before the solver (and
-     * therefore any file) is created. PROCESS-WIDE and off by default, so
-     * --harness, scripts and every headless invocation keep writing straight into
-     * --path; only the GUI run mode turns it on.
+     * @brief Enables or disables per-launch output suffixing for the process.
+     * @param[in] enabled [bool] TODO
+     * @note When enabled, initializeSolver() redirects output into <workspace>/run_NNN/ before the
+     * solver exists. Process-wide and off by default, so --harness, scripts and headless runs keep
+     * writing straight into --path; only the GUI run mode turns it on.
      */
     static void setOutputAutoSuffix( bool enabled );
-    /** @brief Whether per-launch output suffixing is enabled (see setOutputAutoSuffix). */
+    /**
+     * @brief Whether per-launch output suffixing is enabled for the process.
+     * @return [bool] TODO
+     */
     static bool outputAutoSuffix();
 
     /**
-     * @brief The shared measurement store (point/cut/stats series), or nullptr
-     * without a solver. The solver thread samples it at each channel cadence
-     * under the display mutex; GUI readers must hold that lock too.
+     * @brief The shared measurement store, or nullptr without a solver.
+     * @return [PHOENIX::Analysis::AnalysisEngine*] TODO
+     * @note The solver thread samples it at each channel cadence under the display mutex, so GUI
+     * readers must hold that lock too.
      */
     PHOENIX::Analysis::AnalysisEngine* analysisEngine() {
         return solver_ ? &analysis_ : nullptr;
@@ -163,35 +229,36 @@ class SimulationSession {
 
    private:
     /**
-     * @brief The worker body. Advances the simulation, applies timeline events, and
-     * publishes display state under the pause/stop handshake with the GUI thread.
+     * @brief The worker body: advances the simulation and publishes display state.
+     * Each channel keeps its own last-served markers in wall, simulation-time and
+     * iteration units, seeded from the current state so a resumed run schedules
+     * relative to where it starts. A pass runs to the earliest due boundary across
+     * the enabled channels, so a batched replay still lands exactly on the tightest
+     * one. Only a `ps exactly` cadence sets an exact boundary and shortens the final
+     * step; otherwise the run may overshoot by up to one step. Wall-clock channels
+     * are unpredictable, so they set no boundary and are checked per batch.
+     * @param[in] cuda_device [int] TODO
+     * @note A pause is honoured between steps, not only at the top of a pass: a pass
+     *       can otherwise run for a whole output cadence, long enough for the GUI's
+     *       pause handshake to time out and mutate matrices mid-iteration. A guard
+     *       flip discovered from a timeline event defers its structural reconcile to
+     *       the GUI thread for the same reason.
+     * @note The first completed output step pays JIT compilation and warm-up; it is
+     *       recorded as preparation and excluded from the steady-state clock the
+     *       reported rate and ETA come from.
      */
     void solverThreadFunc( int cuda_device );
 
     std::unique_ptr<SystemParameters> owned_system_;   ///< null when adopting an external one
     SystemParameters&                 system_;          ///< the active parameter set.
-    /**
-     * @brief Headless analysis engine (--trackPoint / --trackCut / --matrixStats).
-     * Built from the CLI specs once the solver exists; sampled per output cadence.
-     */
-    PHOENIX::Analysis::AnalysisEngine                           analysis_;
+    PHOENIX::Analysis::AnalysisEngine                           analysis_; ///< Headless analysis engine, built from the CLI specs once the solver exists.
     std::unique_ptr<PHOENIX::Analysis::MatrixSource>            analysis_source_; ///< transport feeding the analysis engine.
-    /**
-     * @brief Dedicated output/analysis thread. The solver thread performs the
-     *        batched device read and hands the owned snapshot to this worker,
-     *        which runs the O(N²) observable/topology/mode CPU passes off the
-     *        per-tick critical path and commits the results under the display lock.
-     */
-    PHOENIX::OutputAnalysisWorker                               worker_;
+    PHOENIX::OutputAnalysisWorker                               worker_; ///< Dedicated output thread running the CPU passes off the solver's per-tick path.
     std::unique_ptr<Solver>           solver_;           ///< the run's solver, when one exists.
     std::thread                       thread_;           ///< the worker thread, when running.
     SolverThreadState                 thread_state_;     ///< solver/GUI handshake state.
     std::atomic<bool>                 thread_done_{ false }; ///< worker has exited its loop.
-    /**
-     * @brief Set by the worker's catch blocks (the worker must not write state_), then
-     * folded into state_ = Failed by the owner thread in join().
-     */
-    std::atomic<bool>                 thread_failed_{ false };
+    std::atomic<bool>                 thread_failed_{ false }; ///< Set by the worker's catch blocks, then folded into state_ = Failed by join().
     State                             state_ = State::Configuring; ///< lifecycle state.
     std::string                       error_;            ///< failure message, when failed.
     bool                              save_on_finish_ = false; ///< write a .phoenix at finish().
@@ -202,4 +269,4 @@ class SimulationSession {
     static bool output_auto_suffix_; ///< process-wide per-launch output suffixing toggle.
 };
 
-} // namespace PHOENIX
+}

@@ -4,14 +4,13 @@
  * @file skeleton.hpp
  * @brief Per-backend fixed skeleton templates.
  *
- * The skeleton is the launch/indexing scaffolding (thread index, subgrid+halo
- * addressing, bounds check, row stride) the DSL body is injected into. The body
- * is verbatim Slang; only the metadata-derived pieces (matrix buffer params,
- * the per-kernel Arguments struct, baked defines) are generated.
+ * The skeleton is the launch and addressing scaffolding — thread index, subgrid
+ * plus halo addressing, bounds check, row stride — that the DSL body is injected
+ * into. Only the metadata-derived pieces are generated: matrix buffer params, the
+ * per-kernel Arguments struct and the baked defines.
  *
- * The skeleton exposes the reserved body-visible names `i` (padded-subgrid
- * index), `row_stride` (padded row width) and `stage_stride` (padded area,
- * subgrid_N2_with_halo).
+ * Reserved body-visible names: `i` (padded-subgrid index), `row_stride` (padded
+ * row width) and `stage_stride` (padded area, `subgrid_N2_with_halo`).
  */
 
 #include <map>
@@ -23,10 +22,14 @@
 
 namespace PHOENIX::DSL {
 
-/** @brief Codegen backend a skeleton is emitted for. */
+/**
+ * @brief Codegen backend a skeleton is emitted for.
+ */
 enum class SkeletonBackend { CUDA };
 
-/** @brief The assembled skeleton: source plus the params/defines it generated. */
+/**
+ * @brief The assembled skeleton: source plus the params/defines it generated.
+ */
 struct SkeletonOutput {
     std::string source;                    ///< complete emitted Slang source
     std::vector<ParamSpec> params;         ///< ordered kernel params (matrices + Arguments)
@@ -34,20 +37,27 @@ struct SkeletonOutput {
 };
 
 /**
- * @brief Assemble the full Slang source for @p backend.
+ * @brief Assembles the full Slang source for @p backend.
  *
  * Emits the prelude include, baked defines, Arguments struct, entry signature,
- * addressing prologue and the (already substituted) body.
- * @param backend      codegen backend.
- * @param kernel_name  the entry-point name.
- * @param bindings     resolved scalar/matrix/shared bindings.
- * @param cfg          emission configuration (geometry, block size, flags, ...).
- * @param body         the substituted kernel body.
- * @return the assembled skeleton.
- * @throws std::runtime_error for an unimplemented backend.
+ * addressing prologue and the already substituted body.
+ * The prelude is baked in rather than `#include`d, so the source is self-contained and
+ * needs no include path. Defines for geometry that is absent are skipped, keeping older
+ * kernels byte-identical (the parser test pins their text). Parameter order is fixed:
+ * input matrices, then output/inout, then the Arguments struct, then the thread id, and
+ * groupshared storage must precede the entry point because Slang allows it only at file
+ * scope. The Arguments parameter is spelled `uniform` to avoid the E38040 warning Slang
+ * would otherwise emit for an implicitly-uniform non-resource parameter.
+ * @param[in] backend [SkeletonBackend] TODO
+ * @param[in] kernel_name [const std::string&] TODO
+ * @param[in] bindings [const ResolvedBindings&] The resolved scalar, matrix and shared bindings.
+ * @param[in] cfg [const EmitConfig&] Emission configuration: geometry, block size, flags, ...
+ * @param[in] body [const std::string&] TODO
+ * @throws std::runtime_error TODO
+ * @return [SkeletonOutput] TODO
  */
 SkeletonOutput emitSkeleton( SkeletonBackend backend, const std::string& kernel_name,
                              const ResolvedBindings& bindings, const EmitConfig& cfg,
                              const std::string& body );
 
-} // namespace PHOENIX::DSL
+}

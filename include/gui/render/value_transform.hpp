@@ -18,15 +18,25 @@ namespace PHOENIX::Gui {
 
 /**
  * @brief How a complex matrix value is reduced to one displayable scalar.
- * Shared by the 2D image, 3D surface, hover readout and envelope preview.
- * Abs2 = |z|^2, Abs = |z|, Real = Re(z), Imag = Im(z), Phase = arg(z).
+ *
+ * Shared by the 2D image, 3D surface, hover readout and envelope preview. Abs2 =
+ * |z|^2, Abs = |z|, Real = Re(z), Imag = Im(z), Phase = arg(z).
  */
 enum class DisplayMode { Abs2 = 0, Abs, Real, Imag, Phase };
 
-/** @brief Whether @p m displays the complex phase (locks the colormap to [-pi, pi]). */
+/**
+ * @brief Whether @p m displays the complex phase (locks the colormap to [-pi, pi]).
+ * @param[in] m [DisplayMode] TODO
+ * @return [bool] TODO
+ */
 inline bool isPhase( DisplayMode m ) { return m == DisplayMode::Phase; }
 
-/** @brief Reduce a complex value to the scalar selected by the display mode. */
+/**
+ * @brief Reduce a complex value to the scalar selected by the display mode.
+ * @param[in] z [const Type::complex&] TODO
+ * @param[in] mode [DisplayMode] TODO
+ * @return [double] TODO
+ */
 inline double complexComponent( const Type::complex& z, DisplayMode mode ) {
     switch ( mode ) {
         case DisplayMode::Abs:   return (double)Math::sqrt( Math::abs2( z ) );
@@ -37,7 +47,13 @@ inline double complexComponent( const Type::complex& z, DisplayMode mode ) {
     }
 }
 
-/** @brief Optional log10 display transform (never applied to phase values). */
+/**
+ * @brief Optional log10 display transform (never applied to phase values).
+ * @param[in] raw [double] TODO
+ * @param[in] log_scale [bool] TODO
+ * @param[in] is_phase [bool] TODO
+ * @return [double] TODO
+ */
 inline double displayValue( double raw, bool log_scale, bool is_phase ) {
     if ( log_scale && !is_phase )
         return std::log10( std::max( raw, 1e-30 ) );
@@ -45,8 +61,15 @@ inline double displayValue( double raw, bool log_scale, bool is_phase ) {
 }
 
 /**
- * @brief FFT-shift index remapping: shifts DC from corners to centre.
+ * @brief FFT-shift index remapping: moves DC from the corners to the centre.
+ *
  * Maps display pixel (r,c) back to the source layout ((r+H/2)%H, (c+W/2)%W).
+ * @param[in] r [int] TODO
+ * @param[in] c [int] TODO
+ * @param[in] W [int] TODO
+ * @param[in] H [int] TODO
+ * @param[in] enabled [bool] TODO
+ * @return [int] TODO
  */
 inline int fftShiftIndex( int r, int c, int W, int H, bool enabled ) {
     if ( enabled ) {
@@ -59,14 +82,19 @@ inline int fftShiftIndex( int r, int c, int W, int H, bool enabled ) {
 /**
  * @brief Single-axis FFT-shift: shift one display index back to source layout.
  * (0,0) top-left is the DC corner in the unshifted layout.
+ * @param[in] i [int] TODO
+ * @param[in] size [int] TODO
+ * @param[in] enabled [bool] TODO
+ * @return [int] TODO
  */
 inline int fftShiftCoord( int i, int size, bool enabled ) {
     return enabled ? ( i + size / 2 ) % size : i;
 }
 
 /**
- * @brief Colormap range determination shared by all colorized views:
- * phase mode locks to [-pi, pi], a manual range is passed through the log
+ * @brief Colormap range determination shared by all colorized views.
+ *
+ * Phase mode locks to [-pi, pi], a manual range is passed through the log
  * transform, and otherwise the data is scanned via the accessor.
  */
 struct RangeOptions {
@@ -77,11 +105,15 @@ struct RangeOptions {
     bool   log_scale        = false; ///< apply the log10 transform to a manual range.
 };
 
+template <typename Accessor>
 /**
- * @brief Compute the (vmin, vmax) colormap range over @p n values produced by
- * @p value (already display-transformed).
+ * @brief Computes the (vmin, vmax) colormap range over @p n values from @p value.
+ * @tparam Accessor TODO
+ * @param[in] n [size_t] TODO
+ * @param[in] value [Accessor&&] `double(size_t i)`, already display-transformed.
+ * @param[in] opt [const RangeOptions&] TODO
+ * @return [std::pair<double, double>] TODO
  */
-template <typename Accessor> // double( size_t i ), already display-transformed
 inline std::pair<double, double> computeValueRange( size_t n, Accessor&& value, const RangeOptions& opt ) {
     if ( opt.is_phase )
         return { -std::numbers::pi, std::numbers::pi };
@@ -105,6 +137,6 @@ inline std::pair<double, double> computeValueRange( size_t n, Accessor&& value, 
     return { vmin, vmax };
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

@@ -1,3 +1,8 @@
+/**
+ * @file buffer_cuda.cu
+ * @brief CUDA implementation of the backend-neutral Buffer.
+ */
+
 #include "backend/cuda/buffer_cuda.hpp"
 
 #include <string>
@@ -11,9 +16,6 @@ BufferCUDA::BufferCUDA( size_t bytes, BufferPersistence flags, const std::string
 }
 
 BufferCUDA::~BufferCUDA() {
-    // Teardown must not throw: a destructor unwinding into an active exception
-    // terminates the process. freeDevice() still reports through fatal() when a
-    // caller invokes it explicitly; here the report is printed and swallowed.
     try {
         freeDevice();
     } catch ( const std::exception& ) {
@@ -35,7 +37,6 @@ void* BufferCUDA::devicePtr() {
 
 void BufferCUDA::copyIn( size_t offset, size_t bytes, const void* src ) {
     if ( bytes == 0 ) return;
-    // devicePtr() throws on allocation failure, so `d` is valid here.
     void* d = devicePtr();
     checkCudaError( cudaMemcpy( static_cast<unsigned char*>( d ) + offset, src, bytes, cudaMemcpyHostToDevice ), "BufferCUDA '" + name_ + "': cudaMemcpy (copyIn, host->device)" );
 }
@@ -58,4 +59,4 @@ void BufferCUDA::freeDevice() {
     }
 }
 
-} // namespace PHOENIX
+}

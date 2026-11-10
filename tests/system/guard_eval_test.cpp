@@ -1,12 +1,7 @@
-// guard_eval_test.cpp — host-only unit tests for the guard evaluator
-// (include/system/definition/guard_eval.hpp +
-// source/system/definition/guard_eval.cpp).
-//
-// Covers the three leaf kinds (parameter comparison, envelope emptiness,
-// matrix presence), the and/or/not combinators, guard-to-guard references,
-// the matrix-presence resolution, and the two built-in systems' guards.
-//
-// No CUDA, no Vulkan, no device.
+/**
+ * @file guard_eval_test.cpp
+ * @brief Pins the guard evaluator's leaf kinds, combinators, guard references, and built-in guards.
+ */
 
 #include <cstdio>
 #include <map>
@@ -32,6 +27,9 @@ static int g_checks = 0;
 
 namespace {
 
+/**
+ * @brief Builds an evaluation context backed by the given parameter and envelope maps.
+ */
 GuardEvalContext makeCtx( const std::map<std::string, double>& params,
                           const std::map<std::string, bool>& envelopes ) {
     GuardEvalContext ctx;
@@ -48,11 +46,15 @@ GuardEvalContext makeCtx( const std::map<std::string, double>& params,
     return ctx;
 }
 
+/**
+ * @brief Reads a guard's tri-state result from the map, or -1 when the guard was not declared.
+ */
 int guard( const std::map<std::string, int>& m, const std::string& name ) {
     const auto it = m.find( name );
     return it == m.end() ? -1 : it->second;
 }
 
+/// System source using every guard form: comparison, emptiness, and and/or/not.
 const char* kFixture =
     "-- Parameters --\n"
     "p : float64 = 0.0\n"
@@ -70,12 +72,14 @@ const char* kFixture =
     "-- Kernel --\n"
     "    out(a)[i] = in(a)[i];\n";
 
+/**
+ * @brief Pins the three leaf kinds and their and/or/not combinations.
+ */
 void testLeafKinds() {
     std::printf( "-- unit: guard leaf kinds --\n" );
     const SystemParseResult r = parseSystemSource( kFixture, "fixture" );
     CHECK( r.ok(), "fixture parses" );
 
-    // q = 2 (G_B true), ea non-empty.
     {
         const auto m = evaluateGuards( r.document,
                                        makeCtx( { { "q", 2.0 } }, { { "ea", true } } ) );
@@ -86,7 +90,6 @@ void testLeafKinds() {
         CHECK( guard( m, "G_MAT" ) == 1, "gated matrix present when its guard is true" );
     }
 
-    // q = 0 (G_B false), ea non-empty.
     {
         const auto m = evaluateGuards( r.document,
                                        makeCtx( { { "q", 0.0 } }, { { "ea", true } } ) );
@@ -97,7 +100,6 @@ void testLeafKinds() {
         CHECK( guard( m, "G_MAT" ) == 0, "gated matrix absent when its guard is false" );
     }
 
-    // q = 2 (G_B true), ea empty.
     {
         const auto m = evaluateGuards( r.document,
                                        makeCtx( { { "q", 2.0 } }, { { "ea", false } } ) );
@@ -107,6 +109,9 @@ void testLeafKinds() {
 
 }
 
+/**
+ * @brief Pins evaluation of a single guard expression against a bare context.
+ */
 void testSingleExpr() {
     std::printf( "-- unit: single-expression evaluation --\n" );
     const SystemParseResult r = parseSystemSource( kFixture, "fixture" );
@@ -119,12 +124,14 @@ void testSingleExpr() {
     CHECK( value, "5.0 > 1.0" );
 }
 
+/**
+ * @brief Pins the guards gpscalar and gptetm declare for representative states.
+ */
 void testBuiltinGuards() {
     std::printf( "-- unit: built-in system guards --\n" );
 
     selectActiveSystem( "gpscalar" );
     {
-        // Reservoir on (a pump envelope is present), stochastic off.
         const auto m = evaluateGuards( activeDocument(),
                                        makeCtx( { { "stochastic_amplitude", 0.0 } },
                                                 { { "pump", true }, { "pulse", false },
@@ -136,7 +143,6 @@ void testBuiltinGuards() {
         CHECK( guard( m, "PHOENIX_USE_TETM" ) == -1, "gpscalar declares no TETM guard" );
     }
     {
-        // Reservoir on via the initial reservoir only; stochastic on.
         const auto m = evaluateGuards( activeDocument(),
                                        makeCtx( { { "stochastic_amplitude", 0.5 } },
                                                 { { "pump", false }, { "pulse", true },
@@ -155,8 +161,11 @@ void testBuiltinGuards() {
     }
 }
 
-} // namespace
+}
 
+/**
+ * @brief Runs the guard cases and returns non-zero on any failed check.
+ */
 int main() {
     testLeafKinds();
     testSingleExpr();

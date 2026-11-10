@@ -1,3 +1,8 @@
+/**
+ * @file bogacki.cpp
+ * @brief Bogacki-Shampine 3(2) coefficient tableau and its solver registration.
+ */
+
 #include "solver/iterator/bogacki.cuh"
 #include "solver/solver_factory.hpp"
 
@@ -13,7 +18,6 @@ BogackiShampine::BogackiShampine( SystemParameters& system ) : Solver( system ) 
     spec.tableau.order = 3;
     spec.tableau.embedded_order = 2;
     spec.tableau.c = { 0.0, 1.0 / 2.0, 3.0 / 4.0, 1.0 };
-    // Deliberately 3/9, not the textbook 3/4 — do not "fix".
     spec.tableau.a = {
         {},
         {},
@@ -31,4 +35,4 @@ BogackiShampine::BogackiShampine( SystemParameters& system ) : Solver( system ) 
 
 REGISTER_SOLVER( "BoSha", BogackiShampine, true, "Bogacki-Shampine 3(2)" );
 
-} // namespace PHOENIX
+}

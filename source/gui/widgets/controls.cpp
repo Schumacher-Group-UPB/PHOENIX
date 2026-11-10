@@ -1,3 +1,8 @@
+/**
+ * @file controls.cpp
+ * @brief Themed switches, chips, segmented bars, cards and the collapsible toolbar flow.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/widgets/controls.hpp"
@@ -11,7 +16,7 @@
 #include "gui/core/theme_palette.hpp"
 #include "gui/core/icons.hpp"
 #include "gui/widgets/gui_widgets.hpp"
-#include "gui/widgets/plot_controls.hpp" // dragOrEdit* primitives
+#include "gui/widgets/plot_controls.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -21,17 +26,34 @@ constexpr float kSegPadX  = 12.0f; ///< horizontal text padding inside a chip/se
 constexpr float kCardPadX = 12.0f; ///< card inner horizontal padding
 constexpr float kCardPadY = 8.0f;  ///< card inner vertical padding
 
+/**
+ * @brief ImGui colour id for a themed colour.
+ * @param[in] c [const ImVec4&] TODO
+ * @return [ImU32] TODO
+ */
 ImU32 col( const ImVec4& c ) { return ImGui::GetColorU32( c ); }
 
-/** @brief Draw @p s horizontally centred in the box [x, x+w] at vertical centre y..y+h. */
+/**
+ * @brief Draw @p s horizontally centred in the box [x, x+w] at vertical centre y..y+h.
+ * @param[in,out] dl [ImDrawList*] TODO
+ * @param[in] x [float] TODO
+ * @param[in] w [float] TODO
+ * @param[in] y [float] TODO
+ * @param[in] h [float] TODO
+ * @param[in] c [const ImVec4&] TODO
+ * @param[in] s [const char*] TODO
+ */
 void centeredText( ImDrawList* dl, float x, float w, float y, float h, const ImVec4& c, const char* s ) {
     const ImVec2 ts = ImGui::CalcTextSize( s );
     dl->AddText( ImVec2( x + ( w - ts.x ) * 0.5f, y + ( h - ts.y ) * 0.5f ), col( c ), s );
 }
 
 /**
- * @brief Greedy word-wrap of @p text to @p max_w pixels, at most @p max_lines lines.
- * The last line is ellipsised when the text does not fit. Used by selectCard().
+ * @brief Greedy word wrap of @p text to @p max_w pixels, ellipsising the last of @p max_lines lines.
+ * @param[in] text [const std::string&] TODO
+ * @param[in] max_w [float] TODO
+ * @param[in] max_lines [int] TODO
+ * @return [std::vector<std::string>] TODO
  */
 std::vector<std::string> wrapText( const std::string& text, float max_w, int max_lines ) {
     std::vector<std::string> lines;
@@ -62,7 +84,7 @@ std::vector<std::string> wrapText( const std::string& text, float max_w, int max
         line.clear();
     }
     if ( truncated && !lines.empty() ) {
-        static const char* kEllipsis = "\xE2\x80\xA6"; // …
+        static const char* kEllipsis = "\xE2\x80\xA6";
         std::string&       last       = lines.back();
         while ( !last.empty() &&
                 ImGui::CalcTextSize( ( last + kEllipsis ).c_str() ).x > max_w )
@@ -72,7 +94,7 @@ std::vector<std::string> wrapText( const std::string& text, float max_w, int max
     return lines;
 }
 
-} // namespace
+}
 
 bool switchControl( const char* id, bool& v, const char* label, const char* tooltip ) {
     const float  h = ImGui::GetFrameHeight();
@@ -283,8 +305,6 @@ bool selectCard( const char* title, const char* description, bool selected, bool
     if ( hovered ) bg = Theme::shade( bg, 1.12f );
     bg.w *= a;
 
-    // The live/current choice (when a different one is staged) gets a heavier
-    // colour border so "active" reads apart from "staged" and "idle".
     const bool  is_current = current && !selected;
     const float thickness  = is_current ? 2.f : 1.f;
 
@@ -292,12 +312,10 @@ bool selectCard( const char* title, const char* description, bool selected, bool
     dl->AddRectFilled( p, e, col( bg ), r );
     dl->AddRect( p, e, col( Theme::withAlpha( color, is_current ? a : a * 0.6f ) ), r, 0, thickness );
 
-    // Title.
     ImVec4 tc = selected ? Theme::contrastOn( color ) : Theme::text();
     tc.w *= a;
     dl->AddText( ImVec2( p.x + kPadX, p.y + kPadY ), col( tc ), t.c_str() );
 
-    // Description: dim, secondary to the title.
     if ( !desc_lines.empty() ) {
         ImVec4 dc = selected ? Theme::contrastOn( color ) : Theme::textDim();
         dc.w *= ( selected ? 0.85f : 1.0f ) * a;
@@ -343,17 +361,12 @@ bool ghostButton( const char* label, const ImVec2& size ) {
     return clicked;
 }
 
-// --- section cards + collapsible headers ----------------------------------------
-
 bool sectionCardBegin( const char* id, float pad_x, float pad_y, float height ) {
     ImGui::PushStyleColor( ImGuiCol_ChildBg, Theme::cardBg() );
     ImGui::PushStyleColor( ImGuiCol_Border, Theme::border() );
     ImGui::PushStyleVar( ImGuiStyleVar_ChildRounding, 10.f );
     ImGui::PushStyleVar( ImGuiStyleVar_ChildBorderSize, 1.f );
     ImGui::PushStyleVar( ImGuiStyleVar_WindowPadding, ImVec2( pad_x, pad_y ) );
-    // A positive height forces a fixed card (paired cards line up); otherwise the
-    // card auto-sizes to its content. Unlike Begin(), BeginChild may report false
-    // when clipped, but EndChild must still be called — callers always pair them.
     ImGuiChildFlags flags = ImGuiChildFlags_Borders;
     ImVec2           size( 0.f, 0.f );
     if ( height > 0.f ) size.y = height;
@@ -380,8 +393,6 @@ SectionHeaderResult collapsibleSection( const char* id, const char* label, bool 
     const float       avail = ImGui::GetContentRegionAvail().x;
     const float       h     = ImGui::GetFrameHeight();
 
-    // The optional action button reserves its width on the right; the header's
-    // click/draw area is everything to its left.
     const std::string action = action_label ? action_label : "";
     const float       action_w =
         action.empty() ? 0.f : ImGui::CalcTextSize( action.c_str() ).x + 2.f * st.FramePadding.x;
@@ -410,9 +421,8 @@ SectionHeaderResult collapsibleSection( const char* id, const char* label, bool 
     const float  ly      = p.y + ( h - ls.y ) * 0.5f;
     const ImU32  lab_col = ImGui::GetColorU32( Theme::text() );
     dl->AddText( ImVec2( lx, ly ), lab_col, lab );
-    dl->AddText( ImVec2( lx + 0.6f, ly ), lab_col, lab ); // fake-bold pass
+    dl->AddText( ImVec2( lx + 0.6f, ly ), lab_col, lab );
 
-    // Rule filling the gap between the label and the action button / right edge.
     const float rule_x0 = lx + ls.x + 10.f;
     const float rule_x1 = p.x + hdr_w - 2.f;
     if ( rule_x1 > rule_x0 )
@@ -444,53 +454,75 @@ bool switchControlTitled( const char* id, bool& v, const char* title, const char
     return clicked;
 }
 
-// --- collapsible toolbar (bubbles + cards in one flow) --------------------------
-
 namespace {
 
-// Shared left-to-right flow for a toolbar row. Items are bubbles (collapsed) or
-// cards (expanded); both wrap onto a new row when they do not fit, and items in a
-// row are top-aligned so a tall card does not push its neighbours down. Because
-// both item kinds share this flow, expanding a group fills its own slot and simply
-// pushes the following items to the right / onto the next row.
+/**
+ * @brief Left-to-right flow of one toolbar row: bubbles and cards, wrapping onto the next row.
+ * Both item kinds share this flow, so expanding a group fills its own slot and pushes the following
+ * items right or onto the next row, and items in a row are top-aligned so a tall card does not push
+ * its neighbours down.
+ */
 struct ToolbarFlow {
-    bool  has_prev    = false;
-    float line_left   = 0.f;
-    float right_limit = 0.f;
-    float row_top     = 0.f;
-    float row_bottom  = 0.f;
-    float last_right  = 0.f;
-    float max_bottom  = 0.f;
+    bool  has_prev    = false; ///< TODO
+    float line_left   = 0.f; ///< TODO
+    float right_limit = 0.f; ///< TODO
+    float row_top     = 0.f; ///< TODO
+    float row_bottom  = 0.f; ///< TODO
+    float last_right  = 0.f; ///< TODO
+    float max_bottom  = 0.f; ///< TODO
 };
 
+/**
+ * @brief The flow state of the toolbar row currently being built.
+ * @return [ToolbarFlow&] TODO
+ */
 ToolbarFlow& toolbarFlow() { static ToolbarFlow s; return s; }
 
-ToolbarExpandMode s_bubble_mode     = ToolbarExpandMode::InlineOriginal;
-ImVec2            s_last_bubble_pos = ImVec2( 0.f, 0.f );
+ToolbarExpandMode s_bubble_mode     = ToolbarExpandMode::InlineOriginal; ///< TODO
+ImVec2            s_last_bubble_pos = ImVec2( 0.f, 0.f ); ///< TODO
 
+/**
+ * @brief TODO
+ */
 struct ToolbarCardState {
-    ImDrawList* dl = nullptr;
-    ImGuiID     key = 0;
+    ImDrawList* dl = nullptr; ///< TODO
+    ImGuiID     key = 0; ///< TODO
     std::string close_id; ///< unique ImGui id for this card's close button
 };
 
+/**
+ * @brief Stack of the cards currently being drawn, innermost last.
+ * @return [std::vector<ToolbarCardState>&] TODO
+ */
 std::vector<ToolbarCardState>&      cardStack() { static std::vector<ToolbarCardState> s; return s; }
+
+/**
+ * @brief Last measured card width per card key, so a card keeps its size across frames.
+ * @return [std::unordered_map<ImGuiID, float>&] TODO
+ */
 std::unordered_map<ImGuiID, float>& cardWidths() { static std::unordered_map<ImGuiID, float> s; return s; }
 
-// Last measured expanded-card height, keyed by a per-window id. A single shared
-// value let one window's card (e.g. a two-line History card) raise the bubble
-// height of every other window's toolbar; keying by window keeps each bar
-// self-consistent — all its bubbles match its own cards.
+/**
+ * @brief Last measured expanded-card height per window.
+ * Keying by window keeps each toolbar self-consistent: with one shared value a tall card in one
+ * window would raise every other window's bubble height.
+ * @return [std::unordered_map<ImGuiID, float>&] TODO
+ */
 std::unordered_map<ImGuiID, float>& cardHeights() { static std::unordered_map<ImGuiID, float> s; return s; }
 
-// Stable map key for the current window. ImGui ids are already scoped to the
-// window, so the same literal resolves to a different id in each window.
+/**
+ * @brief Stable map key for the current window; ImGui ids are already window-scoped.
+ * @return [ImGuiID] TODO
+ */
 ImGuiID cardHeightKey() { return ImGui::GetID( "##toolbar_cardheight" ); }
 
-// Place the next item of width @p w, wrapping if it does not fit the current row.
+/**
+ * @brief Places the next item of width @p w, wrapping when it does not fit the current row.
+ * @param[in] w [float] TODO
+ */
 void flowPlace( float w ) {
     ToolbarFlow& f = toolbarFlow();
-    if ( !f.has_prev ) return; // first item: cursor is already at (line_left, row_top)
+    if ( !f.has_prev ) return;
     const ImGuiStyle& st = ImGui::GetStyle();
     const float       nx = f.last_right + st.ItemSpacing.x;
     if ( nx + w <= f.right_limit ) {
@@ -503,6 +535,11 @@ void flowPlace( float w ) {
     }
 }
 
+/**
+ * @brief Records the extent of the item just drawn.
+ * @param[in] right [float] TODO
+ * @param[in] bottom [float] TODO
+ */
 void flowCommit( float right, float bottom ) {
     ToolbarFlow& f = toolbarFlow();
     f.has_prev   = true;
@@ -511,12 +548,15 @@ void flowCommit( float right, float bottom ) {
     f.max_bottom = std::max( f.max_bottom, bottom );
 }
 
+/**
+ * @brief Starts a toolbar row: resets the flow and tightens the vertical item spacing.
+ */
 void flowBegin() {
     ToolbarFlow& f = toolbarFlow();
     f              = ToolbarFlow{};
     ImGui::PushStyleVar( ImGuiStyleVar_ItemSpacing,
                          ImVec2( ImGui::GetStyle().ItemSpacing.x, 6.f ) );
-    ImGui::Dummy( ImVec2( 0.f, 2.f ) ); // breathing room below the window edge
+    ImGui::Dummy( ImVec2( 0.f, 2.f ) );
     const ImVec2 p = ImGui::GetCursorScreenPos();
     f.line_left    = p.x;
     f.right_limit  = p.x + ImGui::GetContentRegionAvail().x;
@@ -525,6 +565,9 @@ void flowBegin() {
     f.max_bottom   = p.y;
 }
 
+/**
+ * @brief Closes the row: parks the cursor below the tallest item and pops the spacing style.
+ */
 void flowEnd() {
     ToolbarFlow& f = toolbarFlow();
     ImGui::SetCursorScreenPos(
@@ -532,11 +575,13 @@ void flowEnd() {
     ImGui::PopStyleVar();
 }
 
-// Height of one toolbar item. A collapsed bubble is raised to its window's
-// expanded-card height so the row never changes height when a group opens. Once a
-// card has been drawn in this window, its measured height is used verbatim; until
-// then the exact structural formula stands in (top pad + header line + control row
-// + bottom pad plus the three inter-item spacings the layout inserts).
+/**
+ * @brief Height of one toolbar item.
+ * A collapsed bubble adopts its window's expanded-card height so the row never changes height when
+ * a group opens. Until a card has been measured, the structural formula stands in: both pads, the
+ * header line, the control row and the three inter-item spacings the layout inserts.
+ * @return [float] TODO
+ */
 float toolbarItemHeight() {
     const auto it = cardHeights().find( cardHeightKey() );
     if ( it != cardHeights().end() && it->second > 0.f ) return it->second;
@@ -544,7 +589,7 @@ float toolbarItemHeight() {
     return 2.f * kCardPadY + ImGui::GetTextLineHeight() + ImGui::GetFrameHeight() + 3.f * st.ItemSpacing.y;
 }
 
-} // namespace
+}
 
 void toolbarBubbleBarBegin( ToolbarExpandMode mode ) {
     s_bubble_mode = mode;
@@ -555,8 +600,8 @@ ToolbarExpandMode toolbarBubbleMode() { return s_bubble_mode; }
 
 void toolbarBubbleBarEnd() { flowEnd(); }
 
-// Back-compat aliases: the card helpers share the same flow.
 void toolbarBegin() { flowBegin(); }
+
 void toolbarEnd() { flowEnd(); }
 
 ImVec2 toolbarLastBubblePos() { return s_last_bubble_pos; }
@@ -590,7 +635,6 @@ bool toolbarBubble( const char* icon, const char* label, bool active ) {
     ImVec4 tc = Theme::text();
     tc.w *= a;
 
-    // Centre the icon-above-label block vertically in the (card-height) bubble.
     const float block = its.y + gap + tts.y;
     const float oy    = p.y + ( size.y - block ) * 0.5f;
     centeredText( dl, p.x, size.x, oy, its.y, ic_col, ic );
@@ -613,8 +657,6 @@ bool beginToolbarPanel( const char* id, bool* p_open ) {
                                    ImGuiWindowFlags_NoFocusOnAppearing;
     const bool visible = ImGui::Begin( id, p_open, flags );
     if ( !visible ) {
-        // Begin() must still be paired with End() even when a window is collapsed;
-        // here that only happens once the close button cleared *p_open.
         ImGui::End();
         ImGui::PopStyleVar( 3 );
         ImGui::PopStyleColor( 2 );
@@ -628,8 +670,6 @@ void endToolbarPanel() {
     ImGui::PopStyleVar( 3 );
     ImGui::PopStyleColor( 2 );
 }
-
-// --- card toolbar (shares the bubble flow) --------------------------------------
 
 void toolbarCard( const char* icon, const char* title ) {
     const ImGuiID key = ImGui::GetID( title ? title : "" );
@@ -679,8 +719,6 @@ bool toolbarCardEnd() {
     cs.dl->AddRectFilled( a, b, col( Theme::cardBg() ), rounding );
     cs.dl->AddRect( a, b, col( Theme::border() ), rounding );
 
-    // Close button: a borderless ✕ hit-box in the card's TOP-RIGHT corner. It is
-    // handled here, after the content, because only now is the card's width known.
     const float  gs  = ImGui::GetFontSize();
     const ImVec2 csz( gs + 10.f, gs + 10.f );
     const ImVec2 cmn( b.x - kCardPadX - csz.x + 4.f, a.y + 3.f );
@@ -696,11 +734,11 @@ bool toolbarCardEnd() {
     cs.dl->ChannelsMerge();
 
     cardWidths()[cs.key] = b.x - a.x;
-    cardHeights()[cardHeightKey()] = b.y - a.y; // bubbles in this window adopt it
+    cardHeights()[cardHeightKey()] = b.y - a.y;
     flowCommit( b.x, b.y );
     return closed;
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

@@ -1,21 +1,24 @@
 #pragma once
-#include "solver/solver.hpp"
 
 /**
  * @file ssprk3.cuh
  * @brief Strong-Stability-Preserving 3rd-order Runge-Kutta stepper.
  */
 
+#include "solver/solver.hpp"
+
 namespace PHOENIX {
 
-/** @brief Fixed-step strong-stability-preserving 3rd-order stepper. */
+/**
+ * @brief Fixed-step strong-stability-preserving 3rd-order stepper.
+ */
 class SSPRK3 : public Solver {
    public:
     /**
-     * @brief Construct the stepper.
-     * @param system  the run's parameters.
+     * @brief Constructs the stepper; @p system carries the run's parameters.
+     * @param[in,out] system [SystemParameters&] TODO
      */
     SSPRK3( SystemParameters& system );
 };
 
-} // namespace PHOENIX
+}

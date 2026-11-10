@@ -1,31 +1,39 @@
 #pragma once
-#include "solver/solver.hpp"
 
 /**
  * @file dormand_prince.cuh
  * @brief Dormand-Prince embedded Runge-Kutta steppers.
  */
 
+#include "solver/solver.hpp"
+
 namespace PHOENIX {
 
-/** @brief Adaptive Dormand-Prince 5(4) stepper. */
+/**
+ * @brief Adaptive Dormand-Prince 5(4) stepper; the embedded 4th-order solution supplies the error estimate.
+ */
 class DormandPrince45 : public Solver {
    public:
     /**
-     * @brief Construct the stepper.
-     * @param system  the run's parameters.
+     * @brief Constructs the stepper; @p system carries the run's parameters.
+     * @param[in,out] system [SystemParameters&] TODO
      */
     DormandPrince45( SystemParameters& system );
 };
 
-/** @brief Adaptive Dormand-Prince 8(5) stepper. */
+/**
+ * @brief Adaptive Dormand-Prince 8(5) stepper; the embedded 5th-order solution supplies the error estimate.
+ */
 class DormandPrince85 : public Solver {
    public:
     /**
-     * @brief Construct the stepper.
-     * @param system  the run's parameters.
+     * @brief Constructs the stepper; @p system carries the run's parameters.
+     * Each b_hat entry is written as a difference of the two published solution rows so that
+     * errorRow() reproduces this scheme's error estimate exactly, without introducing rounding the
+     * published coefficients do not have.
+     * @param[in,out] system [SystemParameters&] TODO
      */
     DormandPrince85( SystemParameters& system );
 };
 
-} // namespace PHOENIX
+}

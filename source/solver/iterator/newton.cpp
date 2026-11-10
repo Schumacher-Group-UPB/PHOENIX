@@ -1,3 +1,8 @@
+/**
+ * @file newton.cpp
+ * @brief Fixed-step first-order Euler tableau and its solver registration.
+ */
+
 #include "solver/iterator/newton.cuh"
 #include "solver/solver_factory.hpp"
 
@@ -19,4 +24,4 @@ Newton::Newton( SystemParameters& system ) : Solver( system ) {
 
 REGISTER_SOLVER( "Newton", Newton, false, "Newton" );
 
-} // namespace PHOENIX
+}

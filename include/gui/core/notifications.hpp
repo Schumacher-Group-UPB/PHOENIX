@@ -21,7 +21,9 @@ namespace PHOENIX::Gui {
  */
 enum class NotificationLevel { Info, Warning, Error, Modal };
 
-/** @brief One queued notification. */
+/**
+ * @brief One queued notification.
+ */
 struct GuiNotification {
     NotificationLevel level;        ///< severity; Modal blocks until dismissed.
     std::string      title;         ///< short title.
@@ -30,16 +32,26 @@ struct GuiNotification {
 };
 
 /**
- * @brief Thread-safe queue of user-facing notifications. Pushes are safe from any thread
- * (e.g. a solver-thread signal); the GUI drains it once per frame and renders
- * Info/Warning/Error as toasts and Modal as a message box.
+ * @brief Thread-safe queue of user-facing notifications, safe to push from any
+ * thread, e.g. a solver-thread signal.
+ *
+ * The GUI drains it once per frame and renders Info, Warning and Error as toasts and
+ * Modal as a message box.
  */
 class NotificationCenter {
    public:
-    /** @brief Queue a notification; safe to call from any thread. */
+    /**
+     * @brief Queue a notification; safe to call from any thread.
+     * @param[in] level [NotificationLevel] TODO
+     * @param[in] title [std::string] TODO
+     * @param[in] message [std::string] TODO
+     */
     void push( NotificationLevel level, std::string title, std::string message );
 
-    /** @brief Remove and return all pending notifications. */
+    /**
+     * @brief Moves every queued notification into the caller's vector.
+     * @return [std::vector<GuiNotification>] TODO
+     */
     std::vector<GuiNotification> drain();
 
    private:
@@ -48,12 +60,19 @@ class NotificationCenter {
 };
 
 /**
- * @brief Render the drained notification queue: top-right toasts (auto-dismiss, click to
- * close) and a blocking message box for Modal-level entries. Call once per frame,
- * after the other windows so toasts draw on top.
+ * @brief Render the drained notification queue.
+ *
+ * Top-right toasts auto-dismiss and close on click; Modal entries show a blocking
+ * message box.
+ * The live toasts and modals are function-local statics so they survive between
+ * frames until they expire or are dismissed. A modal popup is opened only when
+ * the front notification differs from the one currently shown, which keeps
+ * ImGui from reopening it every frame.
+ * @param[in,out] center [NotificationCenter&] TODO
+ * @note Call once per frame, after the other windows, so toasts draw on top.
  */
 void renderNotifications( NotificationCenter& center );
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

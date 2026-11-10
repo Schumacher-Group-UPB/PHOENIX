@@ -1,3 +1,8 @@
+/**
+ * @file spectrum.cpp
+ * @brief Window functions, one-sided FFTs and spectral peak characterisation.
+ */
+
 #include "analysis/spectrum.hpp"
 
 #include "compute/host/fft.hpp"
@@ -10,10 +15,19 @@ namespace PHOENIX::Analysis {
 
 namespace {
 
-// Shared one-sided FFT core: window the (real and optional imaginary) samples,
-// zero-pad to the next power of two, transform, and fill the frequency axis +
-// RAW complex bins (magnitude = abs(bin)/n, phase = arg(bin)). Fails cleanly
-// (empty output) on n < 2 or a non-positive mean spacing.
+/**
+ * @brief Windows and zero-padded transform shared by the real and complex entry points.
+ * Pads to the next power of two and keeps the one-sided raw bins; a null window
+ * pointer selects Hann. Returns empty output for fewer than two samples or a
+ * non-positive spacing.
+ * @param[in] re_s [const float*] TODO
+ * @param[in] im_s [const float*] TODO
+ * @param[in] n [int] TODO
+ * @param[in] mean_dt_ps [float] TODO
+ * @param[in] custom_win [const float*] TODO
+ * @param[in,out] out_freq [std::vector<float>&] TODO
+ * @param[in,out] out_bins [std::vector<std::complex<float>>&] TODO
+ */
 void windowedFft( const float* re_s, const float* im_s, int n, float mean_dt_ps,
                   const float* custom_win,
                   std::vector<float>& out_freq, std::vector<std::complex<float>>& out_bins ) {
@@ -42,6 +56,12 @@ void windowedFft( const float* re_s, const float* im_s, int n, float mean_dt_ps,
     }
 }
 
+/**
+ * @brief Scales bin moduli by the sample count.
+ * @param[in] bins [const std::vector<std::complex<float>>&] TODO
+ * @param[in] n [int] TODO
+ * @return [std::vector<float>] TODO
+ */
 std::vector<float> magnitudes( const std::vector<std::complex<float>>& bins, int n ) {
     std::vector<float> out( bins.size() );
     for ( size_t k = 0; k < bins.size(); ++k )
@@ -49,7 +69,7 @@ std::vector<float> magnitudes( const std::vector<std::complex<float>>& bins, int
     return out;
 }
 
-} // namespace
+}
 
 void buildWindowFn( std::vector<float>& win, int n, int type, float sigma, int power ) {
     win.resize( n );
@@ -69,7 +89,7 @@ void buildWindowFn( std::vector<float>& win, int n, int type, float sigma, int p
     case WindowFnFlat:
         for ( int i = 0; i < n; ++i ) win[i] = 1.f;
         break;
-    default: // WindowFnGaussian — super-Gaussian: exp(-(x²)^N)
+    default:
         for ( int i = 0; i < n; ++i ) {
             const float x = ( (float)i - half ) / ( sigma * half );
             win[i] = std::exp( -std::pow( x * x, (float)power ) );
@@ -136,8 +156,6 @@ std::vector<SpectralPeak> analyzeSpectralPeaks(
         const float y0 = mag[c.bin - 1];
         const float y1 = mag[c.bin];
         const float y2 = mag[c.bin + 1];
-        // Parabolic (3-point) sub-bin interpolation. Flat tops (0 denominator)
-        // fall back to the centre bin.
         float d = 0.f;
         const float denom = y0 - 2.f * y1 + y2;
         if ( std::fabs( denom ) > 1e-12f ) {
@@ -146,15 +164,12 @@ std::vector<SpectralPeak> analyzeSpectralPeaks(
         p.freq      = freq[c.bin] + d * df;
         p.amplitude = std::max( 0.f, y1 - 0.25f * ( y0 - y2 ) * d );
 
-        // FWHM: walk left/right from the peak until the magnitude drops below
-        // half, linearly interpolating the crossing. No crossing before the
-        // spectrum ends → fwhm stays 0 (never extrapolate).
         const float half = p.amplitude * 0.5f;
         auto crossing = [&]( int start, int step ) -> float {
             int k = start;
             while ( k >= 0 && k < (int)mag.size() ) {
                 if ( mag[k] <= half ) {
-                    const int kp = k - step; // the adjacent bin toward the peak
+                    const int kp = k - step;
                     if ( kp < 0 || kp >= (int)mag.size() ) return -1.f;
                     const float m_hi = mag[kp], m_lo = mag[k];
                     if ( m_hi <= m_lo ) return -1.f;
@@ -172,8 +187,6 @@ std::vector<SpectralPeak> analyzeSpectralPeaks(
             p.q    = ( p.fwhm > 0.f ) ? p.freq / p.fwhm : 0.f;
         }
 
-        // rel_power: Σ mag² over the FWHM band (or the 3 peak bins when the
-        // band is unresolved) over Σ mag² over the whole spectrum.
         double band_pow = 0.0;
         const bool have_band = ( p.fwhm > 0.f && f_left >= 0.f && f_right >= 0.f );
         for ( int k = 0; k < (int)mag.size(); ++k ) {
@@ -240,7 +253,7 @@ std::vector<int> matchPeakTracks(
     struct Cand { float d; int tr; int pk; };
     std::vector<Cand> pool;
     for ( size_t tr = 0; tr < nt; ++tr ) {
-        if ( gap[tr] >= max_gap ) continue; // expired — never reassign
+        if ( gap[tr] >= max_gap ) continue;
         for ( size_t pk = 0; pk < peaks.size(); ++pk ) {
             const float d = std::fabs( peaks[pk].freq - last_freq[tr] );
             if ( d <= tolerance_ps ) pool.push_back( { d, (int)tr, (int)pk } );
@@ -284,4 +297,4 @@ float firstOnset( const std::vector<float>& t, const std::vector<float>& amp, fl
     return std::numeric_limits<float>::quiet_NaN();
 }
 
-} // namespace PHOENIX::Analysis
+}

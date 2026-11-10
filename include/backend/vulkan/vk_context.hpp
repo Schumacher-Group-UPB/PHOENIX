@@ -2,13 +2,10 @@
 
 /**
  * @file vk_context.hpp
- * @brief VulkanContext — owns the device, and nothing else.
+ * @brief Owns the Vulkan device and nothing else.
  *
- * Headless compute only: no surface, no swapchain, no presentation queue. The
- * object graph is instance -> physical device -> logical device + compute queue
- * -> command pool -> VMA allocator, all RAII, destroyed in reverse declaration
- * order. Memory ownership lives in BufferVulkan; pipelines and shader modules
- * live in the kernel runtime. Nothing but the device belongs here.
+ * Headless compute only: no surface, swapchain or presentation queue. Memory ownership lives in
+ * BufferVulkan and pipelines in the kernel runtime.
  */
 
 #include <functional>
@@ -24,25 +21,11 @@ namespace PHOENIX::VK {
  * @brief Parameters for Context construction.
  */
 struct ContextCreateInfo {
-    /**
-     * @brief Case-insensitive substring of the device name ("NVIDIA", "RTX 3070").
-     * Empty picks the best device (see selectDevice).
-     */
-    std::string device_hint;
+    std::string device_hint; ///< Case-insensitive substring of the device name; empty picks the best device.
 
-    /**
-     * @brief Explicit device index from `--gpu N`; -1 means "choose automatically".
-     * Takes priority over device_hint when it names a usable device.
-     */
-    int device_index = -1;
+    int device_index = -1; ///< Explicit `--gpu N` index, which wins over the hint; -1 chooses automatically.
 
-    /**
-     * @brief Validation layer + debug messenger. Both are strictly optional: a machine
-     * without the Khronos validation layer installed (the common case outside
-     * an SDK install) must still run, so a missing layer downgrades to "off"
-     * rather than failing device creation. Ignored in release builds.
-     */
-    bool enable_validation = true;
+    bool enable_validation = true; ///< Validation layer and debug messenger. @note Optional by design: a missing Khronos layer downgrades to off rather than failing device creation. Ignored in release builds.
 };
 
 /**
@@ -51,87 +34,98 @@ struct ContextCreateInfo {
 class Context {
    public:
     /**
-     * @brief Throws std::runtime_error when no usable device exists — including the
-     * bufferDeviceAddress refusal, which is a hard requirement (see
-     * DeviceInfo::buffer_device_address).
+     * @brief Creates the device described by @p create_info.
+     * The debug messenger is created in the constructor body, not the member list: it is
+     * declared after `instance_` and does not exist while `instance_` initialises, so
+     * assigning to it there would destroy a garbage handle.
+     * @param[in] create_info [const ContextCreateInfo&] TODO
+     * @throws std::runtime_error when no usable device exists, including the bufferDeviceAddress
+     * refusal.
      */
     explicit Context( const ContextCreateInfo& create_info = {} );
     /**
      * @brief Destroys the allocator, then the RAII Vulkan objects in reverse order.
+     * VMA-Hpp hands out a plain handle, so the allocator is the one member that does not
+     * clean itself up; it must be destroyed before the device, which is why it happens here
+     * rather than through a member destructor.
      */
     ~Context();
 
     /**
-     * @brief Non-copyable and non-movable: BufferVulkan holds a Context& for the
-     * lifetime of its allocation, so the context must not change address.
+     * @brief Non-copyable and non-movable: BufferVulkan holds a Context& for its lifetime.
      */
     Context( const Context& ) = delete;
     /**
-     * @brief Non-copyable and non-movable: BufferVulkan holds a Context&.
+     * @brief Non-copyable and non-movable: BufferVulkan holds a Context& for its lifetime.
+     * @return [Context&] TODO
      */
     Context& operator=( const Context& ) = delete;
     /**
-     * @brief Non-copyable and non-movable: BufferVulkan holds a Context&.
+     * @brief Non-copyable and non-movable: BufferVulkan holds a Context& for its lifetime.
      */
     Context( Context&& ) = delete;
     /**
-     * @brief Non-copyable and non-movable: BufferVulkan holds a Context&.
+     * @brief Non-copyable and non-movable: BufferVulkan holds a Context& for its lifetime.
+     * @return [Context&] TODO
      */
     Context& operator=( Context&& ) = delete;
 
     /**
      * @brief The Vulkan instance.
+     * @return [const vk::raii::Instance&] TODO
      */
     const vk::raii::Instance& instance() const { return instance_; }
     /**
      * @brief The selected physical device.
+     * @return [const vk::raii::PhysicalDevice&] TODO
      */
     const vk::raii::PhysicalDevice& physicalDevice() const { return physical_device_; }
     /**
      * @brief The logical device.
+     * @return [const vk::raii::Device&] TODO
      */
     const vk::raii::Device& device() const { return device_; }
     /**
      * @brief The compute queue.
+     * @return [const vk::raii::Queue&] TODO
      */
     const vk::raii::Queue& computeQueue() const { return compute_queue_; }
     /**
      * @brief The compute queue's family index.
+     * @return [uint32_t] TODO
      */
     uint32_t computeQueueFamily() const { return compute_queue_family_; }
     /**
      * @brief The VMA allocator.
+     * @return [vma::Allocator&] TODO
      */
     vma::Allocator& allocator() { return allocator_; }
 
     /**
-     * @brief What the selected device actually reports. The values a caller may act on
-     * (shaderFloat64 in particular) are probe results, not requests.
+     * @brief What the selected device actually reports; probe results, not requests.
+     * @return [const DeviceInfo&] TODO
      */
     const DeviceInfo& capabilities() const { return capabilities_; }
 
     /**
-     * @brief Record `record` into the context's persistent immediate command buffer,
-     * submit it to the compute queue and block until it retires. This is the
-     * only submission primitive the context offers, and it is deliberately
-     * blocking: every current caller (buffer staging copies, fills, FFT, the
-     * immediate kernel launch path) has host-visible semantics that require the
-     * work to be complete on return. Asynchronous submission belongs to the
-     * dispatcher's plan, not here.
-     *
-     * One buffer is reused rather than one allocated per call. Before it is
-     * re-recorded the context waits on its fence (a buffer still in flight may
-     * not be reset). There is deliberately no plan-fence wait here: the
-     * dispatcher submits its plan through a BLOCKING replayPlan(), so the plan
-     * has retired before any immediate work runs, and every plan-fence wait
-     * stays on the solver thread.
+     * @brief Records @p record into the persistent immediate command buffer, submits it and blocks
+     * until it retires.
+     * One shared buffer serialises submissions under `immediate_mutex_`; the critical
+     * section is host-side recording plus a fence wait and the callers are effectively
+     * serialised already. The plan fence is never waited on here: the dispatcher's plan is
+     * submitted by a blocking replayPlan(), so by the time immediate work runs the plan has
+     * retired. That keeps every plan-fence wait and reset on the solver thread, where
+     * Vulkan's external-synchronisation requirement is trivially met. The wait before the
+     * reset targets this buffer's own fence, not the whole queue.
+     * @param[in] record [const std::function<void( const vk::raii::CommandBuffer& )>&] TODO
+     * @note Blocking by contract: every caller has host-visible semantics. The buffer is reused,
+     * and the plan fence is never waited on here, since replayPlan() already blocks.
      */
     void oneTimeSubmit( const std::function<void( const vk::raii::CommandBuffer& )>& record );
 
     /**
-     * @brief Register the fence the dispatcher's plan signals when its recorded command
-     * buffer retires. Pass nullptr to clear it. Set/cleared and waited on by the
-     * dispatcher only (the solver thread); plan_mutex_ guards it defensively.
+     * @brief Registers the fence the dispatcher's plan signals; pass nullptr to clear it.
+     * @param[in] fence [vk::Fence] TODO
      */
     void setPlanFence( vk::Fence fence ) {
         const std::lock_guard lock( plan_mutex_ );
@@ -139,64 +133,89 @@ class Context {
     }
 
     /**
-     * @brief Block until the registered plan fence has retired (no-op when none is
-     * registered).
+     * @brief Blocks until the registered plan fence retires; a no-op when none is registered.
      */
     void waitForPlan();
 
     /**
-     * @brief Reset the registered plan fence and submit `command` with it. The reset
-     * and submit are atomic with respect to each other, so the fence is never
-     * left reset-and-unsubmitted once this returns.
+     * @brief Resets the registered plan fence and submits @p command with it.
+     * @param[in] command [vk::CommandBuffer] TODO
+     * @note The reset and the submit are atomic with respect to each other.
+     * @note The reset and the submit happen under the same lock, so the fence is never
+     *       observed reset-but-unsubmitted.
      */
     void submitPlan( vk::CommandBuffer command );
 
     /**
-     * @brief A small device-local buffer used as the descriptor for bindings the kernel
-     * declares but never reads.
-     *
-     * The DSL kernels declare every matrix their family might use and switch on
-     * baked feature flags, so a scalar (non-TE/TM) run legitimately has null
-     * `*_minus` matrices. CUDA binds a null pointer and the kernel never touches
-     * it. Vulkan has no such freedom: a descriptor set must be complete, and a
-     * VK_NULL_HANDLE descriptor needs VK_EXT_robustness2's nullDescriptor, which
-     * is not universally available. Binding this placeholder instead is portable
-     * and equally safe — the shader cannot read it, because the code that would
-     * is compiled out.
+     * @brief A small device-local buffer for descriptors the kernel declares but never reads.
+     * Deliberately tiny and device-local, since nothing accesses it, but its usage flags
+     * mirror a real matrix buffer so it satisfies any descriptor a binding expects. It is a
+     * portable substitute for a null descriptor, which needs VK_EXT_robustness2.
+     * @return [vk::Buffer] TODO
+     * @note Vulkan requires a complete descriptor set, and a null descriptor needs
+     * VK_EXT_robustness2, which is not universal. Binding this placeholder is portable and safe
+     * because the code that would read it is compiled out.
      */
     vk::Buffer placeholderBuffer();
 
    private:
     /**
-     * @brief Create the Vulkan instance (and enable validation when requested).
+     * @brief Creates the Vulkan instance, enabling validation when requested.
+     * Both the debug-utils extension and the validation layer are enabled only when the
+     * loader reports them, because the layer ships with the Vulkan SDK, which this build
+     * does not require.
+     * @param[in] create_info [const ContextCreateInfo&] TODO
+     * @return [vk::raii::Instance] TODO
      */
     vk::raii::Instance createInstance( const ContextCreateInfo& create_info );
     /**
-     * @brief Create the debug messenger. Runs from the constructor BODY:
-     * debug_messenger_ is declared after instance_, so it does not exist yet
-     * while createInstance runs.
+     * @brief Creates the debug messenger when the debug-utils extension is enabled.
+     * @note Runs from the constructor body: debug_messenger_ is declared after instance_ and does
+     * not exist while createInstance runs.
      */
     void createDebugMessenger();
     /**
-     * @brief Pick the physical device per the create info's hint/index.
+     * @brief Picks the physical device from the create info's hint and index.
+     * @param[in] create_info [const ContextCreateInfo&] TODO
+     * @throws std::runtime_error TODO
+     * @return [vk::raii::PhysicalDevice] TODO
+     * @note `capabilities_` decided which device; this only resolves the handle by the
+     *       enumeration index the probe recorded.
      */
     vk::raii::PhysicalDevice pickPhysicalDevice( const ContextCreateInfo& create_info );
     /**
-     * @brief Create the logical device and its compute queue.
+     * @brief Creates the logical device and its single compute queue.
+     * The first family reporting `eCompute` is used: headless compute needs nothing else,
+     * and transfers are recorded on the same queue, which every compute family supports.
+     * Only `bufferDeviceAddress` and `synchronization2` are required; fp64, fp16 and 16-bit
+     * storage are enabled when present so the JIT can use them. `synchronization2` is
+     * mandatory because the dispatcher separates consecutive plan dispatches with
+     * `vkCmdPipelineBarrier2`; without it the barrier does nothing and a release run
+     * silently produces wrong physics.
+     * @throws std::runtime_error TODO
+     * @return [vk::raii::Device] TODO
      */
     vk::raii::Device createDevice();
     /**
-     * @brief Create the command pool the immediate buffer is allocated from.
+     * @brief Creates the command pool the immediate buffer is allocated from.
+     * @return [vk::raii::CommandPool] TODO
+     * @note `eResetCommandBuffer` is required because oneTimeSubmit() re-records its
+     *       persistent buffer in place and the dispatcher re-records its plan buffer.
      */
     vk::raii::CommandPool createCommandPool();
     /**
-     * @brief Create the VMA allocator.
+     * @brief Creates the VMA allocator.
+     * With `VK_NO_PROTOTYPES` there are no linked `vk*` symbols for VMA to call, so it is
+     * given the two loader entry points explicitly. `eBufferDeviceAddress` is required:
+     * without it VMA allocates memory that cannot back a `vkGetBufferDeviceAddress` query,
+     * which every PHOENIX buffer needs.
+     * @return [vma::Allocator] TODO
      */
     vma::Allocator createAllocator();
 
     /**
-     * @brief Lazily allocate the persistent immediate command buffer and its fence
-     * (created signalled so the first wait returns immediately).
+     * @brief Lazily creates the immediate command buffer and its fence, created signalled.
+     * @note The fence starts signalled so the first wait returns immediately.
      */
     void ensureImmediateResources();
 
@@ -204,11 +223,7 @@ class Context {
     uint32_t compute_queue_family_ = 0; ///< the compute queue's family index
     bool debug_utils_enabled_ = false; ///< whether the debug messenger is active
 
-    /**
-     * @brief Declaration order IS destruction order (reversed), so everything that
-     * depends on the device is declared after it.
-     */
-    vk::raii::Context loader_; ///< the Vulkan loader/dispatch context
+    vk::raii::Context loader_; ///< Declaration order is destruction order, so dependants follow their dependencies.
     vk::raii::Instance instance_; ///< the Vulkan instance
     vk::raii::DebugUtilsMessengerEXT debug_messenger_ = nullptr; ///< validation debug messenger
     vk::raii::PhysicalDevice physical_device_; ///< the selected physical device
@@ -216,36 +231,16 @@ class Context {
     vk::raii::Queue compute_queue_; ///< the compute queue
     vk::raii::CommandPool command_pool_; ///< the immediate command buffer's pool
 
-    /**
-     * @brief Persistent immediate-submission resources; see oneTimeSubmit(). Declared
-     * after command_pool_ (they are allocated from it) and therefore destroyed
-     * before it.
-     */
-    vk::raii::CommandBuffer immediate_command_ = nullptr; ///< the reused immediate command buffer
+    vk::raii::CommandBuffer immediate_command_ = nullptr; ///< Persistent immediate-submission resources; see oneTimeSubmit().
     vk::raii::Fence immediate_fence_ = nullptr; ///< signals the immediate submit's completion
-    /**
-     * @brief Serializes oneTimeSubmit(): buffer copies may be triggered lazily from a
-     * thread other than the solver's (the GUI), and there is one shared buffer.
-     */
-    std::mutex immediate_mutex_;
-    /**
-     * @brief Guards the plan fence handle itself; see waitForPlan()/submitPlan(). The
-     * fence is owned by the dispatcher, not the context; null until a plan exists.
-     */
-    std::mutex plan_mutex_;
+    std::mutex immediate_mutex_; ///< serialises oneTimeSubmit, which the GUI may call off-thread
+    std::mutex plan_mutex_; ///< guards the plan fence handle; the fence belongs to the dispatcher
     vk::Fence plan_fence_ = nullptr; ///< the dispatcher's plan-completion fence
 
-    /**
-     * @brief Lazily created; see placeholderBuffer().
-     */
     vk::Buffer placeholder_buffer_ = nullptr; ///< the placeholder descriptor's buffer
     vma::Allocation placeholder_allocation_ = nullptr; ///< its VMA allocation
 
-    /**
-     * @brief VMA is not RAII-wrapped by VMA-Hpp; destroyed explicitly in ~Context, and
-     * therefore the LAST member so it outlives nothing that allocates from it.
-     */
-    vma::Allocator allocator_ = nullptr;
+    vma::Allocator allocator_ = nullptr; ///< not RAII-wrapped, so declared last and destroyed first
 };
 
-} // namespace PHOENIX::VK
+}

@@ -1,3 +1,8 @@
+/**
+ * @file launch_runstring.cpp
+ * @brief Staging, composing and validating the runstring the next launch will execute.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/core/launch_runstring.hpp"
@@ -16,8 +21,14 @@ namespace PHOENIX::Gui {
 
 namespace {
 
-// True when a runstring line sets one of the structural parameters, so the
-// staged values can replace it instead of appearing twice.
+/**
+ * @brief Whether a runstring line sets one of the structural parameters.
+ * Staged structural values are emitted first and every matching line is then
+ * dropped from the base, so the staged value replaces the configured one rather
+ * than appearing twice.
+ * @param[in] line [const std::string&] TODO
+ * @return [bool] TODO
+ */
 bool lineIsStructural( const std::string& line ) {
     static const char* kKeys[] = { "--N", "--L", "--solver", "--boundary" };
     const auto        end = line.find_first_of( " \t\r" );
@@ -27,11 +38,11 @@ bool lineIsStructural( const std::string& line ) {
     return false;
 }
 
-} // namespace
+}
 
 bool isStructuralFlagKey( const std::string& key ) {
     (void)key;
-    return false; // no value-less structural flags remain
+    return false;
 }
 
 std::string structuralLine( const std::string& key, const std::string& value ) {
@@ -42,8 +53,6 @@ std::string structuralLine( const std::string& key, const std::string& value ) {
 std::string stagedStructuralSeed( const ParameterDescriptor& d, SystemParameters& sys ) {
     const std::string key = d.cli_key ? d.cli_key : "";
     if ( key == "--L" )
-        // The Setup edits the physical size as whole micrometres, so seed it as
-        // integers ("40 40"), not the raw real's "%.6f" text.
         return std::to_string( (long long)sys.p.L_x ) + " " + std::to_string( (long long)sys.p.L_y );
     if ( d.default_fn ) return d.default_fn( sys );
     return {};
@@ -58,8 +67,6 @@ std::map<std::string, std::string> seedStagedStructural( SystemParameters& sys )
 
 void SetupModel::seedFrom( SystemParameters& sys ) {
     staged = seedStagedStructural( sys );
-    // The system staged for the next launch starts at the active one; the picker
-    // only stages a switch when the user chooses a different entry.
     selected_system = sys.system_name;
     system_error.clear();
     seeded = true;
@@ -92,9 +99,6 @@ std::string composeLaunchRunstringFromBase( const std::string& base,
 std::string composeSystemSwitchRunstring( const SystemParameters& sys,
                                           const std::string& system_override,
                                           const std::map<std::string, std::string>& staged ) {
-    // Lines whose first token names a system-specific resource cannot survive a
-    // switch to a different system: the new document may not declare them. The
-    // general settings (grid, time, iterator, backend, path, ...) are kept.
     static const char* kSystemSpecific[] = { "--system", "--envelope", "--output",
                                              "--trackPoint", "--trackCut", "--matrixStats",
                                              "--trackTopology", "--trackMode" };
@@ -109,8 +113,6 @@ std::string composeSystemSwitchRunstring( const SystemParameters& sys,
         for ( const char* k : kSystemSpecific ) {
             if ( tok == k ) {
                 drop = true;
-                // `--output type/precision/global` are run-wide, not
-                // system-specific selections; keep them across a system switch.
                 if ( tok == std::string( "--output" ) ) {
                     const std::size_t p = line.find_first_not_of( " \t", end == std::string::npos ? line.size() : end );
                     if ( p != std::string::npos ) {
@@ -125,24 +127,15 @@ std::string composeSystemSwitchRunstring( const SystemParameters& sys,
         if ( !drop ) base += line + "\n";
     }
 
-    // Re-apply the Setup's staged structural edits so a switch honours what the
-    // window shows.
     return composeLaunchRunstringFromBase( base, staged );
 }
 
 std::vector<std::string> tokenizeRunstring( const std::string& runstring ) {
-    // The single quote-aware tokenizer shared with readConfigFromFile and
-    // --project import (source/misc/commandline_io.cpp): whitespace separated,
-    // double-quoted values kept intact, with a bare " " token terminating every
-    // line so the keyword blocks (--jit/--autotune/--debug) stop where the line
-    // does. system_initialization.cpp's isBlockSeparator() recognises that token.
     return PHOENIX::CLIO::tokenizeRunstring( runstring );
 }
 
 std::string composeImportedRunstring( const std::string& project_runstring,
                                       const std::vector<std::string>& boot_tokens ) {
-    // Project config is the base; append the boot CLI tokens on a trailing line
-    // so they win. The project's --path is dropped.
     std::string out = PHOENIX::stripRunstringPaths( project_runstring );
     if ( !out.empty() && out.back() != '\n' ) out += '\n';
     for ( const auto& t : boot_tokens ) {
@@ -164,8 +157,6 @@ LaunchCandidate prepareLaunch( const std::string& runstring ) {
         return out;
     }
 
-    // argv[0] is the (ignored) program name, exactly as SimulationSession's
-    // token constructor and bench_harness.cpp build it.
     std::vector<std::string> args;
     args.reserve( tokens.size() + 1 );
     args.push_back( "phoenix" );
@@ -179,9 +170,6 @@ LaunchCandidate prepareLaunch( const std::string& runstring ) {
     try {
         sys = std::make_unique<SystemParameters>( (int)argv.size(), argv.data() );
     } catch ( const std::exception& e ) {
-        // The fp64 capability refusal and validateInputs() throw here instead of
-        // calling exit(): from the GUI a bad Launch must not take the process
-        // (and the open window) down with it.
         out.errors.push_back( std::string( "Configuration rejected: " ) + e.what() );
         return out;
     } catch ( ... ) {
@@ -191,13 +179,10 @@ LaunchCandidate prepareLaunch( const std::string& runstring ) {
 
     const auto& p = sys->p;
 
-    // N_c/N_r are unsigned, so "positive" is "non-zero" here.
     if ( p.N_c == 0 || p.N_r == 0 )
         out.errors.push_back( "--N must be positive (got " + std::to_string( p.N_c ) + " " +
                               std::to_string( p.N_r ) + ")." );
 
-    // calculateAuto() fills a 0 (= "choose for me") with a divisor, so anything
-    // still non-dividing here came from an explicit `--solver ... subgrid`.
     if ( p.subgrids_columns > 0 && p.N_c > 0 && p.N_c % p.subgrids_columns != 0 )
         out.errors.push_back( "--solver subgrid columns (" + std::to_string( p.subgrids_columns ) +
                               ") must divide N_c (" + std::to_string( p.N_c ) + ")." );
@@ -254,8 +239,6 @@ LaunchCandidate prepareLaunch( const std::string& runstring ) {
         }
     }
 
-    // Non-fatal notes. (Odd grid sizes need no entry here: validateInputs()
-    // rejects them inside the constructor above, so they arrive as an error.)
     {
         const auto solvers = SolverFactory::available_solvers();
         const auto it      = solvers.find( sys->iterator );
@@ -265,12 +248,12 @@ LaunchCandidate prepareLaunch( const std::string& runstring ) {
     }
 
     if ( !out.errors.empty() )
-        return out; // sys is destroyed here: a failed Launch constructs nothing
+        return out;
 
     out.system = std::move( sys );
     return out;
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

@@ -2,31 +2,41 @@
 
 /**
  * @file topology_window.hpp
- * @brief Topological-charge / vortex tracker window (replaces the old
- *        radial-profile tracker).
+ * @brief Topological-charge / vortex tracker window.
  *
- * Renders the AnalysisEngine's topology series: add controls that register a
- * runtime `TopologyTrackSpec`, a track list, the charge/count/winding plots,
- * the latest-vortex table and the per-track trajectory scatter. Also owns the
- * matrix-panel vortex-overlay toggle.
+ * Renders the AnalysisEngine's topology series: add controls that register a runtime
+ * `TopologyTrackSpec`, a track list, the charge/count/winding plots, the latest-vortex
+ * table and the per-track trajectory scatter. Also owns the matrix-panel vortex-overlay
+ * toggle.
  */
 
 #ifdef SFML_RENDER
 
 #include <string>
 
-#include "gui/widgets/plot_controls.hpp" // AxisFollow
+#include "gui/widgets/plot_controls.hpp"
 
 namespace PHOENIX::Gui {
 
 struct GuiContext;
 
-constexpr const char* kTopologyWindowId = "Topology##topo";
+constexpr const char* kTopologyWindowId = "Topology##topo"; ///< TODO
 
+/**
+ * @brief TODO
+ */
 class TopologyWindow {
    public:
-    bool open = false;
+    bool open = false; ///< whether the window is shown
 
+    /**
+     * @brief Draws the track form, the track list and the derived plots.
+     * Selecting a different track copies its spec into the form, so "Apply to
+     * selected" edits that track in place while "Add" clones the form into a new
+     * one. Removing a row sets loaded_selected_ to a value no index can match,
+     * which forces the form to reload from the new selection on the next frame.
+     * @param[in,out] ctx [GuiContext&] TODO
+     */
     void render( GuiContext& ctx );
 
    private:
@@ -55,6 +65,6 @@ class TopologyWindow {
     float       export_status_age_ = 0.f; ///< seconds since the export message
 };
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

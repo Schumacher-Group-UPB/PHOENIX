@@ -4,19 +4,9 @@
  * @file matrix_init.hpp
  * @brief Layered per-matrix initialization.
  *
- * A matrix's declared `init` layers compose in declaration order at startup:
- *
- *   - `init empty`                 -> zero-fill;
- *   - `init default <v>`           -> fill with `<v>`;
- *   - `init envelope <slot>`       -> evaluate the named envelope slot;
- *   - `init file <path>`           -> read a matrix file, resample to the sim grid;
- *   - `init random [uniform|gaussian]` -> host RNG fill;
- *   - `init copy <matrix>`         -> copy another matrix's current values.
- *
- * Everything here is host-only and backend-neutral: it operates on plain host
- * buffers. `MatrixContainer` supplies the device upload/sync around it. The
- * envelope/copy evaluation is injected through callbacks so the evaluator is
- * unit-testable without a solver.
+ * The declared `init` layers compose in declaration order at startup, over plain host
+ * buffers. Envelope and copy evaluation are injected as callbacks so the logic is testable
+ * without a solver.
  */
 
 #include <cstddef>
@@ -31,7 +21,7 @@ namespace PHOENIX::System {
 
 /**
  * @brief A host view of one matrix group (`N_c*N_r` values), complex or real.
- *        The buffer is borrowed, never owned.
+ * @note The buffer is borrowed, never owned.
  */
 struct MatrixBufferView {
     bool complex = true;          ///< True when the buffer is complex.
@@ -39,11 +29,16 @@ struct MatrixBufferView {
     Type::real* rptr = nullptr;    ///< Real buffer when `!complex`.
     std::size_t count = 0;         ///< Number of elements.
 
-    /** @brief True when the view points at a non-empty buffer of the right family. */
+    /**
+     * @brief True when the view points at a non-empty buffer of the right family.
+     * @return [bool] TODO
+     */
     bool valid() const { return count > 0 && ( complex ? cptr != nullptr : rptr != nullptr ); }
 };
 
-/** @brief A matrix payload read from disk. Exactly one of cdata/rdata is populated. */
+/**
+ * @brief A matrix payload read from disk. Exactly one of cdata/rdata is populated.
+ */
 struct MatrixFileData {
     bool complex = false;          ///< True when the payload is complex.
     std::size_t rows = 0;          ///< Row count.
@@ -53,62 +48,56 @@ struct MatrixFileData {
 };
 
 /**
- * @brief Read a matrix file.
- *
- * Supported: `.npy`, `.ash` (the two binary containers the solver writes) and
- * `.txt` (the `# SIZE <cols> <rows>` text form).
- * @return false and sets `error` on failure.
+ * @brief Reads a matrix file into the shared flat payload.
+ * An unknown extension is rejected here, before the reader runs, because
+ * readMatrixFile() would otherwise fall back to the text format.
+ * @param[in] path [const std::string&] TODO
+ * @param[in,out] out [MatrixFileData&] TODO
+ * @param[in,out] error [std::string&] Set on failure.
+ * @return [bool] false on failure.
+ * @note Supports `.npy`, `.ash` and `.txt` (the `# SIZE <cols> <rows>` text form).
  */
 bool loadMatrixFile( const std::string& path, MatrixFileData& out, std::string& error );
 
 /**
- * @brief Bilinear-resample `src` (`rows x cols`) onto `dst`.
- *
- * `dst.count` must equal `dst_rows*dst_cols`. A same-shape source is copied
- * verbatim; a 1xN / Nx1 / 1x1 source broadcasts. `dst_rows` is inferred from
- * `dst.count` and `dst_cols`.
+ * @brief Resamples `src` onto `dst`, copying verbatim when the shapes already match.
+ * @param[in] src [const MatrixFileData&] TODO
+ * @param[in] dst [MatrixBufferView] TODO
+ * @param[in] dst_cols [std::size_t] @p dst.count must equal `dst_rows*dst_cols`; a same-shape source is
+ * copied verbatim and a 1xN / Nx1 / 1x1 source broadcasts.
  */
 void resampleBilinear( const MatrixFileData& src, MatrixBufferView dst, std::size_t dst_cols );
 
-/** @brief Context for applying `InitLayer`s to one matrix group. */
+/**
+ * @brief Context for applying `InitLayer`s to one matrix group.
+ */
 struct InitLayerContext {
     Type::uint32 N_c = 0; ///< Grid columns.
     Type::uint32 N_r = 0; ///< Grid rows.
     Type::real L_x = 0.0, L_y = 0.0, dx = 0.0, dy = 0.0; ///< System size and spacing.
 
-    /**
-     * @brief Which group of a multi-group matrix is being initialized (envelope slots
-     * with a group count evaluate one group at a time).
-     */
-    int group = 0;
-    int group_count = 1;
+    int group = 0; ///< Which group of a multi-group matrix is being initialized (envelope slots with a group count evaluate one group at a time).
+    int group_count = 1; ///< TODO
 
-    /**
-     * @brief Evaluate the named envelope slot into `dst`. Provided by the caller so
-     * the evaluator does not depend on SystemParameters/Envelope.
-     */
-    std::function<bool( const std::string& slot, MatrixBufferView dst, std::string& error )> envelope;
+    std::function<bool( const std::string& slot, MatrixBufferView dst, std::string& error )> envelope; ///< Evaluate the named envelope slot into `dst`. Provided by the caller so the evaluator does not depend on SystemParameters/Envelope.
 
-    /**
-     * @brief Fetch the current host values of `matrix` for a `copy` layer. The view
-     * points into the source matrix and stays valid for the call.
-     */
-    std::function<bool( const std::string& matrix, MatrixBufferView& src, std::string& error )> source;
+    std::function<bool( const std::string& matrix, MatrixBufferView& src, std::string& error )> source; ///< Fetch the current host values of `matrix` for a `copy` layer. The view points into the source matrix and stays valid for the call.
 
-    /** @brief Host RNG seed for `random` layers. */
-    Type::uint32 seed = 0;
-    /** @brief Amplitude scale for `random` layers. */
-    Type::real random_amplitude = 1.0;
+    Type::uint32 seed = 0; ///< Host RNG seed for `random` layers.
+    Type::real random_amplitude = 1.0; ///< Amplitude scale for `random` layers.
 };
 
 /**
- * @brief Apply `layers` in order to `dst`.
- *
- * On the first failure returns false and sets `error`; earlier layers remain
- * applied (matching the "startup, best effort with a hard error" contract — the
- * caller aborts the run).
+ * @brief Apply @p layers in order to @p dst.
+ * @param[in] layers [const std::vector<InitLayer>&] TODO
+ * @param[in] dst [MatrixBufferView] TODO
+ * @param[in] ctx [const InitLayerContext&] TODO
+ * @param[in,out] error [std::string&] Set on the first failure; earlier layers stay applied and the caller is
+ * expected to abort the run.
+ * @return [bool] false on the first failed layer.
  */
 bool applyInitLayers( const std::vector<InitLayer>& layers, MatrixBufferView dst,
                       const InitLayerContext& ctx, std::string& error );
 
-} // namespace PHOENIX::System
+}
+

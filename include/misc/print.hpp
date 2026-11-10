@@ -9,51 +9,24 @@
  * @file print.hpp
  * @brief Console logging, status rendering and layout helpers.
  *
- * Every console line goes through this module: severity-filtered log lines, the
- * `--cli`-driven progress rendering, and the aligned layout helpers used by the
- * summaries. Host-only and backend-neutral; owns the terminal between
- * begincli() and endcli().
+ * Every console line goes through here, and the module owns the terminal between begincli() and
+ * endcli(). Host-only and backend-neutral.
  */
 
 namespace PHOENIX::print {
 
 /**
  * @brief Severity of a log line.
- *
- * The filter ladder is `Error < Warning < Info < Debug < Trace`: a configured
- * loglevel emits every level at or below it. `Success` is deliberately NOT a
- * level — a "success" is an Info event; callers that want the visual emphasis
- * use success(), which renders at Info severity.
- *
- * `Plain` is raw output (help text, summaries) and is never filtered or
- * decorated — it exists so a caller can emit a line through the same buffered
- * path without a sign/colour prefix. `Presentation` is the in-between: it keeps
- * the log gutter (so the text aligns with every other line) but leaves the sign
- * blank, for banner / summary / table blocks that are deliberate output rather
- * than an event. Presentation ranks exactly like `Info`, so `--cli mute`
- * (loglevel error) suppresses the banner, the device report and other
- * presentation blocks.
- *
- * `Result` is the non-filtered counterpart of Presentation: it keeps the same
- * blank-sign gutter but is never suppressed by the loglevel. Only the FINAL
- * summary (the run result) uses it, so `--cli mute` still reports what the run
- * produced while everything else is silent.
- *
- * Severity rubric (keep this consistent across the codebase):
- *   - Error   — an operation failed / the run cannot continue. `fatal()` uses this.
- *   - Warning — the user should know: unexpected but recoverable, deprecated, or
- *               something that can affect the result. NOT for normal defaults.
- *   - Info    — lifecycle milestones and user-facing facts (run start, output
- *               written, summary, resolved configuration).
- *   - Debug   — developer-relevant flow: how a decision was reached, file/IO,
- *               backend/device selection, JIT scheduling.
- *   - Trace   — exhaustive init/teardown detail: per matrix, per envelope
- *               component, per kernel, per allocation. Very high volume; only
- *               emitted when explicitly requested with `--cli loglevel trace`.
+ * @note The filter ladder is Error < Warning < Info < Debug < Trace, and a configured loglevel
+ * emits every level at or below it. Plain is never filtered or decorated; Presentation keeps the
+ * gutter with a blank sign and ranks as Info; Result is Presentation without the filter, used only
+ * by the final run summary.
  */
 enum class Level { Error, Warning, Info, Debug, Trace, Plain, Presentation, Result };
 
-/** @brief Formatting modifiers, combinable with operator| and queried with has(). */
+/**
+ * @brief Formatting modifiers, combinable with operator| and queried with has().
+ */
 enum class Style : unsigned {
     None      = 0,       ///< no modifier.
     Secondary = 1u << 0, ///< dim/gray message
@@ -62,168 +35,221 @@ enum class Style : unsigned {
     ColorText = 1u << 3, ///< colour the message itself
 };
 
-/** @brief Combine two formatting modifiers. */
+/**
+ * @brief Combine two formatting modifiers.
+ * @param[in] a [Style] TODO
+ * @param[in] b [Style] TODO
+ * @return [Style] TODO
+ */
 constexpr Style operator|( Style a, Style b ) {
     return static_cast<Style>( static_cast<unsigned>( a ) | static_cast<unsigned>( b ) );
 }
-/** @brief Whether @p bit is set in @p set. */
+/**
+ * @brief Whether @p bit is set in @p set.
+ * @param[in] set [Style] TODO
+ * @param[in] bit [Style] TODO
+ * @return [bool] TODO
+ */
 constexpr bool has( Style set, Style bit ) {
     return ( static_cast<unsigned>( set ) & static_cast<unsigned>( bit ) ) != 0;
 }
 
-// ---- configuration / lifecycle -------------------------------------------
-
 /**
- * @brief Apply the parsed `--cli` policy.
- *
- * Call once after SystemParameters::init() has parsed the flag. Resolves Auto
- * progress/colour against the terminal.
+ * @brief Applies the parsed --cli policy to the process-wide controller.
+ * Installs the atexit cursor restore once, so a process that leaves without
+ * reaching endcli() still shows the cursor again.
+ * @param[in] config [const CliConfig&] TODO
+ * @note Call once after SystemParameters::init(); resolves Auto progress and colour against the
+ * terminal.
  */
 void configure( const CliConfig& config );
 
-/** @brief True between begincli() and endcli(). */
+/**
+ * @brief Whether a CLI session is active.
+ * @return [bool] TODO
+ */
 bool cliActive();
 
 /**
- * @brief Enter the CLI session.
- *
- * In Live mode this hides the cursor and turns on log buffering (the last lines
- * feed the status block; the full log is flushed by endcli). In
- * milestone/JSON/plain/off modes it is a lightweight bracket.
+ * @brief Enters the CLI session, hiding the cursor and buffering the log in Live mode.
  */
 void begincli();
-/** @brief Leave the CLI session; see begincli(). */
+/**
+ * @brief Leaves the CLI session, replaying the Live-mode buffer.
+ * Only Live mode hid lines, so only it replays them; the logfile received every
+ * line at emit time and is not written here. stdout is flushed before an error line
+ * goes to stderr, keeping the replay order when both share a destination.
+ */
 void endcli();
 
-/** @brief RAII bracket for begincli() / endcli(). */
+/**
+ * @brief RAII bracket for begincli() / endcli().
+ */
 class CliGuard {
    public:
-    /** @brief Enters the CLI session. */
+    /**
+     * @brief Enters the CLI session.
+     */
     CliGuard() { begincli(); }
-    /** @brief Leaves the CLI session. */
+    /**
+     * @brief Leaves the CLI session.
+     */
     ~CliGuard() { endcli(); }
-    /** @brief Deleted copy constructor. */
+    /**
+     * @brief Deleted copy constructor.
+     */
     CliGuard( const CliGuard& ) = delete;
-    /** @brief Deleted copy assignment. */
+    /**
+     * @brief Deleted copy assignment.
+     * @return [CliGuard&] TODO
+     */
     CliGuard& operator=( const CliGuard& ) = delete;
 };
 
-// ---- logging --------------------------------------------------------------
-
-/** @brief Render a message with the severity sign and colour (but do not emit it). */
+/**
+ * @brief Renders a message with the gutter, sign and style codes, without emitting it.
+ * Every line gets the gutter, including blank ones, so multi-line blocks form one
+ * continuous left rail. A reset is appended only when the line opened a colour and
+ * did not already close it.
+ * @param[in] level [Level] TODO
+ * @param[in] message [const std::string&] TODO
+ * @param[in] style [Style] TODO
+ * @return [std::string] TODO
+ */
 std::string format( Level level, const std::string& message, Style style = Style::None );
 
 /**
- * @brief Emit one line.
- *
- * Thread-safe; honours the configured verbosity, and buffers while a Live
- * status block owns the terminal.
+ * @brief Emits one line; thread-safe, and filtered by the configured verbosity.
+ * Verbose lines inside a quiet scope are dropped outside the live box but kept
+ * inside it, where they feed the transient last-logs area only: never retained for
+ * the endcli replay or tee'd per iteration. Every other accepted line is tee'd to
+ * the logfile exactly once, whether or not a session is active.
+ * @param[in] level [Level] TODO
+ * @param[in] message [const std::string&] TODO
+ * @param[in] style [Style] TODO
  */
 void line( Level level, const std::string& message, Style style = Style::None );
 
-/** @brief Emit an info-severity line. */
+/**
+ * @brief Emit an info-severity line.
+ * @param[in] m [const std::string&] TODO
+ * @param[in] s [Style] TODO
+ */
 inline void info( const std::string& m, Style s = Style::None )    { line( Level::Info, m, s ); }
-/** @brief Emit a warning-severity line. */
+/**
+ * @brief Emit a warning-severity line.
+ * @param[in] m [const std::string&] TODO
+ * @param[in] s [Style] TODO
+ */
 inline void warn( const std::string& m, Style s = Style::None )    { line( Level::Warning, m, s ); }
-/** @brief Emit an error-severity line. */
+/**
+ * @brief Emit an error-severity line.
+ * @param[in] m [const std::string&] TODO
+ * @param[in] s [Style] TODO
+ */
 inline void error( const std::string& m, Style s = Style::None )   { line( Level::Error, m, s ); }
 /**
- * @brief Emit a success line at Info severity.
- *
- * `Success` is not a filter level: this is a convenience for the common
- * "operation completed" Info event, so call sites read intent-first.
+ * @brief Emits a success line at Info severity; success is not a filter level.
+ * @param[in] m [const std::string&] TODO
+ * @param[in] s [Style] TODO
  */
 inline void success( const std::string& m, Style s = Style::None ) { line( Level::Info, m, s ); }
-/** @brief Emit a debug-severity line (developer flow). */
+/**
+ * @brief Emit a debug-severity line (developer flow).
+ * @param[in] m [const std::string&] TODO
+ * @param[in] s [Style] TODO
+ */
 inline void debug( const std::string& m, Style s = Style::None )   { line( Level::Debug, m, s ); }
 /**
- * @brief Emit a trace-severity line (exhaustive init/teardown detail).
- *
- * Only emitted when the loglevel was explicitly raised to Trace. Suppressed
- * while a QuietScope is active, so it is safe to place inside loops that run
- * during the integration hot path.
+ * @brief Emits a trace line, suppressed while a QuietScope is active.
+ * @param[in] m [const std::string&] TODO
+ * @param[in] s [Style] TODO
  */
 inline void trace( const std::string& m, Style s = Style::None )   { line( Level::Trace, m, s ); }
-/** @brief Emit an undecorated plain line. */
+/**
+ * @brief Emit an undecorated plain line.
+ * @param[in] m [const std::string&] TODO
+ */
 inline void plain( const std::string& m )                          { line( Level::Plain, m, Style::None ); }
 
-// ---- hot-loop / verbose suppression --------------------------------------
-
 /**
- * @brief RAII: suppress Debug and Trace lines while alive.
- *
- * The integration loop wraps its stepping in a QuietScope. Info/Warning/Error
- * always flow. Debug/Trace are still shown in the live status block (the box is
- * transient and bounded by log_ttl/logs), but outside it — milestone/JSON/plain
- * stdout — they are dropped, so enabling verbose logging never floods a linear
- * log per iteration. On destruction, if any verbose lines were dropped, a single
- * Debug line reports the count.
- *
- * Scopes nest: an inner scope's exit does not re-enable verbose output while an
- * outer scope is still active.
+ * @brief RAII: suppresses Debug and Trace lines while alive.
+ * @note Info, Warning and Error always flow. Scopes nest, and the outermost exit reports the
+ * suppressed count. Debug and Trace still reach the live status block.
  */
 class QuietScope {
    public:
-    /** @brief Enters a quiet scope. */
+    /**
+     * @brief Enters a quiet scope, resetting the drop counter at the outermost level.
+     */
     QuietScope();
-    /** @brief Leaves the quiet scope (reports the suppressed count at depth 0). */
+    /**
+     * @brief Leaves the scope and reports the suppressed count at the outermost exit.
+     * The summary goes through debug(), so a debug or trace run can tell that the
+     * integration loop was silencing per-step lines.
+     */
     ~QuietScope();
-    /** @brief Deleted copy constructor. */
+    /**
+     * @brief Deleted copy constructor.
+     */
     QuietScope( const QuietScope& ) = delete;
-    /** @brief Deleted copy assignment. */
+    /**
+     * @brief Deleted copy assignment.
+     * @return [QuietScope&] TODO
+     */
     QuietScope& operator=( const QuietScope& ) = delete;
 };
 
-/** @brief True while at least one QuietScope is active. */
+/**
+ * @brief True while at least one QuietScope is active.
+ * @return [bool] TODO
+ */
 bool quietActive();
 
 /**
- * @brief Write pre-formatted text verbatim.
- *
- * No severity sign, no decoration, no verbosity filtering and no forced
- * newline. This is the sink for byte-exact output (--markdown, dumped sources).
- * When colour is disabled the ANSI escape sequences in `text` are stripped.
+ * @brief Writes pre-formatted text verbatim, with no sign, filtering or forced newline.
+ * Presentation output must not land inside the live block, so a drawn block is
+ * erased first; the next progress() call redraws it below the text.
+ * @param[in] text [const std::string&] TODO
+ * @note The sink for byte-exact output; ANSI escapes are stripped when colour is disabled.
  */
 void raw( const std::string& text );
 
 /**
- * @brief A presentation line/block: like info(), but with a BLANK sign.
- *
- * The text starts in the same column as every severity-tagged line. It ranks as
- * Info, so `--cli mute` (or a low loglevel) suppresses it; the banner,
- * capabilities and device report are Presentation. Multi-line text gets the
- * gutter on every line; empty lines stay empty.
+ * @brief A presentation line or block: like info() but with a blank sign.
+ * @param[in] message [const std::string&] TODO
+ * @param[in] style [Style] TODO
+ * @note Ranks as Info, so a low loglevel suppresses it. Multi-line text gets the gutter on every
+ * line and empty lines stay empty.
  */
 void print( const std::string& message, Style style = Style::None );
 
 /**
- * @brief A result line/block: Presentation's layout, but never filtered.
- *
- * Same blank sign and gutter as print(), exempt from the loglevel. Only the
- * final summary uses it, so `--cli mute` still shows what the run produced.
+ * @brief A result line or block: print()'s layout, but never filtered.
+ * @param[in] message [const std::string&] TODO
+ * @param[in] style [Style] TODO
  */
 void result( const std::string& message, Style style = Style::None );
 
 /**
- * @brief Visible width of the gutter every log/presentation line starts with.
- *
- * Sign width plus "  | ". Presentation renderers subtract it from the terminal
- * width so their blocks do not wrap once the gutter is added.
+ * @brief Visible width of the gutter every log and presentation line starts with.
+ * @return [size_t] TODO
  */
 size_t prefixWidth();
 
-/** @brief Whether colour is enabled after the `--cli` policy and terminal resolution. */
+/**
+ * @brief Whether colour is enabled after the `--cli` policy and terminal resolution.
+ * @return [bool] TODO
+ */
 bool colorEnabled();
-/** @brief The `--cli` width override or the detected terminal width (>= 40). */
+/**
+ * @brief The `--cli` width override or the detected terminal width (>= 40).
+ * @return [int] TODO
+ */
 int  width();
 
-// ---- progress -------------------------------------------------------------
-
 /**
- * @brief Everything the status block / milestone line needs.
- *
- * Filled by the solver's progress call site so the print module stays free of
- * solver types.
+ * @brief Everything the status block and milestone line need.
  */
 struct Stats {
     double t = 0.0;           ///< current simulation time
@@ -244,28 +270,34 @@ struct Stats {
 
 /**
  * @brief Called from the solver thread on every output step.
- *
- * In Live mode this redraws the 5-line block at most once per `every` seconds.
- * Every non-Live rendering is time-gated by the same `every`; milestone text is
- * additionally de-duplicated to one line per crossed 10% step (json/plain are a
- * plain time series and are not decile-gated). One final 100% record is always
- * emitted when t reaches t_max.
+ * Live redraws the block at most once per interval. Milestones emit one line per
+ * crossed decile, while json and plain are a time series and are only gated by
+ * `every`; the final 100% record ignores both gates and is emitted once.
+ * @param[in] stats [const Stats&] TODO
+ * @note Redraws the live block at most once per interval; milestone text is de-duplicated to one
+ * line per crossed 10%, and a final 100% record is always emitted at t_max.
  */
 void progress( const Stats& stats );
 
-/** @brief A buffered log line as shown inside the live status block. */
+/**
+ * @brief A buffered log line as shown inside the live status block.
+ */
 struct StatusLog {
     Level       level = Level::Info; ///< severity of the buffered line
     std::string message;             ///< the line text
 };
 
 /**
- * @brief Pure renderer: the bordered status block (no ANSI unless `color`).
- *
- * Each line is exactly `width` display columns wide. Exposed for unit testing.
- * `recent_logs` are the still-live buffered lines, newest last; the last
- * `log_lines` are shown (the controller drops them after `CliConfig::log_ttl`
- * seconds).
+ * @brief Pure renderer for the bordered status block, with no ANSI unless @p color.
+ * @param[in] stats [const Stats&] TODO
+ * @param[in] width [int] TODO
+ * @param[in] recent_logs [const std::vector<StatusLog>&] TODO
+ * @param[in] symbols [CliConfig::Symbols] TODO
+ * @param[in] color [bool] TODO
+ * @param[in] log_lines [int] TODO
+ * @return [std::vector<std::string>] TODO
+ * @note Every line is exactly @p width display columns wide; exposed for unit testing.
+ * @note The box is clamped to 20..100 columns; every line is exactly that wide.
  */
 std::vector<std::string> renderStatus( const Stats& stats, int width,
                                        const std::vector<StatusLog>& recent_logs,
@@ -274,51 +306,68 @@ std::vector<std::string> renderStatus( const Stats& stats, int width,
                                        int log_lines = 2 );
 
 /**
- * @brief Number of display columns in a UTF-8 string (one per codepoint).
- *
- * Used by the status renderer to keep every line the same width.
+ * @brief Counts display columns, treating each escape sequence as zero and each
+ *        other codepoint as one.
+ * @param[in] s [const std::string&] TODO
+ * @return [size_t] TODO
  */
 size_t displayWidth( const std::string& s );
 
-// ---- layout helpers -------------------------------------------------------
-//
-// These measure VISIBLE columns (ANSI escape sequences count as zero), so a
-// coloured row and its uncoloured counterpart line up identically.
-
-/** @brief A line of @p size fill characters. */
+/**
+ * @brief A line of @p size fill characters.
+ * @param[in] size [size_t] TODO
+ * @param[in] fill [char] TODO
+ * @return [std::string] TODO
+ */
 std::string fillLine( size_t size, char fill = ' ' );
 
 /**
- * @brief Word-wrap @p text to @p width visible columns, honouring explicit
- *        newlines (each paragraph is wrapped independently).
- *
- * Every returned line is prefixed with @p indent; explicit blank lines become an
- * indent-only line. ANSI escape sequences count as zero columns, so coloured
- * text wraps like its plain counterpart (see displayWidth()).
+ * @brief Word-wraps each paragraph to @p width, prefixing every line with @p indent.
+ * @param[in] text [const std::string&] TODO
+ * @param[in] width [size_t] TODO
+ * @param[in] indent [const std::string&] TODO
+ * @return [std::vector<std::string>] TODO
+ * @note Every line is prefixed with @p indent; ANSI escapes count as zero columns, so coloured
+ * text wraps like its plain counterpart.
+ * @note A zero width falls back to 40.
  */
 std::vector<std::string> wrapText( const std::string& text, size_t width, const std::string& indent = "" );
 
 /**
- * @brief Three columns padded to L1/L2/L3 visible columns.
- *
- * Wrapped at those widths and joined with @p separator. Multi-line cells are
- * emitted as consecutive rows.
+ * @brief Three columns padded to L1/L2/L3 visible columns and joined with @p separator.
+ * @param[in] w1 [std::string] TODO
+ * @param[in] w2 [std::string] TODO
+ * @param[in] w3 [std::string] TODO
+ * @param[in] L1 [int] TODO
+ * @param[in] L2 [int] TODO
+ * @param[in] L3 [int] TODO
+ * @param[in] separator [std::string] TODO
+ * @return [std::string] TODO
+ * @note Multi-line cells are emitted as consecutive rows.
  */
 std::string unifyLength( std::string w1, std::string w2, std::string w3,
                          int L1 = 40, int L2 = 40, int L3 = 100,
                          std::string separator = " | " );
 
 /**
- * @brief Centre @p input in @p size visible columns.
- *
- * @p raw is the undecorated text used for the width math when @p input carries
- * ANSI escapes (empty = measure @p input directly). Returns @p input unchanged
- * if it is already at least @p size columns wide.
+ * @brief Centres @p input in @p size columns, measuring @p raw when given.
+ * @param[in] input [const std::string&] TODO
+ * @param[in] size [size_t] TODO
+ * @param[in] fill [char] TODO
+ * @param[in] raw [const std::string&] The undecorated text used for the width maths when @p input carries ANSI escapes.
+ * @return [std::string] TODO
  */
 std::string centerString( const std::string& input, size_t size, char fill = ' ',
                           const std::string& raw = "" );
-/** @brief Centre @p input in @p size visible columns, measuring @p raw for the width. */
+/**
+ * @brief Centre @p input in @p size visible columns, measuring @p raw for the width.
+ * @param[in] input [const std::string&] TODO
+ * @param[in] size [size_t] TODO
+ * @param[in] raw [const std::string&] TODO
+ * @param[in] fill [char] TODO
+ * @return [std::string] TODO
+ */
 std::string centerStringRaw( const std::string& input, size_t size,
                              const std::string& raw = "", char fill = ' ' );
 
-} // namespace PHOENIX::print
+}

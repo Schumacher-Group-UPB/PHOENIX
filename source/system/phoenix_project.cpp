@@ -1,3 +1,8 @@
+/**
+ * @file phoenix_project.cpp
+ * @brief Zip archive reader/writer behind the `.phoenix` project container.
+ */
+
 #include "system/phoenix_project.hpp"
 
 #include "dsl/hash.hpp"
@@ -13,30 +18,38 @@
 #include <utility>
 
 #ifndef PHOENIX_VERSION
+    /**
+     * @brief TODO
+     */
     #define PHOENIX_VERSION "unknown"
 #endif
 #ifndef GIT_COMMIT
+    /**
+     * @brief TODO
+     */
     #define GIT_COMMIT "unknown"
 #endif
 
 namespace PHOENIX {
 
-// The manifest schema this binary writes and can read. A file written with a
-// higher schema_version is rejected (newer PHOENIX may load older files, older
-// PHOENIX rejects newer files gracefully).
 namespace {
-constexpr int            kSchemaVersion   = 2;
-constexpr const char*    kManifest        = "manifest.json";
-constexpr const char*    kConfig          = "config.runstring";
-constexpr const char*    kState           = "state.json";
-constexpr const char*    kProvenance      = "provenance.json";
-constexpr const char*    kTimeline        = "timeline.json";
-constexpr const char*    kLayout          = "layout.ini";
-constexpr const char*    kPanels          = "panels.json";
-constexpr const char*    kSystemDef       = "system.definition";
-constexpr const char*    kMatricesDir     = "matrices/";
-constexpr const char*    kSnapshotsDir    = "snapshots/";
+constexpr int            kSchemaVersion   = 2; ///< Manifest schema written here; a newer file is refused.
+constexpr const char*    kManifest        = "manifest.json"; ///< TODO
+constexpr const char*    kConfig          = "config.runstring"; ///< TODO
+constexpr const char*    kState           = "state.json"; ///< TODO
+constexpr const char*    kProvenance      = "provenance.json"; ///< TODO
+constexpr const char*    kTimeline        = "timeline.json"; ///< TODO
+constexpr const char*    kLayout          = "layout.ini"; ///< TODO
+constexpr const char*    kPanels          = "panels.json"; ///< TODO
+constexpr const char*    kSystemDef       = "system.definition"; ///< TODO
+constexpr const char*    kMatricesDir     = "matrices/"; ///< TODO
+constexpr const char*    kSnapshotsDir    = "snapshots/"; ///< TODO
 
+/**
+ * @brief Manifest token naming a save profile.
+ * @param[in] p [PhoenixProfile] TODO
+ * @return [std::string] TODO
+ */
 std::string profileToString( PhoenixProfile p ) {
     switch ( p ) {
         case PhoenixProfile::ConfigOnly: return "config-only";
@@ -46,6 +59,10 @@ std::string profileToString( PhoenixProfile p ) {
     return "config+state";
 }
 
+/**
+ * @brief Local-time ISO-8601 timestamp recorded as the creation time.
+ * @return [std::string] TODO
+ */
 std::string nowStringIso() {
     const auto now = std::chrono::system_clock::now();
     const auto tt  = std::chrono::system_clock::to_time_t( now );
@@ -60,17 +77,36 @@ std::string nowStringIso() {
     return buf;
 }
 
-// --- Zip container (miniz) -------------------------------------------------
-// A thin RAII wrapper over miniz's C API so the reader/writer below only sees
-// named members. Chosen because the project already grabs everything through
-// FetchContent and miniz is a single public-domain file.
+/**
+ * @brief Minimal RAII wrapper over the miniz zip API.
+ *
+ * The reader/writer below only ever sees named members, never zip internals.
+ */
 class PhoenixArchive {
    public:
+    /**
+     * @brief TODO
+     */
     PhoenixArchive() = default;
+    /**
+     * @brief TODO
+     */
     ~PhoenixArchive() { close(); }
+    /**
+     * @brief TODO
+     */
     PhoenixArchive( const PhoenixArchive& )            = delete;
+    /**
+     * @brief TODO
+     * @return [PhoenixArchive&] TODO
+     */
     PhoenixArchive& operator=( const PhoenixArchive& ) = delete;
 
+    /**
+     * @brief TODO
+     * @param[in] path [const std::string&] TODO
+     * @return [bool] TODO
+     */
     bool openRead( const std::string& path ) {
         std::memset( &zip_, 0, sizeof( zip_ ) );
         if ( !mz_zip_reader_init_file( &zip_, path.c_str(), 0 ) ) {
@@ -82,6 +118,11 @@ class PhoenixArchive {
         return true;
     }
 
+    /**
+     * @brief TODO
+     * @param[in] path [const std::string&] TODO
+     * @return [bool] TODO
+     */
     bool openWrite( const std::string& path ) {
         std::memset( &zip_, 0, sizeof( zip_ ) );
         if ( !mz_zip_writer_init_file( &zip_, path.c_str(), 0 ) ) {
@@ -93,13 +134,20 @@ class PhoenixArchive {
         return true;
     }
 
+    /**
+     * @brief Adds one named member to the archive.
+     * Every member is deflated: matrix payloads are the bulk of the archive and
+     * the small text members cost nothing to compress.
+     * @param[in] name [const std::string&] TODO
+     * @param[in] data [const void*] TODO
+     * @param[in] size [size_t] TODO
+     * @return [bool] TODO
+     */
     bool writeMember( const std::string& name, const void* data, size_t size ) {
         if ( mode_ != Mode::Write || !open_ ) {
             error_ = "archive not open for writing";
             return false;
         }
-        // Compress every member: matrix/output payloads are the bulk of the
-        // archive and the small text members cost nothing to deflate.
         const int level = MZ_DEFAULT_LEVEL;
         if ( !mz_zip_writer_add_mem( &zip_, name.c_str(), data, size, level ) ) {
             error_ = "failed to write member '" + name + "'";
@@ -108,10 +156,22 @@ class PhoenixArchive {
         return true;
     }
 
+    /**
+     * @brief TODO
+     * @param[in] name [const std::string&] TODO
+     * @param[in] contents [const std::string&] TODO
+     * @return [bool] TODO
+     */
     bool writeMemberString( const std::string& name, const std::string& contents ) {
         return writeMember( name, contents.data(), contents.size() );
     }
 
+    /**
+     * @brief TODO
+     * @param[in] name [const std::string&] TODO
+     * @param[in,out] out [std::vector<char>&] TODO
+     * @return [bool] TODO
+     */
     bool readMember( const std::string& name, std::vector<char>& out ) const {
         if ( mode_ != Mode::Read || !open_ ) {
             error_ = "archive not open for reading";
@@ -137,6 +197,12 @@ class PhoenixArchive {
         return true;
     }
 
+    /**
+     * @brief TODO
+     * @param[in] name [const std::string&] TODO
+     * @param[in,out] out [std::string&] TODO
+     * @return [bool] TODO
+     */
     bool readMemberString( const std::string& name, std::string& out ) const {
         std::vector<char> bytes;
         if ( !readMember( name, bytes ) ) return false;
@@ -144,11 +210,20 @@ class PhoenixArchive {
         return true;
     }
 
+    /**
+     * @brief TODO
+     * @param[in] name [const std::string&] TODO
+     * @return [bool] TODO
+     */
     bool hasMember( const std::string& name ) const {
         if ( mode_ != Mode::Read || !open_ ) return false;
         return mz_zip_reader_locate_file( &zip_, name.c_str(), nullptr, 0 ) >= 0;
     }
 
+    /**
+     * @brief TODO
+     * @return [std::vector<std::string>] TODO
+     */
     std::vector<std::string> listMembers() const {
         std::vector<std::string> names;
         if ( mode_ != Mode::Read || !open_ ) return names;
@@ -160,6 +235,10 @@ class PhoenixArchive {
         return names;
     }
 
+    /**
+     * @brief TODO
+     * @return [bool] TODO
+     */
     bool finalize() {
         if ( mode_ != Mode::Write || !open_ ) {
             error_ = "archive not open for writing";
@@ -172,6 +251,9 @@ class PhoenixArchive {
         return true;
     }
 
+    /**
+     * @brief TODO
+     */
     void close() {
         if ( !open_ ) return;
         if ( mode_ == Mode::Write )
@@ -181,16 +263,28 @@ class PhoenixArchive {
         open_ = false;
     }
 
+    /**
+     * @brief TODO
+     * @return [const std::string&] TODO
+     */
     const std::string& error() const { return error_; }
 
    private:
-    mutable mz_zip_archive zip_{};
+    mutable mz_zip_archive zip_{}; ///< TODO
+    /**
+     * @brief TODO
+     */
     enum class Mode { None, Read, Write };
-    Mode    mode_ = Mode::None;
-    bool    open_ = false;
-    mutable std::string error_;
+    Mode    mode_ = Mode::None; ///< TODO
+    bool    open_ = false; ///< TODO
+    mutable std::string error_; ///< TODO
 };
 
+/**
+ * @brief Renders a manifest as the `manifest.json` document.
+ * @param[in] m [const PhoenixManifest&] TODO
+ * @return [nlohmann::json] TODO
+ */
 nlohmann::json manifestToJson( const PhoenixManifest& m ) {
     nlohmann::json j;
     j["schema_version"]  = m.schema_version;
@@ -206,7 +300,6 @@ nlohmann::json manifestToJson( const PhoenixManifest& m ) {
     j["iterator"]        = m.iterator;
     j["execution_mode"]  = m.execution_mode.empty() ? std::string( "sequential" ) : m.execution_mode;
     j["rng"]             = { { "engine", m.rng_engine }, { "seed", m.rng_seed }, { "step", m.rng_step } };
-    // The container the matrices/* and snapshots/* members use ("npy"/"ash"/"txt").
     j["matrix_format"]   = m.matrix_format.empty() ? std::string( "npy" ) : m.matrix_format;
     j["members"]         = {
         { "config_runstring", "present" },
@@ -219,14 +312,17 @@ nlohmann::json manifestToJson( const PhoenixManifest& m ) {
         { "snapshots", m.snapshots },
         { "system_definition", m.has_system_definition ? "present" : "absent" },
     };
-    // The declared system (name + hash); the raw text is the
-    // `system.definition` member.
     j["system"]          = { { "name", m.system_name },
                              { "hash", m.system_hash },
                              { "definition", m.has_system_definition ? "present" : "absent" } };
     return j;
 }
 
+/**
+ * @brief Reads a manifest document, defaulting every field a schema-1 file lacks.
+ * @param[in] j [const nlohmann::json&] TODO
+ * @return [PhoenixManifest] TODO
+ */
 PhoenixManifest manifestFromJson( const nlohmann::json& j ) {
     PhoenixManifest m;
     m.schema_version = j.value( "schema_version", 1 );
@@ -240,7 +336,6 @@ PhoenixManifest manifestFromJson( const nlohmann::json& j ) {
     m.precision      = j.value( "precision", std::string() );
     m.iterator       = j.value( "iterator", std::string() );
     m.execution_mode = j.value( "execution_mode", std::string( "sequential" ) );
-    // Absent in a schema-1 file: matrices were always `.npy`.
     m.matrix_format  = j.value( "matrix_format", std::string( "npy" ) );
     if ( j.contains( "grid" ) ) {
         const auto& g = j["grid"];
@@ -280,6 +375,12 @@ PhoenixManifest manifestFromJson( const nlohmann::json& j ) {
     return m;
 }
 
+/**
+ * @brief Renders the `provenance.json` document for a save.
+ * @param[in] in [const PhoenixSaveData&] TODO
+ * @param[in] m [const PhoenixManifest&] TODO
+ * @return [std::string] TODO
+ */
 std::string buildProvenance( const PhoenixSaveData& in, const PhoenixManifest& m ) {
     nlohmann::json j;
     j["phoenix_version"] = in.version.empty() ? PHOENIX_VERSION : in.version;
@@ -296,20 +397,38 @@ std::string buildProvenance( const PhoenixSaveData& in, const PhoenixManifest& m
     return j.dump( 2 );
 }
 
-// The container format a manifest records. Schema-1 files have none -> `.npy`.
+/**
+ * @brief Resolves a manifest container token, defaulting to `npy`.
+ * @param[in] name [const std::string&] TODO
+ * @return [Output::MatrixFormat] TODO
+ */
 Output::MatrixFormat manifestFormat( const std::string& name ) {
     Output::MatrixFormat fmt;
     if ( Output::parseFormatToken( name, fmt ) ) return fmt;
     return Output::MatrixFormat::Npy;
 }
 
-// Archive member for a logical matrix under `dir` in the project's format.
+/**
+ * @brief Archive member name for a logical matrix under `dir`.
+ * @param[in] dir [const char*] TODO
+ * @param[in] name [const std::string&] TODO
+ * @param[in] fmt [Output::MatrixFormat] TODO
+ * @return [std::string] TODO
+ */
 std::string matrixMemberName( const char* dir, const std::string& name, Output::MatrixFormat fmt ) {
     return std::string( dir ) + name + "." + Output::extensionFor( fmt );
 }
 
-// `name` is the logical matrix name ("wavefunction_plus"); the archive member is
-// `<dir>/<name>.<ext>`. The payload is decoded in the project's container format.
+/**
+ * @brief Reads and decodes one matrix member.
+ * @param[in] archive [const PhoenixArchive&] TODO
+ * @param[in] member [const std::string&] TODO
+ * @param[in] name [const std::string&] Logical matrix name stored on `m`.
+ * @param[in] fmt [Output::MatrixFormat] Container the payload is encoded in.
+ * @param[in,out] m [PhoenixMatrix&] TODO
+ * @param[in,out] err [std::string&] TODO
+ * @return [bool] TODO
+ */
 bool readMatrixMember( const PhoenixArchive& archive, const std::string& member,
                        const std::string& name, Output::MatrixFormat fmt, PhoenixMatrix& m, std::string& err ) {
     std::vector<char> bytes;
@@ -330,6 +449,15 @@ bool readMatrixMember( const PhoenixArchive& archive, const std::string& member,
     return true;
 }
 
+/**
+ * @brief Reads a snapshot's `snapshots/<id>.json` and its matrices.
+ * @param[in] archive [const PhoenixArchive&] TODO
+ * @param[in] id [const std::string&] TODO
+ * @param[in] fmt [Output::MatrixFormat] TODO
+ * @param[in,out] snap [PhoenixSnapshot&] TODO
+ * @param[in,out] err [std::string&] TODO
+ * @return [bool] TODO
+ */
 bool readSnapshot( const PhoenixArchive& archive, const std::string& id,
                    Output::MatrixFormat fmt, PhoenixSnapshot& snap, std::string& err ) {
     std::string js;
@@ -364,6 +492,12 @@ bool readSnapshot( const PhoenixArchive& archive, const std::string& id,
     return true;
 }
 
+/**
+ * @brief Encodes one matrix in the project's container format.
+ * @param[in] m [const PhoenixMatrix&] TODO
+ * @param[in] fmt [Output::MatrixFormat] TODO
+ * @return [std::vector<char>] TODO
+ */
 std::vector<char> serializeMatrixMember( const PhoenixMatrix& m, Output::MatrixFormat fmt ) {
     Output::MatrixData data;
     data.complex = m.is_complex;
@@ -373,10 +507,15 @@ std::vector<char> serializeMatrixMember( const PhoenixMatrix& m, Output::MatrixF
         data.cdata = m.complex_data;
     else
         data.rdata = m.real_data;
-    return Output::serializeMatrix( fmt, data, /*precision=*/-1, /*header_text=*/{} );
+    return Output::serializeMatrix( fmt, data, -1, {} );
 }
 
-// Names under `dir/` in any of the three supported containers.
+/**
+ * @brief Lists the matrix names stored under `dir` in any supported container.
+ * @param[in] archive [const PhoenixArchive&] TODO
+ * @param[in] dir [const std::string&] TODO
+ * @return [std::vector<std::string>] TODO
+ */
 std::vector<std::string> matrixNamesInDir( const PhoenixArchive& archive, const std::string& dir ) {
     static const char*       kExts[] = { "npy", "ash", "txt" };
     std::vector<std::string> names;
@@ -393,8 +532,13 @@ std::vector<std::string> matrixNamesInDir( const PhoenixArchive& archive, const 
     return names;
 }
 
-// Nearest-neighbour grid resize (physical equivalence). Used by convertMatrices
-// when a loaded grid differs from the current run's grid.
+/**
+ * @brief Resamples a matrix onto a different grid by nearest-neighbour lookup.
+ * @param[in] src [const PhoenixMatrix&] TODO
+ * @param[in] rows [std::size_t] TODO
+ * @param[in] cols [std::size_t] TODO
+ * @return [PhoenixMatrix] TODO
+ */
 PhoenixMatrix resizeMatrix( const PhoenixMatrix& src, std::size_t rows, std::size_t cols ) {
     PhoenixMatrix out = src;
     out.rows = rows;
@@ -423,7 +567,7 @@ PhoenixMatrix resizeMatrix( const PhoenixMatrix& src, std::size_t rows, std::siz
     return out;
 }
 
-} // namespace
+}
 
 bool PhoenixProject::save( const std::string& path, const PhoenixSaveData& in, std::string& err ) {
     PhoenixArchive archive;
@@ -453,8 +597,6 @@ bool PhoenixProject::save( const std::string& path, const PhoenixSaveData& in, s
     m.matrix_format  = in.matrix_format.empty() ? std::string( "npy" ) : in.matrix_format;
     m.saved_precision = in.precision;
     m.saved_N         = in.N;
-    // Only list state/matrices/snapshots this profile actually writes, so the
-    // manifest checklist never claims a member the archive does not contain.
     if ( in.profile != PhoenixProfile::ConfigOnly ) {
         for ( const auto& mat : in.matrices ) m.matrices.push_back( mat.name );
         m.has_state = in.has_state;
@@ -464,16 +606,14 @@ bool PhoenixProject::save( const std::string& path, const PhoenixSaveData& in, s
     m.has_layout    = !in.layout_ini.empty();
     m.has_timeline  = !in.timeline_json.empty();
     m.has_panels    = !in.panels_json.empty();
-    m.has_provenance = true; // written for every profile below
+    m.has_provenance = true;
     m.created       = nowStringIso();
-    // The embedded system definition (every profile).
     m.system_name = in.system_name;
     m.system_hash = in.system_hash.empty() && !in.system_definition.empty()
                         ? hashSystem( in.system_definition )
                         : in.system_hash;
     m.has_system_definition = !in.system_definition.empty();
 
-    // The container every matrices/* and snapshots/* member is written in.
     const Output::MatrixFormat matrix_fmt = manifestFormat( m.matrix_format );
 
     if ( !archive.writeMemberString( kManifest, manifestToJson( m ).dump( 2 ) ) ) {
@@ -486,8 +626,6 @@ bool PhoenixProject::save( const std::string& path, const PhoenixSaveData& in, s
         return false;
     }
 
-    // system.definition — every profile. Small text, and the exact provenance a
-    // reproduction needs, so it is not gated on the profile.
     if ( !in.system_definition.empty() ) {
         if ( !archive.writeMemberString( kSystemDef, in.system_definition ) ) {
             err = archive.error();
@@ -495,7 +633,6 @@ bool PhoenixProject::save( const std::string& path, const PhoenixSaveData& in, s
         }
     }
 
-    // provenance.json — every profile (single source of truth for a run).
     const std::string prov = in.provenance_json.empty() ? buildProvenance( in, m ) : in.provenance_json;
     if ( !archive.writeMemberString( kProvenance, prov ) ) {
         err = archive.error();
@@ -509,7 +646,7 @@ bool PhoenixProject::save( const std::string& path, const PhoenixSaveData& in, s
             st["dt"]           = in.dt;
             st["iteration"]    = in.iteration;
             st["rng"]          = { { "engine", in.rng_engine }, { "seed", in.rng_seed }, { "step", in.rng_step } };
-            st["resume_ready"] = true; // clock + RNG position are a resumable state
+            st["resume_ready"] = true;
             if ( !archive.writeMemberString( kState, st.dump( 2 ) ) ) {
                 err = archive.error();
                 return false;
@@ -599,7 +736,6 @@ bool PhoenixProject::load( const std::string& path, PhoenixLoadData& out, std::s
     }
     out.manifest = manifestFromJson( mj );
 
-    // Schema compatibility: migrate forward (== current ok), reject newer.
     if ( out.manifest.schema_version > kSchemaVersion ) {
         err = "project was written by a NEWER PHOENIX (manifest schema " +
               std::to_string( out.manifest.schema_version ) + " > supported " +
@@ -612,8 +748,6 @@ bool PhoenixProject::load( const std::string& path, PhoenixLoadData& out, std::s
         return false;
     }
 
-    // The embedded system definition (optional; absent in an older project).
-    // Name/hash come from the manifest.
     out.system_name = out.manifest.system_name;
     out.system_hash = out.manifest.system_hash;
     archive.readMemberString( kSystemDef, out.system_definition );
@@ -711,18 +845,15 @@ bool PhoenixProject::readSystemDefinition( const std::string& path, std::string&
         err = archive.error();
         return false;
     }
-    // The name lives in the manifest; the raw text in `system.definition`.
     std::string manifest_str;
     if ( archive.readMemberString( kManifest, manifest_str ) ) {
         try {
             const auto j = nlohmann::json::parse( manifest_str );
             if ( j.contains( "system" ) ) name = j["system"].value( "name", std::string() );
         } catch ( const nlohmann::json::exception& ) {
-            // A malformed manifest is reported by load(); here it just means no
-            // usable system name.
         }
     }
-    archive.readMemberString( kSystemDef, text ); // absent on an older project
+    archive.readMemberString( kSystemDef, text );
     return true;
 }
 
@@ -732,10 +863,6 @@ std::string PhoenixProject::hashSystem( const std::string& text ) {
 
 bool PhoenixProject::convertMatrices( PhoenixLoadData& out, const std::string& want_precision,
                                       const std::vector<int>& want_N, std::string& err ) {
-    // Convert-on-mismatch. Host data is always fp64, so "precision conversion"
-    // happens implicitly at device upload; the only real conversion here is a
-    // grid resize. want_N is {N_c, N_r} (the manifest's grid order); a matrix is
-    // stored rows=N_r (height) x cols=N_c (width).
     ( void )want_precision;
     if ( want_N.size() < 2 ) {
         err = "convert-on-mismatch: target grid must be {N_c, N_r}";
@@ -754,4 +881,4 @@ bool PhoenixProject::convertMatrices( PhoenixLoadData& out, const std::string& w
     return true;
 }
 
-} // namespace PHOENIX
+}

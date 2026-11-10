@@ -1,3 +1,8 @@
+/**
+ * @file menu_bar.cpp
+ * @brief Main menu bar: view, window, project and layout menus.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/windows/menu_bar.hpp"
@@ -26,7 +31,6 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
             if ( ImGui::MenuItem( "Tile Views", "T" ) )
                 ctx.dock.tileViews( ctx.panels.openTitles() );
             ImGui::Separator();
-            // Per-panel visibility.
             if ( ctx.panels.panels.empty() )
                 ImGui::TextDisabled( "No views open" );
             for ( auto& p : ctx.panels.panels ) {
@@ -36,9 +40,6 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
             }
             ImGui::EndMenu();
         }
-        // Windows are grouped by function instead of one flat list. Every item
-        // is a bound-pointer toggle (checked state = window open), except the
-        // Envelope Editor, which spawns a new editor instance.
         if ( ImGui::BeginMenu( "Configure" ) ) {
             ImGui::MenuItem( "Parameters", nullptr, &w.parameters.open );
             ImGui::MenuItem( "\xCE\x94t Schedule", nullptr, &w.dt_schedule.open );
@@ -67,8 +68,6 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
         }
         if ( ImGui::BeginMenu( "Diagnostics" ) ) {
             ImGui::MenuItem( "Benchmarking", nullptr, &w.benchmark.open );
-            // Leave the item enabled so the user can open the window and read
-            // WHY live benchmarking is unavailable on the active backend.
             {
                 const PHOENIX::BackendCapabilities* caps =
                     PHOENIX::BackendRegistry::find( ctx.system().backend );
@@ -81,14 +80,10 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
         if ( ImGui::BeginMenu( "Project" ) ) {
             if ( ImGui::MenuItem( "Save Project..." ) ) w.projects.openSaveProject();
             if ( ImGui::MenuItem( "Load Project..." ) ) {
-                // Folds into the Setup window's Project tab: if a run is live it
-                // is stopped first (the same frame-boundary request), then the
-                // Setup opens on the Project tab ready to import.
                 ctx.goto_setup_project_tab = true;
                 if ( ctx.mode == AppMode::Running ) ctx.pending_stop = true;
             }
             ImGui::Separator();
-            // Shareable config-only .txt export (the classic quick save).
             if ( ImGui::MenuItem( "Save Config as .txt..." ) ) w.projects.openSaveConfig();
             ImGui::Separator();
             if ( ImGui::MenuItem( "View Runstring", nullptr, w.runstring.open ) ) {
@@ -99,9 +94,6 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
             ImGui::EndMenu();
         }
         if ( ImGui::BeginMenu( "Layout" ) ) {
-            // The WORKSPACE root, not this run's output folder: a layout
-            // describes the workspace, and each launch's run_NNN/ is a fresh
-            // directory that would never contain the default layout.
             const std::string out_dir = ctx.system().filehandler.workspacePath;
             if ( ImGui::MenuItem( "Save Layout..." ) ) {
                 const std::string p = pickLayoutSavePath( out_dir, "workspace.layout" );
@@ -117,8 +109,6 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
             if ( ImGui::MenuItem( "Load Default" ) )
                 ctx.pending_load_layout = out_dir + "default.layout";
             ImGui::Separator();
-            // Detaching a window into its own OS window is workspace
-            // arrangement, so it lives with the layout actions.
             if ( ImGui::BeginMenu( "Pop out" ) ) {
                 for ( const auto& e : table ) {
                     const bool out = ctx.popouts.isPoppedOut( e.id );
@@ -137,6 +127,6 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
     }
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

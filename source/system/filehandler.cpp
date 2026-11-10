@@ -1,3 +1,8 @@
+/**
+ * @file filehandler.cpp
+ * @brief Matrix output, the write queue and the asynchronous read pool.
+ */
+
 #include "system/filehandler.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
@@ -10,8 +15,6 @@
 #include <thread>
 
 PHOENIX::FileHandler::FileHandler() : outputPath( "data" ), workspacePath( "data/" ), outputName( "" ), stopWorker( false ) {
-    // Disk bandwidth, not core count, is the bottleneck; a small pool avoids
-    // dozens of threads contending on one mutex.
     const unsigned hw = std::thread::hardware_concurrency();
     const int      n  = (int)std::clamp<unsigned>( hw == 0 ? 1u : hw, 1u, 4u );
     workerThreads.reserve( (std::size_t)n );
@@ -24,17 +27,12 @@ PHOENIX::FileHandler::FileHandler( int argc, char** argv ) : FileHandler() {
 }
 
 PHOENIX::FileHandler::~FileHandler() {
-    // Tear down the read pool BEFORE the write pool so no read outlives the
-    // object it was queued on. Every promise whose job never ran is fulfilled
-    // with ok=false so a waiting future can never hang; in-flight reads (their
-    // job already popped) finish, find their promise gone, and exit on the
-    // stop flag.
     {
         std::lock_guard<std::mutex> lock( readMutex );
         stopReadWorker = true;
         for ( auto& [path, promise] : readPromises ) {
             (void)path;
-            promise.set_value( std::make_shared<LoadResult>() ); // ok = false
+            promise.set_value( std::make_shared<LoadResult>() );
         }
         readPromises.clear();
         readInFlight.clear();
@@ -59,9 +57,6 @@ PHOENIX::FileHandler::~FileHandler() {
 
 void PHOENIX::FileHandler::init( int argc, char** argv ) {
     int index = 0;
-    // --workspace is the GUI's spelling for this folder; --path/--outputPath
-    // keep working unchanged -- every example, notebook and baseline uses
-    // --path.
     bool path_explicit = false;
     if ( ( index = PHOENIX::CLIO::findInArgvLast( { "path", "workspace", "outputPath" }, argc, argv, "--" ) ) != -1 ) {
         outputPath    = PHOENIX::CLIO::getNextStringInput( argv, argc, "path", ++index );
@@ -71,25 +66,16 @@ void PHOENIX::FileHandler::init( int argc, char** argv ) {
         outputPath = "data";
     if ( outputPath.back() != '/' )
         outputPath += "/";
-    // The workspace is whatever --path resolved to. useRunSubdirectory() may
-    // later move outputPath into a subfolder of it; workspacePath never moves.
     workspacePath = outputPath;
 
     if ( ( index = PHOENIX::CLIO::findInArgvLast( "--name", argc, argv ) ) != -1 )
         outputName = PHOENIX::CLIO::getNextStringInput( argv, argc, "name", ++index );
 
-    // `--output type` is parsed earlier by SystemParameters and sets
-    // outputFiletypeExplicit. The old --outputFileType spelling is a deprecated
-    // alias and must not clobber the canonical value when both are present.
     if ( !outputFiletypeExplicit &&
          ( index = PHOENIX::CLIO::findInArgvLast( { "of", "outputFileType" }, argc, argv, "--" ) ) != -1 ) {
         outputFiletype = PHOENIX::CLIO::getNextStringInput( argv, argc, "outputFileType", ++index );
         PHOENIX::print::warn( "--outputFileType is deprecated; use `--output type <fmt>`." );
     }
-    // Normalise the long spellings to the on-disk extension and reject anything
-    // we do not write (MATLAB is intentionally not a supported container). An
-    // explicit token pins the format for every write; otherwise the run-mode
-    // default is resolved later by resolveDefaultFiletype().
     {
         PHOENIX::Output::MatrixFormat fmt;
         if ( !PHOENIX::Output::parseFormatToken( outputFiletype, fmt ) ) {
@@ -102,11 +88,6 @@ void PHOENIX::FileHandler::init( int argc, char** argv ) {
         }
     }
 
-    // Create the workspace only when the user asked for it explicitly. The
-    // default "data" folder is created lazily by the first write (and by
-    // run_manifest before writing manifest.json), so processes that never write
-    // - a `--runs` batch parent, `--benchmark`, an early-exit directive - do
-    // not leave an empty `data/` directory in the current working directory.
     if ( path_explicit ) {
         try {
             std::filesystem::create_directories( outputPath );
@@ -138,9 +119,6 @@ void PHOENIX::FileHandler::resolveDefaultFiletype( bool repeated_output ) {
 }
 
 std::string PHOENIX::FileHandler::useRunSubdirectory() {
-    // First free run_NNN. The scan is bounded only so a corrupted workspace
-    // cannot spin forever; past 999 the index simply keeps counting with more
-    // digits, which still sorts correctly for everything below it.
     for ( int i = 1; i < 100000; i++ ) {
         char idx[16];
         std::snprintf( idx, sizeof( idx ), "run_%03d/", i );
@@ -150,9 +128,6 @@ std::string PHOENIX::FileHandler::useRunSubdirectory() {
         try {
             std::filesystem::create_directories( candidate );
         } catch ( const std::filesystem::filesystem_error& ) {
-            // Leave outputPath at the workspace root rather than pointing it at
-            // a directory that does not exist: a run that cannot make its own
-            // folder should still be able to write.
             PHOENIX::print::warn( "Could not create run directory '" + candidate + "'; writing into '" + workspacePath + "'" );
             outputPath = workspacePath;
             return outputPath;
@@ -168,8 +143,6 @@ std::string PHOENIX::FileHandler::useRunSubdirectory() {
 void PHOENIX::FileHandler::waitForCompletion() {
     std::unique_lock<std::mutex> lock( queueMutex );
     PHOENIX::print::info( "Waiting for FileHandler to finish, " + std::to_string( matrixQueue.size() ) + " items left in queue..." );
-    // An empty queue only means every item was handed to a worker; files are
-    // finished when nothing is in flight either.
     completionCondition.wait( lock, [this] { return matrixQueue.empty() && inflight == 0; } );
 }
 
@@ -247,11 +220,7 @@ void PHOENIX::FileHandler::processQueue() {
 }
 
 void PHOENIX::FileHandler::ensureReadThreads() const {
-    // Lazy start: a headless run never browses history, so no read threads
-    // exist until the first request. Guarded by readMutex (caller holds it).
     if ( !readThreads.empty() ) return;
-    // Disk + text parser are the bottleneck, not cores; the pool defaults to 2
-    // (see --filehandler threads / Developer -> File I/O).
     const std::size_t n = readPoolThreadCount;
     readThreads.reserve( n );
     for ( std::size_t i = 0; i < n; i++ )
@@ -265,7 +234,6 @@ PHOENIX::FileHandler::requestMatrixLoad( const std::string& path, std::size_t ex
         std::lock_guard<std::mutex> lock( readMutex );
         ensureReadThreads();
 
-        // Cache hit: touch the LRU and hand back a ready future.
         const auto cacheIt = readCache.find( path );
         if ( cacheIt != readCache.end() ) {
             touchLruLocked( path );
@@ -275,7 +243,6 @@ PHOENIX::FileHandler::requestMatrixLoad( const std::string& path, std::size_t ex
             return future;
         }
 
-        // Already in flight: several prefetches of the same path share one read.
         const auto inFlightIt = readInFlight.find( path );
         if ( inFlightIt != readInFlight.end() )
             return inFlightIt->second;
@@ -309,9 +276,6 @@ void PHOENIX::FileHandler::prefetchMatrices( const std::vector<std::string>& pat
 
 void PHOENIX::FileHandler::clearMatrixCache() const {
     std::lock_guard<std::mutex> lock( readMutex );
-    // Bump the epoch so reads that were already in flight when the cache was
-    // cleared do NOT reinsert (they may have read a deleted file). Their
-    // futures still get fulfilled; the caller just sees a cache miss next time.
     readEpoch++;
     readCache.clear();
     readCacheBytes = 0;
@@ -341,8 +305,6 @@ std::size_t PHOENIX::FileHandler::readThreadCount() const {
 
 void PHOENIX::FileHandler::setReadThreadCount( std::size_t n ) const {
     std::lock_guard<std::mutex> lock( readMutex );
-    // A zero/insane pool is a footgun; clamp to something sane. Only read by
-    // ensureReadThreads() before the pool is spawned, so this is race-free.
     readPoolThreadCount = std::clamp<std::size_t>( n, 1, 32 );
 }
 
@@ -356,9 +318,6 @@ void PHOENIX::FileHandler::evictLruLocked() const {
         if ( readLru.empty() ) break;
         const std::string victim = readLru.back();
 
-        // Never evict an entry whose read is still in flight and unfulfilled:
-        // its result is about to land in the cache. (readLru normally only
-        // holds completed entries, so this is defensive.)
         const auto inFlightIt = readInFlight.find( victim );
         if ( inFlightIt != readInFlight.end() &&
              inFlightIt->second.valid() &&
@@ -367,7 +326,7 @@ void PHOENIX::FileHandler::evictLruLocked() const {
 
         const auto cacheIt = readCache.find( victim );
         if ( cacheIt == readCache.end() ) {
-            readLru.pop_back(); // stale LRU entry (e.g. after clearMatrixCache)
+            readLru.pop_back();
             continue;
         }
         readCacheBytes -= cacheIt->second->bytes();
@@ -389,16 +348,12 @@ void PHOENIX::FileHandler::readWorkerLoop() const {
             epoch = readEpoch;
         }
 
-        // Read WITHOUT holding readMutex: loadMatrixFromFile does its own local
-        // I/O and touches no member state (verified), so two workers + the GUI
-        // never contend on the lock for the actual disk read + parse.
         auto result = std::make_shared<LoadResult>();
         result->data.resize( job.expected );
         result->ok = loadMatrixFromFile( job.path, result->data.data() );
 
         {
             std::lock_guard<std::mutex> lock( readMutex );
-            // Insert only if the cache was not cleared while this read ran.
             if ( epoch == readEpoch && readCache.find( job.path ) == readCache.end() ) {
                 readCache[job.path] = result;
                 readCacheBytes += result->bytes();
@@ -497,10 +452,6 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type
 }
 
 void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out, const std::string& format, int precision ) {
-    // Hold the per-name lock across the whole write: this call closes the
-    // stream, so a second writer with the same name must wait for it. The
-    // reopen happens under the same lock, otherwise it would see the stream
-    // open and hand the writer a closed stream moments later.
     const std::string fmt = format.empty() ? outputFiletype : format;
     auto&                       entry = entryFor( out );
     std::lock_guard<std::mutex> lock( entry.mutex );
@@ -617,7 +568,6 @@ void PHOENIX::FileHandler::outputListToFile( const std::string& path, std::vecto
         return;
     for ( std::size_t i = 0; i < data[0].size(); i++ ) {
         for ( std::size_t j = 0; j < data.size(); j++ ) {
-            // Ragged columns are padded with NaN so every row has the same arity.
             if ( i < data[j].size() )
                 fileout << std::setprecision( fileout_precision != -1 ? fileout_precision : 10 ) << data[j][i] << " ";
             else
@@ -634,9 +584,6 @@ std::string PHOENIX::FileHandler::toPath( const std::string& name, const std::st
     return outputPath + ( outputPath.back() == '/' ? "" : "/" ) + outputName + ( outputName.empty() ? "" : "_" ) + name + "." + filetype;
 }
 
-// Directory the history-matrix output lands in (files are written with the
-// "matrices/history/" name prefix, so they end up in
-// <outputPath>matrices/<batch>/history). Kept as a compatibility accessor.
 std::string PHOENIX::FileHandler::historyOutputDir() const {
     return outputPath + "matrices/" + matricesBatch();
 }
@@ -655,7 +602,6 @@ std::string PHOENIX::FileHandler::matricesBatch() const {
         char idx[32];
         std::snprintf( idx, sizeof( idx ), "batch_%03d", i );
         std::error_code ec;
-        // A batch is taken when its directory does not exist or is empty.
         const std::string candidate = base + idx;
         if ( !std::filesystem::exists( candidate, ec ) ) {
             matrices_batch_ = idx;
@@ -677,9 +623,6 @@ std::string PHOENIX::FileHandler::matricesBatch() const {
 }
 
 std::string PHOENIX::FileHandler::matricesOutputPrefix( const std::string& sub ) const {
-    // History frames sit directly in the batch folder (so a reader only has to
-    // look one level down); the periodic full-matrix series gets its own
-    // `series/` child to keep the two frame kinds apart.
     const std::string base = "matrices/" + matricesBatch() + "/";
     if ( sub.empty() || sub == "history" ) return base;
     return base + sub + "/";
@@ -690,16 +633,12 @@ std::string PHOENIX::FileHandler::matricesOutputDir( const std::string& sub ) co
 }
 
 std::string PHOENIX::FileHandler::exportDir( ExportKind kind ) const {
-    // outputPath is guaranteed to end with '/' by init(); normalise anyway so a
-    // default-constructed FileHandler (test harnesses) still builds sane paths.
     const std::string base = ( outputPath.empty() || outputPath.back() == '/' ) ? outputPath
                                                                                 : outputPath + "/";
     const char* sub = ( kind == ExportKind::Screenshot ) ? "screenshots"
                     : ( kind == ExportKind::Plot )       ? "plots"
                     :                                       "csv";
     const std::string dir = base + sub;
-    // create_directories is idempotent and non-throwing with error_code, so the
-    // laziness is one call; nothing is created until an export needs it.
     std::error_code ec;
     std::filesystem::create_directories( dir, ec );
     return dir;
@@ -718,19 +657,12 @@ void PHOENIX::FileHandler::recordFailure( const std::string& name, const std::st
         if ( firstWriteError_.empty() ) firstWriteError_ = name + ": " + reason;
     }
     writeFailed_.store( true, std::memory_order_relaxed );
-    // One line per file: a failed open is followed by the writer's own
-    // "is not open" check, which must not log the same file twice.
     if ( newlyFailed )
         PHOENIX::print::error( "Cannot write matrix file '" + name + "': " + reason,
                                PHOENIX::print::Style::ColorText );
 }
 
 PHOENIX::FileHandler::OutputFile& PHOENIX::FileHandler::entryFor( const std::string& name ) {
-    // ONE guarded lookup for the whole call. The map is shared by the write
-    // workers and the main thread (scalar/times tables); the previous version
-    // did two unguarded lookups, so a lost insert handed back a
-    // default-constructed, unopened stream -- the 0-byte .npy files. Map nodes
-    // are stable, so the returned reference survives later insertions.
     std::lock_guard<std::mutex> lock( filesMutex );
     const auto                  existing = files.find( name );
     if ( existing != files.end() ) return *existing->second;
@@ -744,7 +676,6 @@ void PHOENIX::FileHandler::openEntry( OutputFile& entry, const std::string& name
         try {
             std::filesystem::create_directories( parent );
         } catch ( const std::filesystem::filesystem_error& ) {
-            // fall through -- the open below reports a real failure
         }
     }
     std::ios::openmode mode = std::ios::out | std::ios::trunc;

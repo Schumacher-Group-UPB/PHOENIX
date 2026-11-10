@@ -2,10 +2,9 @@
 
 /**
  * @file emitter.hpp
- * @brief Kernel emitter: parse -> resolve/substitute -> skeleton -> a complete
- *        `DslKernel` (emitted Slang source plus the introspectable binding/param
- *        records the JIT launcher and DeviceArguments consume), and the text
- *        debug report.
+ * @brief Kernel emitter: DSL source text to a complete `DslKernel`.
+ *
+ * Owns the resolve, substitute and skeleton stages and the text debug report.
  */
 
 #include <string>
@@ -17,46 +16,55 @@
 namespace PHOENIX::DSL {
 
 /**
- * @brief Emit a kernel from an already-parsed metadata model.
- * @param src      parsed DSL metadata (see parseDslSource()).
- * @param cfg      emission configuration (kernel name, ceiling, geometry, bake set, flags).
- * @param backend  codegen target; only CUDA is implemented.
- * @return the emitted kernel: Slang source plus its binding/param records.
+ * @brief Emits a kernel from an already-parsed metadata model.
+ * Envelope injection rewrites `<slot>[...]` reads and runs before binding resolution,
+ * because it changes the body the bindings are resolved against; an empty `env_slots`
+ * leaves the output byte-identical to the cached path. Usage analysis then merges the
+ * backend target defines with the feature flags, so it sees the same branch the
+ * compiler will.
+ * @param[in] src [const DslSource&] TODO
+ * @param[in] cfg [const EmitConfig&] Emission configuration: kernel name, ceiling, geometry, bake set, flags.
+ * @param[in] backend [SkeletonBackend] Codegen target; only CUDA is implemented.
+ * @throws std::runtime_error TODO
+ * @return [DslKernel] The emitted kernel: Slang source plus its binding and param records.
  */
 DslKernel emitKernel( const DslSource& src, const EmitConfig& cfg,
                       SkeletonBackend backend = SkeletonBackend::CUDA );
 
 /**
- * @brief Emit a kernel from raw DSL source text, parsing it first.
- * @param source_text  the DSL kernel text.
- * @param name         logical name used in parse error messages.
- * @param cfg          emission configuration; the kernel entry name comes from `cfg.kernel_name`.
- * @param backend      codegen target; only CUDA is implemented.
+ * @brief Emits a kernel from raw DSL source text, parsing it first.
+ * @param[in] source_text [const std::string&] TODO
+ * @param[in] name [const std::string&] Logical name used in parse error messages; the entry point name
+ *        comes from `cfg.kernel_name`.
+ * @param[in] cfg [const EmitConfig&] TODO
+ * @param[in] backend [SkeletonBackend] Codegen target; only CUDA is implemented.
+ * @return [DslKernel] TODO
  */
 DslKernel emitKernel( const std::string& source_text, const std::string& name,
                       const EmitConfig& cfg, SkeletonBackend backend = SkeletonBackend::CUDA );
 
 /**
- * @brief Render the text debug report for an emitted kernel.
+ * @brief Renders the text debug report for an emitted kernel.
  *
- * Contains the precision profile, each name's declared -> selected -> vector
- * index or baked literal, the bake set and the full emitted source
- * pre-compilation.
+ * Holds the precision profile, each name's declared, selected and vector index
+ * or baked literal, the bake set, and the emitted source pre-compilation.
+ * @param[in] kernel [const DslKernel&] TODO
+ * @return [std::string] TODO
  */
 std::string debugReport( const DslKernel& kernel );
 
 /**
- * @brief Whether a body references @p token once the baked `#if` blocks are
+ * @brief Whether @p body references @p token with the baked `#if` blocks
  *        resolved against @p flags.
- *
- * The usage analysis emitKernel() runs internally, exposed for generators that
- * must know which declarations a body really touches under the baked flags —
- * notably the fused emitter, which decides from this which state components
- * need groupshared tiles. Unknown flag symbols are false (C preprocessor
- * semantics); the token match is whole-identifier (so `in_psi` does not match
- * `in_psi_plus`).
+ * Unknown flag symbols read as false, per C preprocessor semantics, and matching
+ * is whole-identifier so `in_psi` does not match `in_psi_plus`. The fused emitter
+ * uses this to decide which state components need groupshared tiles.
+ * @param[in] body [const std::string&] TODO
+ * @param[in] flags [const std::map<std::string, std::string>&] TODO
+ * @param[in] token [const std::string&] TODO
+ * @return [bool] TODO
  */
 bool bodyMentions( const std::string& body, const std::map<std::string, std::string>& flags,
                    const std::string& token );
 
-} // namespace PHOENIX::DSL
+}

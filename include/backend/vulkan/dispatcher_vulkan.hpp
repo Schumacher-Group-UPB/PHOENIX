@@ -2,19 +2,11 @@
 
 /**
  * @file dispatcher_vulkan.hpp
- * @brief DispatcherVulkan — the Vulkan realization of the backend-neutral
- *        Dispatcher.
+ * @brief Vulkan realisation of the backend-neutral Dispatcher.
  *
- * Owns the device context (VK::Context), the memory handle (BufferVulkan), the
- * device FFT (FFTVulkan on VkFFT), the SPIR-V kernel runtime (KernelRuntimeVulkan
- * + the vk_kernel_program launch path) and the plan verbs (a single reusable
- * command buffer, the Vulkan counterpart of the captured CUDA graph). The
- * reductions and halo transfers are inherited from Dispatcher, not overridden.
- *
- * HOST-COMPILER SAFE and deliberately Vulkan-header free: it is included by
- * source/backend/dispatcher_factory.cpp, which the host compiler builds even in
- * a Vulkan-only configuration. The Vulkan state (the context, the plan command
- * buffer, the kernel runtime) therefore lives behind a pimpl.
+ * Host-compiler safe and Vulkan-header free: the context, plan command buffer and kernel runtime
+ * live behind a pimpl. The plan is a single reusable command buffer, the counterpart of the CUDA
+ * graph; reductions and halo transfers are inherited.
  */
 
 #include <memory>
@@ -25,132 +17,180 @@
 
 namespace PHOENIX {
 
+/**
+ * @brief Vulkan Dispatcher: records the execution plan into one command buffer.
+ */
 class DispatcherVulkan final : public Dispatcher {
    public:
     /**
-     * @brief Construct the Vulkan dispatcher for one solver.
-     * @param solver  the solver whose matrices and parameters the step verbs read.
+     * @brief Constructs the dispatcher for @p solver, which must outlive it.
+     * `--gpu N` selects the Vulkan device too, not only the CUDA one; otherwise the picker
+     * and the capability report would name a device the run then ignores.
+     * @param[in,out] solver [Solver&] TODO
      */
     explicit DispatcherVulkan( Solver& solver );
     /**
-     * @brief Virtual destructor; tears down the plan and Vulkan device resources.
+     * @brief Tears down the plan and Vulkan device resources.
+     * The default order would be wrong: `impl_`, which owns the context and the VMA
+     * allocator, is destroyed before the base class's `kernels_`, leaving the kernel runtime
+     * to free pipelines, descriptor pools and scalar buffers against a device that no longer
+     * exists. Everything that allocates from the context is therefore released first, in
+     * reverse dependency order, and `params_` / `reduce_scratch_` / `gather_staging_` are
+     * Buffers living on the base class, so they are reset here as well.
      */
     ~DispatcherVulkan() override;
 
     /**
-     * @brief Mark the recorded plan stale so the next solverSequence re-records.
+     * @brief Marks the recorded plan stale so the next solverSequence re-records it.
      */
     void invalidate() override;
 
     /**
-     * @brief Create a Vulkan Buffer.
+     * @brief Creates a buffer bound to this dispatcher's context.
+     * @param[in] bytes [size_t] TODO
+     * @param[in] flags [BufferPersistence] TODO
+     * @param[in] name [const std::string&] TODO
+     * @return [std::unique_ptr<Buffer>] TODO
      */
     std::unique_ptr<Buffer> getBuffer( size_t bytes, BufferPersistence flags, const std::string& name ) override;
     /**
-     * @brief Create the VkFFT backend of the device-FFT abstraction.
+     * @brief Creates the VkFFT backend at the run's device-precision ceiling.
+     * @return [std::unique_ptr<Compute::Device::FFT>] TODO
      */
     std::unique_ptr<Compute::Device::FFT> getFFT() override;
     /**
-     * @brief Create the Vulkan autotuner (device workgroup limit).
+     * @brief Creates the Vulkan autotuner, capped by the device's workgroup limit.
+     * It needs the context because the block-size limit comes from the probed capabilities
+     * and its timing has to submit on this queue.
+     * @return [std::unique_ptr<Autotuner>] TODO
      */
     std::unique_ptr<Autotuner> makeAutotuner() override;
 
     /**
-     * @brief The device's `maxComputeSharedMemorySize`, in bytes.
-     *
-     * The per-workgroup shared-memory budget the fused-RK tile fit check runs
-     * against; falls back to the conservative 48 KiB when the probe returned 0.
+     * @brief The device's `maxComputeSharedMemorySize`; 48 KiB when the probe returned 0.
+     * @return [long long] The fused-RK tile fit budget, or the conservative 48 KiB when the probe returned 0.
      */
     long long fusedSharedMemoryBudget() const override;
 
     /**
-     * @brief Vulkan does not expose a streaming-multiprocessor count: 0 means
-     *        "no occupancy constraint" to the fused tile probe.
+     * @brief Vulkan exposes no streaming-multiprocessor count.
+     * @return [int] Always 0, which the fused tile probe reads as "no occupancy constraint".
      */
     int deviceMultiprocessorCount() const override {
         return 0;
     }
     /**
-     * @brief Create the Vulkan RNG backend of the device-RNG abstraction.
+     * @brief Creates the Vulkan RNG backend of the device-RNG abstraction.
+     * Philox is counter-based and expressed entirely in DSL kernels, so a given seed
+     * produces the same stream as CUDA; cuRAND is CUDA native and has no counterpart here.
+     * @return [std::unique_ptr<Compute::Device::RNG>] TODO
      */
     std::unique_ptr<Compute::Device::RNG> getRNG() override;
 
-    // The reduction verbs are not overridden here — they are backend-neutral on
-    // Dispatcher (source/backend/dispatcher.cpp). Vulkan only supplies the
-    // Buffer they run on, through getBuffer().
-
     /**
-     * @brief Gather the per-subgrid buffers into one full grid (DSL kernel).
+     * @brief Gathers the per-subgrid buffers into one full grid.
+     * @param[in,out] full_grid [void*] TODO
+     * @param[in,out] subgrid_ptrs [void*] TODO
+     * @param[in] elem [DSL::VectorType] TODO
+     * @param[in] geometry [const HaloTransferGeometry&] TODO
+     * @param[in] stream [StreamHandle] TODO
      */
     void haloToFullGrid( void* full_grid, void* subgrid_ptrs, DSL::VectorType elem, const HaloTransferGeometry& geometry, StreamHandle stream = nullptr ) override;
     /**
-     * @brief Scatter a full grid back into the halo-padded subgrids (DSL kernel).
+     * @brief Scatters a full grid back into the halo-padded subgrids.
+     * @param[in,out] full_grid [void*] TODO
+     * @param[in,out] subgrid_ptrs [void*] TODO
+     * @param[in] elem [DSL::VectorType] TODO
+     * @param[in] geometry [const HaloTransferGeometry&] TODO
+     * @param[in] stream [StreamHandle] TODO
      */
     void fullGridToHalos( void* full_grid, void* subgrid_ptrs, DSL::VectorType elem, const HaloTransferGeometry& geometry, StreamHandle stream = nullptr ) override;
 
    protected:
     /**
-     * @brief Begin recording the plan's command buffer.
+     * @brief Begins recording the plan's command buffer.
+     * @note The previous recording may still be executing; resetting it under the GPU is
+     *       undefined behaviour, so this waits on the plan fence first.
      */
     void beginPlanRecord() override;
     /**
-     * @brief End the recording and make the command buffer replayable.
+     * @brief Ends the recording and marks the plan current for the current parameters.
      */
     void endPlanRecord() override;
     /**
-     * @brief Submit the recorded command buffer and block on its fence.
+     * @brief Submits the recorded command buffer and blocks on its fence.
+     * The blocking submit is deliberate: the solver re-uploads per-step parameters through
+     * single-buffered mapped copies immediately after this, so the plan must have finished
+     * reading them before the next step overwrites them. The fence is already signalled
+     * because the previous replay ended on waitForPlan() and submitPlan() resets and
+     * re-signals it together, so it is never left reset-and-unsubmitted.
      */
     void replayPlan() override;
     /**
-     * @brief Reset the recorded command buffer and its resources.
+     * @brief Waits out any in-flight submission and clears the recording state.
      */
     void teardownPlan() override;
     /**
-     * @brief The command buffer the recorded plan is captured into.
+     * @brief The plan's command buffer while a recording is in progress, else null.
+     * @return [StreamHandle] TODO
+     * @note Outside a recording the kernel runtime must fall back to its own immediate
+     *       submission; a stale command buffer handle would silently break that path.
      */
     StreamHandle planStream() override;
     /**
-     * @brief Whether a plan has been recorded and is replayable.
+     * @brief True when a plan has been recorded and is replayable.
+     * @return [bool] TODO
      */
     bool planRecorded() const override;
     /**
-     * @brief Block until every submission made so far has completed.
+     * @brief Blocks until everything submitted on the compute queue has completed.
+     * @note Waiting on the queue covers both the fenced plan replay and the immediate
+     *       launch path without tracking which one is outstanding.
      */
     void synchronizeDevice() override;
 
     /**
-     * @brief Vulkan timestamp queries are supported.
+     * @brief True when the compute queue can write timestamps.
+     * @return [bool] TODO
      */
     bool supportsTimestamps() const override;
     /**
-     * @brief Number of timestamp query slots available.
+     * @brief Timestamp slots available, or 0 when unsupported.
+     * @return [unsigned] TODO
      */
     unsigned timestampCapacity() const override;
     /**
-     * @brief Write timestamp query `index` into the recording command buffer.
+     * @brief Writes timestamp query @p index into the recording command buffer.
+     * @param[in] index [unsigned] TODO
+     * @note `eAllCommands` makes the timestamp follow everything submitted so far, which
+     *       brackets a kernel rather than only its dispatch call.
      */
     void recordTimestamp( unsigned index ) override;
     /**
-     * @brief Whether a recording is in progress.
+     * @brief True while the plan command buffer is being recorded.
+     * @return [bool] TODO
      */
     bool planRecording() const override;
     /**
-     * @brief Reset the timestamp query pool for a fresh recording.
+     * @brief Resets the timestamp query pool at the head of a recording.
+     * @note Vulkan queries must be reset before they are written, and the reset is itself a
+     *       command; doing it here costs one reset per re-record rather than one per submit.
      */
     void resetTimestamps() override;
     /**
-     * @brief Read elapsed times for `pair_count` timestamp pairs starting at `first`.
+     * @brief Reads elapsed times for @p pair_count timestamp pairs starting at @p first.
+     * Queries are read without `eWait` because the caller has already synchronised: a
+     * `eNotReady` result means a query was never written, and that sample is dropped rather
+     * than blocking the solver thread. A pair whose end precedes its start is dropped too.
+     * @param[in] first [unsigned] TODO
+     * @param[in] pair_count [unsigned] TODO
+     * @param[in,out] out_us [std::vector<double>&] TODO
      */
     void resolveTimestampPairs( unsigned first, unsigned pair_count, std::vector<double>& out_us ) override;
 
    private:
-    /**
-     * @brief Holds VK::Context (and the kernel runtime + plan command buffer).
-     * Pimpl because this header must not pull vulkan.hpp into the host-compiled
-     * dispatcher factory — see the file comment.
-     */
-    struct Impl;
+    struct Impl; ///< Holds VK::Context, the kernel runtime and the plan command buffer.
     std::unique_ptr<Impl> impl_; ///< the pimpl instance
 };
 
-} // namespace PHOENIX
+}

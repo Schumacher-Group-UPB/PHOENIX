@@ -4,18 +4,8 @@
  * @file envelope_registry.hpp
  * @brief The declared envelope-slot registry.
  *
- * An envelope is declared with `& envelope` on an input/auxiliary matrix. There
- * is no separate `-- Envelopes --` section and no target/polarization/group
- * model: one slot per `& envelope` matrix, named after the matrix. This module
- * resolves each declaration against an owned `Envelope` (populated by
- * `--envelope <slot> ...`) and answers the two questions the solver needs:
- *
- *   - which slots contribute a per-step temporal amplitude vector
- *     (`temporalSlots()`), and
- *   - which concrete matrix a slot writes (`targets()`).
- *
- * Host-only and backend-neutral. The `Envelope` objects are owned here; no device
- * memory is touched.
+ * One slot per `& envelope` matrix, named after the matrix. Host-only: the `Envelope`
+ * objects are owned here and no device memory is touched.
  */
 
 #include <functional>
@@ -30,7 +20,9 @@
 
 namespace PHOENIX::System {
 
-/** @brief One declared envelope slot, resolved. */
+/**
+ * @brief One declared envelope slot, resolved.
+ */
 struct EnvelopeSlot {
     std::string name;   ///< = the `& envelope` matrix name.
     std::string matrix; ///< The matrix the slot writes (same as `name`).
@@ -43,79 +35,121 @@ struct EnvelopeSlot {
 
 /**
  * @brief A concrete matrix a slot writes.
- *
- * A slot has exactly one target (its own matrix); kept as a list for the
- * upload/output/GUI call sites.
+ * @note A slot has exactly one target; it stays a list for the upload, output and GUI
+ * call sites.
  */
 struct EnvelopeTarget {
     std::string matrix; ///< Target matrix name.
 };
 
 /**
- * @brief The ordered set of `& envelope` slots declared by a document, each
- *        bound to an owned `Envelope`.
- *
- * Move-only: the owned `Envelope` objects are addressed by the returned
- * `EnvelopeSlot::envelope` pointers, so copying would invalidate them.
+ * @brief The ordered set of `& envelope` slots declared by a document, each bound to an
+ * owned `Envelope`.
+ * @note Move-only: `EnvelopeSlot::envelope` points into the owned objects, so a copy would
+ * dangle.
  */
 class EnvelopeRegistry {
    public:
-    /** @brief Default constructor. */
+    /**
+     * @brief Default constructor.
+     */
     EnvelopeRegistry() = default;
-    /** @brief Move-only: slots address the owned envelopes by pointer. */
+    /**
+     * @brief Move-only: slots address the owned envelopes by pointer.
+     */
     EnvelopeRegistry( const EnvelopeRegistry& ) = delete;
+    /**
+     * @brief Move-only: slots address the owned envelopes by pointer.
+     * @return [EnvelopeRegistry&] TODO
+     */
     EnvelopeRegistry& operator=( const EnvelopeRegistry& ) = delete;
-    /** @brief Move constructor. */
+    /**
+     * @brief Move constructor.
+     */
     EnvelopeRegistry( EnvelopeRegistry&& ) = default;
-    /** @brief Move assignment. */
+    /**
+     * @brief Move assignment.
+     * @return [EnvelopeRegistry&] TODO
+     */
     EnvelopeRegistry& operator=( EnvelopeRegistry&& ) = default;
 
     /**
-     * @brief Build the ordered slot list from `doc`.
-     *
-     * One slot per `& envelope` matrix, with an owned empty Envelope that
-     * `parseEnvelopeSlots()` fills.
+     * @brief Build the ordered slot list from @p doc, with an owned empty Envelope each
+     * that `parseEnvelopeSlots()` fills.
+     * Every `& envelope` matrix gets an auto-synthesised `<slot>_amp` pair, so the
+     * slot is unconditionally temporal regardless of its declared types.
+     * @param[in] doc [const SystemDocument&] TODO
      */
     void build( const SystemDocument& doc );
 
-    /** @brief The ordered slots. */
+    /**
+     * @brief The ordered slots.
+     * @return [const std::vector<EnvelopeSlot>&] TODO
+     */
     const std::vector<EnvelopeSlot>& slots() const { return slots_; }
-    /** @brief True when no slots were built. */
+    /**
+     * @brief True when no slots were built.
+     * @return [bool] TODO
+     */
     bool empty() const { return slots_.empty(); }
-    /** @brief Number of slots. */
+    /**
+     * @brief Number of slots.
+     * @return [std::size_t] TODO
+     */
     std::size_t size() const { return slots_.size(); }
 
-    /** @brief Index of the slot named `name`, or -1. */
+    /**
+     * @brief Index of the slot named `name`, or -1.
+     * @param[in] name [const std::string&] TODO
+     * @return [int] TODO
+     */
     int find( const std::string& name ) const {
         const auto it = index_.find( name );
         return it == index_.end() ? -1 : it->second;
     }
-    /** @brief The slot named `name`, or nullptr. */
+    /**
+     * @brief The slot named `name`, or nullptr.
+     * @param[in] name [const std::string&] TODO
+     * @return [const EnvelopeSlot*] TODO
+     */
     const EnvelopeSlot* slot( const std::string& name ) const {
         const int i = find( name );
         return i < 0 ? nullptr : &slots_[(std::size_t)i];
     }
-    /** @brief The slot at `index`. */
+    /**
+     * @brief The slot at `index`.
+     * @param[in] index [std::size_t] TODO
+     * @return [const EnvelopeSlot&] TODO
+     */
     const EnvelopeSlot& slot( std::size_t index ) const { return slots_[index]; }
 
     /**
      * @brief Mutable Envelope of a slot (used by `rebuildEnvelope` and the GUI). Null
      * when the slot is unknown.
+     * @param[in] name [const std::string&] TODO
+     * @return [Envelope*] TODO
      */
     Envelope* envelope( const std::string& name ) const;
 
     /**
      * @brief Indices of the slots that contribute a per-step amplitude vector.
-     *
-     * Every `& envelope` matrix gets an auto-synthesized `<slot>_amp` pair, so
-     * every slot is a temporal slot; a slot whose envelope has no temporal
-     * components simply yields an empty amplitude vector.
+     * @return [std::vector<int>] TODO
+     * @note Every slot is temporal, since each gets an auto-synthesized `<slot>_amp` pair;
+     * a slot with no temporal components simply yields an empty vector.
      */
     std::vector<int> temporalSlots() const;
 
-    /** @brief The single concrete matrix `s` writes. */
+    /**
+     * @brief The single concrete matrix @p s writes.
+     * @param[in] s [const EnvelopeSlot&] TODO
+     * @return [std::vector<EnvelopeTarget>] TODO
+     */
     std::vector<EnvelopeTarget> targets( const EnvelopeSlot& s ) const;
-    /** @brief Overload kept for callers that also hold the document. */
+    /**
+     * @brief Overload kept for callers that also hold the document.
+     * @param[in] s [const EnvelopeSlot&] TODO
+     * @return [std::vector<EnvelopeTarget>] TODO
+     */
     std::vector<EnvelopeTarget> targets( const SystemDocument&, const EnvelopeSlot& s ) const {
         return targets( s );
     }
@@ -126,4 +160,5 @@ class EnvelopeRegistry {
     std::vector<std::unique_ptr<Envelope>> owned_; ///< Owned envelopes the slots point into.
 };
 
-} // namespace PHOENIX::System
+}
+

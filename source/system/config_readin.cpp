@@ -1,3 +1,8 @@
+/**
+ * @file config_readin.cpp
+ * @brief Splices the contents of `--config <file>` files into a token list.
+ */
+
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -8,18 +13,6 @@
 #include "misc/print.hpp"
 #include "misc/escape_sequences.hpp"
 
-// Expand `--config <file>` arguments into argv.
-//
-// The config files supply a BASE configuration: their tokens are placed right
-// after argv[0], before the explicit command-line tokens, so a duplicate-aware
-// (last-match) parser lets an explicit CLI token win over a config file and a
-// config file win over an imported project (which is prepended later by
-// applyProjectDirective). Every `--config <file>` pair is removed from the
-// forwarded argv, so no config token can be misread as a positional value.
-//
-// Multiple `--config` files are read in order (a later file overrides an earlier
-// one); a missing or unreadable file is warned about and skipped without
-// aborting the remaining files.
 std::vector<std::string> PHOENIX::expandConfigTokens( std::vector<std::string> args ) {
     std::vector<std::string> configs;
     std::vector<std::string> cli;
@@ -58,11 +51,10 @@ std::vector<std::string> PHOENIX::expandConfigTokens( std::vector<std::string> a
         while ( std::getline( file, line ) ) {
             for ( std::string& word : PHOENIX::CLIO::tokenizeConfigLine( line ) )
                 out.push_back( std::move( word ) );
-            out.emplace_back( " " ); // line separator (keyword blocks rely on it)
+            out.emplace_back( " " );
         }
     }
 
-    // Explicit tokens (config pairs already removed), in their original order.
     for ( std::size_t i = 1; i < cli.size(); ++i )
         out.push_back( cli[i] );
     return out;
@@ -76,9 +68,6 @@ std::vector<char*> PHOENIX::readConfigFromFile( int argc, char** argv ) {
 
     std::vector<std::string> expanded = expandConfigTokens( std::move( args ) );
 
-    // Synthesized tokens must outlive the returned pointers. A deque keeps its
-    // elements address-stable across push_back, so a later call can reuse it
-    // safely; the buffer is consumed immediately by the caller.
     static std::deque<std::string> owned;
     std::vector<char*>             buffer;
     buffer.reserve( expanded.size() );

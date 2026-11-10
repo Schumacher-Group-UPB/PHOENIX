@@ -1,3 +1,8 @@
+/**
+ * @file simulation_session.cpp
+ * @brief The session's solver thread, its channel clocks and the analysis handoff.
+ */
+
 #include "session/simulation_session.hpp"
 
 #include <array>
@@ -29,10 +34,14 @@ namespace PHOENIX {
 
 namespace {
 
-// Builds a SystemParameters from a runstring, the way bench_harness.cpp builds
-// one per spec line: argv[0] is the (ignored) program name, the tokens follow.
-// A relaunch always goes through here rather than re-initializing an existing
-// instance, because SystemParameters::init() is only a partial reset.
+/**
+ * @brief Builds a `SystemParameters` from a runstring's tokens.
+ * A relaunch always goes through here rather than re-initialising an existing
+ * instance, because SystemParameters::init() is only a partial reset. `argv[0]`
+ * is a placeholder program name.
+ * @param[in] tokens [const std::vector<std::string>&] TODO
+ * @return [std::unique_ptr<SystemParameters>] TODO
+ */
 std::unique_ptr<SystemParameters> makeSystem( const std::vector<std::string>& tokens ) {
     std::vector<std::string> args;
     args.reserve( tokens.size() + 1 );
@@ -46,18 +55,29 @@ std::unique_ptr<SystemParameters> makeSystem( const std::vector<std::string>& to
     return std::make_unique<SystemParameters>( (int)argv.size(), argv.data() );
 }
 
-// Resolves a headless analysis matrix name (GUI label, member name, or alias)
-// to a solver matrix's aggregated host data. Called under the display mutex by
-// the AnalysisEngine while the solver thread holds it, so the device->host sync
-// and group summation are safe.
+/**
+ * @brief Resolves an analysis matrix name to the solver's host data.
+ * Name resolution goes through the matrix registry by declared or on-disk output
+ * name, never by name shape, so it works for any declared matrix and any number
+ * of state components. The engine calls this under the display mutex while the
+ * solver thread holds it, which makes the device-to-host sync and the group
+ * summation safe.
+ */
 class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
    public:
+    /**
+     * @brief TODO
+     * @param[in,out] solver [PHOENIX::Solver&] TODO
+     */
     explicit SolverMatrixSource( PHOENIX::Solver& solver ) : solver_( solver ) {}
 
+    /**
+     * @brief Fills `out` from the matrix's aggregated host mirror.
+     * @param[in] name [const std::string&] TODO
+     * @param[in,out] out [PHOENIX::Analysis::MatrixSlice&] TODO
+     * @return [bool] TODO
+     */
     bool resolve( const std::string& name, PHOENIX::Analysis::MatrixSlice& out ) const override {
-        // Resolve by declared name or on-disk output name against the registry;
-        // no name-shape heuristics (works for any declared matrix and any number
-        // of state components).
         MatrixContainer::SlotHandle h = solver_.matrix.handleForOutput( name );
         if ( !h.bound ) return false;
         if ( h.complex_mat ) return fill( *h.complex_mat, out );
@@ -65,21 +85,48 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
         return false;
     }
 
+    /**
+     * @brief TODO
+     * @return [double] TODO
+     */
     double physLenX() const override { return (double)solver_.system.p.L_x; }
+    /**
+     * @brief TODO
+     * @return [double] TODO
+     */
     double physLenY() const override { return (double)solver_.system.p.L_y; }
 
-    // Device-side min/max (|z|^2, Re, Im) + mean |z| via the reduce maps, so the
-    // stats channel never needs a full host mirror.
+    /**
+     * @brief Device-side min/max and mean of one matrix.
+     * Uses the reduce maps, so the stats channel never needs a full host mirror.
+     * @param[in] name [const std::string&] TODO
+     * @param[in,out] out [PHOENIX::Analysis::MatrixStatsFrame&] TODO
+     * @return [bool] TODO
+     */
     bool stats( const std::string& name, PHOENIX::Analysis::MatrixStatsFrame& out ) const override {
         if ( auto* c = pickComplex( name ) ) return fillStats( *c, out );
         if ( auto* r = pickReal( name ) ) return fillStats( *r, out );
         return false;
     }
+
+    /**
+     * @brief True when `name` resolves to a matrix that can be reduced.
+     * @param[in] name [const std::string&] TODO
+     * @return [bool] TODO
+     */
     bool supportsStats( const std::string& name ) const override {
         return pickComplex( name ) != nullptr || pickReal( name ) != nullptr;
     }
 
-    // Device single-element read for a point track (no full-matrix download).
+    /**
+     * @brief Reads one element for a point track, without downloading the matrix.
+     * @param[in] name [const std::string&] TODO
+     * @param[in] col [int] TODO
+     * @param[in] row [int] TODO
+     * @param[in,out] is_complex [bool&] TODO
+     * @param[in,out] out [PHOENIX::Analysis::ScalarComponents&] TODO
+     * @return [bool] TODO
+     */
     bool samplePoint( const std::string& name, int col, int row,
                       bool& is_complex, PHOENIX::Analysis::ScalarComponents& out ) const override {
         if ( col < 0 || row < 0 ) return false;
@@ -100,8 +147,19 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
         return false;
     }
 
-    // Device line read for a cut track (one gather + a compact download).
-    bool sampleCut( const std::string& name, int axis, int index, int /*len*/,
+    /**
+     * @brief Reads one line for a cut track, as one gather plus a compact download.
+     * @param[in] name [const std::string&] TODO
+     * @param[in] axis [int] TODO
+     * @param[in] index [int] TODO
+     * @param[in,out] is_complex [bool&] TODO
+     * @param[in,out] abs_f [std::vector<float>&] TODO
+     * @param[in,out] re_f [std::vector<float>&] TODO
+     * @param[in,out] im_f [std::vector<float>&] TODO
+     * @param[in,out] arg_f [std::vector<float>&] TODO
+     * @return [bool] TODO
+     */
+    bool sampleCut( const std::string& name, int axis, int index, int,
                     bool& is_complex, std::vector<float>& abs_f, std::vector<float>& re_f,
                     std::vector<float>& im_f, std::vector<float>& arg_f ) const override {
         if ( index < 0 ) return false;
@@ -128,8 +186,14 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
         return true;
     }
 
-    // Batched device point read: every coordinate of one matrix in a single
-    // gather + readback (E1 subplan 02).
+    /**
+     * @brief Reads many points of one matrix in a single gather and readback.
+     * @param[in] name [const std::string&] TODO
+     * @param[in] coords [const std::vector<std::pair<int, int>>&] TODO
+     * @param[in,out] is_complex [bool&] TODO
+     * @param[in,out] out [std::vector<PHOENIX::Analysis::ScalarComponents>&] TODO
+     * @return [bool] TODO
+     */
     bool samplePointsBatch( const std::string& name,
                             const std::vector<std::pair<int, int>>& coords,
                             bool& is_complex,
@@ -159,8 +223,14 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
         return false;
     }
 
-    // Batched device line read: every (axis,index) slice of one matrix in a
-    // single gather + readback.
+    /**
+     * @brief Reads many lines of one matrix in a single gather and readback.
+     * @param[in] name [const std::string&] TODO
+     * @param[in] slices [const std::vector<std::pair<int, int>>&] TODO
+     * @param[in,out] is_complex [bool&] TODO
+     * @param[in,out] out [std::vector<PHOENIX::Analysis::CutSamples>&] TODO
+     * @return [bool] TODO
+     */
     bool sampleCutsBatch( const std::string& name,
                           const std::vector<std::pair<int, int>>& slices,
                           bool& is_complex,
@@ -185,6 +255,12 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
     }
 
    private:
+    /**
+     * @brief Decomposes one line frame into the four scalar channels.
+     * @tparam U TODO
+     * @param[in] frame [const Type::host_vector<U>&] TODO
+     * @param[in,out] out [PHOENIX::Analysis::CutSamples&] TODO
+     */
     template <typename U>
     static void packCut( const Type::host_vector<U>& frame, PHOENIX::Analysis::CutSamples& out ) {
         out.abs.resize( frame.size() ); out.re.resize( frame.size() );
@@ -199,14 +275,21 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
         }
     }
 
+    /**
+     * @brief Points the slice at the matrix's aggregated display mirror.
+     * The host analysis path needs the mirror retained and current.
+     * syncDisplayAggregate() downloads at most once per generation and keeps the
+     * mirror; a multi-group envelope matrix is summed instead.
+     * @tparam T TODO
+     * @param[in] dm [const PHOENIX::DeviceMatrix<T>&] TODO
+     * @param[in,out] out [PHOENIX::Analysis::MatrixSlice&] TODO
+     * @return [bool] TODO
+     */
     template <typename T>
     bool fill( const PHOENIX::DeviceMatrix<T>& dm, PHOENIX::Analysis::MatrixSlice& out ) const {
         if ( dm.getTotalSize() == 0 ) return false;
         out.is_complex = std::is_same_v<T, Type::complex>;
         auto& nonconst = const_cast<PHOENIX::DeviceMatrix<T>&>( dm );
-        // The host analysis/observable path needs the mirror retained and
-        // current. ensureHostCurrent() downloads at most once per generation and
-        // keeps the mirror; a multi-group envelope matrix is summed instead.
         nonconst.syncDisplayAggregate();
         const auto& v = nonconst.getDisplayData();
         if ( v.empty() ) return false;
@@ -218,20 +301,37 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
         return true;
     }
 
-    // Registry-driven resolution: the declared name (or on-disk output name)
-    // maps to its concrete typed storage. No name-shape heuristics.
+    /**
+     * @brief The complex storage of `raw`, or nullptr when it is real or unknown.
+     * @param[in] raw [const std::string&] TODO
+     * @return [PHOENIX::DeviceMatrix<Type::complex>*] TODO
+     */
     PHOENIX::DeviceMatrix<Type::complex>* pickComplex( const std::string& raw ) const {
         return solver_.matrix.handleForOutput( raw ).complex_mat;
     }
+
+    /**
+     * @brief The real storage of `raw`, or nullptr when it is complex or unknown.
+     * @param[in] raw [const std::string&] TODO
+     * @return [PHOENIX::DeviceMatrix<Type::real>*] TODO
+     */
     PHOENIX::DeviceMatrix<Type::real>* pickReal( const std::string& raw ) const {
         return solver_.matrix.handleForOutput( raw ).real_mat;
     }
+
+    /**
+     * @brief Fills a stats frame from one matrix.
+     * A backend without the fused stats family keeps the four separate
+     * reductions and logs the fallback once, so a run is never silently slow.
+     * @tparam T TODO
+     * @param[in,out] dm [PHOENIX::DeviceMatrix<T>&] TODO
+     * @param[in,out] out [PHOENIX::Analysis::MatrixStatsFrame&] TODO
+     * @return [bool] TODO
+     */
     template <typename T>
     static bool fillStats( PHOENIX::DeviceMatrix<T>& dm, PHOENIX::Analysis::MatrixStatsFrame& out ) {
         if ( dm.getTotalSize() == 0 ) return false;
         if ( dm.supportsStats() ) {
-            // Fused stats: one reduction pair + one readback per subgrid instead
-            // of the four independent min/max/|z| reductions (E1 D-E1-3).
             const PHOENIX::Reduce::Stats s = dm.stats();
             out.max_abs2 = (double)s.abs2_max;
             out.max_abs  = std::sqrt( s.abs2_max > Type::real( 0 ) ? (double)s.abs2_max : 0.0 );
@@ -242,8 +342,6 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
             out.valid = true;
             return true;
         }
-        // Capability fallback: a backend without the stats family keeps the four
-        // separate reductions. Logged once so a run is not silently slow.
         static bool fallback_logged = false;
         if ( !fallback_logged ) {
             fallback_logged = true;
@@ -262,21 +360,17 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
         return true;
     }
 
-    PHOENIX::Solver& solver_;
+    PHOENIX::Solver& solver_; ///< TODO
 };
 
-} // namespace
+}
 
-// Process-wide opt-in; see the header. Deliberately NOT per-session state: the
-// question "does this process suffix its output directories?" is a property of
-// the run mode, and a headless session constructed by the GUI's own code paths
-// (there are none today) must not accidentally inherit GUI behaviour from a
-// constructor argument someone forgot to pass.
-bool SimulationSession::output_auto_suffix_ = false;
+bool SimulationSession::output_auto_suffix_ = false; ///< TODO
 
 void SimulationSession::setOutputAutoSuffix( bool enabled ) {
     output_auto_suffix_ = enabled;
 }
+
 bool SimulationSession::outputAutoSuffix() {
     return output_auto_suffix_;
 }
@@ -293,54 +387,28 @@ SimulationSession::SimulationSession( std::vector<std::string> tokens )
 }
 
 SimulationSession::~SimulationSession() {
-    // stop() joins before it destroys, so no worker can still be touching the
-    // solver (or the parameters) while they are being torn down.
     stop();
 }
 
 bool SimulationSession::initializeSolver() {
     try {
-        // BEFORE anything creates a file: give this run its own output folder
-        // under the workspace when the run mode asked for it (the GUI does; the
-        // headless paths do not, so --harness and existing scripts keep writing
-        // straight into --path). Layouts and configs stay at the workspace root,
-        // which is why FileHandler keeps workspacePath separate from outputPath.
         if ( output_auto_suffix_ )
             system_.filehandler.useRunSubdirectory();
 
         Compute::Device::select( system_.backend, system_.cuda_device );
 
-        // The process-global instrumentation stores are not per-solver, so a
-        // second run in the same process would otherwise report the previous
-        // run's samples. The cost model is per-configuration as well (bytes
-        // depend on the grid), so it must not bleed across runs either. Same
-        // clearing bench_harness.cpp does between spec lines.
         TimeIt::clear();
         KernelCostStore::clear();
 
         solver_ = SolverFactory::create( system_ );
         solver_->initialize();
 
-        // Headless analysis engine: build from the CLI specs once the solver (and
-        // therefore every matrix) exists. No-op when no --trackPoint/--trackCut/
-        // --matrixStats was given.
-        // Always create the transport + engine, even with an empty spec set: the
-        // GUI registers point/cut tracks at runtime, and the shared store must be
-        // sample-ready from the first channel tick.
         analysis_source_ = std::make_unique<SolverMatrixSource>( *solver_ );
         analysis_.configure( system_.analysis_point_tracks,
                              system_.analysis_cut_tracks,
                              system_.analysis_matrix_stats,
                              analysis_source_.get() );
 
-        // Observables (system-declared + runtime) + topology/mode tracks (from
-        // the CLI or added at runtime), plus the scalar/parameter lookup their
-        // expressions use.
-        // Scalars resolve exactly like derived formulas and guards (built-ins
-        // such as dx / dV first, then the declared system values). The lookup
-        // feeds a real scalar, so a complex derived value or an unknown name is
-        // an error (it fails the run with the message) rather than a silently
-        // dropped imaginary part or a 0.
         analysis_.setScalarLookup( [this]( const std::string& name ) -> double {
             const PHOENIX::ParamValue v = system_.resolveIdentifier( name );
             if ( const auto* r = std::get_if<Type::real>( &v ) ) return (double)*r;
@@ -356,11 +424,9 @@ bool SimulationSession::initializeSolver() {
         if ( !obs_err.empty() )
             PHOENIX::print::warn( "Analysis observable/tracker warning:\n" + obs_err );
 
-        // Off-thread analysis: the worker computes the O(N²) passes unlocked and
-        // commits under the display mutex (the same lock the GUI readers hold).
         worker_.setHandler( [this]( PHOENIX::Analysis::AnalysisBatch& batch ) {
             analysis_.compute( batch );
-            if ( !solver_ ) return; // stopped between submit and handler
+            if ( !solver_ ) return;
             std::lock_guard<std::mutex> lk( thread_state_.display_mutex );
             analysis_.commit( batch, [this]( const std::string& name, double value ) {
                 solver_->cache_map_scalar[name].push_back( (Type::real)value );
@@ -369,15 +435,8 @@ bool SimulationSession::initializeSolver() {
         worker_.start();
         PHOENIX::print::info( "Output/analysis worker started" );
 
-        // M6.6: per-run sidecar, identity half. Written here (after the output
-        // directory was resolved and the solver exists) and refreshed at
-        // finish() with the outputs actually written. Best-effort: never fails
-        // the run.
         RunManifest::writeRunManifest( system_, solver_.get(), system_.filehandler.outputPath, false );
     } catch ( const std::exception& e ) {
-        // Never let a half-built solver escape: the failed construction may have
-        // taken device resources, and the caller's only contract is "false means
-        // there is no solver".
         solver_.reset();
         error_  = e.what();
         state_  = State::Failed;
@@ -391,8 +450,6 @@ bool SimulationSession::initializeSolver() {
     return true;
 }
 
-// Solver worker thread: advances the simulation, applies timeline events, and
-// publishes display state under the pause/stop handshake with the GUI thread.
 void SimulationSession::solverThreadFunc( int cuda_device ) {
     PHOENIX::Solver&            solver = *solver_;
     PHOENIX::SystemParameters&  system = system_;
@@ -402,11 +459,6 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
 
     double complete_duration = 0.0;
 
-    // Per-channel output/measurement clocks. Each channel keeps its own
-    // last-served markers; every outer pass runs to the EARLIEST due boundary
-    // (so a batched replay still lands exactly on the tightest ps/it channel)
-    // and then services every channel that is due. Seeded from the current
-    // state so a resumed run schedules relative to where it starts.
     struct ChannelClock {
         PHOENIX::Type::real   last_t      = 0.0;
         PHOENIX::Type::uint32 last_iter   = 0;
@@ -418,9 +470,6 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
         c.last_iter = system.iteration;
     }
 
-    // Active wall time accumulated before the current pass. Paused and
-    // idle-between-passes time is excluded, so a wall-clock channel is never
-    // consumed by a pause.
     double                                 active_wall = 0.0;
     std::chrono::steady_clock::time_point  pass_start  = std::chrono::steady_clock::now();
 
@@ -447,10 +496,6 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
         clocks[i].last_active = now_active;
     };
 
-    // Wall clock for the run. The first COMPLETED output step pays the first-use
-    // JIT compilation and warm-up; it is measured as PREPARATION and excluded
-    // from the steady-state clock the progress rate and ETA come from, so the
-    // reported speed no longer ramps as that one-time cost is amortised.
     const auto run_start    = std::chrono::steady_clock::now();
     auto       steady_start = run_start; ///< steady-state wall origin
     double     steady_t_sim = 0.0;       ///< simulation time at that origin
@@ -458,10 +503,6 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
     bool       steady_started = false;
 
     try {
-    // The integration loop owns the CPU: silence Debug/Trace for its whole
-    // duration so verbose logging can never spam the per-iteration path.
-    // Info/Warn/Error still flow (output milestones, the live block). One
-    // summary line reports how many verbose lines were dropped when it exits.
     PHOENIX::print::QuietScope quiet;
     while ( system.p.t < system.t_max && !st.stop.load() ) {
         {
@@ -478,13 +519,6 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
         {
             bool force_fixed_time_step = false;
 
-            // Earliest ps/it boundary across every enabled channel, so a batched
-            // replay lands exactly on the tightest one. A wall-clock channel
-            // cannot be predicted, so it sets no boundary and is checked per
-            // batch (overshooting by at most one batch). A ps boundary is only
-            // landed exactly (one shortened step) when its cadence asked for it
-            // (`--output every <X> ps exactly`); otherwise the run may overshoot
-            // the boundary by up to one step.
             double    next_time = 0.0; bool have_time = false;
             bool      next_time_exact = false;
             long long next_iter = -1;  bool have_iter = false;
@@ -508,11 +542,6 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
 
             for ( ;; ) {
                 if ( system.p.t >= system.t_max || st.stop.load() ) break;
-                // Honour a pause request between steps, not only at the top of
-                // the outer pass: a pass can otherwise run for a whole output
-                // cadence (up to the wall-clock GUI interval), which is long
-                // enough for the GUI's pause handshake to time out and mutate
-                // matrices while this thread is still iterating.
                 if ( st.paused.load() ) break;
                 const double now_active = active_wall +
                     std::chrono::duration<double>( std::chrono::steady_clock::now() - pass_start ).count();
@@ -522,9 +551,6 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                 if ( any_due ) break;
 
                 auto dt = system.p.dt;
-                // Only land exactly when the boundary's cadence asked for it;
-                // otherwise let the step run its full length and service the
-                // channel at the first step that reaches/passes the boundary.
                 if ( have_time && next_time_exact && system.p.t + system.p.dt > next_time ) {
                     auto next_dt = next_time - system.p.t;
                     if ( next_dt > 0 ) { system.p.dt = next_dt; force_fixed_time_step = true; }
@@ -532,25 +558,13 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                 auto result = solver.iterate( force_fixed_time_step );
                 if ( force_fixed_time_step ) { force_fixed_time_step = false; system.p.dt = dt; }
 
-                // Apply timeline events matching current simulation time.
-                // Runs for BOTH a --timeline file AND live-recorded events (the
-                // shared system.timeline is written by the GUI recorder). peek()
-                // returns nullopt when empty, so this is a cheap no-op otherwise.
                 {
                     auto& tl = system.timeline;
                     while ( auto ev = tl.peek() ) {
                         if ( system.p.t < ev->sim_time + tl.time_offset ) break;
-                        // Live-recorded events were already applied when recorded
-                        // (applied == true), so skip them but keep advancing so the
-                        // cursor tracks replay position for reset().
                         if ( !ev->applied ) {
                             PHOENIX::applyTimelineEvent( system, *ev );
                             tl.markCurrentApplied();
-                            // A timeline change can flip a guard (e.g. a
-                            // stochastic_amplitude / envelope event). Headless:
-                            // reconcile inline. Rendering: defer to the GUI
-                            // thread, which reallocates under a solver pause so
-                            // the panels' cached device pointers stay valid.
                             if ( system.disableRender ) {
                                 solver.refreshGuardsAndReconcile();
                             } else {
@@ -571,37 +585,21 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                 const double now_active = active_wall +
                     std::chrono::duration<double>( std::chrono::steady_clock::now() - pass_start ).count();
                 bool serviced_any = false;
-                // Filled under the display lock (device reads + snapshot), then
-                // handed to the worker OUTSIDE it so the worker never contends for
-                // the lock while the solver still holds it.
-                PHOENIX::Analysis::AnalysisBatch worker_batch;
+                PHOENIX::Analysis::AnalysisBatch worker_batch; ///< filled locked, submitted unlocked
                 {
                     std::lock_guard<std::mutex> lk( st.display_mutex );
-                    // Fixed order so a later channel reads fresh data: gui ->
-                    // stats -> points -> cuts -> history.
                     if ( channel_due( PHOENIX::OutputChannel::Gui, now_active ) ) {
                         if ( !system.disableRender ) {
                             solver.syncDisplayMatrices();
-                            // Tell the GUI the host mirrors now hold a new
-                            // frame, so it rebuilds each panel texture once
-                            // here instead of on every rendered frame.
                             st.display_mirror_serial.fetch_add( 1, std::memory_order_release );
                         }
                         advance_channel( PHOENIX::OutputChannel::Gui, now_active );
                         serviced_any = true;
                     }
                     if ( channel_due( PHOENIX::OutputChannel::Stats, now_active ) ) {
-                        // cacheValues() runs device reductions + a readback and
-                        // only feeds scalar.txt; skip it unless the scalar series
-                        // is actually being written.
                         if ( system.scalarOutputSelected() )
                             solver.cacheValues();
-                        // No-op when no stats are registered (e.g. GUI-only tracks).
                         analysis_.sampleStats( system.p.t );
-                        // Observables/topology/mode: device reads + snapshot here,
-                        // the O(N²) CPU passes on the output worker. Scalar-key
-                        // observables append to the solver's scalar series at
-                        // commit, row-aligned with cacheValues() (same tick count).
                         if ( analysis_.hasOffThreadWork() ) {
                             worker_batch.t = system.p.t;
                             analysis_.collectDue( worker_batch );
@@ -667,9 +665,6 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
         }
     }
     } catch ( const FatalError& ) {
-        // PHOENIX::fatal() already printed the pretty message; only record the
-        // failure so the run exits non-zero, without printing it twice. (The
-        // worker must not touch error_/state_: the owner thread reads them.)
         thread_failed_.store( true );
         st.stop.store( true );
     } catch ( const std::exception& e ) {
@@ -682,31 +677,21 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
         st.stop.store( true );
     }
 
-    // Terminal for every exit path, including both catch blocks: a GUI frame
-    // loop polls this to notice end-of-run without blocking in join().
     thread_done_.store( true );
 }
 
 void SimulationSession::startThread() {
-    // Precondition: initializeSolver() succeeded. Starting a thread without a
-    // solver would dereference a null unique_ptr in the worker body.
     if ( !solver_ ) return;
     thread_done_.store( false );
-    thread_failed_.store( false ); // a relaunch must not inherit a prior failure
+    thread_failed_.store( false );
     state_ = State::Running;
     PHOENIX::print::debug( "Simulation session starting on backend '" + system_.backend + "'" );
-    // Own the terminal for the run: the print module buffers logs into the
-    // live status block (or emits milestone lines) until finishCMD/endcli.
     PHOENIX::print::begincli();
     thread_ = std::thread( &SimulationSession::solverThreadFunc, this, system_.cuda_device );
 }
 
 void SimulationSession::join() {
     if ( thread_.joinable() ) thread_.join();
-    // state_ is a plain member, so it is only ever written from the thread that
-    // owns the session -- the worker sets the atomic thread_done_/thread_failed_
-    // flags instead, and they are folded in here (after the join, which is the
-    // happens-before edge for the worker's writes).
     if ( thread_failed_.load() )
         state_ = State::Failed;
     else if ( state_ == State::Running )
@@ -718,9 +703,6 @@ bool SimulationSession::threadFinished() const {
 }
 
 void SimulationSession::halt() {
-    // Signal, then wake the worker: it may be blocked in the pause handshake's
-    // condition variable, where the stop flag alone would never reach it.
-    // The solver stays alive on purpose — finish() still needs it for finalize().
     thread_state_.stop.store( true );
     thread_state_.pause_cv.notify_all();
     join();
@@ -730,20 +712,10 @@ void SimulationSession::stop() {
     PHOENIX::print::trace( "SimulationSession::stop: halting and releasing the solver" );
     halt();
 
-    // Stop the analysis worker BEFORE the solver is destroyed: its handler
-    // dereferences solver_->cache_map_scalar. stop() drains remaining batches
-    // first, so no sample is lost.
     worker_.stop();
 
-    // Join BEFORE destroying: the worker holds raw references to the solver and
-    // its matrices, so tearing the solver down under a still-running thread is a
-    // use-after-free. The JIT compile workers do not need a separate drain here
-    // -- KernelRuntime's concrete backend destructors call stopWorkers(), which
-    // joins them, and the runtime is destroyed with the Dispatcher the solver
-    // owns.
     solver_.reset();
 
-    // Idempotent: also covers the destructor path, where finish() may not run.
     PHOENIX::print::endcli();
 }
 
@@ -769,17 +741,10 @@ void SimulationSession::finish() {
     if ( !solver_ ) return;
     PHOENIX::print::trace( "SimulationSession::finish begin" );
 
-    // The worker may still hold the last batches' observable/topology/mode
-    // results (and their scalar-key pushes). Drain it before finalize() flushes
-    // cacheToFiles(), so every accumulated column is complete.
     worker_.drain();
     PHOENIX::print::info( "Output/analysis worker: " + std::to_string( worker_.completed() )
                           + " batch(es) processed, " + std::to_string( worker_.dropped() ) + " coalesced" );
 
-    // Auto-dump benchmark results at simulation end. Covers both
-    // headless --benchmark runs and GUI runs that reach t_max. Output goes to the
-    // benchmark's path override (absolute), or <--path>/benchmarks/ by default.
-    // Skipped when the run was aborted early.
     if ( system_.benchmark.enabled && system_.p.t >= system_.t_max ) {
         const std::string out_dir = system_.benchmark.path.empty()
                                         ? system_.filehandler.outputPath + "benchmarks/"
@@ -803,17 +768,11 @@ void SimulationSession::finish() {
     system_.finishCMD();
     solver_->finalize();
 
-    // A failed matrix/table write is data loss, not a cosmetic problem: mark
-    // the run failed so the process exits non-zero (and a --runs batch aborts
-    // instead of reporting success with a 0-byte output file).
     if ( system_.filehandler.hadWriteError() ) {
         state_ = State::Failed;
         error_ = "matrix output failed: " + system_.filehandler.firstWriteError();
     }
 
-    // Headless analysis: write every accumulated series / spectrum / kymograph /
-    // stats table to <outputPath>/analysis/. Runs after finalize so the solver is
-    // still alive but idle; the engine only reads the matrices it already synced.
     if ( system_.analysis_requested && !system_.outputDisabled() ) {
         const size_t written = analysis_.finish( system_.filehandler.outputPath );
         if ( written > 0 )
@@ -821,19 +780,12 @@ void SimulationSession::finish() {
                 + system_.filehandler.outputPath + "analysis/" );
     }
 
-    // M6.6: refresh the per-run manifest with the outputs that actually landed
-    // (matrices/scalars/analysis/history). Best-effort.
     RunManifest::writeRunManifest( system_, solver_.get(), system_.filehandler.outputPath, true );
 
     system_.printSummary( PHOENIX::TimeIt::getTimes(), PHOENIX::TimeIt::getTimesTotal() );
-    // `--output never` means no files at all, times.txt included.
     if ( !system_.outputDisabled() )
         PHOENIX::TimeIt::toFile( system_.filehandler.getFile( "times", "txt" ) );
 
-    // End-of-run .phoenix project save. The solver is still alive so the
-    // live matrices + RNG position can be gathered; the run thread has joined.
-    // The GUI's extras hook (setProjectExportExtras) attaches layout/snapshots/
-    // timeline for a Full archive; headless has none.
     if ( save_on_finish_ ) {
         PHOENIX::PhoenixSaveData data;
         std::string              err;
@@ -856,4 +808,4 @@ void SimulationSession::finish() {
     PHOENIX::print::trace( "SimulationSession::finish complete" );
 }
 
-} // namespace PHOENIX
+}

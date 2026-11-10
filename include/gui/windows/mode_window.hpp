@@ -4,10 +4,8 @@
  * @file mode_window.hpp
  * @brief Mode-projection window: overlap of a state matrix with a reference mode.
  *
- * The reference mode can come from a matrix file, a matrix built in the envelope
- * editor (saved into the workspace), a saved snapshot, the live state, or a
- * recorded history frame. The engine accumulates the complex overlap and
- * population over time.
+ * The reference mode comes from a matrix file, a matrix built in the envelope editor,
+ * a saved snapshot, the live state, or a recorded history frame.
  */
 
 #ifdef SFML_RENDER
@@ -22,21 +20,32 @@ namespace PHOENIX::Gui {
 
 struct GuiContext;
 
-constexpr const char* kModeWindowId = "Mode##mode";
+constexpr const char* kModeWindowId = "Mode##mode"; ///< TODO
 
+/**
+ * @brief TODO
+ */
 class ModeWindow {
    public:
     bool open = false; ///< whether the window is shown
 
-    /** @brief Render one frame (no-op when closed). */
+    /**
+     * @brief Draws the source group, the track list and the overlap plots.
+     * A reference saved from an envelope editor arrives through
+     * `ctx.saved_mode_reference` and is cleared on the frame it is consumed, so the
+     * field never outlives the form it seeds. In-memory sources are captured into
+     * `preview_` as well as handed to the engine, so the thumbnail shows the exact
+     * matrix that was added.
+     * @param[in,out] ctx [GuiContext&] TODO
+     */
     void render( GuiContext& ctx );
 
    private:
     int  matrix_ = 0; ///< state matrix to project
     int  source_ = 0; ///< 0=file 1=built 2=snapshot 3=live 4=history
-    char ref_path_[512] = "";
-    char tag_[64]       = "";
-    int  selected_      = 0;
+    char ref_path_[512] = ""; ///< TODO
+    char tag_[64]       = ""; ///< TODO
+    int  selected_      = 0; ///< TODO
 
     int snap_idx_ = 0;                            ///< snapshot list index
     int snap_key_idx_ = 0;                        ///< snapshot state-component index
@@ -46,22 +55,46 @@ class ModeWindow {
     std::string status_;            ///< last add status
     float       results_h_ = 280.f; ///< draggable height of the results pane (px)
 
-    /** @brief Parsed reference preview (file / built / snapshot / live / history). */
-    PHOENIX::Output::MatrixData preview_;
-    bool        preview_valid_ = false;
+    PHOENIX::Output::MatrixData preview_; ///< Parsed reference preview (file / built / snapshot / live / history).
+    bool        preview_valid_ = false; ///< TODO
     std::string preview_key_; ///< what preview_ currently holds (path or a tag)
-    std::string preview_error_;
+    std::string preview_error_; ///< TODO
 
     PHOENIX::Gui::HistoryIndex history_; ///< lazy index of the run's history frames
 
+    /**
+     * @brief Lists the tracks with a delete button per row.
+     * The row to remove is noted during the list pass and deleted once the list box
+     * is closed, so the store is never mutated while it is being read.
+     * @param[in,out] ctx [GuiContext&] TODO
+     */
     void renderList( GuiContext& ctx );
+    /**
+     * @brief Plots overlap and population for the selected track.
+     * The series are copied under the display lock and only the newest
+     * kMaxPlotSamples samples are plotted.
+     * @param[in,out] ctx [GuiContext&] TODO
+     */
     void renderResults( GuiContext& ctx );
+    /**
+     * @brief Loads @p path into the preview, recording the reason when it fails.
+     * @param[in] path [const std::string&] TODO
+     */
     void refreshPreviewFromFile( const std::string& path );
 
-    /** @brief Fill @p out from the active source. Returns false + @p err on failure. */
+    /**
+     * @brief Fill @p out from the active source. Returns false + @p err on failure.
+     * A snapshot that only exists on disk is loaded into RAM on demand, which is
+     * why that source needs a live run. The history index is scanned once and
+     * reused across calls.
+     * @param[in,out] ctx [GuiContext&] Context supplying the snapshot store, engine and file handler.
+     * @param[in,out] out [PHOENIX::Output::MatrixData&] Receives the reference; cleared first.
+     * @param[in,out] err [std::string&] Receives a user-facing reason when the build fails.
+     * @return [bool] false when the source could not produce a reference.
+     */
     bool buildReference( GuiContext& ctx, PHOENIX::Output::MatrixData& out, std::string& err );
 };
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

@@ -1,3 +1,8 @@
+/**
+ * @file system_units.cpp
+ * @brief Unit-aware parsing of CLI and system-parameter values.
+ */
+
 #include <cctype>
 #include <cstdlib>
 #include <stdexcept>
@@ -11,13 +16,20 @@
 namespace PHOENIX {
 
 namespace {
+
+/**
+ * @brief Strips leading and trailing whitespace.
+ * @param[in] s [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string trim( const std::string& s ) {
     std::size_t a = 0, b = s.size();
     while ( a < b && std::isspace( (unsigned char)s[a] ) ) ++a;
     while ( b > a && std::isspace( (unsigned char)s[b - 1] ) ) --b;
     return s.substr( a, b - a );
 }
-} // namespace
+
+}
 
 void SystemParameters::buildUnitSystem() {
     units_ = Units::UnitSystem();
@@ -62,8 +74,6 @@ Type::real SystemParameters::parseQuantityIn( const std::string& text, const std
     Units::UnitExpr expected;
     auto            parsed = units_.parse( expectedUnit, err );
     if ( !parsed ) {
-        // An unparseable declared unit (a legacy annotation) must never reject a
-        // valid run: fall back to the number-only parse.
         return (Type::real)std::strtod( text.c_str(), nullptr );
     }
     expected = *parsed;
@@ -108,4 +118,4 @@ ParamValue SystemParameters::parseSystemParameterValue( const System::ParameterD
     }
 }
 
-} // namespace PHOENIX
+}

@@ -1,3 +1,8 @@
+/**
+ * @file bench_kernels.cpp
+ * @brief Isolated kernel benchmark: batch timing of the launch list one step produces.
+ */
+
 #include "bench_kernels.hpp"
 
 #include <algorithm>
@@ -13,7 +18,7 @@
 #include <vector>
 
 #ifdef PHOENIX_BACKEND_CUDA
-    #include <cuda_runtime.h> // the L2-capacity query in evictionBytes()
+    #include <cuda_runtime.h>
 #endif
 
 #include "backend/dispatcher.hpp"
@@ -31,49 +36,43 @@ namespace PHOENIX::BenchKernels {
 
 namespace {
 
+/**
+ * @brief A recorded launch: kernel key, bindings, launch shape and the labels it was issued under.
+ */
 using Captured = KernelRuntime::CapturedLaunch;
 
-// A batch of the same kernel runs cache-HOT: every launch after the first finds
-// its working set in L2. A real step does not look like that — the kernels around
-// this one evict it. So the cold column runs an eviction sweep between launches
-// and subtracts the sweep's own cost, measured the same way.
-//
-// The sweep reuses Family::BandwidthProbe (the existing STREAM-style copy) over a
-// buffer larger than L2, so there is no new kernel and no new DSL source.
-//
-// SUBTRACTION IS AN APPROXIMATION, and a noise-limited one. The pair
-// (evict, kernel) is not exactly (evict) + (kernel) run separately: the two can
-// overlap at the tail, and the eviction leaves the cache holding ITS lines rather
-// than merely empty. The sweep also costs more than most of these kernels, so
-// cold is a small difference between two larger numbers. The baseline is therefore
-// re-measured per kernel (see measureOne) and the spread of those baselines is
-// reported as the column's noise floor.
+/**
+ * @brief The cache-eviction sweep used for the cold column.
+ * A batch of one kernel runs cache-hot, which no real step does, so the cold column runs an
+ * eviction sweep between launches and subtracts the sweep's own cost measured the same way. The
+ * sweep reuses Family::BandwidthProbe, the existing STREAM-style copy, over a buffer larger than
+ * L2, so no new kernel or DSL source is needed. The subtraction is a noise-limited approximation:
+ * the pair can overlap at the tail, the sweep leaves its own lines resident rather than empty,
+ * and the sweep costs more than most kernels here, so cold is a small difference between two
+ * large numbers. That is why the baseline is re-measured per row instead of once.
+ */
 struct Evictor {
-    bool ready = false;
-    KernelRuntime::Key key;
-    KernelRuntime::MatrixBindings bindings;
-    LaunchShape shape;
-    std::unique_ptr<Buffer> in;
-    std::unique_ptr<Buffer> out;
+    bool ready = false; ///< TODO
+    KernelRuntime::Key key; ///< TODO
+    KernelRuntime::MatrixBindings bindings; ///< TODO
+    LaunchShape shape; ///< TODO
+    std::unique_ptr<Buffer> in; ///< TODO
+    std::unique_ptr<Buffer> out; ///< TODO
 };
 
-// Batch size for the cold measurements. Shared by the sweep-alone and the
-// combined-pair timings so the two subtract like for like: a different batch
-// would amortise the per-replay submit cost differently between them and put
-// that difference straight into the result. Larger than the sweep's natural
-// batch because averaging more pairs per replay is the only lever available
-// against the subtraction's noise.
-constexpr int kColdBatch = 8;
+constexpr int kColdBatch = 8; ///< Batch size for the cold measurements. @note The sweep-alone and the combined-pair timings share it so the two subtract like for like; a different batch would amortise the per-replay submit cost differently and leak that difference into the result.
 
-// Bytes to sweep: enough that the sweep itself cannot sit in L2.
+/**
+ * @brief Bytes the eviction sweep must touch to displace L2.
+ * The capacity query is CUDA's. A Vulkan run has no standard equivalent, so it takes the 64 MB
+ * fallback, which is larger than any consumer L2.
+ * @param[in] system [const SystemParameters&] TODO
+ * @return [std::size_t] The `flushmb` override, twice the device's reported L2, or 64 MB.
+ */
 std::size_t evictionBytes( const SystemParameters& system ) {
     if ( system.benchmark.kernels.flushmb > 0 )
         return std::size_t( system.benchmark.kernels.flushmb ) * 1024 * 1024;
 
-    // 2x the device's L2 so a full sweep certainly displaces it. The query is
-    // CUDA's; a Vulkan run has no standard equivalent, and on the machines this
-    // targets it names the same physical device anyway. When it fails or the
-    // backend is not CUDA, 64 MB is larger than any consumer L2 by a wide margin.
     int l2_bytes = 0;
 #ifdef PHOENIX_BACKEND_CUDA
     if ( cudaDeviceGetAttribute( &l2_bytes, cudaDevAttrL2CacheSize, system.cuda_device ) == cudaSuccess && l2_bytes > 0 )
@@ -83,6 +82,13 @@ std::size_t evictionBytes( const SystemParameters& system ) {
     return 64ull * 1024 * 1024;
 }
 
+/**
+ * @brief Builds the eviction sweep for the run's precision, or leaves it not-ready.
+ * @param[in,out] solver [Solver&] TODO
+ * @param[in] system [const SystemParameters&] TODO
+ * @return [Evictor] A not-ready evictor when any step throws; the cold column is then disabled with a
+ * warning instead of failing the mode.
+ */
 Evictor makeEvictor( Solver& solver, const SystemParameters& system ) {
     Evictor ev;
     try {
@@ -117,6 +123,11 @@ Evictor makeEvictor( Solver& solver, const SystemParameters& system ) {
     return ev;
 }
 
+/**
+ * @brief The `--benchmark kernels` warm-up, batch and rep counts.
+ * @param[in] system [const SystemParameters&] TODO
+ * @return [KernelTiming::Options] TODO
+ */
 KernelTiming::Options timingOptions( const SystemParameters& system ) {
     KernelTiming::Options opts;
     opts.warmup = system.benchmark.kernels.warmup;
@@ -125,11 +136,21 @@ KernelTiming::Options timingOptions( const SystemParameters& system ) {
     return opts;
 }
 
-// Measures `record` hot, and (when the evictor is ready) cold.
-//
-// `baseline_out` receives the eviction sweep's cost as measured FOR THIS ROW.
-// The caller uses the spread of those across rows as the cold column's noise
-// floor, which is the only honest way to report how much of the column is real.
+/**
+ * @brief Measures one row hot and, when the evictor is ready, cold.
+ * The sweep is re-measured immediately before each pair rather than reused from the evictor's
+ * construction. Because cold is a small difference between two large numbers, a single
+ * setup-time baseline let clock and thermal drift put ±100% scatter on kernels whose traffic is
+ * identical; one extra measurement per row removes that term. A cold median below the sweep's
+ * jitter is clamped to 0.01 us so the report never shows a negative time.
+ * @param[in,out] disp [Dispatcher&] TODO
+ * @param[in] system [const SystemParameters&] TODO
+ * @param[in] ev [const Evictor&] TODO
+ * @param[in] record [const std::function<void( StreamHandle )>&] The launch sequence to time; it is issued through the supplied stream handle.
+ * @param[in,out] row [Row&] TODO
+ * @param[in,out] baseline_out [double*] Receives this row's eviction-sweep cost, whose spread across rows becomes
+ * the cold column's noise floor.
+ */
 void measureOne( Dispatcher& disp, const SystemParameters& system, const Evictor& ev,
               const std::function<void( StreamHandle )>& record, Row& row, double* baseline_out = nullptr ) {
     const KernelTiming::Options opts = timingOptions( system );
@@ -138,19 +159,9 @@ void measureOne( Dispatcher& disp, const SystemParameters& system, const Evictor
     if ( !system.benchmark.kernels.cold || !ev.ready ) return;
 
     KernelRuntime& jit = disp.jit();
-    // Same batch as the sweep-alone measurement — see kColdBatch.
     KernelTiming::Options cold_opts = opts;
     cold_opts.batch = kColdBatch;
 
-    // Re-measure the sweep IMMEDIATELY before the pair, rather than reusing the
-    // one taken when the evictor was built.
-    //
-    // The sweep costs more than most of these kernels, so cold is a small
-    // difference between two larger numbers and any drift between the two goes
-    // straight into the answer. With a single setup-time baseline, clock and
-    // thermal drift over the course of a run produced ±100% scatter across
-    // kernels that are byte-for-byte identical in traffic. A contemporaneous
-    // baseline costs one extra measurement per kernel and removes that term.
     const KernelTiming::Sample alone = disp.timeBatched(
         [&]( StreamHandle s ) { jit.launch( ev.key, ev.bindings, 0, ev.shape, "kernbench_evict", 0, s ); }, cold_opts );
     if ( !alone.valid() ) return;
@@ -165,14 +176,22 @@ void measureOne( Dispatcher& disp, const SystemParameters& system, const Evictor
 
     if ( !combined.valid() ) return;
     row.cold.launches = combined.launches;
-    // Clamp at a small positive value: a kernel far cheaper than the sweep's own
-    // run-to-run jitter can land below it, and a negative "time" in the report
-    // would be worse than an obviously-tiny one.
     row.cold.median_us = std::max( 0.01, combined.median_us - alone.median_us );
     row.cold.min_us = std::max( 0.0, combined.min_us - alone.median_us );
     row.cold.max_us = std::max( 0.0, combined.max_us - alone.median_us );
 }
 
+/**
+ * @brief Renders one report section.
+ * @param[in] title [const std::string&] TODO
+ * @param[in] rows [const std::vector<Row>&] TODO
+ * @param[in] cold_on [bool] TODO
+ * @param[in] peak_gbs [double] TODO
+ * @return [std::string] TODO
+ * @note A cold median at or below its hot one is flagged in the row rather than left for the
+ * reader to interpret: eviction cannot make a kernel faster, so it means the subtraction was
+ * swamped by the sweep's jitter.
+ */
 std::string sectionTable( const std::string& title, const std::vector<Row>& rows, bool cold_on, double peak_gbs ) {
     std::ostringstream ss;
     ss << "\n--- " << title << " ---\n";
@@ -205,9 +224,6 @@ std::string sectionTable( const std::string& title, const std::vector<Row>& rows
             ss << std::setw( 12 ) << "-" << std::setw( 15 ) << "-";
         }
         if ( !r.note.empty() ) ss << "  " << r.note;
-        // Cold below hot is physically impossible — evicting the cache cannot
-        // make a kernel faster. It means the subtraction was swamped, so say so
-        // rather than let the reader take the number at face value.
         if ( cold_on && r.cold.valid() && r.cold.median_us <= r.hot.median_us )
             ss << "  [cold within noise]";
         ss << "\n";
@@ -215,7 +231,7 @@ std::string sectionTable( const std::string& title, const std::vector<Row>& rows
     return ss.str();
 }
 
-} // namespace
+}
 
 double Results::hotStepTotalUs() const {
     double t = 0.0;
@@ -234,32 +250,14 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
     Results out;
 
     Solver* solver = &solver_ref;
-    // Caught HERE rather than left to the caller: one of the two callers is the
-    // GUI render loop, where an escaping exception takes the window down mid-frame.
-    // A partial Results is a usable outcome — whatever sections completed are
-    // still valid measurements.
     try {
         Dispatcher& disp = solver->dispatcher();
         KernelRuntime& jit = disp.jit();
 
-        // Rather than rebuilding bindings per kernel family by hand (which would
-        // drift from the solver the first time a verb changed), arm the capture
-        // sink and take one ordinary step. What comes back is exactly what a step
-        // launches: the right kernels, bindings, shapes and baked feature flags for
-        // THIS runstring.
-        //
-        // invalidate() must come FIRST. solverSequence only walks the verb sequence
-        // when it (re-)records the plan; once a plan exists it replays it, and a
-        // replay issues no launch() calls at all — so with a plan already recorded
-        // the sink would capture nothing.
         disp.invalidate();
 
         std::vector<Captured> captured;
         jit.beginLaunchCapture( &captured );
-        // `--benchmark kernels` never produces physics, and `--tmax 0` is a
-        // legal way to say "do not simulate" in this mode. Solver::iterate()
-        // declines to step once t >= t_max, so give it one step of headroom for
-        // the capture only and restore the user's value afterwards.
         const Type::real saved_tmax = solver->system.t_max;
         if ( !( solver->system.p.t < saved_tmax ) )
             solver->system.t_max = solver->system.p.t + ( solver->system.p.dt > 0 ? solver->system.p.dt : 1.0 );
@@ -273,9 +271,6 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
             return out;
         }
 
-        // Collapse by label. A kernel launched once per subgrid appears once per
-        // subgrid; they are the same kernel on different data, so one is
-        // measured and the count is carried as launches_per_step.
         std::vector<std::string> order;
         std::map<std::string, int> counts;
         std::map<std::string, const Captured*> representative;
@@ -297,10 +292,6 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
             PHOENIX::print::warn( "Cold column disabled (evictor unavailable)" );
         out.cold_available = cfg.cold && evictor.ready;
 
-        // Every per-row eviction baseline, collected as they are measured. Their
-        // SPREAD is the cold column's resolution: the sweep is subtracted from
-        // each pair, so however much that baseline moves between rows is error
-        // the column cannot see through.
         std::vector<double> baselines;
         const auto noteBaseline = [&baselines]( double b ) {
             if ( b > 0.0 ) baselines.push_back( b );
@@ -315,7 +306,7 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
             row.section = "step";
             row.name = label;
             row.launches_per_step = counts[label];
-            row.cost_keys = { label }; // captured labels ARE the store keys
+            row.cost_keys = { label };
             double baseline = 0.0;
             measureOne( disp, system, evictor, [&]( StreamHandle s ) { jit.replayCaptured( c, s ); }, row, &baseline );
             noteBaseline( baseline );
@@ -323,10 +314,6 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
             step_rows.push_back( std::move( row ) );
         }
 
-        // The sum kernel's cost grows with the number of K terms it folds, and that
-        // is what an iterator's order buys or costs. Key::weights is a RUNTIME field,
-        // so orders the current --solver scheme never uses can still be synthesized from
-        // a captured descriptor by varying it.
         std::vector<Row>& sweep_rows = out.sweep;
         const Captured* sum_template = nullptr;
         for ( const auto& c : captured )
@@ -337,21 +324,14 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
             out.iterator_sum_order = used_order;
             const int max_order = cfg.maxorder > 0 ? cfg.maxorder : int( solver->maximum_k_used() );
             for ( int n = 1; n <= max_order; ++n ) {
-                Captured c = *sum_template; // copy: bindings and shape are reused as-is
+                Captured c = *sum_template;
                 c.key.weights.assign( size_t( n ), 1.0 );
                 c.key.stage = n;
-                // Re-declare the K binding for the order being measured. The
-                // captured template was bound for the run's own order (one stage
-                // for an RK4 intermediate sum), so leaving it would have the
-                // higher orders index past their declared range — and the byte
-                // count would keep reporting the template's traffic.
                 const size_t stage_stride = size_t( system.p.subgrid_N2_with_halo );
                 auto kbind = c.matrices.find( "k" );
                 if ( kbind != c.matrices.end() ) kbind->second.count = size_t( n ) * stage_stride;
                 c.prefix = "sum_order";
                 c.label_index = Type::uint32( n );
-                // The cost store is keyed by prefix+label_index, which is what
-                // launch() publishes under — not by the display name.
                 c.label = c.prefix + std::to_string( n );
                 const std::string cost_key = c.label;
 
@@ -367,33 +347,21 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
                     noteBaseline( baseline );
                     sweep_rows.push_back( std::move( row ) );
                 } catch ( const std::exception& e ) {
-                    // An order beyond what the run's K matrices can feed is a
-                    // legitimate stop, not a failure of the whole mode: the
-                    // captured bindings carry the real K array, sized for this
-                    // iterator's k_max.
                     PHOENIX::print::warn( "  sum order " + std::to_string( n ) + " skipped: " + e.what() );
                     break;
                 }
             }
         }
 
-        // Not reachable by capturing one step: reductions run on output and adaptive
-        // steps, not every step. Driven directly, reusing the same Reduce::makePlan
-        // the dispatcher's own reduce verbs use.
         std::vector<Row>& reduce_rows = out.reduce;
         try {
             if ( solver->matrix.components().empty() )
                 throw std::runtime_error( "system declares no state component" );
             auto& wf = *solver->matrix.components().front().current;
-            // One subgrid's worth, which is what is contiguous at getDevicePtr():
-            // the wavefunction is stored per subgrid with halo, so a full-grid
-            // count would run off the end of subgrid 0 whenever --solver subgrid > 1.
             const Type::uint32 count = Type::uint32( system.p.subgrid_N2_with_halo );
             const DSL::VectorType elem = wf.deviceElemType();
             auto scratch = disp.getBuffer( Reduce::scratchBytes( count ), BufferPersistence::PersistentDevice, "kernbench_reduce" );
             void* partials = reinterpret_cast<void*>( scratch->deviceAddress() );
-            // getDevicePtr() hands back the device ADDRESS, not Buffer::devicePtr()
-            // (which is null by design on Vulkan) — see device_matrix.hpp.
             void* data = wf.getDevicePtr();
             if ( !data ) throw std::runtime_error( "wavefunction has no device allocation" );
 
@@ -412,11 +380,6 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
                 fm.emplace( "partials", DSL::SlangBuffer{ partials, plan.partial_count } );
                 fm.emplace( "out", DSL::SlangBuffer{ partials, plan.partial_count } );
 
-                // Distinct prefixes per pass. KernelCostStore::record OVERWRITES
-                // by name, so launching both under one prefix would leave only
-                // the second pass's byte count — and pass 2 folds a handful of
-                // partials while pass 1 sweeps the whole grid, so the surviving
-                // number would understate the traffic by orders of magnitude.
                 const std::string base = k.kind == Reduce::Kind::Extrema ? "extrema" : "reduce";
                 const std::string p1 = base + "_p1_" + k.name;
                 const std::string p2 = base + "_p2_" + k.name;
@@ -425,7 +388,6 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
                 row.section = "reduce";
                 row.name = k.name;
                 row.note = "both passes";
-                // Both passes are timed together, so the traffic is both passes'.
                 row.cost_keys = { p1, p2 };
                 double baseline = 0.0;
                 measureOne( disp, system, evictor,
@@ -441,9 +403,6 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
             PHOENIX::print::warn( std::string( "Reduction section skipped: " ) + e.what() );
         }
 
-        // Now, not earlier: a kernel variant publishes its byte count the first time
-        // it is LAUNCHED, so the sweep orders and the reduction passes only exist in
-        // the store once the measurements above have run.
         {
             const auto costs = KernelCostStore::snapshot();
             const auto resolve = [&]( std::vector<Row>& rows ) {
@@ -461,8 +420,6 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
             resolve( reduce_rows );
         }
 
-        // The cold column can only resolve differences larger than how much the
-        // eviction sweep itself moved between rows.
         if ( baselines.size() > 1 ) {
             const auto mm = std::minmax_element( baselines.begin(), baselines.end() );
             out.cold_noise_floor_us = *mm.second - *mm.first;
@@ -507,7 +464,6 @@ std::string formatReport( const Results& results, const SystemParameters& system
         report << sectionTable( "Summation order sweep", results.sweep, results.cold_available, peak_gbs );
         report << sectionTable( "Reductions", results.reduce, results.cold_available, peak_gbs );
 
-        // The headline cross-check: what one step's kernels cost, isolated.
         const double hot_step = results.hotStepTotalUs();
         const double cold_step = results.coldStepTotalUs();
         report << "\n--- Per-step totals (step kernels only) ---\n";
@@ -535,8 +491,14 @@ std::string formatReport( const Results& results, const SystemParameters& system
 
 namespace {
 
-// Appends every row to the tracking CSV, so a kernel can be followed across
-// commits. Best-effort: losing the CSV must not lose the run.
+/**
+ * @brief Appends every row to the cross-commit tracking CSV.
+ * @param[in] out_dir [const std::string&] TODO
+ * @param[in] run_id [const std::string&] TODO
+ * @param[in] results [const Results&] TODO
+ * @param[in] meta [const BenchmarkExport::Metadata&] TODO
+ * @note Best-effort by design: losing the CSV must not lose the run.
+ */
 void appendCsv( const std::string& out_dir, const std::string& run_id, const Results& results,
                 const BenchmarkExport::Metadata& meta ) {
     const std::string csv_path = out_dir + "kernel_bench.csv";
@@ -561,16 +523,11 @@ void appendCsv( const std::string& out_dir, const std::string& run_id, const Res
     emit( results.reduce );
 }
 
-} // namespace
+}
 
 int run( SystemParameters& system ) {
     PHOENIX::print::warn( "Isolated kernel benchmark — does not simulate; results are discarded." );
 
-    // Plan batching must be OFF here: with `--solver batch auto` the captured
-    // "step" is a whole PLAN (up to 16 steps), so `n/step` would report the plan
-    // length and every per-step total would be off by that factor. The launch
-    // count is the measurement's denominator, so it is forced rather than left
-    // to a flag the user has to remember.
     if ( system.batch_mode != BatchMode::Off ) {
         PHOENIX::print::info( "Kernel benchmark: plan batching disabled for the measurement (one plan = one step)." );
         system.batch_mode = BatchMode::Off;
@@ -612,4 +569,4 @@ int run( SystemParameters& system ) {
     }
 }
 
-} // namespace PHOENIX::BenchKernels
+}

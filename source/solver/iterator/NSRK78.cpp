@@ -1,3 +1,8 @@
+/**
+ * @file NSRK78.cpp
+ * @brief Nullspace Runge-Kutta 13-stage 8(7) tableau and its solver registration.
+ */
+
 #include "solver/iterator/nsrk78.cuh"
 #include "solver/solver_factory.hpp"
 
@@ -33,7 +38,6 @@ NSRK78::NSRK78( SystemParameters& system ) : Solver( system ) {
     spec.tableau.b = { 4241.0 / 88200.0, 0.0, 0.0, 0.0, 0.0, 9946.0 / 23205.0, -10449.0 / 1925.0,
                        415449.0 / 1573075.0, -2025.0 / 5096.0, 48828125.0 / 44900856.0,
                        48828125.0 / 9843561.0, 463.0 / 12600.0, 0.0 };
-    // b_hat chosen so errorRow() reproduces this scheme's error estimate exactly.
     spec.tableau.b_hat = {
         3799.0 / 79800.0,
         0.0, 0.0, 0.0, 0.0,
@@ -54,4 +58,4 @@ NSRK78::NSRK78( SystemParameters& system ) : Solver( system ) {
 
 REGISTER_SOLVER( "NSRK78", NSRK78, true, "Nullspace RK 13-stage 8th order" );
 
-} // namespace PHOENIX
+}

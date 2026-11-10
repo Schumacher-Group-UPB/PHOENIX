@@ -1,21 +1,24 @@
 #pragma once
-#include "solver/solver.hpp"
 
 /**
  * @file rule38.cuh
  * @brief Fixed-step 3/8-rule 4th-order Runge-Kutta stepper.
  */
 
+#include "solver/solver.hpp"
+
 namespace PHOENIX {
 
-/** @brief Fixed-step 3/8-rule 4th-order stepper. */
+/**
+ * @brief Fixed-step 3/8-rule 4th-order stepper.
+ */
 class Rule38 : public Solver {
    public:
     /**
-     * @brief Construct the stepper.
-     * @param system  the run's parameters.
+     * @brief Constructs the stepper; @p system carries the run's parameters.
+     * @param[in,out] system [SystemParameters&] TODO
      */
     Rule38( SystemParameters& system );
 };
 
-} // namespace PHOENIX
+}

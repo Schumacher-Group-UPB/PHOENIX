@@ -1,31 +1,36 @@
 #pragma once
-#include "solver/solver.hpp"
 
 /**
  * @file runge_kutta.cuh
  * @brief Classic fixed-step Runge-Kutta steppers (orders 3 and 4).
  */
 
+#include "solver/solver.hpp"
+
 namespace PHOENIX {
 
-/** @brief Fixed-step 3rd-order Runge-Kutta stepper. */
+/**
+ * @brief Fixed-step 3rd-order Runge-Kutta stepper.
+ */
 class RungeKutta3 : public Solver {
    public:
     /**
-     * @brief Construct the stepper.
-     * @param system  the run's parameters.
+     * @brief Constructs the stepper; @p system carries the run's parameters.
+     * @param[in,out] system [SystemParameters&] TODO
      */
     RungeKutta3( SystemParameters& system );
 };
 
-/** @brief Fixed-step 4th-order Runge-Kutta stepper. */
+/**
+ * @brief Fixed-step 4th-order Runge-Kutta stepper.
+ */
 class RungeKutta4 : public Solver {
    public:
     /**
-     * @brief Construct the stepper.
-     * @param system  the run's parameters.
+     * @brief Constructs the stepper; @p system carries the run's parameters.
+     * @param[in,out] system [SystemParameters&] TODO
      */
     RungeKutta4( SystemParameters& system );
 };
 
-} // namespace PHOENIX
+}

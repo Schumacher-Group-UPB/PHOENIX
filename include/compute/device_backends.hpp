@@ -6,35 +6,68 @@
  * @file device_backends.hpp
  * @brief Per-backend implementations of the Compute::Device queries.
  *
- * Internal to the device seam: only source/backend/device.cpp (which picks one)
- * and the backend .cpp files (which define them) include this. Consumers use
- * compute/device.hpp, which is why that header stays free of any per-backend
- * name. Each function here is defined in exactly one translation unit compiled
- * only when its PHOENIX_BACKEND_* macro is on, so an absent backend is a
- * link-time impossibility rather than a runtime branch.
+ * Internal to the device seam: each function is defined in one translation unit compiled only when
+ * its PHOENIX_BACKEND_* macro is on, so an absent backend is a link-time impossibility.
  */
 namespace PHOENIX::Compute::Device::Backends {
 
 #ifdef PHOENIX_BACKEND_CUDA
-/** @brief Number of CUDA devices visible to the process. */
+/**
+ * @brief Number of visible CUDA devices, or 0 when the runtime cannot be used.
+ * The runtime is never touched unless it loaded: on a Windows binary with delay-loaded imports that
+ * would turn enumeration into a load-time failure.
+ * @return [int] TODO
+ */
 int  cudaCount();
-/** @brief Description of CUDA device @p index. */
+/**
+ * @brief Description and detail rows for one CUDA device.
+ * The bandwidth row is the datasheet peak, not a measurement: the benchmark reports its own
+ * measured-copy figure separately and labels it as such.
+ * @param[in] index [int] TODO
+ * @return [Info] TODO
+ */
 Info cudaInfo( int index );
-/** @brief The CUDA device index a run would actually use for @p hint_index. */
+/**
+ * @brief The CUDA device index a run would actually use for @p hint_index.
+ * @param[in] hint_index [int] TODO
+ * @return [int] @p hint_index when it is in range, else 0, or -1 when there is no usable device.
+ * @note CUDA honours the index verbatim: no capability can disqualify a device the way Vulkan's
+ * bufferDeviceAddress can, so the fallback is device 0.
+ */
 int  cudaSelected( int hint_index );
-/** @brief Make CUDA device @p hint_index current (cudaSetDevice). */
+/**
+ * @brief Makes @p hint_index current; the --gpu validator has already clamped it.
+ * @param[in] hint_index [int] TODO
+ */
 void cudaSelect( int hint_index );
 #endif
 
 #ifdef PHOENIX_BACKEND_VULKAN
-/** @brief Number of Vulkan devices visible to the process. */
+/**
+ * @brief Number of Vulkan devices visible to the process.
+ * @return [int] TODO
+ */
 int  vulkanCount();
-/** @brief Description of Vulkan device @p index. */
+/**
+ * @brief Builds the capability report entry for one enumerated Vulkan device.
+ * The description is reused verbatim as the combo tooltip and as the capability
+ * report's one-liner, so it keeps the device class, the precision set and the
+ * buffer-device-address verdict that decides whether the device is usable at all.
+ * @param[in] index [int] TODO
+ * @return [Info] TODO
+ */
 Info vulkanInfo( int index );
-/** @brief The Vulkan device index a run would actually use for @p hint_index. */
+/**
+ * @brief The Vulkan device index a run would actually use for @p hint_index.
+ * @param[in] hint_index [int] Preferred device index from the command line.
+ * @return [int] TODO
+ */
 int  vulkanSelected( int hint_index );
-/** @brief Record @p hint_index as the Vulkan device for the process. */
+/**
+ * @brief No-op; the Vulkan context selects its device when it is created.
+ * @param[in] hint_index [int] TODO
+ */
 void vulkanSelect( int hint_index );
 #endif
 
-} // namespace PHOENIX::Compute::Device::Backends
+}

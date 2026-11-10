@@ -4,19 +4,10 @@
 
 /**
  * @file phoenix_theme.hpp
- * @brief PHOENIX GUI theme (the default custom dark style).
+ * @brief PHOENIX GUI theme: the default custom dark style.
  *
- * The style body was adapted from the custom "SHOWCASE_STYLE == 2" design of
- * modern_imgui.cpp; the showcase widgets and the alternative styles were
- * dropped. A compile-time switch (CMake option `THEME`) keeps the vendored
- * Adobe Spectrum theme available:
- *
- *   -DTHEME=PHOENIX   (default) -> PHOENIX_THEME_PHOENIX
- *   -DTHEME=spectrum            -> PHOENIX_THEME_SPECTRUM
- *
- * Must be called AFTER ImGui::SFML::Init() (or per-surface create) and before
- * the first frame. The style is stored per ImGui context, so every surface
- * applies it in its own create().
+ * A compile-time switch (CMake option `THEME`) selects this style or the vendored
+ * Adobe Spectrum one: -DTHEME=PHOENIX (default) or -DTHEME=spectrum.
  */
 
 #include "imgui.h"
@@ -27,7 +18,14 @@
 
 namespace PHOENIX::Gui {
 
-/** @brief Apply the compile-time-selected PHOENIX GUI theme to the current context. */
+/**
+ * @brief Applies the compile-time-selected GUI theme to the current context.
+ * Resets the whole ImGuiStyle first, so reapplying is safe.
+ * @param[in] scale [float] UI scale factor; zero or negative is treated as 1.
+ * @note Must be called after ImGui::SFML::Init() or surface creation and before
+ * the first frame. The style is stored per ImGui context, so every surface applies
+ * it in its own create().
+ */
 inline void applyGuiTheme( float scale = 1.0f ) {
 #if defined(PHOENIX_THEME_SPECTRUM)
     (void)scale;
@@ -38,7 +36,7 @@ inline void applyGuiTheme( float scale = 1.0f ) {
     const ImVec4 Green( 0.34f, 0.82f, 0.65f, 1.0f );
 
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    ImGui::GetStyle() = ImGuiStyle(); // Reset before scaling; safe to reapply.
+    ImGui::GetStyle() = ImGuiStyle();
     ImGui::StyleColorsDark();
 
     ImGuiStyle& s = ImGui::GetStyle();
@@ -100,6 +98,6 @@ inline void applyGuiTheme( float scale = 1.0f ) {
 #endif
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

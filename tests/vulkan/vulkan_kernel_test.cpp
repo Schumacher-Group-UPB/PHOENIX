@@ -1,23 +1,11 @@
-// PHOENIX_vulkan_kernel_test.
-//
-// The first test in which a PHOENIX DSL kernel actually EXECUTES on Vulkan.
-// It closes the loop the lower-level tests only set up:
-//
-//   DSL source -> emitKernel (the SAME emitter CUDA uses, no Vulkan skeleton)
-//              -> slangc -target spirv
-//              -> VkShaderModule + descriptor set layout from the reflection
-//              -> descriptor writes resolved through the allocation registry
-//              -> vkCmdDispatch
-//              -> read back and compare against the host computation
-//
-// Two shapes are covered on purpose, because they exercise the two different
-// binding forms slangc emits (see vk_kernel_layout.hpp):
-//   1. buffers + an `Arguments` scalar block  -> all storage-buffer descriptors,
-//      with the Arguments struct flattened into its own binding;
-//   2. a `& matrix*` pointer-array parameter  -> a buffer device address passed
-//      through a PUSH CONSTANT, which is how the halo kernels reach subgrids.
-//
-// Exit 0 on success, 1 on mismatch, 2 when the machine has no Vulkan device.
+/**
+ * @file vulkan_kernel_test.cpp
+ * @brief Executes DSL kernels on Vulkan, from source through SPIR-V to dispatch.
+ *
+ * Covers both binding forms slangc emits: storage buffers with a flattened Arguments
+ * struct, and a pointer array passed as a buffer device address in a push constant.
+ * Exits 2 when the machine has no Vulkan device.
+ */
 
 #include <algorithm>
 #include <cmath>
@@ -44,27 +32,33 @@ namespace {
 
 int failures = 0;
 
+/** @brief Records one check and counts a failure. */
 void check( bool condition, const std::string& what ) {
     std::cout << ( condition ? "  PASS  " : "  FAIL  " ) << what << std::endl;
     if ( !condition ) failures++;
 }
 
+/** @brief Strips the quotes a compile definition carries. */
 std::string unquote( std::string s ) {
     if ( s.size() >= 2 && s.front() == '"' && s.back() == '"' ) s = s.substr( 1, s.size() - 2 );
     return s;
 }
 
+/**
+ * @brief Builds a quiet toolchain rooted at the test scratch directory.
+ * @par Implementation
+ * The prelude is baked into the emitted source, so @c prelude_dir stays unset.
+ */
 PHOENIX::DSL::JitToolchain makeToolchain() {
     PHOENIX::DSL::JitToolchain t;
     t.slangc = unquote( PHOENIX_SLANGC );
-    // No prelude_dir: the prelude is baked into the emitted source (skeleton.cpp).
     t.work_dir = unquote( PHOENIX_TEST_DIR );
     t.quiet = true;
     std::filesystem::create_directories( t.work_dir );
     return t;
 }
 
-// A buffer plus the host mirror, to keep the test bodies short.
+/** @brief A Vulkan buffer with its host mirror, to keep the test bodies short. */
 struct DeviceVector {
     DeviceVector( PHOENIX::VK::Context& ctx, const std::vector<float>& initial, const char* name )
         : buffer( ctx, initial.size() * sizeof( float ), PHOENIX::BufferPersistence::PersistentBoth, name ),
@@ -85,8 +79,7 @@ struct DeviceVector {
     std::size_t count = 0;
 };
 
-// Builds the KernelArgList the launch path consumes, resolving each binding to
-// a device address exactly as the solver's runtime does.
+/** @brief Builds the KernelArgList the launch path consumes, resolving bindings by name. */
 PHOENIX::DSL::KernelArgList makeArgs( const PHOENIX::DSL::DslKernel& meta,
                                       const std::map<std::string, PHOENIX::DSL::SlangBuffer>& matrices,
                                       const std::map<PHOENIX::DSL::VectorType, PHOENIX::DSL::SlangBuffer>& vectors ) {
@@ -106,8 +99,9 @@ PHOENIX::DSL::KernelArgList makeArgs( const PHOENIX::DSL::DslKernel& meta,
         } );
 }
 
-} // namespace
+}
 
+/** @brief Runs a scalar and a pointer-array kernel from DSL source to dispatch. */
 int main() {
     if ( PHOENIX::VK::selectDevice() < 0 ) {
         std::cout << "no Vulkan device available — nothing to test" << std::endl;
@@ -121,8 +115,6 @@ int main() {
     const int n = 1024;
 
     {
-        // Whole-grid geometry: {count, 1, 0, 0, count} degenerates the skeleton's
-        // subgrid addressing to `i = tid` over `count` elements.
         const char* source = R"DSL(
 -- Input --
 src : float32 & matrix
@@ -158,7 +150,7 @@ dst : float32 & matrix
             PHOENIX::DSL::SlangBuffer{ reinterpret_cast<const void*>( scalars.address() ), 1, sizeof( float ) };
 
         PHOENIX::DSL::KernelArgList args = makeArgs( meta, matrices, vectors );
-        program->launch( PHOENIX::defaultLaunchShape( 256, n ), args, /*stream=*/nullptr );
+        program->launch( PHOENIX::defaultLaunchShape( 256, n ), args, nullptr );
 
         const std::vector<float> got = dst.read();
         double max_err = 0.0;
@@ -169,15 +161,12 @@ dst : float32 & matrix
         std::cout << "  scale kernel max |error| vs host: " << max_err << std::endl;
         check( max_err < 1e-4, "scalar kernel: every element matches the host computation" );
 
-        // Re-launching must reuse the cached descriptor set, not build a second.
         program->launch( PHOENIX::defaultLaunchShape( 256, n ), args, nullptr );
         const std::vector<float> again = dst.read();
         check( again == got, "scalar kernel: relaunch on the same bindings is stable" );
     }
 
     {
-        // `& matrix*` binds an array of per-subgrid base pointers. This is the
-        // halo kernels' shape, and the reason bufferDeviceAddress is required.
         const char* source = R"DSL(
 -- Input --
 slabs : float32 & matrix*
@@ -206,8 +195,7 @@ out : float32 & matrix
         DeviceVector slab_b( context, b, "vk_test_slab_b" );
         DeviceVector out( context, std::vector<float>( n, 0.0f ), "vk_test_ptr_out" );
 
-        // The pointer array itself lives in device memory: two device addresses.
-        std::vector<float> raw( 4, 0.0f ); // 2 addresses = 4 floats of storage
+        std::vector<float> raw( 4, 0.0f ); ///< 2 addresses = 4 floats of storage
         DeviceVector table( context, raw, "vk_test_ptr_table" );
         const std::uint64_t addresses[2] = { slab_a.address(), slab_b.address() };
         table.buffer.copyIn( 0, sizeof( addresses ), addresses );

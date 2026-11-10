@@ -1,3 +1,8 @@
+/**
+ * @file spectral_analysis.cpp
+ * @brief Point spectra, peak tracking and band statistics over time series.
+ */
+
 #include "analysis/spectral_analysis.hpp"
 
 #include <algorithm>
@@ -69,13 +74,13 @@ bool computePointSpectrum( const PointSeries& s, int hist_window, const Spectral
 }
 
 bool addPeakTrack( PeakTracker& tr, const SpectralPeak& peak ) {
-    if ( (int)tr.tracks.size() >= 8 ) return false; // per-point cap (kMaxTracks)
+    if ( (int)tr.tracks.size() >= 8 ) return false;
     PointPeakTrack t;
     t.id        = tr.next_id++;
     t.label     = "P" + std::to_string( t.id );
     t.last_freq = peak.freq;
     t.gap       = 0;
-    t.t.push_back( 0.f ); // filled by caller with the sample time
+    t.t.push_back( 0.f );
     t.freq.push_back( peak.freq );
     t.amp.push_back( peak.amplitude );
     t.fwhm.push_back( peak.fwhm );
@@ -144,7 +149,7 @@ std::map<int, std::vector<std::pair<float, float>>> PeakTracker::update(
                 if ( tr.alive && std::fabs( tr.last_freq - p.freq ) <= tol ) { followed = true; break; }
             if ( !followed ) {
                 if ( addPeakTrack( *this, p ) )
-                    tracks.back().t.back() = t; // seed the sample time
+                    tracks.back().t.back() = t;
             }
         }
     }
@@ -277,4 +282,4 @@ float modeSpacing( const PointSpectrum& spec, const SpectralConfig& cfg ) {
     return 0.f;
 }
 
-} // namespace PHOENIX::Analysis
+}

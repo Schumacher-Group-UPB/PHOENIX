@@ -1,20 +1,23 @@
 #pragma once
-#include "solver/solver.hpp"
 
 /**
  * @file midpoint.cuh
  * @brief Fixed-step midpoint Runge-Kutta stepper.
  */
 
+#include "solver/solver.hpp"
+
 namespace PHOENIX {
 
-/** @brief Fixed-step midpoint (2nd-order) stepper. */
+/**
+ * @brief Fixed-step midpoint (2nd-order) stepper.
+ */
 class MidPoint : public Solver {
    public:
     /**
-     * @brief Construct the stepper.
-     * @param system  the run's parameters.
+     * @brief Constructs the stepper; @p system carries the run's parameters.
+     * @param[in,out] system [SystemParameters&] TODO
      */
     MidPoint( SystemParameters& system );
 };
-} // namespace PHOENIX
+}

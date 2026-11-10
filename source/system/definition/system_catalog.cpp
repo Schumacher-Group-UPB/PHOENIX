@@ -1,3 +1,8 @@
+/**
+ * @file system_catalog.cpp
+ * @brief Seeds and maintains the catalogue of selectable system definitions.
+ */
+
 #include "system/definition/system_catalog.hpp"
 
 #include <filesystem>
@@ -9,25 +14,38 @@
 
 namespace {
 
+/**
+ * @brief Filename stem of `path`, or `path` itself when it has none.
+ * @param[in] path [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string pathStem( const std::string& path ) {
     std::filesystem::path p( path );
     const std::string stem = p.stem().string();
     return stem.empty() ? path : stem;
 }
 
-// The label for an entry: the document's friendly `title` when it declares one,
-// otherwise the declared `-- System --` name (when it differs from the selection
-// token), otherwise the file stem. `parseSystemSource` falls back to the source
-// name (the path) when no name is declared, so an explicit name is exactly "the
-// parsed name differs from the selection token".
+/**
+ * @brief Picker label for one entry.
+ * Precedence is the document `title`, then its declared `-- System --` name when
+ * it differs from the selection token, then the file stem. parseSystemSource()
+ * falls back to the source name, so "declared name differs" is exactly what an
+ * explicit name looks like.
+ * @param[in] selection [const std::string&] TODO
+ * @param[in] doc [const PHOENIX::System::SystemDocument&] TODO
+ * @return [std::string] TODO
+ */
 std::string labelFor( const std::string& selection, const PHOENIX::System::SystemDocument& doc ) {
     if ( !doc.title.empty() ) return doc.title;
     if ( !doc.name.empty() && doc.name != selection ) return doc.name;
     return pathStem( selection );
 }
 
-// Copy the picker label and the GUI metadata (title / description) off a parsed
-// document. Used by every path that registers an entry, so they cannot drift.
+/**
+ * @brief Copies the picker label and the GUI metadata off a parsed document.
+ * @param[in,out] e [PHOENIX::System::SystemCatalogEntry&] TODO
+ * @param[in] doc [const PHOENIX::System::SystemDocument&] TODO
+ */
 void fillEntryMetadata( PHOENIX::System::SystemCatalogEntry& e,
                         const PHOENIX::System::SystemDocument& doc ) {
     e.label       = labelFor( e.selection, doc );
@@ -35,6 +53,11 @@ void fillEntryMetadata( PHOENIX::System::SystemCatalogEntry& e,
     e.description = doc.description;
 }
 
+/**
+ * @brief Reads a whole file as binary text; empty when it cannot be opened.
+ * @param[in] path [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string readFile( const std::string& path ) {
     std::ifstream file( path, std::ios::binary );
     if ( !file ) return {};
@@ -43,7 +66,7 @@ std::string readFile( const std::string& path ) {
     return ss.str();
 }
 
-} // namespace
+}
 
 namespace PHOENIX::System {
 
@@ -113,9 +136,6 @@ void SystemCatalog::noteActive( const std::string& selection, const std::string&
 
     const int idx = indexOf( selection );
     if ( idx >= 0 ) {
-        // Refresh the source text: a `.phoenix` import can register an embedded
-        // definition under a name a built-in or a same-named file already holds,
-        // and the picker must embed the text that is actually active.
         entries_[(std::size_t)idx].text = text;
         return;
     }
@@ -139,4 +159,4 @@ void SystemCatalog::noteActive( const std::string& selection, const std::string&
     entries_.push_back( std::move( e ) );
 }
 
-} // namespace PHOENIX::System
+}

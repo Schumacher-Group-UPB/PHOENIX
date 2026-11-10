@@ -16,7 +16,9 @@ namespace PHOENIX {
 
 class SystemParameters;
 
-/** @brief What kind of change a timeline event records. */
+/**
+ * @brief What kind of change a timeline event records.
+ */
 enum class EventCategory {
     Parameter,  ///< A scalar parameter change.
     Envelope,   ///< An envelope change.
@@ -24,7 +26,9 @@ enum class EventCategory {
     ManualEdit, ///< A manual edit.
 };
 
-/** @brief One recorded change event and its position in the run. */
+/**
+ * @brief One recorded change event and its position in the run.
+ */
 struct TimelineEvent {
     uint64_t          iteration = 0; ///< Iteration the event fires at.
     Type::real        sim_time  = 0; ///< Simulation time the event fires at.
@@ -37,14 +41,13 @@ struct TimelineEvent {
 
 /**
  * @brief An ordered list of change events with a replay cursor.
- *
- * The event list and metadata are plain data; the cursor and the applied flags
- * track playback progress. `peek()` returns a copy so a caller never holds a
- * reference into the owning vector.
+ * @note `peek()` returns a copy so a caller never holds a reference into the owning vector.
  */
 class ChangeTimeline {
    public:
-    /** @brief Run metadata captured alongside the events. */
+    /**
+     * @brief Run metadata captured alongside the events.
+     */
     struct Metadata {
         std::string phoenix_version; ///< PHOENIX version that recorded the timeline.
         std::string precision;       ///< Device precision ceiling.
@@ -61,33 +64,51 @@ class ChangeTimeline {
     Metadata                   meta;   ///< Run metadata.
     Type::real                 time_offset = 0;  ///< Added to event t during replay.
 
-    /** @brief Append an event to the list. */
+    /**
+     * @brief Append an event to the list.
+     * @param[in] cat [EventCategory] TODO
+     * @param[in] key [const std::string&] TODO
+     * @param[in] value [const std::string&] TODO
+     * @param[in] iter [std::uint64_t] TODO
+     * @param[in] t [Type::real] TODO
+     * @param[in] seed [std::uint64_t] TODO
+     * @param[in] applied [bool] TODO
+     */
     void record( EventCategory cat, const std::string& key, const std::string& value,
                  std::uint64_t iter, Type::real t, std::uint64_t seed = 0, bool applied = false ) {
         events.push_back( { iter, t, cat, key, value, seed, applied } );
     }
 
-    /** @brief Write the timeline to `path`. Returns false on failure. */
+    /**
+     * @brief Write the timeline to `path`. Returns false on failure.
+     * @param[in] path [const std::string&] TODO
+     * @return [bool] TODO
+     */
     bool saveToFile( const std::string& path ) const;
-    /** @brief Read a timeline from `path`. Returns false on failure. */
+    /**
+     * @brief Read a timeline from `path`. Returns false on failure.
+     * @param[in] path [const std::string&] TODO
+     * @return [bool] TODO
+     */
     bool loadFromFile( const std::string& path );
 
     /**
-     * @brief Serialize the whole timeline (metadata + events) to one JSON string, the
-     * same schema as saveToFile(). Embedded as timeline.json in a .phoenix
-     * project — the single source of truth for the format.
+     * @brief Serialise the whole timeline (metadata + events) to one JSON string.
+     * @return [std::string] TODO
+     * @note The same schema saveToFile() writes; it is also the timeline.json member of a
+     * .phoenix project.
      */
     std::string toJson() const;
 
     /**
-     * @brief Load a timeline from a JSON string (e.g. the embedded timeline.json member
-     * of a .phoenix project). Same schema as saveToFile()/loadFromFile().
+     * @brief Parses an in-memory JSON timeline and replaces the event list.
+     * @param[in] json [const std::string&] TODO
+     * @return [bool] false when @p json is not a valid timeline document.
      */
     bool loadFromString( const std::string& json );
 
     /**
-     * @brief Re-sort events by sim_time so replay order stays chronological after the
-     * user edits an event's time.
+     * @brief Re-sort events by sim_time so replay stays chronological after a time edit.
      */
     void resort() {
         std::sort( events.begin(), events.end(),
@@ -96,23 +117,32 @@ class ChangeTimeline {
                    } );
     }
 
-    /** @brief Re-queue all events for replay and clear their applied flags. */
+    /**
+     * @brief Re-queue all events for replay and clear their applied flags.
+     */
     void resetReplay() {
         cursor_ = 0;
         for ( auto& e : events ) e.applied = false;
     }
 
-    /** @brief Index of the currently-cursored event. */
+    /**
+     * @brief Index of the currently-cursored event.
+     * @return [size_t] TODO
+     */
     size_t nextEventIndex() const { return cursor_; }
-    /** @brief Total number of events. */
+    /**
+     * @brief Total number of events.
+     * @return [size_t] TODO
+     */
     size_t eventCount()    const { return events.size(); }
-    /** @brief Advance the cursor by one, clamped at the end of the list. */
+    /**
+     * @brief Advance the cursor by one, clamped at the end of the list.
+     */
     void   advanceEvent()  { if ( cursor_ < events.size() ) cursor_++; }
 
     /**
-     * @brief Copy of the next not-yet-applied event, or nullopt when exhausted. The
-     * copy is returned so the caller never holds a reference/pointer into the
-     * owning vector; markCurrentApplied() flags the stored event.
+     * @brief Copy of the next event, or nullopt when exhausted.
+     * @return [std::optional<TimelineEvent>] TODO
      */
     std::optional<TimelineEvent> peek() const {
         if ( cursor_ < events.size() ) return events[cursor_];
@@ -120,8 +150,7 @@ class ChangeTimeline {
     }
 
     /**
-     * @brief Flag the currently-cursored event as applied (called after applying the
-     * result of peek()). No-op when the cursor is exhausted.
+     * @brief Flag the currently-cursored event as applied; no-op when the cursor is exhausted.
      */
     void markCurrentApplied() {
         if ( cursor_ < events.size() ) events[cursor_].applied = true;
@@ -131,15 +160,23 @@ class ChangeTimeline {
     size_t cursor_ = 0; ///< Index of the next event to apply.
 };
 
-/** @brief Apply one event's recorded change to the system. */
+/**
+ * @brief Dispatches one event to its parameter, envelope or no-op path.
+ * Snapshot and manual-edit events have no scalar replay action: the snapshot
+ * manager applies them, so reaching here is never an error.
+ * @param[in,out] sys [SystemParameters&] TODO
+ * @param[in] e [const TimelineEvent&] TODO
+ */
 void applyTimelineEvent( SystemParameters& sys, const TimelineEvent& e );
 
 /**
  * @brief Apply a single scalar parameter change by CLI key.
- *
- * Uses ParameterRegistry to find the descriptor and set the member pointer.
- * @return true on success, false if the key is not a registered scalar.
+ * @param[in,out] sys [SystemParameters&] TODO
+ * @param[in] key [const std::string&] TODO
+ * @param[in] value [const std::string&] TODO
+ * @return [bool] true on success, false if the key is not a registered scalar.
  */
 bool applyParameterChange( SystemParameters& sys, const std::string& key, const std::string& value );
 
-} // namespace PHOENIX
+}
+

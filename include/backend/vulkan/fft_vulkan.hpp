@@ -14,36 +14,25 @@ namespace PHOENIX {
 
 /**
  * @file fft_vulkan.hpp
- * @brief VkFFT backend of the device-FFT abstraction — the Vulkan sibling of
- *        FFTCUDA, and deliberately the same shape: one VkFFTApplication per
- *        transform shape, created lazily on first use and destroyed on
- *        destruction, never one per call.
- *
- * The plan TYPE follows the runtime device-precision ceiling (--precision),
- * exactly as in FFTCUDA: complex32 -> VkFFT single, complex64 -> VkFFT
- * doublePrecision. Complex has no fp16 in the DSL catalog, so a fp16 ceiling
- * still runs single precision.
- *
- * SCALING: VkFFT's `normalize` is left at its default 0, which makes both
- * directions unnormalized — identical to cuFFT (and to FFTW). A round trip
- * therefore scales by N in both backends, which is what the SSFM and the FFT
- * filter already compensate for. Setting normalize=1 would divide the inverse
- * by N and silently change the physics.
- *
- * All VkFFT state lives behind a pimpl: vkFFT.h is a large single-header
- * library that drags in glslang, and no PHOENIX translation unit other than
- * fft_vulkan.cpp has any business seeing it.
+ * @brief VkFFT backend of the device-FFT abstraction.
+ */
+/**
+ * @brief VkFFT backend of the device-FFT abstraction.
+ * One VkFFTApplication per transform shape, created lazily and destroyed with the backend. Both
+ * directions stay unnormalised as in cuFFT and FFTW, so a round trip scales by N, which the SSFM
+ * and the FFT filter already compensate for; the plan precision follows the ceiling. All VkFFT
+ * state lives behind a pimpl.
  */
 class FFTVulkan final : public Compute::Device::FFT {
    public:
     /**
-     * @brief Construct the VkFFT backend.
-     * @param context  the Vulkan context the transforms run in.
-     * @param ceiling  the runtime device-precision ceiling; selects the plan type.
+     * @brief Constructs the backend in @p context; @p ceiling selects the plan precision.
+     * @param[in,out] context [VK::Context&] TODO
+     * @param[in] ceiling [DSL::PrecisionCeiling] TODO
      */
     FFTVulkan( VK::Context& context, DSL::PrecisionCeiling ceiling );
     /**
-     * @brief Virtual destructor; destroys every cached plan.
+     * @brief Destroys every cached plan.
      */
     ~FFTVulkan() override;
 
@@ -53,26 +42,33 @@ class FFTVulkan final : public Compute::Device::FFT {
     FFTVulkan( const FFTVulkan& ) = delete;
     /**
      * @brief Non-copyable: owns the VkFFT application state.
+     * @return [FFTVulkan&] TODO
      */
     FFTVulkan& operator=( const FFTVulkan& ) = delete;
 
     /**
-     * @brief In-place 1-D transform of `n` elements. `data` is a
-     * VK_KHR_buffer_device_address carried in a void*, as the neutral interface
-     * requires; it is resolved back to {VkBuffer, byte offset} through
-     * VK::AllocationRegistry. An address that does not belong to a live
-     * BufferVulkan allocation throws.
+     * @brief In-place 1-D transform of @p n elements at @p data.
+     * @param[in,out] data [void*] A VK_KHR_buffer_device_address carried in a void*, resolved to {VkBuffer, byte
+     * offset} through VK::AllocationRegistry; an address no live allocation owns throws.
+     * @param[in] n [Type::uint32] TODO
+     * @param[in] dir [Direction] TODO
+     * @throws std::runtime_error TODO
      */
     void transform_1d( void* data, Type::uint32 n, Direction dir ) override;
     /**
-     * @brief 2-D transform of an n0 x n1 grid from `in` to `out`; `in`/`out` are
-     * device addresses resolved as in transform_1d.
+     * @brief 2-D transform of an n0 x n1 grid from @p in to @p out, both device addresses.
+     * @param[in,out] in [void*] TODO
+     * @param[in,out] out [void*] TODO
+     * @param[in] n0 [Type::uint32] TODO
+     * @param[in] n1 [Type::uint32] TODO
+     * @param[in] dir [Direction] TODO
+     * @throws std::runtime_error TODO
      */
     void transform_2d( void* in, void* out, Type::uint32 n0, Type::uint32 n1, Direction dir ) override;
 
     /**
-     * @brief Number of live cached plans. Exists for the standalone test, which has to
-     * prove that a repeated shape reuses its plan rather than building a new one.
+     * @brief Number of live cached plans; for the standalone plan-reuse test.
+     * @return [std::size_t] TODO
      */
     std::size_t planCount() const;
 
@@ -81,4 +77,4 @@ class FFTVulkan final : public Compute::Device::FFT {
     std::unique_ptr<Impl> impl_; ///< the pimpl instance
 };
 
-} // namespace PHOENIX
+}

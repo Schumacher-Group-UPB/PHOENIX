@@ -1,3 +1,8 @@
+/**
+ * @file solver_cache.cpp
+ * @brief Scalar time-series cache, display-mirror sync and history matrix writes.
+ */
+
 #include <vector>
 #include <string>
 #include <limits>
@@ -9,11 +14,6 @@ void PHOENIX::Solver::cacheValues() {
     cache_map_scalar["t"].emplace_back( system.p.t );
     const std::size_t ticks = cache_map_scalar["t"].size();
 
-    // A column can first appear mid-run: a live guard flip allocates a state
-    // component (e.g. the reservoir `n` when a pump arrives), so its extrema
-    // column exists only from that tick on. Backfill the ticks it did not exist
-    // for with NaN, so every series stays the same length and the table write
-    // below can never index out of range.
     auto push = [&]( const std::string& key, Type::real v ) {
         auto& col = cache_map_scalar[key];
         if ( col.size() + 1 < ticks )
@@ -21,19 +21,12 @@ void PHOENIX::Solver::cacheValues() {
         col.push_back( v );
     };
 
-    // Per-state-component extrema, one `<name>_min` / `<name>_max` column pair
-    // for every active component (driven by the declared state list; no
-    // hardcoded component names).
     for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
         const auto [lo, hi] = c.current->extrema();
         push( c.name + "_min", Math::abs( lo ) );
         push( c.name + "_max", Math::abs( hi ) );
     }
 
-    // Output every declared envelope's non-constant temporal buffers to
-    // cache_map_scalar, one series per layer/buffer named
-    // `<slot>_time_<g>_real` / `_imag`; the per-layer amp is the host sum of the
-    // layer's temporal components.
     for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() ) {
         if ( !s.envelope ) continue;
         const Envelope& env = *s.envelope;
@@ -75,17 +68,11 @@ void PHOENIX::Solver::cacheToFiles() {
 }
 
 void PHOENIX::Solver::syncDisplayMatrices() {
-    // Procedural display sync: walk the declared slots and pull down whichever
-    // storage each resolves to. Host mirrors are kept only for matrices
-    // allocated with display persistence (compute-only scratch has none), so
-    // this never allocates a mirror it would then throw away.
     for ( const System::MatrixSlot& slot : matrix.registry().slots() ) {
         if ( !slot.active ) continue;
         MatrixContainer::SlotHandle h = matrix.handleFor( slot.name );
         if ( !h.bound ) continue;
 
-        // FFT spectrum/mask: gather the full-grid tagged buffer into the
-        // display mirror, then download that.
         if ( h.tagged ) {
             if ( h.complex_mat && h.complex_mat->persistentHost() ) {
                 h.complex_mat->toSubgrids( h.tagged->devicePtr() );
@@ -97,9 +84,6 @@ void PHOENIX::Solver::syncDisplayMatrices() {
             continue;
         }
 
-        // The envelope matrices hold one full grid per temporal group, so a
-        // plain deviceToHostSync() would only refresh group 0; a multi-group
-        // matrix is summed into the display mirror by syncDisplayAggregate().
         if ( h.complex_mat && h.complex_mat->persistentHost() )
             h.complex_mat->syncDisplayAggregate();
         else if ( h.real_mat && h.real_mat->persistentHost() )
@@ -108,8 +92,6 @@ void PHOENIX::Solver::syncDisplayMatrices() {
 }
 
 void PHOENIX::Solver::cacheMatrices() {
-    // The write cadence is the `history` output channel, driven by the session;
-    // this only applies the start/end time gate and writes.
     if ( not system.historyOutputEnabled() )
         return;
     if ( system.p.t < system.output_history_start_time )

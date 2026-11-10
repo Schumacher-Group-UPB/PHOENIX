@@ -1,6 +1,7 @@
-// units_test.cpp — host-only unit tests for the SI unit grammar and scaling
-// (system/units.hpp + system/units.cpp) and the system-file `-- Units --`
-// section (system_parser.cpp). No CUDA, no Vulkan, no device.
+/**
+ * @file units_test.cpp
+ * @brief Pins the SI unit grammar, quantity scaling, and the system file's unit declarations.
+ */
 
 #include <algorithm>
 #include <cmath>
@@ -24,19 +25,26 @@ static int g_checks = 0;
         }                                                               \
     } while ( 0 )
 
+/**
+ * @brief Compares two values with a relative tolerance.
+ */
 static bool near( double a, double b, double rel = 1e-9 ) {
     return std::fabs( a - b ) <= rel * std::max( 1.0, std::fabs( b ) );
 }
 
-// Compare an optional UnitExpr's dimensions against the 7 exponents. A helper so
-// the CHECK() macro never sees a top-level comma inside a braced initializer.
+/**
+ * @brief Compares an optional unit expression's dimensions against the seven exponents.
+ * @par Implementation
+ * Takes the exponents separately so the CHECK() macro never sees a top-level comma.
+ */
 static bool dimsAre( const std::optional<UnitExpr>& u, int l, int t, int m, int e, int c, int k, int a ) {
     if ( !u ) return false;
     return u->dims == DimVec{ { l, t, m, e, c, k, a } };
 }
 
-// The active system's base unit (mum/ps/eV) is what a bare number is read in and
-// what a suffixed value is scaled into.
+/**
+ * @brief Builds the base units a bare number is read in and a suffixed value scaled into.
+ */
 static UnitSystem gpUnits() {
     UnitSystem us;
     std::string err;
@@ -46,6 +54,9 @@ static UnitSystem gpUnits() {
     return us;
 }
 
+/**
+ * @brief Pins parsing of unit expressions: prefixes, exponents, products, and rejects.
+ */
 static void testUnitExprParsing() {
     std::printf( "-- unit: unit-expression parsing --\n" );
     UnitSystem   us = gpUnits();
@@ -94,6 +105,13 @@ static void testUnitExprParsing() {
     CHECK( lat && near( lat->siFactor, 2e-6 ), "custom unit = 2 mum" );
 }
 
+/**
+ * @brief Pins quantity scaling from a suffix into the base unit, including exact decimal results.
+ * @par Implementation
+ * Prefix factors are applied on the decimal rather than as a nearest-double product, so the
+ * exact-equality checks below are meaningful; a non-power-of-ten factor such as the inch snaps
+ * to the clean value.
+ */
 static void testQuantityScaling() {
     std::printf( "-- unit: quantity scaling --\n" );
     UnitSystem  us = gpUnits();
@@ -107,7 +125,6 @@ static void testQuantityScaling() {
     double out = 0;
     Conversion conv;
 
-    // Bare number: already in the base unit.
     CHECK( parseQuantity( us, "100", lengthBase, out, err, &conv ), "bare length parses" );
     CHECK( near( out, 100.0 ) && !conv.applied, "bare number stays in base units" );
 
@@ -120,8 +137,6 @@ static void testQuantityScaling() {
     CHECK( near( out, 500.0 ), "0.5mm -> 500 mum" );
     CHECK( out == 500.0, "0.5mm -> exactly 500 mum" );
 
-    // Power-of-ten prefixes are shifted on the DECIMAL: bit-exact, never a
-    // nearest-double product.
     CHECK( parseQuantity( us, "0.02mm", lengthBase, out, err ), "0.02mm parses" );
     CHECK( out == 20.0, "0.02mm -> exactly 20 mum" );
 
@@ -129,7 +144,6 @@ static void testQuantityScaling() {
     CHECK( near( out, 254.0 ), "254mum -> 254 mum" );
     CHECK( out == 254.0, "254mum -> exactly 254 mum" );
 
-    // A non-power-of-ten factor (0.0254 m) snaps to the clean decimal 25400.
     CHECK( parseQuantity( us, "1in", lengthBase, out, err ), "1in parses" );
     CHECK( out == 25400.0, "1in -> exactly 25400 mum" );
 
@@ -143,7 +157,6 @@ static void testQuantityScaling() {
     CHECK( near( out, 1e-3 ), "1fs -> 0.001 ps" );
     CHECK( out == 0.001, "1fs -> exactly 0.001 ps" );
 
-    // Compound declared unit: a bare number is in it; a suffixed value scales.
     auto gcUnit = us.parse( "eV*mum^2", err );
     CHECK( gcUnit.has_value(), "eV*mum^2 available" );
     CHECK( parseQuantity( us, "3e-6", *gcUnit, out, err ), "bare compound parses" );
@@ -151,14 +164,14 @@ static void testQuantityScaling() {
     CHECK( parseQuantity( us, "3e-9 meV*mum^2", *gcUnit, out, err ), "meV*mum^2 parses" );
     CHECK( near( out, 3e-12 ), "3e-9 meV*mum^2 -> 3e-12 eV*mum^2" );
 
-    // Dimension mismatch and unknown units are hard errors (never silent).
     CHECK( !parseQuantity( us, "1mm", timeBase, out, err ), "length into time rejected" );
     CHECK( !parseQuantity( us, "1furlong", lengthBase, out, err ), "unknown unit rejected" );
     CHECK( !parseQuantity( us, "abc", lengthBase, out, err ), "non-number rejected" );
 }
 
-// The system-file `-- Units --` section is collected verbatim for the run's
-// UnitSystem.
+/**
+ * @brief Pins that the `-- Units --` section is collected verbatim for the run's unit system.
+ */
 static void testSystemSection() {
     std::printf( "-- unit: -- Units -- section parsing --\n" );
     const std::string src =
@@ -173,8 +186,6 @@ static void testSystemSection() {
         "g : float64 | float32 = 1.0 & unit eV*mum^2\n";
 
     const auto res = PHOENIX::System::parseSystemSource( src, "demo" );
-    // (The partial source has no matrices/kernel, so it is not a complete system;
-    // what matters here is that the `-- Units --` lines are collected verbatim.)
     CHECK( res.document.unit_decls.size() == 4, "four unit declarations collected" );
     CHECK( res.document.unit_decls.size() >= 1 && res.document.unit_decls[0] == "length : mum",
            "first unit declaration kept verbatim" );
@@ -182,6 +193,9 @@ static void testSystemSection() {
            "custom-unit declaration kept verbatim" );
 }
 
+/**
+ * @brief Runs every unit case and returns non-zero on any failed check.
+ */
 int main() {
     testUnitExprParsing();
     testQuantityScaling();

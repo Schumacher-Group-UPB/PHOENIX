@@ -1,3 +1,8 @@
+/**
+ * @file observables_window.cpp
+ * @brief Observables window: define and plot user-defined figures of merit.
+ */
+
 #include "gui/windows/observables_window.hpp"
 
 #ifdef SFML_RENDER
@@ -23,10 +28,15 @@ namespace PHOENIX::Gui {
 
 namespace {
 
-const char* kReducers[] = { "sum", "mean", "max", "min", "absmax" };
-const char* kKeys[]     = { "scalar", "analysis" };
-constexpr int kMaxPlotSamples = 4000;
+const char* kReducers[] = { "sum", "mean", "max", "min", "absmax" }; ///< TODO
+const char* kKeys[]     = { "scalar", "analysis" }; ///< TODO
+constexpr int kMaxPlotSamples = 4000; ///< TODO
 
+/**
+ * @brief Golden-ratio hue cycle, so adjacent observables stay distinguishable.
+ * @param[in] i [int] TODO
+ * @return [ImVec4] TODO
+ */
 ImVec4 cycleColor( int i ) {
     const float h = std::fmod( 0.61803398875f * (float)i, 1.0f );
     float r, g, b;
@@ -34,13 +44,19 @@ ImVec4 cycleColor( int i ) {
     return ImVec4( r, g, b, 0.9f );
 }
 
+/**
+ * @brief Copies the newest @p cap samples of @p src into @p out.
+ * @param[in] src [const std::vector<double>&] TODO
+ * @param[in] cap [int] TODO
+ * @param[in,out] out [std::vector<double>&] TODO
+ */
 void tailFloats( const std::vector<double>& src, int cap, std::vector<double>& out ) {
     const int n = (int)src.size();
     const int start = std::max( 0, n - cap );
     out.assign( src.begin() + start, src.end() );
 }
 
-} // namespace
+}
 
 void ObservablesWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
@@ -56,7 +72,6 @@ void ObservablesWindow::render( GuiContext& ctx ) {
         return;
     }
 
-    // --- group body (moved verbatim from renderAddControls) -----------------
     auto body_define = [&]() {
     ImGui::SetNextItemWidth( 160.f );
     ImGui::InputText( "Name##obs_add", name_, sizeof( name_ ) );
@@ -106,7 +121,6 @@ void ObservablesWindow::render( GuiContext& ctx ) {
         } else {
             status_ = "Added '" + spec.name + "' (" + spec.key + ")";
             name_[0] = '\0';
-            // Make sure the stats channel samples on a short/steady run.
             ctx.system().ensureAnalysisChannel( PHOENIX::OutputChannel::Stats );
         }
     }
@@ -225,6 +239,6 @@ void ObservablesWindow::renderSeries( GuiContext& ctx ) {
     }
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

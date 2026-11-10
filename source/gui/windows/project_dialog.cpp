@@ -1,3 +1,8 @@
+/**
+ * @file project_dialog.cpp
+ * @brief The two project-save modals: plain config text and `.phoenix` archive.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/windows/project_dialog.hpp"
@@ -16,6 +21,11 @@ namespace PHOENIX::Gui {
 
 namespace {
 
+/**
+ * @brief Short segmented-control caption for a save profile.
+ * @param[in] p [PhoenixProfile] TODO
+ * @return [std::string] TODO
+ */
 std::string profileLabel( PhoenixProfile p ) {
     switch ( p ) {
         case PhoenixProfile::ConfigOnly: return "Config only";
@@ -25,6 +35,11 @@ std::string profileLabel( PhoenixProfile p ) {
     return "Config + state";
 }
 
+/**
+ * @brief One-line tooltip text describing what a save profile includes.
+ * @param[in] p [PhoenixProfile] TODO
+ * @return [std::string] TODO
+ */
 std::string profileDetail( PhoenixProfile p ) {
     switch ( p ) {
         case PhoenixProfile::ConfigOnly:
@@ -37,12 +52,18 @@ std::string profileDetail( PhoenixProfile p ) {
     return "";
 }
 
+/**
+ * @brief Copies a path into a fixed-size edit buffer, always NUL-terminated.
+ * @param[in,out] buf [char*] TODO
+ * @param[in] cap [size_t] TODO
+ * @param[in] s [const std::string&] TODO
+ */
 void setPath( char* buf, size_t cap, const std::string& s ) {
     std::strncpy( buf, s.c_str(), cap - 1 );
     buf[cap - 1] = '\0';
 }
 
-} // namespace
+}
 
 void ProjectDialogs::render( GuiContext& ctx ) {
     renderSaveConfig( ctx );
@@ -141,6 +162,6 @@ void ProjectDialogs::renderSaveProject( GuiContext& ctx ) {
     ImGui::EndPopup();
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

@@ -2,13 +2,10 @@
 
 /**
  * @file solver.hpp
- * @brief The Solver: owner of the device state and driver of the time stepping.
+ * @brief Owner of the device state and driver of the time stepping.
  *
- * HOST-COMPILER SAFE. The device state lives in backend-neutral DeviceMatrices
- * and the time stepping drives the backend-neutral Dispatcher's step verbs, so
- * nothing here pulls in a CUDA or Vulkan header — a Vulkan-only build compiles
- * this with the host compiler. Code that needs Solver data without even naming
- * the Solver type goes through include/solver/solver_access.hpp.
+ * Host-compiler safe: the state is backend-neutral and the step verbs live on
+ * the Dispatcher, so nothing here pulls in a CUDA or Vulkan header.
  */
 
 #include <iostream>
@@ -35,72 +32,34 @@
 namespace PHOENIX {
 
 /**
- * @brief GPU Solver class providing the interface for the GPU solver.
+ * @brief Base solver: owns the device state and drives the selected time-stepping scheme.
  *
- * Holds the matrices, the backend Dispatcher and the FFT/RNG facilities, and
- * drives whichever time-stepping scheme was selected with --solver. The
- * schemes themselves live in source/solver/iterator/ and register themselves
- * via REGISTER_SOLVER: fixed-step and embedded adaptive Runge-Kutta variants, a
- * Newton stepper, and the Split-Step Fourier Method. The Solver itself contains
- * no physics: the iterators drive the Dispatcher's step verbs, which launch the
+ * The schemes themselves register via REGISTER_SOLVER. The solver holds no
+ * physics: the iterators drive the Dispatcher's step verbs, which launch the
  * JIT-compiled DSL kernels.
- *
  * @par Threading
- * The Solver runs on the solver thread. The GUI may only touch it inside a
- * ScopedSolverPause; the members that say so below are the ones where violating
- * that corrupts state rather than merely racing on a readout.
- *
+ * The solver runs on the solver thread; the GUI may touch it only inside a ScopedSolverPause.
  * @par Subclassing
- * A concrete iterator derives from Solver, sets name_/description_/
- * k_max_/halo_size_ in its constructor and installs its tableau + SchemeSpec
- * via configureScheme(); the base step() then executes the generated plan. Only
- * a non-tableau scheme (SSFM) overrides step().
+ * An iterator sets name_/description_/k_max_/halo_size_ in its constructor and installs its
+ * tableau plus SchemeSpec via configureScheme(). Only a scheme that is not a Butcher tableau
+ * (SSFM) overrides step().
  */
 class Solver : public PHOENIX::Bench::Sink {
    public:
-    /** The run's parameter set; a reference so it need not be threaded through every call. */
-    PHOENIX::SystemParameters& system;
-    /** The output writer; a reference for the same reason (it is system.filehandler). */
-    PHOENIX::FileHandler& filehandler;
+    PHOENIX::SystemParameters& system; ///< The run's parameter set.
+    PHOENIX::FileHandler& filehandler; ///< The output writer, i.e. system.filehandler.
 
-    /**
-     * Backend execution-plan dispatcher. Owns the plan state and the RK step
-     * verbs; constructed by the Solver constructor via makeDispatcher().
-     *
-     * DECLARED FIRST among the device-owning members ON PURPOSE. Members are
-     * destroyed in reverse declaration order, and the dispatcher owns the backend
-     * device itself (on Vulkan: the VkDevice and the VMA allocator). Everything
-     * below allocates FROM it — the matrices, the envelope amplitude buffers, the
-     * FFT, the RNG — so all of them must be destroyed before it. With the
-     * dispatcher declared later, buffers are released against an already-dead
-     * allocator and VMA asserts ("Some allocations were not freed before
-     * destruction of this memory block"). Do not move it.
-     */
-    std::unique_ptr<Dispatcher> dispatcher_;
+    std::unique_ptr<Dispatcher> dispatcher_; ///< Backend execution-plan dispatcher; owns the backend device and the RK step verbs. Declared before every other device-owning member on purpose: destruction runs in reverse declaration order, and the matrices, envelope buffers, FFT and RNG all allocate from the device this owns. Releasing them after it would hit a dead allocator.
 
     /**
      * @brief One declared temporal envelope slot's amplitude vectors.
      *
-     * Bound by the RK/SSFM kernels as `<slot>_amp` (at t) and `<slot>_amp_next`
-     * (at t+dt); both are refilled every step by updateKernelTime(). The DEVICE
-     * element type follows the run's complex ceiling (Complex32/Complex64); the
-     * host upload converts from the fp64 source of truth.
-     *
-     * One entry per declared temporal slot, built from the system document's
-     * envelope registry. The built-in slot names (`pulse`, `pump`, `potential`)
-     * keep their established binding names, so the emitted GP kernels are
-     * unchanged.
+     * Bound by the kernels as `<slot>_amp` (at t) and `<slot>_amp_next` (at t+dt); both are
+     * refilled every step by updateKernelTime().
+     * @note A recorded plan may hold K step-blocks; block `b` binds slice `b`, so K steps run
+     * under one submission without re-uploading between them.
      */
     struct TemporalAmplitude {
-        /**
-         * @brief Amplitudes for a whole BATCH of steps: one `group_count`-element
-         * slice per folded step, slice `b` evaluated at `t + b*dt`.
-         *
-         * A recorded plan may contain K step-blocks; block `b` binds slice `b`,
-         * so K steps run under one submission without re-uploading between them.
-         * Sized for the full kMaxBatchSteps capacity; only the first batch_steps_
-         * slices are filled/consumed.
-         */
         PHOENIX::TaggedDeviceBuffer amp;      ///< amplitudes, batch-sliced
         PHOENIX::TaggedDeviceBuffer amp_next; ///< amplitudes at t + dt, batch-sliced
         std::size_t group_count = 0;          ///< elements per slice (envelope groups)
@@ -109,33 +68,29 @@ class Solver : public PHOENIX::Bench::Sink {
     };
     std::vector<TemporalAmplitude> dev_temporal_amplitudes; ///< one entry per declared temporal slot
 
-    /**
-     * @brief Per-subgrid padded-cell origin for the generated envelope helpers.
-     *
-     * Two int32 per subgrid: `{origin_row, origin_col}` = the subgrid's
-     * top-left interior cell in full-grid coordinates. Bound as
-     * `phx_env_origin` (2 elements, this subgrid's slice) so one compiled
-     * envelope kernel serves every subgrid and graph replay stays correct.
-     */
-    PHOENIX::TaggedDeviceBuffer env_origin;
+    PHOENIX::TaggedDeviceBuffer env_origin; ///< Per-subgrid padded-cell origin for the generated envelope helpers. Two int32 per subgrid, bound as `phx_env_origin` so one compiled envelope kernel serves every subgrid and graph replay stays correct.
 
-    /** @brief Build env_origin from the final subgrid geometry (once, in initialize). */
+    /**
+     * @brief Build env_origin from the final subgrid geometry (once, in initialize).
+     * The generated helper subtracts the halo and the origin to recover a global coordinate, so one
+     * compiled kernel serves every subgrid and a graph replay stays correct.
+     */
     void initializeEnvelopeOrigins();
 
     /**
      * @brief Adaptive-caching detector state (Auto slots only).
      *
-     * Every device-computed (moving) layer is tracked. When its spatial motion
-     * signature (offset/angle at the current `t`) is unchanged for
-     * `Envelope::cache_after_steps` consecutive steps, the layer is marked
-     * `forced_cached` and switched to a cached matrix read: the matrix is filled
-     * once and the physics kernel is re-emitted without the inline compute.
+     * A moving layer whose motion signature is unchanged for `cache_after_steps` steps is
+     * switched to a cached matrix read.
      */
     struct EnvelopeMotionLayer {
         std::string last_sig;              ///< motion signature at the previous step
         int         stable_steps = 0;      ///< consecutive steps with an unchanged signature
         bool        forced_cached = false; ///< switched to the cached read
     };
+    /**
+     * @brief TODO
+     */
     struct EnvelopeMotion {
         std::vector<EnvelopeMotionLayer> layers; ///< parallel to the envelope's layers
         int cache_after = 10;                    ///< threshold (from the envelope)
@@ -143,599 +98,531 @@ class Solver : public PHOENIX::Bench::Sink {
     std::map<std::string, EnvelopeMotion> env_motion_;          ///< per declared slot
     std::map<std::string, std::vector<bool>> env_forced_cache_; ///< per slot/layer override
 
-    /** @brief Run the per-step stationary-envelope detector (called from iterate). */
+    /**
+     * @brief Decides, per auto-compute envelope layer, whether it can stop being evaluated inline.
+     * Only ComputeMode::Auto slots participate; an explicit mode, or one already normalised to device
+     * because the slot moves, is decided elsewhere. A layer is eligible for caching only when its
+     * motion signature is identical across the whole recorded batch, because the fill uses the
+     * batch-start time while the batch executes every step in between. The streak counter then has
+     * to reach the envelope's cache_after_steps before the flag flips, and each flip materializes
+     * the matrix and marks the parameters dirty so the emitted kernel is re-recorded.
+     */
     void updateEnvelopeMotion();
 
-    /** @brief Per-slot/per-layer forced-cached flags (empty when none). */
+    /**
+     * @brief Per-slot/per-layer forced-cached flags (empty when none).
+     * @return [const std::map<std::string, std::vector<bool>>&] TODO
+     */
     const std::map<std::string, std::vector<bool>>& forcedCachedLayers() const { return env_forced_cache_; }
 
     /**
      * @brief True while any envelope still has an inline (moving) layer.
      *
-     * The inline helper uses the batch-start `t`, so a batched plan steps the
-     * spatial movement at batch granularity; batching falls back to one step
-     * while this holds (and resumes once every layer is cached).
+     * The inline helper uses the batch-start `t`, so batching falls back to one step while this
+     * holds.
+     * @return [bool] TODO
+     * @note Such a layer reads the batch-start `t`, so a batched plan would freeze its movement.
      */
     bool anyEnvelopeInline() const;
 
-    /** @brief True while any slot is an ordered operator chain (host-evaluated
-     *  once per step, so a batched plan would freeze it). */
+    /**
+     * @brief True while any slot is an ordered operator chain, which a batched plan would freeze.
+     * @return [bool] TODO
+     * @note A chain is evaluated on the host once per step, which rules out folding several steps
+     * into one plan.
+     */
     bool anyEnvelopeChain() const;
 
-    /** @brief Re-evaluate every operator-chain slot at the current simulation
-     *  time and upload it to its matrix. A no-op for ordinary slots. */
+    /**
+     * @brief Re-evaluate every operator-chain slot at the current simulation time and upload it.
+     * A fresh cleared set per slot keeps `replace` / `multiply` semantics independent of the order
+     * the slots are visited in, because each chain writes only its own matrix.
+     */
     void refreshChainEnvelopes();
 
     /**
-     * @brief Fill a slot's CACHED layers into its device matrix on demand (the
-     * adaptive switch and manual recompute). Honors forcedCachedLayers().
+     * @brief Fills a declared slot's device matrix, or returns false when it is not expressible.
+     * @param[in] slot_name [const std::string&] The declared envelope slot name.
+     * @return [bool] false when the slot is not a declared envelope slot.
      */
     bool materializeEnvelopeMatrix( const std::string& slot_name );
 
     /**
-     * @brief Build dev_temporal_amplitudes from the system's declared temporal
-     *        slots.
-     *
-     * Called once from Solver::initialize(), before the first step.
+     * @brief Creates one amplitude slot pair per declared temporal envelope.
+     * The envelope is resolved once here so no per-step name lookup happens, and the group count is
+     * captured as the starting point for updateKernelTime()'s live-edit detection. Every buffer is
+     * tagged with the run's complex ceiling even when the slot is empty: the emitted kernel still
+     * declares its `<slot>_amp` bindings, and the KernelArgList cross-check rejects a binding whose
+     * element size disagrees with the kernel's resolved type.
      */
     void initializeTemporalAmplitudes();
 
     /**
      * @brief The amplitude buffer of a declared temporal slot.
-     *
-     * Used by the binding layer and the count scalars (n_pumps/n_pulses/
-     * n_potentials and their general `n_<slot>` form).
-     *
-     * @param slot  the declared envelope slot name.
-     * @return      the slot's amplitude buffer, or nullptr when the slot is not
-     *              a temporal envelope.
+     * @param[in] slot [const std::string&] The declared envelope slot name.
+     * @return [const PHOENIX::TaggedDeviceBuffer*] The slot's amplitude buffer, or nullptr when it is not a temporal envelope.
      */
     const PHOENIX::TaggedDeviceBuffer* temporalAmplitude( const std::string& slot ) const;
 
     /**
      * @brief The number of amplitudes of a declared temporal slot.
-     * @param slot  the declared envelope slot name.
-     * @return      the amplitude count; 0 when the slot is not a temporal envelope.
+     * @param[in] slot [const std::string&] The declared envelope slot name.
+     * @return [std::size_t] The group count, not the batch-sliced buffer length; 0 for an unknown slot.
      */
     std::size_t temporalAmplitudeCount( const std::string& slot ) const;
 
-    /**
-     * @brief Maximum number of fixed steps folded into one recorded plan (and so
-     *        one GPU submission).
-     *
-     * Each folded step amortizes the driver's per-submission latency (~50-70 us
-     * on both backends), which otherwise dominates steps whose kernels are only a
-     * few microseconds. Bounded so re-records stay cheap and the per-slot
-     * amplitude slice buffers stay small.
-     */
-    static constexpr int kMaxBatchSteps = 16;
+    static constexpr int kMaxBatchSteps = 16; ///< Maximum number of fixed steps folded into one recorded plan and submission. Each folded step amortizes the ~50-70 us per-submission latency. The cap keeps re-records cheap and the per-slot amplitude slice buffers small.
 
-    /** @brief Batch slice index the dispatcher is recording (0..batch_steps_-1). */
-    int batch_index_ = 0;
+    int batch_index_ = 0; ///< Batch slice index the dispatcher is recording (0..batch_steps_-1).
 
-    /** @brief Batch length the current plan was recorded with; slices filled. */
-    int batch_steps_ = 1;
+    int batch_steps_ = 1; ///< Batch length the current plan was recorded with; slices filled.
 
-    /** @brief Caller-set output boundary (0 = none), so no sample is skipped. */
-    double next_boundary_time_ = 0.0;
+    double next_boundary_time_ = 0.0; ///< Caller-set output boundary (0 = none), so no sample is skipped.
+
+    long long next_boundary_iteration_ = -1; ///< Caller-set output boundary in iterations (-1 = none).
 
     /**
-     * @brief Caller-set output boundary in iterations (-1 = none).
+     * @brief Batch length for the next iterate: min(kMaxBatchSteps, steps to the nearest boundary), or 1.
+     * Boundaries are t_max, the FFT-filter cadence, the caller's output boundary and the next
+     * timeline event. Batching is also refused for adaptive stepping, imaginary time, stochastic
+     * noise, an active benchmark, a dt schedule, multiple subgrids, periodic or absorbing
+     * boundaries, a kernel body referencing `t`, and an inline envelope.
      *
-     * Used when the output cadence is measured in iterations: the batch must land
-     * exactly on this iteration so no output/analysis sample is skipped (the
-     * walltime cadence sets neither boundary — its boundary is unknowable, so the
-     * batch is allowed to overshoot).
-     */
-    long long next_boundary_iteration_ = -1;
-
-    /**
-     * @brief Compute the batch length for the next iterate.
-     *
-     * Returns min(kMaxBatchSteps, steps until the nearest boundary) when batching
-     * is safe, else 1. Boundaries: t_max, the next FFT-filter boundary (time or
-     * iteration), the caller-set output boundary (time or iteration), and the next
-     * timeline event.
-     *
-     * Batching is disabled (returns 1), for a `--solver batch N` request too, by:
-     * `--solver batch nobatch`; a caller-forced fixed step (`force_fixed_time_step`,
-     * silent); a non-positive dt; adaptive time stepping actually engaged
-     * (`is_adaptive_ && use_adaptive_timestep` — a fixed-step DP45 can still
-     * batch); imaginary-time propagation; stochastic noise; an active benchmark;
-     * a dt schedule; a multi-subgrid layout (halo rings are exchanged once per
-     * plan); periodic or absorbing boundaries; a kernel body that references `t`; and an
-     * inline (moving) envelope. An explicit `batch N` that is refused this way
-     * warns once, naming the reason.
+     * Every refusal names its reason, but the warning is only emitted for an explicit
+     * `--solver batch N` and only once, so a forced fixed step stays silent. A boundary closer than
+     * one step is honoured as a single step rather than batched past. Time boundaries are floored
+     * when they must be landed (output, t_max, timeline) and ceiled for the FFT cadence, which fires
+     * once t passes it; an iteration boundary is always landed. The length itself is chosen once per
+     * interval, when the boundary changes, and divides the full interval rather than the shrinking
+     * remainder, so the plan's block count stays stable and is not re-recorded every step.
+     * @param[in] force_fixed_time_step [bool] true when the caller needs an exact single step.
+     * @return [int] A step count of at least 1.
      */
     int computeBatchSteps( bool force_fixed_time_step );
 
-    /** @brief True once the "explicit batch cannot take effect" warning was emitted. */
-    bool batch_warning_emitted_ = false;
+    bool batch_warning_emitted_ = false; ///< True once the "explicit batch cannot take effect" warning was emitted.
 
-    /** @brief True once the "accepted at the adaptive dt floor" warning was emitted. */
-    bool adaptive_floor_warned_ = false;
+    bool adaptive_floor_warned_ = false; ///< True once the "accepted at the adaptive dt floor" warning was emitted.
 
-    /** @brief Boundary the latched batch length was chosen for (-1 = none yet). */
-    double latched_batch_boundary_ = -1.0;
-    /** @brief Iteration boundary the latched batch length was chosen for (-1 = none). */
-    long long latched_batch_iter_boundary_ = -1;
-    /** @brief True when the latched interval is bounded by an iteration count. */
-    bool latched_batch_is_iter_ = false;
-    /** @brief Batch length chosen for the current interval (see computeBatchSteps). */
-    int latched_batch_steps_ = 1;
+    double latched_batch_boundary_ = -1.0; ///< Boundary the latched batch length was chosen for (-1 = none yet).
+    long long latched_batch_iter_boundary_ = -1; ///< Iteration boundary the latched batch length was chosen for (-1 = none).
+    bool latched_batch_is_iter_ = false; ///< True when the latched interval is bounded by an iteration count.
+    int latched_batch_steps_ = 1; ///< Batch length chosen for the current interval (see computeBatchSteps).
 
-    /** @brief Set the caller's next boundary time (output / analysis cadence). */
+    /**
+     * @brief Set the caller's next boundary time (output / analysis cadence).
+     * @param[in] t [double] TODO
+     */
     void setNextBoundaryTime( double t ) { next_boundary_time_ = t; }
 
-    /** @brief Set the caller's next boundary iteration (output / analysis cadence). */
+    /**
+     * @brief Set the caller's next boundary iteration (output / analysis cadence).
+     * @param[in] it [long long] TODO
+     */
     void setNextBoundaryIteration( long long it ) { next_boundary_iteration_ = it; }
 
-    /** @brief Last simulation time the FFT filter ran at (ps cadence path). */
-    Type::real fft_cached_t_ = 0.0;
-    /** @brief Iteration the FFT filter last ran at (iteration cadence path). */
-    Type::uint32 fft_cached_iter_ = 0;
-    /** @brief Wall-clock instant the FFT filter last ran at (walltime cadence path). */
-    std::chrono::steady_clock::time_point fft_cached_wall_{};
-    /** @brief False until `fft_cached_wall_` has been seeded. */
-    bool fft_wall_initialized_ = false;
-    /**
-     * @brief True once a `Cadence::once` FFT filter has been applied.
-     *
-     * A one-shot cadence applies at its first due step and never again; this
-     * latch (not `fft_cadence.enabled`) records that, so the configured cadence
-     * stays visible to the GUI/summary while the filter is no longer scheduled.
-     */
-    bool fft_once_applied_ = false;
+    Type::real fft_cached_t_ = 0.0; ///< Last simulation time the FFT filter ran at (ps cadence path).
+    Type::uint32 fft_cached_iter_ = 0; ///< Iteration the FFT filter last ran at (iteration cadence path).
+    std::chrono::steady_clock::time_point fft_cached_wall_{}; ///< Wall-clock instant the FFT filter last ran at (walltime cadence path).
+    bool fft_wall_initialized_ = false; ///< False until `fft_cached_wall_` has been seeded.
+    bool fft_once_applied_ = false; ///< True once a `Cadence::once` FFT filter has been applied.
 
-    /** All compute matrices (device, plus host mirrors where persistence asks for them). */
-    MatrixContainer matrix;
+    MatrixContainer matrix; ///< All compute matrices (device, plus host mirrors where persistence asks for them).
+
+    std::unique_ptr<Compute::Device::FFT> fft_; ///< Backend device FFT, created by the dispatcher; the host FFT is separate and for the GUI.
+
+    std::unique_ptr<Compute::Device::RNG> rng_; ///< Backend device RNG for the stochastic noise, created by the dispatcher.
+
+    Compute::Host::RNG host_rng_; ///< Host-side RNG for the random initial-state noise, shared with the GUI's envelope noise.
 
     /**
-     * Backend device FFT (cuFFT on CUDA, VkFFT on Vulkan), created by the
-     * dispatcher. All device FFT work (SSFM, FFT filter) goes through this
-     * interface; Compute::Host::FFT is a separate thing for GUI spectral
-     * analysis.
+     * @brief TODO
      */
-    std::unique_ptr<Compute::Device::FFT> fft_;
-
-    /**
-     * Backend device RNG for the stochastic noise, created by the dispatcher.
-     * Stateless Philox by default (identical stream on every backend); the CUDA
-     * backend also exposes a native cuRAND engine via --rngEngine.
-     */
-    std::unique_ptr<Compute::Device::RNG> rng_;
-
-    /**
-     * Host-side RNG (Philox) for the random initial-state noise. Deliberately the
-     * same generator as the GUI's envelope noise (Compute::Host::RNG), so
-     * host-generated fields agree between the two.
-     */
-    Compute::Host::RNG host_rng_;
-
     using FFTDirection = Compute::Device::FFT::Direction;
 
     /**
      * @brief The execution dispatcher: plan verbs, RK step verbs, kernel runtime.
-     *
-     * The step verbs are backend-neutral members of Dispatcher itself (defined in
-     * backend/dispatcher_steps.hpp), so no downcast to a concrete backend is
-     * needed here — an iterator writes `dispatcher().calculateK<1>(...)`.
+     * @return [Dispatcher&] TODO
      */
     Dispatcher& dispatcher();
 
-    /**
-     * Set to true from the GUI (or any other code) when KernelParameters change
-     * at runtime. The dispatcher's solver_sequence tears down and re-records the
-     * execution plan on the next call — which is not free, so set it on real
-     * parameter changes only. Atomic because the GUI thread sets it while the
-     * solver thread reads it.
-     */
-    std::atomic<bool> parameters_are_dirty { false };
+    std::atomic<bool> parameters_are_dirty { false }; ///< Set when KernelParameters change at runtime, forcing the plan to be re-recorded. @note Re-recording is not free; set it on real parameter changes only. Atomic because the GUI thread sets it while the solver thread reads it.
+
+    std::atomic<bool> structural_reconcile_requested { false }; ///< Set by the timeline replay when a change may have flipped a guard; consumed by the GUI. The GUI frame loop performs refreshGuardsAndReconcile() under ScopedSolverPause when this is set, because materializing a matrix reallocates storage and would dangle cached DeviceMatrix pointers. Headless runs reconcile inline.
 
     /**
-     * @brief Set by the (solver-thread) timeline replay when a change may have
-     *        flipped a guard, consumed by the GUI thread.
-     *
-     * Materializing a newly-active matrix reallocates device storage, which
-     * would dangle the GUI's cached DeviceMatrix pointers if it ran on the solver
-     * thread while rendering. The GUI frame loop performs
-     * refreshGuardsAndReconcile() under ScopedSolverPause when this is set.
-     * Headless runs reconcile inline and never touch this.
-     */
-    std::atomic<bool> structural_reconcile_requested { false };
-
-    /**
-     * @brief Re-initialize the noise RNG state with a new seed.
-     *
-     * Takes effect on the next iterate() step. Initial-state noise
-     * (solver_initialization) is NOT re-applied — this only changes the stream
-     * the stochastic term draws from going forward.
-     *
-     * @param seed  the new Philox/cuRAND seed.
+     * @brief Re-initialize the noise RNG state with a new seed, effective on the next step.
+     * @param[in] seed [Type::uint32] The new Philox/cuRAND seed.
      * @pre Must be called under ScopedSolverPause.
      */
     void reseedRandomNumberGenerator( Type::uint32 seed );
 
     /**
-     * @brief Current noise stream position, for resuming a saved run.
-     *
-     * The counter-based Philox engine exposes its per-step counter, so a saved
-     * project can restore a mid-run stream exactly. Returns 0 for an engine that
-     * cannot be resumed mid-stream (cuRAND); the caller then treats the resume
-     * as physical-equivalence only.
+     * @brief Returns the RNG's device step counter, or 0 when no RNG is bound.
+     * @return [std::uint64_t] The engine's per-step counter, or 0 for an engine that cannot be resumed mid-stream.
      */
     std::uint64_t rngStep() const;
 
     /**
-     * @brief Restore the noise stream to a saved position.
-     *
-     * Call AFTER reseedRandomNumberGenerator(seed): reseed() resets the counter
-     * to 0, then this moves it back to the saved step so the next stochastic
-     * step draws the same stream the original run did.
-     *
-     * @pre Must be called when no worker thread is iterating (during setup / under a pause).
+     * @brief Restores the RNG's device step counter for a resumed run.
+     * @param[in] step [std::uint64_t] The stream position previously returned by rngStep().
+     * @note Call after reseedRandomNumberGenerator(), which resets the counter to 0.
+     * @pre Must be called when no worker thread is iterating.
      */
     void setRngStep( std::uint64_t step );
 
     /**
-     * @brief Zero the RNG noise buffer on device.
-     *
-     * Used by the GUI when the stochastic amplitude is set to 0, so the last
-     * generated noise field does not linger in the buffer a later re-enable
-     * would read. No-op when stochastic noise was never allocated.
-     *
+     * @brief Zero the RNG noise buffer on device; no-op when noise was never allocated.
      * @pre Must be called under ScopedSolverPause.
      */
     void clearRandomNumberBuffer();
 
     /**
-     * @brief Switch the stochastic-noise RNG engine live.
-     *
-     * Re-creates rng_ from the dispatcher (which reads system.rng_engine) and
-     * restarts the noise stream from the current seed. This exists for the GUI;
-     * CLI/config/timeline set system.rng_engine via the ParameterRegistry
-     * instead, which takes effect at solver construction, i.e. next start.
-     *
-     * @param engine  "philox" or "curand"; the engine must be listed by the
-     *                active backend's BackendCapabilities.
+     * @brief Switch the stochastic-noise RNG engine live, restarting the stream from the current seed.
+     * @param[in] engine [const std::string&] "philox" or "curand"; it must be listed by the backend's capabilities.
      * @pre Must be called under ScopedSolverPause.
+     * @note The dispatcher rebuilds its RNG from system.rng_engine, so the member is updated before
+     * the handle is re-fetched.
      */
     void setRngEngine( const std::string& engine );
 
     /**
-     * @brief Live backend migration scaffold: pause -> drain -> host snapshot ->
-     *        (new backend) -> re-record -> resume.
-     *
-     * The host mirror is the migration transport. Only a single backend is
-     * compiled in today, so this performs the same-backend round-trip (drain ->
-     * invalidate/re-record -> restore), which is also the regression test that
-     * the transport is lossless. A multi-backend build replaces the re-record
-     * step with "allocate on the new backend" — the state is already on the host
-     * by then.
-     *
-     * @param target_backend  a BackendRegistry CLI key.
-     * @return false when the target is not available or not switchable (which is
-     *         every cross-backend request in the current single-backend phase);
-     *         true when the round-trip completed.
+     * @brief Migrate the live state between backends: pause, drain to host, re-record, resume.
+     * @param[in] target_backend [const std::string&] A BackendRegistry CLI key.
+     * @return [bool] false when the target is unavailable or not switchable; true once the round-trip
+     * completed.
      * @pre Must be called under ScopedSolverPause.
+     * @note Only the same-backend round trip exists in this phase; migrating to a different backend
+     * would have to allocate on the new backend instead of invalidating the recorded plan.
      */
     bool migrateBackend( const std::string& target_backend );
 
     /**
-     * @brief Copy every state matrix device -> host, keeping the mirror.
-     *
-     * The "sync all to host, then clear" transport half of migrateBackend: after
-     * this the host mirror is the authoritative copy, so the device allocations
-     * may be released.
+     * @brief Copies every state component's current and buffer matrix to the host, then drains the
+     * device.
+     * The components are walked from the resolved state list so no matrix name is hard-coded.
+     * synchronizeDevice() is used rather than a CUDA-specific call because drain/restore is the
+     * backend-migration path and must run on whichever backend is live.
      */
     void drainMatricesToHost();
 
     /**
-     * @brief Copy every state matrix host -> device, free the mirrors and
-     *        re-synchronize the halos.
-     *
-     * The inverse of drainMatricesToHost. The halo re-sync is not optional: the
-     * host snapshot carries interior data, and a step would otherwise read stale
-     * halo rings.
+     * @brief Copy every state matrix host -> device, free the mirrors and re-synchronize the halos.
+     * Each restored matrix synchronises its own halos, because the host copy carries only the owned
+     * region.
      */
     void restoreMatricesFromHost();
 
     /**
      * @name Benchmark bookkeeping
-     * The TIMESTAMPS live in the Dispatcher (recorded into the execution plan
-     * itself); the Solver only owns the mapping from timestamp-pair index to
-     * kernel label, and the sampling cadence.
+     * The timestamps live in the Dispatcher, recorded into the execution plan itself; the Solver
+     * owns only the timestamp-pair index to kernel-label mapping and the sampling cadence.
      *
-     * The labels are assigned while the plan RECORDS, and the plan is recorded
-     * once and replayed thereafter — so they must survive across steps in which
-     * the sink is never invoked at all.
-     *
-     * Two INDEPENDENT slot ranges, because the two kinds of launch have
-     * completely different lifetimes. Plan kernels are captured once and keep
-     * their slots for as long as the plan lives; kernels launched outside it (the
-     * output path's halo gather, the FFT) are eager and re-labelled every time
-     * they run. Sharing one range let the eager ones overwrite the plan's slots,
-     * so the plan's timings were reported under the eager kernel's name.
+     * The two slot ranges are independent because plan kernels are captured once and keep their
+     * slots for the plan's lifetime, while kernels launched outside it (the output path's halo
+     * gather, the FFT) are eager and re-labelled every time they run.
      * @{
      */
 
-    /** Pairs [0, kPlanSlotPairs) belong to the plan; pairs from kPlanSlotPairs up are eager. */
-    static constexpr size_t kPlanSlotPairs = 2048;
+    static constexpr size_t kPlanSlotPairs = 2048; ///< Pairs [0, kPlanSlotPairs) belong to the plan; pairs from kPlanSlotPairs up are eager.
     std::vector<std::string> bench_plan_labels_;  ///< frozen at plan record time
     std::vector<std::string> bench_extra_labels_; ///< refilled every step
 
     size_t bench_plan_idx_ = 0;  ///< cursor into the plan range; reset at the start of every step
     size_t bench_extra_idx_ = 0; ///< cursor into the eager range; reset at the start of every step
 
-    /**
-     * Pairs captured by the last plan RECORDING. A replayed step invokes no sink
-     * at all, so this is what the readback uses on every step thereafter.
-     */
-    size_t bench_plan_pairs_ = 0;
+    size_t bench_plan_pairs_ = 0; ///< Pairs captured by the last plan recording; a replayed step invokes no sink.
 
-    /** Steps since the last timestamp readback (see --benchmark every). */
-    size_t bench_since_read_ = 0;
+    size_t bench_since_read_ = 0; ///< Steps since the last timestamp readback (see --benchmark every).
 
-    /** Scratch for resolveTimestampPairs, reused to keep the readback allocation-free. */
-    std::vector<double> bench_us_;
+    std::vector<double> bench_us_; ///< Scratch for resolveTimestampPairs, reused to keep the readback allocation-free.
 
     /**
-     * @brief Open a timing pair for the kernel launch that follows, labelling it
-     *        @p name.
-     *
-     * Writes the START timestamp into the dispatcher's current submission context
-     * and picks the slot range (plan vs eager) from
-     * Dispatcher::planRecording(). No-op when benchmarking is inactive or the
-     * range is exhausted.
-     *
-     * @param name  the label the timing is reported under; launches sharing a
-     *              label are summed per step, so a kernel launched once per
-     *              subgrid reports one number.
+     * @brief Open a timing pair for the kernel launch that follows, labelling it @p name.
+     * Plan launches take slot pairs from the bottom of the timestamp array and eager (out-of-plan)
+     * launches from kPlanSlotPairs upwards, so the two ranges never collide. Each start records the
+     * even timestamp of its pair and benchStop() records the odd one, incrementing the shared cursor.
+     * @param[in] name [const std::string&] The label the timing is reported under; launches sharing a label are summed per
+     * step, so a kernel launched once per subgrid reports one number.
+     * @note No-op when benchmarking is inactive or the slot range is exhausted.
      */
     void benchStart( const std::string& name );
 
-    /** @brief Close the pair opened by benchStart and advance that range's cursor. */
+    /**
+     * @brief Closes the range benchStart() opened and advances the cursor for the next launch.
+     * @note No-op when the pair index is past the timestamp capacity, which benchStart() also checks,
+     * so a step that overflows silently stops timing instead of wrapping.
+     */
     void benchStop();
 
     /**
      * @brief Drain the recorded timestamp pairs into TimeIt and clear the sink.
+     * Called at the end of iterate(). The eager range is drained every step; the plan range only
+     * every `--benchmark every` steps, because the readback needs a device sync.
      *
-     * Called at the end of iterate(). The eager range is drained on the step it
-     * occurred (its slots would be stale otherwise); the plan range is read only
-     * every `--benchmark every` steps, because the readback needs a device sync
-     * and paying that per step is prohibitively expensive.
+     * Eager launches happen on output steps only and are re-labelled each time, so they are drained
+     * on the step they occur or their slots would be stale. The plan's timestamps are overwritten by
+     * every replay and reading them needs a device sync, so the readback cadence is the sampling rate.
+     * The counter advances by simulated steps, not calls, because a batched iterate() advances
+     * batch_steps_ steps and counting calls would make `--benchmark every` wait that many times too
+     * long.
      */
     void benchFlush();
 
     /**
-     * @brief PHOENIX::Bench::Sink hook: the kernel-launch path routes through the
-     *        installed sink, and this forwards to benchStart.
-     * @param name  the kernel label.
+     * @brief Bench sink entry point: opens a range around a launch.
+     * @param[in] name [const std::string&] The kernel label.
      */
     void begin( const std::string& name ) override;
 
-    /** @brief PHOENIX::Bench::Sink hook; forwards to benchStop. */
-    void end() override;
-    /** @} */
-
     /**
-     * Time series of scalar observables, keyed by column name ("t", "max_plus",
-     * per-group envelope amplitudes, ...). Appended to by cacheValues() and
-     * written out by cacheToFiles(); every column must stay the same length,
-     * since they are emitted as one table.
+     * @brief Bench sink exit point: closes the range.
      */
-    std::map<std::string, std::vector<Type::real>> cache_map_scalar;
+    void end() override;
+    /**
+     * @}
+     */
+
+    std::map<std::string, std::vector<Type::real>> cache_map_scalar; ///< Time series of scalar observables, one column per name; every column stays the same length.
 
     /**
-     * @param system  the run's parameters; the Solver stores a reference and
-     *                creates the dispatcher for system.backend, then the FFT and
-     *                RNG from that dispatcher. Allocation of the matrices happens
-     *                later, in initialize().
+     * @brief Builds the dispatcher, FFT and RNG handles and selects the execution strategy.
+     * The strategy is resolved in the body rather than the initializer list because it needs
+     * dispatcher_, which the list has already constructed. An unsupported mode is rejected here as
+     * well as in the factory, so a directly constructed solver cannot run a mode it cannot honour.
+     * @param[in,out] system [PHOENIX::SystemParameters&] The run's parameters; the Solver stores a reference. Matrix allocation happens
+     * later, in initialize().
      */
     Solver( PHOENIX::SystemParameters& system );
 
-    /** Non-copyable: owns GPU resources (dispatcher, matrices). */
+    /**
+     * @brief Non-copyable: owns GPU resources (dispatcher, matrices).
+     */
     Solver( const Solver& ) = delete;
+    /**
+     * @brief Non-copyable: owns GPU resources (dispatcher, matrices).
+     * @return [Solver&] TODO
+     */
     Solver& operator=( const Solver& ) = delete;
 
     /**
-     * @brief Bring the solver up: autotune, derive the geometry, allocate and
-     *        fill the matrices, write the initial output, prewarm the JIT.
+     * @brief Bring the solver up: autotune, derive the geometry, allocate and fill the matrices,
+     * write the initial output, prewarm the JIT.
+     * The order is load-bearing: autotuning may change the block size and subgrid layout, so it
+     * runs before the geometry derivation; the JIT prewarm runs last because the geometry it
+     * bakes only exists once the matrices are built.
      *
-     * Order is load-bearing: autotuning may change the block size and subgrid
-     * layout, so it runs BEFORE the geometry derivation and matrix construction;
-     * the JIT prewarm runs last because the geometry it bakes only exists once
-     * the matrices are built.
+     * The execution mode is captured before the tuning section because the fused tuner may resolve
+     * `auto` and update it, in which case the constructor's strategy is replaced. The FFT cadence
+     * markers are per-Solver and seeded here so a relaunched GUI cannot inherit a previous run's.
+     * The halo must cover k_max stages times the stencil radius, since stage s is launched on
+     * (halo - s*r) rings; rejecting the pair up front beats a throw mid-plan. Bandwidth is measured
+     * after tuning so it runs at the block size the solver will use, and also when only the isolated
+     * kernel benchmark is on, which deliberately leaves benchmark.enabled unset.
+     * @throws std::runtime_error TODO
      */
     void initialize();
 
-    /** @brief Evaluates the envelopes on the host and uploads them into the device matrices. */
+    /**
+     * @brief Evaluates the envelopes on the host and uploads them into the device matrices.
+     * The RK buffer is seeded here only for a static halo, because that case skips the per-step
+     * plan-head ghost exchange and the ring would otherwise hold uninitialised memory. For every
+     * other boundary the plan head refills the ring from the buffer's last intermediate, which is
+     * the long-standing behaviour; seeding it here as well would change the first step's ghost
+     * sample and therefore an absorber run's results.
+     */
     void initializeMatricesFromSystem();
 
     /**
      * @brief Allocate a declared matrix on demand (live envelope edit / replay).
-     *
-     * Constructs missing storage (and derived k-stage/buffer/FFT/regen storage),
-     * rebuilds the hot-path envelope bindings and marks the plan dirty so the
-     * kernels re-emit with the new arguments. A no-op when the matrix already
-     * exists with at least @p groups groups. Must be called with the solver
-     * parked.
-     *
-     * @param name    the declared matrix name.
-     * @param groups  desired group count (<=0 uses the declared count).
-     * @return        true when new storage was allocated.
+     * The envelope binding list is rebuilt because it caches device addresses, and the plan is marked
+     * dirty because it bound the old, absent storage.
+     * @param[in] name [const std::string&] The declared matrix name.
+     * @param[in] groups [int] Desired group count (<=0 uses the declared count).
+     * @return [bool] false when the container declined to allocate.
+     * @note A no-op when the matrix already exists with at least @p groups groups. Must be called
+     * with the solver parked; marks the plan dirty so the kernels re-emit.
      */
     bool ensureMatrix( const std::string& name, int groups = 0 );
 
     /**
-     * @brief Re-evaluate the system guards and materialize any matrix a flip
-     *        just activated.
-     *
-     * The guard map (`SystemParameters::guard_defines`) is normally frozen at
-     * startup, but a live edit of a parameter or envelope a guard reads can flip
-     * it — raising `stochastic_amplitude` enables `PHOENIX_USE_STOCHASTIC`,
-     * adding a pump enables `PHOENIX_USE_PUMP`. Without this the kernel `#if`
-     * blocks, the summation-hook inputs and the `only_when` matrices all stay at
-     * their startup state, so the feature never actually turns on.
-     *
-     * Runs the guard refresh, reallocates newly-active slots on demand, rebuilds
-     * the hot-path envelope bindings, seeds any newly materialized state from its
-     * declared initial condition, and marks the plan dirty so the next step
-     * re-emits the kernels with the new `#define`s and bindings.
-     *
-     * Must be called with the solver parked (it allocates device storage). A
-     * no-op when nothing changed.
-     *
-     * @return true when any guard value or matrix allocation changed.
+     * @brief Re-evaluate the system guards and materialize any matrix a flip just activated.
+     * The order is load-bearing. Envelopes are re-evaluated on a guard flip as well as on a fresh
+     * allocation, because storage allocated at start-up with zero groups becomes populated only when
+     * its feature is switched on; that is what makes a mid-run envelope addition reach the device on
+     * the headless timeline path, where no GUI editor uploads it. A state component that materialized
+     * during this call is then seeded from its declared `& init` layers, exactly as at start-up, so a
+     * reservoir is filled rather than left at zero. A regen field that only just appeared is zeroed,
+     * since nothing has generated its first sample yet. Finally the kernels are re-emitted with the
+     * new guard defines and the plan is marked dirty.
+     * @return [bool] true when a guard value or the allocation set changed.
+     * @note Materializing reallocates device storage, so this must be called with the solver
+     * parked. A no-op when nothing changed.
      */
     bool refreshGuardsAndReconcile();
 
-    /** @brief Builds the halo map that the cross-subgrid exchange kernels index through. */
+    /**
+     * @brief Expands the subgrid halo copy list and uploads it as the int32 halo map.
+     * The copy list is four ints per copied element, built by the geometry helper so the autotuner
+     * can rebuild it per candidate layout. The span form describes it readably; this expansion is
+     * the form the device kernel consumes. The host copy is kept because its size drives the launch
+     * geometry.
+     */
     void initializeHaloMap();
 
     /**
-     * @brief Queue the current host matrices to file.
-     *
-     * Which matrices are written is decided by the --output keywords; the
-     * writes are queued on the file handler, not synchronous.
-     *
-     * @param start_x,end_x  column range to write (end exclusive).
-     * @param start_y,end_y  row range to write (end exclusive).
-     * @param increment      stride, for writing a subsampled grid.
-     * @param suffix         appended to each file name — how the history output
-     *                       distinguishes its per-time snapshots.
-     * @param prefix         prepended to each file name.
-     * @param keys           selection tokens; nullptr = the run's legacy
-     *                       `output_keys`. Phase rules pass their own list.
+     * @brief Writes the selected matrix slots over an optional sub-window, prefix and suffix.
+     * A slot is written under its resolved output_name (the declared `& file_name`, else the matrix
+     * name) when System::selectedForRuntimeOutput matches it by name, on-disk alias, glob, `all` or
+     * the `& output` flag, with `not <pattern>` exclusions; a guard-gated slot is skipped while its
+     * guard is off. Format and precision fall back from the per-output rule to the legacy block to
+     * the run-global settings. The window is gathered on the device into a compact buffer and only
+     * that is downloaded, so a subsampled history window never pays for a full-grid host copy; the
+     * compact buffer is then queued as a full w x h matrix with increment 1. Every spectrum is stored
+     * shifted, DC centred, which is what the FFT-space header describes and every display shows, while
+     * the in-memory tagged buffer stays in native FFT order for applyFFTFilter and the GUI blit.
+     * @param[in] start_x [const Type::uint32] Column range to write (end exclusive).
+     * @param[in] end_x [const Type::uint32] Column range to write (end exclusive).
+     * @param[in] start_y [const Type::uint32] Row range to write (end exclusive).
+     * @param[in] end_y [const Type::uint32] Row range to write (end exclusive).
+     * @param[in] increment_x [const Type::uint32] TODO
+     * @param[in] increment_y [const Type::uint32] TODO
+     * @param[in] suffix [const std::string&] Appended to each file name.
+     * @param[in] prefix [const std::string&] Prepended to each file name.
+     * @param[in] keys [const std::vector<std::string>*] Selection override; nullptr uses the run's runtime output keys.
+     * @param[in] rule [const OutputRule*] TODO
+     * @warning getFullMatrix(true) gathers through the shared static full-grid staging buffer, so two
+     * matrices must never be gathered concurrently. Output is deliberately single-threaded here;
+     * parallelising it would need one staging buffer per worker.
      */
     void outputMatrices( const Type::uint32 start_x, const Type::uint32 end_x, const Type::uint32 start_y, const Type::uint32 end_y, const Type::uint32 increment_x, const Type::uint32 increment_y, const std::string& suffix = "", const std::string& prefix = "", const std::vector<std::string>* keys = nullptr, const OutputRule* rule = nullptr );
 
     /**
-     * @brief Write one periodic full-matrix snapshot (`--output interval`).
-     *
-     * Goes to `matrices/<batch>/series/` with a `_<t>` suffix, so it never
-     * overwrites the final `psi` file. Driven by the `series` output channel.
+     * @brief Writes one periodic snapshot over the whole grid, gated by the interval channel.
+     * @note The `_<t>` suffix keeps successive snapshots apart.
      */
     void outputIntervalMatrices();
 
     /**
-     * @brief Write the initial-state, pump, pulse and potential matrices.
-     *
-     * Separate from outputMatrices because these are the envelope inputs rather
-     * than evolving state: they are written once, from initialize().
+     * @brief Write the initial-state, pump, pulse and potential matrices, once, from initialize().
+     * State components are written from their initial-condition host vector rather than from device
+     * storage, so the dump reflects the declared `& init` layers. An input matrix is skipped when its
+     * only init layer is a constant, and an input envelope matrix is written per group with the
+     * envelope's oscillator header when it has one. Formats fall back from the per-output rule to the
+     * legacy block to the run-global settings, and the slot count is reported so an empty selection is
+     * visible.
      */
     void outputInitialMatrices();
 
     /**
-     * @brief Write the scalar time-series cache to the `scalar` output file.
-     *
-     * Should be called from finalize(): the cache is accumulated in memory for
-     * the whole run and emitted as a single table.
+     * @brief Write the scalar time-series cache as a single table; call from finalize().
+     * @note Writes and closes the `scalar` file on every call; the caller only reaches this from
+     * finalize().
      */
     void cacheToFiles();
 
     /**
-     * @brief Push t, dt, t_max and the temporal envelope amplitudes to the device
-     *        for the step about to run.
+     * @brief Push t, dt, t_max and the temporal envelope amplitudes to the device for the next step.
+     * These are named runtime parameters in DeviceArguments, vector-loaded rather than baked, so
+     * updating them needs no plan re-record. The amplitudes are uploaded at both t and t+dt
+     * because the RK stages evaluate in between.
      *
-     * These are named runtime parameters in DeviceArguments — vector-loaded,
-     * NEVER baked — so updating them needs no plan re-record. The envelope
-     * amplitudes are uploaded at both t and t+dt, since the RK stages evaluate in
-     * between. Called once per step from iterate(), and again from
-     * adaptTimeStep() when it changes dt.
+     * The parameters are created on the first call, with a vector type chosen from the run's
+     * precision ceiling. The amplitude buffers are allocated to kMaxBatchSteps slices and never
+     * resized, because a reallocation would invalidate the addresses the recorded plan bound; only
+     * the first batch_steps_ slices of each call are written. A live envelope edit that changes a
+     * slot's group count sets parameters_are_dirty, since the emitted `n_<slot>` scalar changes with it.
      */
     void updateKernelTime();
 
     /**
-     * @brief End-of-run tear-down: wait for pending async I/O, write the final
-     *        matrices and flush the scalar cache.
+     * @brief End-of-run tear-down: wait for pending async I/O, write the final matrices and flush
+     * the scalar cache.
+     * Both waitForCompletion() calls are load-bearing. The first drains the asynchronous output
+     * queued during the run before the final dump is enqueued; the second makes that dump final, so
+     * a write failure surfaces to the caller instead of after finalize() has returned.
      */
     void finalize();
 
     /**
-     * @brief Forward-FFT the wavefunctions into the fft matrices, optionally
-     *        apply the k-space mask, and transform back.
-     *
-     * The forward transform happens unconditionally because the fft matrices are
-     * also the GUI's k-space display; only the mask/inverse half is conditional.
-     *
-     * @param apply_mask  false performs the visualization transform only and
-     *                    leaves the wavefunctions untouched. Callers pass
-     *                    `--fftMask` presence here.
+     * @brief Forward-FFT the wavefunctions into the fft matrices, optionally apply the k-space mask,
+     * and transform back.
+     * The forward transform runs unconditionally, even with apply_mask false, because the fft
+     * scratch buffers are also the GUI's k-space display. The mask kernel is a DSL kernel keyed on
+     * KernelRuntime::Family::FftMask, launched per component with the component name in its label.
+     * A component without a mask, or whose named mask has an empty envelope, is left untouched in
+     * real space: its forward transform was display-only, so no inverse runs for it.
+     * @param[in] apply_mask [bool] false performs the visualization transform only and leaves the
+     * wavefunctions untouched.
+     * @note The forward transform always runs: the fft matrices are also the GUI's k-space display.
      */
     void applyFFTFilter( bool apply_mask = true );
 
     /**
-     * @brief Append this step's scalar observables (time, extrema, envelope
-     *        amplitudes) to cache_map_scalar.
-     *
-     * Involves device reductions, so it is called on the output cadence rather
-     * than every step.
+     * @brief Appends one tick of time, per-component extrema and envelope amplitudes to the cache.
+     * A column can first appear mid-run, when a live guard flip allocates a state component or a
+     * pump arrives, so the tick loop backfills the missing earlier ticks with NaN. That keeps every
+     * column the same length, which cacheToFiles() relies on when it writes rows. Series are named
+     * `<component>_min`/`_max` and `<slot>_time_<g>_real`/`_imag`, driven by the declared state list
+     * and the envelope registry rather than by hard-coded component names.
+     * @note Involves device reductions, so it runs on the output cadence rather than every step.
      */
     void cacheValues();
 
     /**
-     * @brief Write a full matrix snapshot if the history schedule asks for one.
-     *
-     * Self-scheduling: it checks the history start/end times and either the
-     * ps-interval or the step counter (interval takes precedence) and returns
-     * without writing when it is not yet due.
+     * @brief Writes a full history snapshot when the run's history output gate is open.
+     * The write cadence itself belongs to the session, which calls this on the `history` channel;
+     * this only applies the start/end time gate and hands the configured window, increment and key
+     * selection to outputMatrices(). The `_<t>` suffix keeps successive snapshots apart.
      */
     void cacheMatrices();
 
     /**
-     * @brief Copy the display set (wavefunctions, reservoirs, envelopes, error,
-     *        and the FFT display mirrors) device -> host for the GUI.
-     *
-     * Only meaningful for matrices constructed with a host mirror, which is why
-     * the display group is PersistentBoth while rendering is active.
+     * @brief Copy the display set and the FFT display mirrors device -> host for the GUI.
+     * Only matrices allocated with display persistence keep a host mirror, so compute-only scratch
+     * is skipped rather than mirrored and discarded. A tagged slot (FFT spectrum or mask) is a
+     * full-grid buffer and is gathered first; an envelope matrix holds one full grid per temporal
+     * group, so it goes through syncDisplayAggregate() instead of a plain device-to-host copy, which
+     * would refresh group 0 only.
      */
     void syncDisplayMatrices();
 
     /**
-     * @brief Renormalize wavefunction and reservoir to the target norm, for
-     *        imaginary-time propagation.
-     *
-     * Imaginary time is not norm-preserving; without this the state decays to
-     * zero instead of relaxing to the ground state. Called from iterate() when
-     * system.imag_time_amplitude is nonzero, which is also the target norm.
+     * @brief Renormalize wavefunction and reservoir to the target norm, for imaginary-time
+     * propagation, which is not norm-preserving.
+     * The annotation on the state component decides participation. A sum below 1e-10 is treated as
+     * 1.0 so a still-empty component keeps a finite scale instead of dividing by zero.
      */
     void normalizeImaginaryTimePropagation();
 
     /**
-     * @brief Adjust dt for adaptive methods from the embedded error estimate.
+     * @brief Scales dt from the embedded error estimate and reports whether the step is accepted.
+     * The new dt is the old one scaled by (tol/2 / error)^power, clamped to [dt_min, dt_max]; a
+     * NaN in either quantity falls back to a 0.9 shrink and a rejected step. The new dt is pushed
+     * to the device before returning.
      *
-     * The error is the rk_error sum normalized by the wavefunction norm; the new
-     * dt is the old one scaled by (tol/2 / error)^power, clamped to
-     * [dt_min, dt_max]. A NaN in either quantity falls back to a 0.9 shrink and a
-     * rejected step rather than propagating. On return the new dt has already
-     * been pushed to the device via updateKernelTime().
-     *
-     * @param power  the error-scaling exponent, i.e. 1/(order+1) for the scheme
-     *               — each iterator passes its own.
-     * @param use_discrete_update_steps  accepted for the documented intent of
-     *               using t_delta for dt adjustments between dt_min and dt_max;
-     *               the current implementation does not read it.
-     * @return true when the step is ACCEPTED (error within tolerance); false when
-     *         the caller must retry the step with the newly set dt.
+     * The error norm accumulates over every non-excluded component, so the denominator sums the same
+     * components' step buffers; a non-positive or NaN denominator becomes 1. A NaN dh or error is
+     * replaced by the safe 0.9 shrink and a maximal error, which forces a retry rather than
+     * propagating the NaN. A step attempted at the dt floor is always accepted, with one warning,
+     * because rejecting it would repeat the same dt and error forever. dt is clamped into
+     * [dt_min, dt_max] and pushed to the device before returning.
+     * @param[in] power [const Type::real] The error-scaling exponent, 1/(order+1) for the scheme.
+     * @param[in] use_discrete_update_steps [bool] Accepted for the documented intent; not read today.
+     * @return [bool] true when the step may be committed; false asks the caller to retry with the new dt.
      */
     bool adaptTimeStep( const Type::real power, bool use_discrete_update_steps = true );
 
     /**
-     * @brief Swap the current and buffer wavefunction/reservoir matrices.
-     *
-     * A pointer swap, not a copy: how a completed step's result in the buffer
-     * becomes the next step's input. Handles the minus components in twin mode.
+     * @brief Swap the current and buffer wavefunction/reservoir matrices as a pointer swap, not a copy.
      */
     void swapBuffers();
 
     /**
-     * @brief Derive the launch geometry for an execution range from the
-     *        user-specified system.block_size.
-     *
-     * @param N_c  number of columns in the execution range.
-     * @param N_r  number of rows; 1 for a linear range.
-     * @return     the launch shape ({block, grid}).
+     * @brief Derive the launch geometry for an execution range from system.block_size.
+     * @param[in] N_c [const Type::uint32] Number of columns in the execution range.
+     * @param[in] N_r [const Type::uint32] Number of rows; 1 for a linear range.
+     * @return [LaunchShape] The launch shape ({block, grid}).
      */
     LaunchShape getLaunchParameters( const Type::uint32 N_c, const Type::uint32 N_r = 1 ) {
         return defaultLaunchShape( system.block_size, N_c, N_r );
@@ -743,177 +630,149 @@ class Solver : public PHOENIX::Bench::Sink {
 
    public:
     /**
-     * @brief Advance the state by one step of the scheme.
+     * @brief Advances the state by one step, retrying the adaptive path until the step is accepted.
+     * Dispatches the generated `StepPlan` through the Dispatcher's step verbs inside a
+     * solverSequence content lambda and contains no physics of its own. Every stage index a plan
+     * dispatches must be covered by the k_max_/halo_size_ the iterator declares, or currentHaloFor()
+     * throws.
      *
-     * The generic implementation (source/solver/iterator/integrator.cpp)
-     * dispatches the generated `StepPlan` through the Dispatcher's step verbs
-     * inside a solverSequence content lambda, and contains no physics of its
-     * own. Every stage index a plan dispatches must be covered by the
-     * k_max_/halo_size_ the iterator declares — currentHaloFor() throws if not.
-     *
-     * A scheme that is not a Butcher tableau (SSFM) overrides this and keeps its
-     * own body.
-     *
-     * @param variable_time_step  true when the caller wants the adaptive path
-     *                            (error estimate + adaptTimeStep retry loop).
-     *                            Fixed-step schemes ignore it.
+     * The plan is dispatched inside the solverSequence content lambda, which runs only while the
+     * sequence records. On replay the recorded graph runs instead, so no per-iteration plan work or
+     * strategy dispatch happens. The adaptive loop re-submits the same plan and commits the result
+     * with swapBuffers() only when adaptTimeStep() accepts the step.
+     * @param[in] variable_time_step [bool] true when the caller wants the adaptive path (error estimate and
+     * adaptTimeStep retry loop). Fixed-step schemes ignore it.
      */
     virtual void step( bool variable_time_step );
 
     /**
      * @brief Whether `step()` executes the recorded plan's folded batch steps.
-     *
-     * The dispatcher's solverSequence() records the step content once per
-     * batched step, so a scheme that drives its step through it (every Butcher
-     * tableau) advances exactly `batch_steps_` per iterate() call. A scheme with
-     * a hand-written step body that launches its kernels directly (SSFM) runs
-     * ONE step per call, so it must opt out — otherwise `t` advances
-     * batch_steps_ * dt while the state advances dt.
+     * @return [bool] TODO
+     * @note A scheme with a hand-written step body that launches kernels directly (SSFM) runs one
+     * step per call and must return false, or `t` would advance batch_steps_ * dt per dt of state.
      */
     virtual bool batchesFixedSteps() const { return true; }
 
     /**
-     * @brief Releases the device-owning members in dependency order.
-     *
-     * Not defaulted: the shared full-grid staging buffers live in a STATIC cache
-     * that would otherwise be destroyed at program exit, after the dispatcher has
-     * taken the backend device with it (see DeviceMatrix::releaseSharedStaging).
+     * @brief Releases the process-wide staging buffers while the backend device is still alive.
+     * Order matters. Members are destroyed after this body runs, and dispatcher_ is declared first
+     * so it dies last, but the static staging cache belongs to no member and would otherwise be
+     * freed after the allocator it came from.
+     * @note Not defaulted: the shared full-grid staging buffers live in a static cache that would
+     * otherwise be destroyed at program exit, after the dispatcher has taken the device.
      */
     virtual ~Solver();
 
     /**
-     * @brief Run one simulation step: dt schedule, noise, time push, step(),
-     *        imaginary-time normalization, FFT cadence, benchmark drain.
-     *
-     * @param force_fixed_time_step  suppresses the adaptive path for this step
-     *                               even on an adaptive scheme — used where a
-     *                               step must land on an exact time.
-     * @return false when t has reached t_max and the run is over; true while the
-     *         simulation should continue.
+     * @brief Run one simulation step: dt schedule, noise, time push, step(), imaginary-time
+     * normalization, FFT cadence, benchmark drain.
+     * The dt schedule is consumed first, then the step is folded into the recorded plan, whose
+     * length comes from computeBatchSteps() and forces a re-record when it changes. Time scalars,
+     * envelope motion and chain slots are refreshed before the step; the state generation counter is
+     * bumped after it so host-mirror readers share one download per batch. The FFT cadence is
+     * evaluated after advancing t, and a `once` cadence latches itself off.
+     * @param[in] force_fixed_time_step [bool] Suppresses the adaptive path for this step even on an adaptive
+     * scheme, where a step must land on an exact time.
+     * @return [bool] false when t has reached t_max and the run is over; true while it should continue.
      */
     bool iterate( bool force_fixed_time_step = false);
 
     /**
-     * @brief Re-evaluate every active `& regen` matrix's init layers.
-     *
-     * Called once per step before the step is recorded/launched, and stays
-     * OUTSIDE the recorded execution plan: the kernels then read the freshly
-     * regenerated buffer. A `regen` slot whose guard is inactive is skipped
-     * entirely (no work, buffer untouched). Only the RNG-backed `dW` is bound so
-     * far.
+     * @brief Re-evaluates every active `& regen` matrix before a step.
+     * Regeneration is deliberately outside the recorded plan. The field list is resolved, so the
+     * declared name is irrelevant. Noise is generated on the whole grid and then scattered into the
+     * per-subgrid buffers: full-grid generation keeps correlated noise continuous across subgrid
+     * boundaries, and the scatter gives each subgrid its share. Halos are then synchronised from the
+     * neighbours exactly like the wavefunction. Each field's amplitude is its `scale <param>`
+     * (1.0 without one) times sqrt(dt).
+     * @note Stays outside the recorded execution plan so the kernels read the freshly regenerated
+     * buffer; a slot whose guard is inactive is skipped entirely.
      */
     void regenerateRegenMatrices();
 
-    /** @return the iterator's registered name, i.e. the --solver scheme key. */
+    /**
+     * @brief TODO
+     * @return [std::string] the iterator's registered name, i.e. the --solver scheme key.
+     */
     std::string name() const {
         return name_;
     }
-    /** @return the human-readable description shown at startup and in --help. */
+    /**
+     * @brief TODO
+     * @return [std::string] the human-readable description shown at startup and in --help.
+     */
     std::string description() const {
         return description_;
     }
-    /** @return the scheme's Butcher tableau, pre-rendered for the startup banner. */
+    /**
+     * @brief TODO
+     * @return [std::string] the scheme's Butcher tableau, pre-rendered for the startup banner.
+     */
     std::string butcher_tableau_string() const {
         return butcher_tableau_;
     }
-    /** @return the highest K stage this scheme uses; sizes the K stage matrices. */
+    /**
+     * @brief TODO
+     * @return [uint32_t] the highest K stage this scheme uses; sizes the K stage matrices.
+     */
     uint32_t maximum_k_used() const {
         return k_max_;
     }
-    /** @return the number of halo rings this scheme needs; sizes the halo map. */
+    /**
+     * @brief TODO
+     * @return [uint32_t] the number of halo rings this scheme needs; sizes the halo map.
+     */
     uint32_t halo_size() const {
         return halo_size_;
     }
-    /** @return the generated fixed-step plan; the launch-shape tuner times it. */
+    /**
+     * @brief TODO
+     * @return [const StepPlan&] the generated fixed-step plan; the launch-shape tuner times it.
+     */
     const StepPlan& fixedStepPlan() const {
         return fixed_plan_;
     }
 
    protected:
-    /** If true, the solver .iterate() function provides adaptive time stepping. */
-    bool is_adaptive_{ false };
+    bool is_adaptive_{ false }; ///< If true, the solver .iterate() function provides adaptive time stepping.
     std::string name_;            ///< --solver scheme key, set by the concrete iterator's constructor
     std::string description_;     ///< human-readable scheme description
     std::string butcher_tableau_; ///< pre-rendered tableau for the startup banner
 
-    /**
-     * @brief The single numeric source of truth for the scheme's coefficients.
-     *
-     * Each concrete iterator's constructor installs it via configureScheme(),
-     * which generates the step plans and the startup banner from it. The
-     * generated plans carry the weights/node times, so step() does not read the
-     * tableau directly.
-     */
-    RKTableau tableau_;
+    RKTableau tableau_; ///< The single numeric source of truth for the scheme's coefficients.
+
+    StepPlan fixed_plan_; ///< The generated stage sequences, built once from the scheme's `SchemeSpec`. `fixed_plan_` is the fixed-step sequence, `adaptive_plan_` the embedded error-estimate one.
+    StepPlan adaptive_plan_; ///< TODO
+
+    std::unique_ptr<ExecutionStrategy> execution_strategy_; ///< How the generated plans are executed per subgrid. @note Installed once from `system.execution_mode`; step() hands the selected plan to it inside the solverSequence content lambda, so it runs while the plan records and never on replay.
+
+    Type::real adaptive_power_{ 1.0 }; ///< The adaptive dt-scaling exponent (1/(order+1) per scheme); unused when fixed.
 
     /**
-     * @brief The generated stage sequences, built once from the scheme's
-     *        `SchemeSpec` (see configureScheme()).
-     *
-     * `fixed_plan_` is the fixed-step sequence; `adaptive_plan_` the embedded
-     * error-estimate sequence. The base step() selects between them. Both are
-     * built in the constructor and never touched again, so replaying a step has
-     * no plan-construction cost.
-     */
-    StepPlan fixed_plan_;
-    StepPlan adaptive_plan_;
-
-    /**
-     * @brief How the generated plans are executed per subgrid.
-     *
-     * Installed once in the constructor from `system.execution_mode`: the
-     * sequential, global-intermediate strategy today (fused is rejected until
-     * subplan 08). `step()` hands the selected plan to it inside the
-     * `solverSequence` content lambda, so the strategy runs once per subgrid
-     * while the plan records and never on replay.
-     */
-    std::unique_ptr<ExecutionStrategy> execution_strategy_;
-
-    /** The adaptive dt-scaling exponent (1/(order+1) per scheme); unused when fixed. */
-    Type::real adaptive_power_{ 1.0 };
-
-    /**
-     * @brief Install a Runge-Kutta scheme from its declarative description.
-     *
-     * Stores the tableau, records adaptivity and the dt-scaling exponent,
-     * generates both step plans and pre-renders the startup banner. Called by
-     * every Runge-Kutta iterator constructor; the concrete class supplies only
-     * its name/description/k_max_/halo_size_ and the `SchemeSpec`.
+     * @brief Installs a scheme's tableau and builds both of its step plans eagerly.
+     * @param[in] spec [const SchemeSpec&] The tableau, adaptivity flag, power and stage plan spec.
+     * @note Stores the tableau, generates both step plans and pre-renders the startup banner.
      */
     void configureScheme( const SchemeSpec& spec );
 
-    /**
-     * The maximum order of the solver, i.e. the highest K stage it dispatches.
-     * Used to determine the size of the halo map (the K stage matrices hold this
-     * many stages).
-     */
-    uint32_t k_max_{ 0 };
+    uint32_t k_max_{ 0 }; ///< The maximum order of the solver, i.e. the highest K stage it dispatches.
 
-    /**
-     * The size of the halo map: how many halo rings the subgrids carry.
-     *
-     * MUST cover every stage index the iterator dispatches — each K stage
-     * consumes one ring. Getting this wrong is not caught by the compiler:
-     * currentHaloFor() (backend/dispatcher.hpp) throws at dispatch time.
-     */
-    uint32_t halo_size_{ 0 };
+    uint32_t halo_size_{ 0 }; ///< How many halo rings the subgrids carry. @warning MUST cover every stage index the iterator dispatches, since each K stage consumes one ring; currentHaloFor() throws at dispatch time otherwise.
 
-    /** Monotonically advancing cursor into system.dt_schedule; never resets within a run. */
-    int dt_schedule_index_{ 0 };
+    int dt_schedule_index_{ 0 }; ///< Monotonically advancing cursor into system.dt_schedule; never resets within a run.
 };
 
 /**
- * @brief Re-evaluate every envelope (initial state, initial reservoir, pump,
- *        pulse, potential, FFT mask) from the current SystemParameters into its
- *        device matrix.
+ * @brief Re-evaluate every envelope (initial state and reservoir, pump, pulse, potential, FFT mask)
+ * from the current SystemParameters into its device matrix.
  *
- * Called at startup by Solver::initializeMatricesFromSystem() and by the GUI's
- * "Reset to Initial" (under ResetEnvelopes), so the two share one code path and
- * can never diverge. Does NOT touch the wavefunction, the reservoir STATE, or
- * any RK / FFT scratch matrix — those are state, not inputs. The initial-state
- * and initial-reservoir HOST buffers are refreshed here too, because a
- * "reset matrices" restores the wavefunction from them.
+ * Does not touch the wavefunction, the reservoir state or any RK/FFT scratch matrix: those are
+ * state, not inputs.
+ * @param[in,out] solver [Solver&] TODO
+ * @note A slot with no data still produces a diagnostic when an `fft mask` names it, since the
+ * filter will silently pass everything through. A device-compute slot carrying a file-loaded term
+ * cannot be generated and is warned about before falling back to the cached path.
  */
 void reinitializeEnvelopeMatrices( Solver& solver );
 
-} // namespace PHOENIX
+}

@@ -1,6 +1,10 @@
-// Backend dispatch for the Compute::Device queries (include/compute/device.hpp).
-// Mirrors makeDispatcher()'s structure — same macros, same "unknown name is not
-// fatal" policy — so the two cannot disagree about which backends exist.
+/**
+ * @file device.cpp
+ * @brief Backend dispatch for the Compute::Device queries.
+ *
+ * Kept structurally parallel to dispatcher_factory.cpp so the two cannot disagree about which
+ * backends exist; an unknown or uncompiled backend answers "no devices" instead of failing.
+ */
 
 #include "compute/device.hpp"
 #include "compute/device_backends.hpp"
@@ -26,8 +30,6 @@ Info info( const std::string& backend, int index ) {
     if ( backend == "vulkan" ) return Backends::vulkanInfo( index );
 #endif
     (void)index;
-    // Named rather than empty: this string reaches the run summary's
-    // "Device Used:" line, where a blank would read as a formatting bug.
     return { "Unknown device", "backend '" + backend + "' reports no devices", {} };
 }
 
@@ -54,4 +56,4 @@ void select( const std::string& backend, int hint_index ) {
     (void)hint_index;
 }
 
-} // namespace PHOENIX::Compute::Device
+}

@@ -1,3 +1,8 @@
+/**
+ * @file developer_window.cpp
+ * @brief JIT, autotune, debug, structural and file-I/O developer controls.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/windows/developer_window.hpp"
@@ -32,16 +37,20 @@ namespace PHOENIX::Gui {
 
 namespace {
 
-// Marks a control whose value cannot take effect in this process. Used for the
-// six structural parameters and for the JitConfig fields that the KernelRuntime
-// consumes once, in its constructor.
+/**
+ * @brief Appends the "restart" marker to a control that cannot take effect now.
+ */
 void restartBadge() {
     ImGui::SameLine();
     ImGui::TextColored( Theme::warning(), "[restart]" );
 }
 
-// NFD folder picker into a fixed char buffer. Returns true when the user picked
-// one.
+/**
+ * @brief Picks a folder into a fixed-size buffer.
+ * @param[in,out] buf [char*] TODO
+ * @param[in] cap [size_t] TODO
+ * @return [bool] true when the user picked one; the buffer is untouched otherwise.
+ */
 bool pickFolderInto( char* buf, size_t cap ) {
     nfdchar_t* out = nullptr;
     if ( NFD_PickFolder( &out, nullptr ) != NFD_OKAY ) return false;
@@ -51,9 +60,12 @@ bool pickFolderInto( char* buf, size_t cap ) {
     return true;
 }
 
-// Best-effort "reveal this directory in the OS file browser". Deliberately not
-// promoted to a shared widget: this is the only place in the GUI that wants it,
-// and it is a convenience — a failure is silent and costs nothing.
+/**
+ * @brief Reveals a directory in the OS file browser.
+ * Best effort by design: this is the only caller and it is a convenience, so a
+ * failed launch is silent.
+ * @param[in] dir [const std::string&] TODO
+ */
 void openInFileBrowser( const std::string& dir ) {
     if ( dir.empty() ) return;
 #if defined( _WIN32 )
@@ -66,20 +78,23 @@ void openInFileBrowser( const std::string& dir ) {
     std::system( cmd.c_str() );
 }
 
-// Where --debug kernels writes. Mirrors KernelRuntime::debugDumpDir(), which is
-// private; if that convention ever changes, this is the one place to follow it.
+/**
+ * @brief Directory the kernel dump goes to.
+ * Mirrors KernelRuntime::debugDumpDir(), which is private; this is the one place
+ * that has to follow that convention.
+ * @param[in,out] sys [SystemParameters&] TODO
+ * @return [std::string] TODO
+ */
 std::string debugDumpDirFor( SystemParameters& sys ) {
     return sys.jit.debug.path.empty() ? sys.filehandler.outputPath + "debug/kernels/" : sys.jit.debug.path;
 }
 
-} // namespace
+}
 
 void DeveloperWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
 
     ImGui::SetNextWindowSize( ImVec2( 760, 600 ), ImGuiCond_FirstUseEver );
-    // Users' imgui.ini dock layouts reference this window ID, so it stays
-    // "Developer##dev" whatever the contents.
     if ( !beginWindow( ctx, "Developer##dev", &open ) ) {
         endWindow();
         return;
@@ -111,20 +126,13 @@ void DeveloperWindow::renderJitTab( GuiContext& ctx ) {
                    "emitted source, so the kernel it was baked into must be rebuilt. The first\n"
                    "compile of a kernel has no previous variant and always blocks, in every mode." );
 
-    // --- group bodies -------------------------------------------------------
     auto body_stall = [&]() {
-        // JitConfig::Stall is { No, Always, After } in that order, which is the
-        // order these labels are in — the cast below relies on it.
         {
-            // The segment labels carry their own "##" ids rather than relying on the
-            // bare words being unique.
             static const SegmentItem kStallItems[] = { { "No##jit_stall_no", Theme::accent() },
                                                        { "Always##jit_stall_always", Theme::accent() },
                                                        { "After##jit_stall_after", Theme::accent() } };
             int idx = (int)jit.stall;
             if ( segmentedSingle( "##jit_stall", kStallItems, 3, idx ) ) {
-                // Read by the solver thread only (compileKernel / installReadyKernels),
-                // so parking the solver is the whole requirement here.
                 ScopedSolverPause pause( ctx.solver_ctl );
                 jit.stall = (JitConfig::Stall)idx;
             }
@@ -148,11 +156,6 @@ void DeveloperWindow::renderJitTab( GuiContext& ctx ) {
     };
 
     auto body_report = [&]() {
-        // jit.verbose is a bool read from BOTH the solver thread and the compile
-        // workers. ScopedSolverPause does not park the workers, so this write is
-        // not fully synchronized — but a torn bool read only mislabels one
-        // compile's log line, which is why it is not gated the way the debug
-        // STRINGS below are.
         bool verbose = jit.verbose;
         if ( labeledSwitch( "verbose", verbose, "##jit_verbose" ) ) {
             ScopedSolverPause pause( ctx.solver_ctl );
@@ -162,17 +165,11 @@ void DeveloperWindow::renderJitTab( GuiContext& ctx ) {
     };
 
     auto body_fixed = [&]() {
-        // Everything below is consumed exactly once, in KernelRuntime's constructor
-        // (workers spawned, JitCache created / bypass set / skipped, prewarm queued).
-        // Flipping it now would change nothing at all, so it is shown disabled with
-        // a [restart] badge instead of being offered as a working control. The
-        // values ride the Structural tab's runstring, which is how they are carried
-        // into the next run.
         ImGui::TextDisabled( "Consumed once when the kernel runtime is built. Change them in the" );
         ImGui::TextDisabled( "Structural tab's runstring and relaunch." );
 
         {
-            ScopedDisabled lock( true ); // fixed at startup
+            ScopedDisabled lock( true );
             bool always_recompile = jit.always_recompile;
             (void)labeledSwitch( "alwaysrecompile", always_recompile, "##jit_ar" );
             restartBadge();
@@ -200,8 +197,6 @@ void DeveloperWindow::renderJitTab( GuiContext& ctx ) {
     };
 
     auto body_status = [&]() {
-        // The status figures come from the live dispatcher's KernelRuntime, which
-        // only exists alongside a solver.
         if ( !ctx.hasSolver() ) {
             ImGui::TextDisabled( "PTX cache: no solver running" );
             ImGui::TextDisabled( "Compile queue: no solver running" );
@@ -214,10 +209,6 @@ void DeveloperWindow::renderJitTab( GuiContext& ctx ) {
             attachTooltip( "The resolved disk-cache directory: the --jit cache <dir> override, else\n"
                            "PHOENIX_CACHE_DIR, else the platform default under the user cache." );
 
-            // The only compile-state figure that can be read safely from the GUI
-            // thread: it is taken under the runtime's own async mutex. A count of
-            // compiled kernels would mean reading a std::map the solver thread
-            // mutates, so it is deliberately not shown.
             const bool idle = runtime.compileQueueIdle();
             if ( idle )
                 ImGui::TextDisabled( "Compile queue: idle" );
@@ -256,11 +247,7 @@ void DeveloperWindow::renderAutotuneTab( GuiContext& ctx ) {
                    "flags. There is deliberately no 'Run now' button here - see the note at the\n"
                    "bottom of this tab." );
 
-    // --- group bodies -------------------------------------------------------
     auto body_sweep = [&]() {
-        // Every AutotuneConfig field is read by the solver thread only (during
-        // initialization and by the tuner it drives), so ScopedSolverPause alone is
-        // the full requirement for all of these.
         {
             bool enabled = at.enabled;
             if ( labeledSwitch( "enabled", enabled, "##at_en" ) ) {
@@ -333,7 +320,6 @@ void DeveloperWindow::renderAutotuneTab( GuiContext& ctx ) {
                 ScopedSolverPause pause( ctx.solver_ctl );
                 at.block_sizes.erase( at.block_sizes.begin() + remove_at );
             } else if ( remove_at >= 0 ) {
-                // An empty candidate list would make the sweep have nothing to pick.
                 ImGui::TextColored( Theme::danger(), "At least one candidate is required." );
             }
 
@@ -400,11 +386,6 @@ void DeveloperWindow::renderAutotuneTab( GuiContext& ctx ) {
     body_shape();
 
     ImGui::Separator();
-    // Why there is no "Run now": the tuner's applyResult() writes the SUBGRID
-    // LAYOUT as well as the block size. Post-initialization that is not a plan
-    // re-record — every matrix is allocated against the current subgrid geometry,
-    // so changing it means re-allocating the whole MatrixContainer. A button that
-    // did half of that would corrupt the run.
     ImGui::TextWrapped( "Autotuning cannot be triggered from here. The tuner also chooses the subgrid "
                         "layout, and every matrix is already allocated against the current one - "
                         "applying a new layout mid-run is a re-allocation, not a plan re-record. "
@@ -427,32 +408,15 @@ void DeveloperWindow::renderDebugTab( GuiContext& ctx ) {
     attachTooltip( "The emitted Slang source, with geometry, feature flags and baked scalars already\n"
                    "substituted, so what you read is what gets compiled." );
 
-    // The honest caveat, stated up front rather than left for the user to
-    // discover: dumping happens on the COMPILE path, once per distinct kernel.
-    // A run whose kernels are all compiled (or served from the PTX disk cache)
-    // reaches no dump site at all, so ticking the box below produces no files
-    // until something forces a fresh compile - a -bake parameter edit, a new
-    // feature flag, a geometry change. Same shape of caveat as the live-sampling
-    // Enable checkbox in the benchmark window, for the same kind of reason.
     ImGui::TextColored( Theme::warning(),
                         "Dumping is a COMPILE-TIME side effect - see the note below." );
 
-    // --- group bodies -------------------------------------------------------
     auto body_dump = [&]() {
-        // The three bools are read by the compile workers as well as the solver
-        // thread. ScopedSolverPause does not park the workers, so these writes are
-        // not fully synchronized either - but a torn bool read can only make one
-        // compile dump or not dump, which is exactly the thing being toggled. The
-        // two STRINGS below are a different matter and are gated accordingly.
         {
             bool dump_kernels = dbg.dump_kernels;
             if ( toggleChip( "dump kernels##dbg_dk", dump_kernels, Theme::accent() ) ) {
                 ScopedSolverPause pause( ctx.solver_ctl );
                 dbg.dump_kernels = dump_kernels;
-                // Force the execution plan to be re-recorded so that anything the
-                // new plan has to compile passes the (now enabled) dump gate. With
-                // no solver there is no plan yet; the flag is honoured by the first
-                // one that gets recorded.
                 if ( ctx.hasSolver() )
                     ctx.solver().dispatcher().invalidate();
             }
@@ -486,16 +450,6 @@ void DeveloperWindow::renderDebugTab( GuiContext& ctx ) {
         }
     };
 
-    // The two strings a compile worker reads.
-    //
-    // debugSelects() reads dbg.filter and debugDumpDir() reads dbg.path, both
-    // from INSIDE the worker's compile path (workerMain -> dumpKernelCuda).
-    // ScopedSolverPause parks the solver thread and nothing else, so writing
-    // either while a compile is in flight is a real std::string tear - SSO
-    // buffer or heap pointer swapped under a concurrent reader. Gate on the
-    // runtime's own answer instead.
-    // No solver means no compile workers exist to race, so the strings are
-    // trivially safe to edit then.
     const bool jit_idle = !ctx.hasSolver() || ctx.solver().dispatcher().kernels().compileQueueIdle();
 
     auto body_filter = [&]() {
@@ -536,13 +490,10 @@ void DeveloperWindow::renderDebugTab( GuiContext& ctx ) {
             {
                 ScopedSolverPause pause( ctx.solver_ctl );
                 dbg.dump_kernels = true;
-                // Re-record the plan: the dump gate sits on the COMPILE path, so
-                // this only produces files for kernels the new plan has to build.
-                // Nothing to re-record without a solver.
                 if ( ctx.hasSolver() )
                     ctx.solver().dispatcher().invalidate();
             }
-            debug_synced_ = false; // pick the checkbox state back up next frame
+            debug_synced_ = false;
             debug_status_ = "Dumping enabled; writing to " + debugDumpDirFor( sys );
         }
         attachTooltip( "Turns dumping on and forces the execution plan to be re-recorded.\n\n"
@@ -574,8 +525,6 @@ void DeveloperWindow::renderDebugTab( GuiContext& ctx ) {
 void DeveloperWindow::renderStructuralTab( GuiContext& ctx ) {
     auto& sys = ctx.system();
 
-    // The staging map is SHARED with the Setup window (GuiApp owns it), so a
-    // value staged here is the value the next Launch uses, and vice versa.
     ctx.setup.ensureSeeded( sys );
     auto& staged = ctx.setup.staged;
 
@@ -614,9 +563,6 @@ void DeveloperWindow::renderStructuralTab( GuiContext& ctx ) {
             }
             if ( ImGui::TableSetColumnIndex( 1 ) ) {
                 ImGui::AlignTextToFramePadding();
-                // default_fn is the descriptor's own live-value renderer, the
-                // same one --help prints. Reading it here means the two can
-                // never disagree about what the run is currently using.
                 ImGui::TextUnformatted( d.default_fn ? d.default_fn( sys ).c_str() : "-" );
             }
             if ( ImGui::TableSetColumnIndex( 2 ) ) {
@@ -646,13 +592,6 @@ void DeveloperWindow::renderStructuralTab( GuiContext& ctx ) {
     attachTooltip( "Re-seed every staging field from the running configuration.\n"
                    "Shared with the Setup window: this resets what the next Launch would use." );
 
-    // The runstring these settings produce.
-    //
-    // composeLaunchRunstring() takes the live runstring and swaps its structural
-    // lines for the staged ones. Substitution rather than a copied-and-edited
-    // SystemParameters on purpose: toRunstring() stays the single serializer, so
-    // this box cannot drift from what a config save (or a Launch) would write,
-    // and no part of the live system is touched.
     auto body_runstring = [&]() {
         const std::string out = composeLaunchRunstring( sys, staged );
 
@@ -666,8 +605,6 @@ void DeveloperWindow::renderStructuralTab( GuiContext& ctx ) {
             ImGui::SetClipboardText( runstring_cache_.c_str() );
         ImGui::SameLine();
         if ( accentButton( "Save as Config...##dev_save" ) ) {
-            // The same modal the Project menu uses, handed the STAGED text so it
-            // writes what this box shows rather than the live configuration.
             ctx.windows.projects.openSaveConfig( runstring_cache_ );
         }
         attachTooltip( "Writes this runstring to a config file. Relaunch with --config <file> to apply." );
@@ -698,7 +635,6 @@ void DeveloperWindow::renderFileIoTab( GuiContext& ctx ) {
                    "The read pool is GUI-side state - the solver never touches it - so these edits\n"
                    "need no solver pause." );
 
-    // --- group bodies -------------------------------------------------------
     auto body_pool = [&]() {
         int threads = (int)fh.readThreadCount();
         if ( inlineInt( "threads", "##fh_threads", &threads, 1, 32, 100.f ) && threads >= 1 )
@@ -742,11 +678,6 @@ void DeveloperWindow::renderFileIoTab( GuiContext& ctx ) {
 }
 
 void DeveloperWindow::renderScreenshotTab( GuiContext& ctx ) {
-    // The screenshot action captures EVERY window available in the current mode
-    // (built from the dispatch table), transiently opening and closing each one,
-    // and writes a PNG per window to the run's screenshots folder. It runs off
-    // the GUI thread's frame (offscreen frame-to-texture) so the write happens at
-    // the frame boundary, not here.
     const std::string dir = exportDir( ctx.system(), ExportKind::Screenshot );
 
     ImGui::TextDisabled( "Capture every window and every tab to a PNG in the run's screenshots folder." );
@@ -758,9 +689,6 @@ void DeveloperWindow::renderScreenshotTab( GuiContext& ctx ) {
 
     auto body_screenshot = [&]() {
         if ( accentButton( "Capture all windows and tabs##dev_shot" ) ) {
-            // Consumed at the frame boundary, where the offscreen capture surface may
-            // be switched in and windows transiently opened. The set of windows and
-            // tabs is the dispatch table (buildWindowTable), so there is no list here.
             ctx.pending_screenshot = ScreenshotRequest{};
             screenshot_status_     = "Queued \xe2\x80\x94 capturing every window and tab at the frame boundary...";
         }
@@ -778,6 +706,6 @@ void DeveloperWindow::renderScreenshotTab( GuiContext& ctx ) {
     body_screenshot();
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

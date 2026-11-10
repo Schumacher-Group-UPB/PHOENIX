@@ -1,3 +1,8 @@
+/**
+ * @file jit_cache.cpp
+ * @brief Disk cache of compiled artifacts and small text blobs.
+ */
+
 #include "dsl/jit_cache.hpp"
 
 #include <cstdlib>
@@ -10,8 +15,12 @@ namespace PHOENIX::DSL {
 
 namespace {
 
-// ~/.cache/phoenix/ on POSIX, %USERPROFILE%\.cache\phoenix on Windows, the
-// system temp dir as a last resort. PHOENIX_CACHE_DIR overrides outright.
+/**
+ * @brief The cache directory: `PHOENIX_CACHE_DIR`, else `~/.cache/phoenix`.
+ * Falls back from HOME to USERPROFILE and finally to the system temp directory, so a
+ * host with no home variable still gets a writable path.
+ * @return [std::string] TODO
+ */
 std::string defaultCacheDir() {
     if ( const char* e = std::getenv( "PHOENIX_CACHE_DIR" ); e && *e ) return e;
     std::string home;
@@ -21,7 +30,7 @@ std::string defaultCacheDir() {
     return ( std::filesystem::path( home ) / ".cache" / "phoenix" ).string();
 }
 
-} // namespace
+}
 
 JitCache::JitCache() : JitCache( defaultCacheDir() ) {}
 
@@ -32,7 +41,7 @@ std::string JitCache::keyFor( const std::string& source, const std::string& tool
 }
 
 bool JitCache::load( const std::string& key, std::string& out_ptx ) const {
-    if ( bypass_load_ ) return false; // --jit alwaysrecompile: always compile from source
+    if ( bypass_load_ ) return false;
     return loadFile( key, out_ptx, ".ptx" );
 }
 
@@ -54,7 +63,7 @@ bool JitCache::loadFile( const std::string& key, std::string& out, const char* e
     if ( !f ) return false;
     std::ostringstream ss;
     ss << f.rdbuf();
-    if ( ss.str().empty() ) return false; // corrupt entry == miss
+    if ( ss.str().empty() ) return false;
     out = ss.str();
     return true;
 }
@@ -71,8 +80,8 @@ void JitCache::storeFile( const std::string& key, const std::string& content, co
         if ( !f ) return;
         f << content;
     }
-    std::filesystem::rename( tmp, dst, ec ); // atomic on the same volume
+    std::filesystem::rename( tmp, dst, ec );
     (void)ec;
 }
 
-} // namespace PHOENIX::DSL
+}

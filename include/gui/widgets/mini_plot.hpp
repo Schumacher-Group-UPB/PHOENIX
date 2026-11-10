@@ -14,7 +14,14 @@ namespace PHOENIX::Gui {
 
 /**
  * @brief Draw a compact polyline mini-plot with a dark background rectangle and
- * an overlay label in the top-left corner.  p0/p1 are screen-space corners.
+ * an overlay label in the top-left corner. @p p0 / @p p1 are screen-space corners.
+ * @param[in,out] dl [ImDrawList*] TODO
+ * @param[in] p0 [ImVec2] TODO
+ * @param[in] p1 [ImVec2] TODO
+ * @param[in] data [const float*] TODO
+ * @param[in] n [int] TODO
+ * @param[in] line_col [ImU32] TODO
+ * @param[in] overlay_text [const char*] TODO
  */
 inline void drawMiniHistPlot( ImDrawList* dl, ImVec2 p0, ImVec2 p1,
                                const float* data, int n, ImU32 line_col,
@@ -42,6 +49,6 @@ inline void drawMiniHistPlot( ImDrawList* dl, ImVec2 p0, ImVec2 p1,
         dl->AddText( ImVec2( p0.x + 3.f, p0.y + 2.f ), IM_COL32( 200, 200, 200, 220 ), overlay_text );
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

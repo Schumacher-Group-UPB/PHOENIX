@@ -1,0 +1,195 @@
+---
+type: Architecture
+title: Parameter registry
+description: The single descriptor table that drives CLI parsing, --help, the GUI parameter editor, config load and timeline replay.
+resource: include/system/parameter_registry.hpp
+tags: [cli, registry, help, gui, parameters]
+status: stable
+generated: { by: agent:phoenix-docs/1.0, at: 2026-11-10T00:00:00Z }
+---
+
+# What
+
+The parameter registry is one table of `ParameterDescriptor` rows in
+`include/system/parameter_registry.hpp`. Every command-line flag — general or
+declared by the active system document — is a row, and the row carries the flag's
+name, type, getter, setter, range, unit, help text and GUI metadata. Four
+consumers read the same rows: the argv parser, `--help`, the GUI parameter
+editor, and the config/timeline paths. Adding a flag means adding one row.
+
+The run-string syntax built on top of it is
+[the command line](/usage/cli.md); this concept is the table and its wiring.
+
+# How
+
+## Where the rows come from
+
+The table is assembled from two sources in `ParameterRegistry::all()`:
+
+- `generalParameters()` — a static vector literal covering help, files and paths,
+  time control, solver, output, envelopes, random, hardware, benchmarking,
+  runtime and project flags.
+- `systemParameters(doc)` — one row per declared, non-derived parameter of the
+  active `SystemDocument`, synthesized on demand.
+
+`all()` caches the concatenation and rebuilds it when
+`System::activeSystemVersion()` changes, so a system switch (or a `.phoenix`
+import registering a different text) is reflected without a restart of the
+process. Strings owned by synthesized rows are interned in a `std::deque`, because
+`ParameterDescriptor` stores `const char*` and the pointers must outlive the
+vector.
+
+## The descriptor
+
+| Field | Meaning |
+| --- | --- |
+| `cli_key`, `aliases` | Canonical flag and space-separated alternatives (`--tmax`, alias `tend`) |
+| `display_name`, `tooltip` | GUI label and hover text |
+| `category` | `ParamCategory` — the GUI editor's grouping, titled by `categoryTitle()` |
+| `type` | `Real`, `Int`, `Bool` or `String` |
+| `get`, `set` | `std::function<ParamValue(SystemParameters&)>` / `(…, const ParamValue&)` |
+| `runtime_updatable` | May be applied to a running solver |
+| `requires_restart` | Editable, but only applied at start-up (e.g. `--solver`) |
+| `structural` | Fixed at start-up; changes allocation shape or kernel feature flags |
+| `launch_directive` | Describes how to start the process; never shown or re-emitted |
+| `system_scoped` | Set through `--system <name> <p> <v>`, never as a top-level flag |
+| `is_flag`, `multi_value` | No value token / consumes a keyword block |
+| `cli_arg` | Whether the row is reachable from argv and listed in `--help` |
+| `min`, `max`, `step`, `choices` | Validation bound, drag sensitivity, enum combo |
+| `unit`, `unit_dim` | Displayed unit and the `PHOENIX::Units::Dim` used to scale a value |
+| `kernel_member` | Read-only annotation naming the raw `KernelParameters` field a snapshot captures |
+| `arg_signature`, `unit`, `details`, `examples`, `sub_rows` | Documentation columns |
+| `default_text`, `default_fn` | Static or computed default for the `--help` table |
+
+General rows use the small factories `detail::getK` / `setK` / `getS` / `setS` /
+`getU` / `setI` / `getB` / `getSt`, which build getter/setter lambdas over a
+member pointer. Rows without a `set` document without parsing; rows with a `get`
+but no `set` print a live default but are not applied by the argv pass.
+
+## How a value reaches SystemParameters
+
+`ParameterRegistry::applyParametersFromArgv(sys, argc, argv, include_restart_required)`
+walks `all()` and, per row:
+
+1. builds the match keys — the canonical key with its leading dashes stripped,
+   plus every alias, matched with `CLIO::findInArgvLast` so the **last** occurrence
+   wins;
+2. skips rows with no setter, `multi_value` rows (they have dedicated parsers),
+   `system_scoped` rows, `!cli_arg` rows, and `requires_restart` rows when the
+   caller is a live config load rather than start-up;
+3. parses the next token with `parseParamValue(type, token)` — or, when
+   `unit_dim >= 0` and the type is `Real`, with
+   `sys.parseQuantityArg(token, dim, key)`, so `--L 1mm` scales into the base
+   length unit;
+4. calls the setter.
+
+`--backend` is applied first, because other setters validate against it;
+`--noise engine` warns and keeps the current engine when the chosen backend
+cannot build the requested one.
+
+A declared system parameter's row routes through the generic store:
+`get` calls `SystemParameters::systemValue(name)` and `set` calls
+`setSystemValue(name, value)` (`source/system/system_values.cpp`). Both read and
+write `SystemParameters::system_values`, the `unordered_map<string, ParamValue>`
+that `KernelRuntime::scalarValue()` and the observable scalar lookup also read.
+`setSystemValue` is transactional once the derived formulas have been evaluated:
+it stores the new base value, re-runs `evaluateDerivedFormulas()`, and rolls the
+whole map back with a printed error if a formula now fails.
+
+System rows are never matched as top-level flags. They are applied by
+`SystemParameters::applySystemParameterValues()` from the inline block after
+`--system`:
+
+```
+--system <name|path> <param> <value> <param> <value> ...
+```
+
+That parser stops at the first dash-prefixed token, rejects unknown names,
+rejects derived parameters (they are computed, not set), and validates the parsed
+value against the declared `& range` / `& set` before storing it. The start-up
+order in `SystemParameters::SystemParameters(argc, argv)` is: resolve the system
+document and seed its defaults, build the unit table, apply the inline system
+values, apply the general registry rows, build and parse the envelope slots, seed
+the observable and tracker specs, compute the grid-dependent built-ins, evaluate
+the formulas, resolve the timestep, evaluate the guards, build the envelope
+`dt` schedule, then validate.
+
+## `--help` and `--help markdown`
+
+`SystemParameters::printHelp(HelpOptions)` in `source/system/system_print_output.cpp`
+renders the table. `HelpOptions` is `{verbose, markdown, json, filters}`; the
+constructor sets it from `--help`/`-h`, `--helpVerbose`/`-hv`,
+`--markdown`/`-mk`, and from the topic tokens, where the words `verbose`,
+`markdown` and `json` are flags rather than filters. So `--help markdown`,
+`--help --markdown` and `-mk` all produce the same table.
+
+The renderer takes every row with `cli_arg` and a key, deduplicates by key, and
+groups by `helpSectionOf(row)` — a separate mapping from `ParamCategory`, so the
+help sections can be reordered without moving a GUI widget. Sections print in
+`helpSectionOrder()`; the system section's title is `System: <document name>`.
+Each row prints `flagNames()` (key plus aliases), `inputSignature()`, the tooltip
+or display name, `flagNotes()` (restart/live/structural annotations) and the
+default from `defaultText()` — `default_fn` first, then the live getter, then
+`default_text`.
+
+Three output forms share that row set: aligned text (with `--helpVerbose`
+switching to long descriptions, examples and keyword sub-rows), a Markdown table
+(one `| Option | Inputs | Description | Default |` block per section) and JSON
+(`schema`, `usage`, `topics`, then one object per row with `key`,
+`display_name`, `section`, `signature`, `type`, `unit`, `default`, `repeat`,
+`runtime_updatable`, `requires_restart`, `structural`, `launch_directive`,
+`aliases`, `choices`, `min`/`max`). Filters match a
+section key or title, a flag name without dashes, an alias, or the active
+system's name/stem — literal or glob — and a filter naming the system selects
+the whole System section. Rows that are parsed by dedicated code rather than by a
+setter — `--benchmark`, `--envelope`, the observable grammar — are still listed so
+`--help` is a complete reference.
+
+## GUI binding
+
+The GUI does not keep a second table. `include/gui/core/parameter_registry.hpp`
+re-exports `ParameterRegistry::all`, `findParameter`, `ParamValue`,
+`parseParamValue`, `paramValueToString` and the schedule encoders, and adds one
+predicate:
+
+```cpp
+inline bool editableIn( const ParameterDescriptor& d, ParamEditContext c ) {
+    return c == ParamEditContext::Running ? d.runtime_updatable : d.set != nullptr;
+}
+```
+
+`source/gui/windows/parameters_window.cpp` then iterates `all()`, keeps the rows
+`editableIn()` accepts, buckets them by `category` and titles each group with
+`categoryTitle()`, renders a widget per `type` (a combo for `choices`, a drag whose per-pixel
+sensitivity is `step`, a toggle for `use_toggle`), and writes edits back through the
+same `d.set(sys, v)`. The panel's "reset to defaults" replays the captured
+`d.get(sys)` values. Structural rows have no setter on purpose, so they are never
+written into a live `SystemParameters`: the Setup window stages them as run-string
+text and relaunches, and `launch_directive` rows are hidden entirely.
+
+Because a relaunch serializes the configuration with
+`SystemParameters::toRunstring()` and re-parses it, the registry's `default_fn`
+for a composite flag (`--time`, `--solver`, `--fft`) is what keeps the emitted
+text a faithful description of what ran.
+
+# Why
+
+One table, because the alternative is four lists that disagree: the parser
+accepts a flag the help does not document, the GUI edits a field the CLI never
+sets, and a config file replays a value into the wrong member. Routing every path
+through `get`/`set` also means the GUI and the timeline cannot bypass the
+validation a CLI value gets, and last-wins matching is what makes
+`--config base.txt --config override.txt` need no separate precedence rule.
+
+# Examples
+
+```bash
+PHOENIX --system gpscalar --help             # general + gpscalar parameters
+PHOENIX --system ./my.system --help markdown # the same as a table
+PHOENIX --help json                          # the machine-readable form
+PHOENIX --help solver envelope               # two sections
+```
+
+What the solver does with the values it receives is
+[the solver](/architecture/solver.md); how the declared parameters are authored
+is [system definition](/architecture/system-definition.md).

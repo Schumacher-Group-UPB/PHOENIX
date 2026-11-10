@@ -1,3 +1,8 @@
+/**
+ * @file snapshots_window.cpp
+ * @brief Snapshots window: storage settings, the stored list and reset actions.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/windows/snapshots_window.hpp"
@@ -25,9 +30,6 @@ namespace PHOENIX::Gui {
 void SnapshotsWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
 
-    // An old imgui.ini may have no entry for this window, so give it a first-use
-    // geometry that is not the origin. With a fresh layout the dock builder
-    // places it in the left column instead (see createDefaultDockspace()).
     ImGui::SetNextWindowSize( ImVec2( 300, 330 ), ImGuiCond_FirstUseEver );
     ImGui::SetNextWindowPos( ImVec2( 310, 40 ), ImGuiCond_FirstUseEver );
     if ( !beginWindow( ctx, "Snapshots##snap", &open ) ) {
@@ -38,16 +40,8 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
     auto& sys       = ctx.system();
     auto& snapshots = ctx.snapshots;
 
-    // Snapshots are DEVICE state: taking, restoring, deleting and resetting all
-    // need a live solver. The list itself is host memory and stays readable
-    // after a Stop, which is why the window is listed in both modes and only
-    // its actions are disabled.
     const bool live = ctx.hasSolver();
 
-    // Storage / Actions / Reset are the setting groups; the stored-snapshot list
-    // below is DATA and stays inline.
-
-    // --- group bodies -------------------------------------------------------
     auto body_storage = [&]() {
         {
             int mode = (int)snapshots.storage_mode;
@@ -77,9 +71,9 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
             const auto& s = snapshots.snapshots[i];
             bool selected = ( i == snapshots.selected );
             char buf[256];
-            const char* icon = s.storage == SnapshotStorage::Disk ? "\xe2\x97\x8f"   // ●
-                             : s.storage == SnapshotStorage::Both ? "\xe2\x97\x8b\xe2\x97\x8f" // ○●
-                             : "\xe2\x97\x8b"; // ○
+            const char* icon = s.storage == SnapshotStorage::Disk ? "\xe2\x97\x8f"
+                             : s.storage == SnapshotStorage::Both ? "\xe2\x97\x8b\xe2\x97\x8f"
+                             : "\xe2\x97\x8b";
             snprintf( buf, sizeof( buf ), "%s %s", icon, s.label.c_str() );
             if ( ImGui::Selectable( buf, selected ) )
                 snapshots.selected = i;
@@ -93,8 +87,6 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
 
     const bool has_selection = snapshots.hasSelection();
 
-    // Action results consumed by the single pause block below; the IIFEs inside
-    // the group bodies assign them.
     bool take_snap = false, restore_snap = false, delete_snap = false, restore_initial = false;
 
     auto body_actions = [&]() {
@@ -107,18 +99,14 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextDisabled( "[S]" );
 
-        // Routine actions on the selection first...
         restore_snap = [&]() {
             ScopedDisabled lock( !has_selection || !live );
             const bool r = ghostButton( "Restore##snaprestore" );
             ImGui::SameLine();
-            renderResetFlagsPopup( "##restore_snap_opts", /*for_reset*/ false );
+            renderResetFlagsPopup( "##restore_snap_opts", false );
             return r;
         }();
         ImGui::SameLine();
-        // The preview window is only listed while a solver exists (it renders
-        // device-captured wavefunctions), so opening it without one would raise a
-        // flag nothing consumes.
         {
             ScopedDisabled lock( !has_selection || !live );
             if ( ghostButton( "Preview##snapprev" ) && has_selection )
@@ -140,8 +128,6 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
                        "difference/phase panel and a metric readout. The right side defaults to\n"
                        "the live state when a solver exists, else to a snapshot you pick." );
 
-        // The modal is opened by the Rename button just above; it must be begun
-        // in the same window scope so the popup id matches.
         if ( ImGui::BeginPopupModal( "Rename Snapshot##snpren", nullptr, ImGuiWindowFlags_AlwaysAutoResize ) ) {
             if ( ImGui::IsWindowAppearing() && has_selection ) {
                 std::strncpy( rename_buf_, snapshots.snapshots[snapshots.selected].label.c_str(),
@@ -161,7 +147,6 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
     };
 
     auto body_reset = [&]() {
-        // ...destructive ones; the reset group is the destructive half.
         delete_snap = [&]() {
             ScopedDisabled lock( !has_selection || !live );
             return dangerButton( "Delete##snapdel" );
@@ -172,11 +157,9 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
             return dangerButton( "Reset to Initial##snapresetinit" );
         }();
         ImGui::SameLine();
-        renderResetFlagsPopup( "##reset_initial_opts", /*for_reset*/ true );
+        renderResetFlagsPopup( "##reset_initial_opts", true );
         attachTooltip( "Choose which parts Restore / Reset revert." );
 
-        // One-line summary of what the current flag combination will reset, so the
-        // user does not have to open the dropdown to find out.
         {
             std::string what;
             if ( reset_flags_ & SystemParameters::ResetMatrices )  what += "matrices";
@@ -192,25 +175,11 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
     ImGui::SeparatorText( "Reset" );
     body_reset();
 
-    // Snapshot take/restore/reset mutates solver matrices AND device memory
-    // (setTo().hostToDeviceSync() writes the shared device_data_full staging
-    // buffer that the solver thread also uses). Must run with the solver parked
-    // or the GUI thread races the solver thread on host_data + CUDA graph memory.
-    // Only pause when a snapshot action actually fired — pausing every frame
-    // would thrash the solver and break the display update cadence.
-    //
-    // Snapshots are device state, so every one of these needs a live solver.
-    // The buttons above are disabled without one; the guard here is what keeps
-    // that true for any other path into this block.
     const bool snap_action = ( take_snap || restore_snap || restore_initial || delete_snap ) && ctx.hasSolver();
     bool did_action = false;
     if ( snap_action ) {
         Solver& solver = ctx.solver();
         ScopedSolverPause pause( ctx.solver_ctl );
-        // The guard can give up waiting if the solver thread does not park in
-        // time (a long in-flight step). Mutating device matrices then races the
-        // solver thread on host_data + CUDA graph memory, so refuse instead of
-        // corrupting the run.
         if ( !pause.confirmed() ) {
             ctx.notifications.push( NotificationLevel::Warning, "Snapshot action skipped",
                                     "The solver could not be paused in time. Pause the run and try again." );
@@ -220,10 +189,6 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
             if ( restore_snap )      snapshots.restoreSelected( solver, reset_flags_ );
             if ( restore_initial )   snapshots.restoreInitial( solver, reset_flags_ );
 
-            // Restore/reset may have grown an envelope slot (ensureMatrix) or
-            // otherwise rebuilt device storage — force a CUDA graph recapture
-            // and re-resolve the GUI registries, whose raw DeviceMatrix
-            // pointers would otherwise dangle.
             if ( restore_snap || restore_initial ) {
                 solver.parameters_are_dirty.store( true );
                 ctx.matrices.build( solver );
@@ -233,8 +198,6 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
         }
     }
 
-    // Gated on did_action, not on the raw button flags: a refused pause (or no
-    // solver) means the action never ran, so there is nothing to record.
     if ( did_action && take_snap && !snapshots.snapshots.empty() )
         ctx.timeline_recorder.record(
             EventCategory::Snapshot, "snapshot",
@@ -249,9 +212,6 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
     endWindow();
 }
 
-// Dropdown for selecting which state parts "Reset to Initial" / "Restore
-// Selected" revert: matrices, parameters, envelopes (any combination).
-// The flag bits match SystemParameters::ResetFlag.
 bool SnapshotsWindow::renderResetFlagsPopup( const char* id, bool for_reset ) {
     bool changed = false;
     char btn[64];
@@ -287,6 +247,6 @@ bool SnapshotsWindow::renderResetFlagsPopup( const char* id, bool for_reset ) {
     return changed;
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

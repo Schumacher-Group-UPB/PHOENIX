@@ -2,16 +2,7 @@
 
 /**
  * @file autotuner_cuda.hpp
- * @brief CUDA realization of the backend-agnostic Autotuner
- *        (include/backend/autotuner.hpp).
- *
- * The sweep itself — candidate space, the per-step proxy, the disk cache, the
- * apply step — is shared. What is genuinely CUDA is only:
- *   - the device's max threads per block (bounds the block-size sweep),
- *   - the backend's name in the tuning cache key.
- *
- * Timing is not part of the seam: it goes through Dispatcher::timeBatched, which
- * is backend-neutral. See backend/kernel_timing.hpp.
+ * @brief CUDA realisation of the shared Autotuner.
  */
 
 #include "backend/autotuner.hpp"
@@ -26,22 +17,26 @@ class Solver;
 class AutotunerCUDA final : public Autotuner {
    public:
     /**
-     * @brief Construct the CUDA autotuner.
-     * @param solver  the solver whose system settings the sweep applies to.
+     * @brief Constructs the autotuner for @p solver, which must outlive it.
+     * @param[in,out] solver [Solver&] TODO
      */
     explicit AutotunerCUDA( Solver& solver ) : Autotuner( solver ) {}
 
    protected:
     /**
-     * @brief The running device's max threads per block.
+     * @brief Queries the running device's max threads per block.
+     * Falls back to 1024, the smallest maximum any supported architecture offers, so a failed query can
+     * never admit an unlaunchable block size.
+     * @return [Type::uint32] TODO
      */
     Type::uint32 maxThreadsPerBlock() const override;
     /**
      * @brief The tuning cache key tag for CUDA.
+     * @return [const char*] TODO
      */
     const char* backendTag() const override {
         return "cuda";
     }
 };
 
-} // namespace PHOENIX
+}

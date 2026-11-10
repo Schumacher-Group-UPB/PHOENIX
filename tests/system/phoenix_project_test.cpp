@@ -1,10 +1,7 @@
-// phoenix_project_test.cpp — host-only unit tests for the .phoenix project
-// container (source/system/phoenix_project.cpp): save -> load round-trips for
-// every profile and matrix container, the manifest checklist honesty, the
-// embedded system definition + hash, and schema rejection.
-//
-// No CUDA, no Vulkan, no device, no solver (phoenix_project.cpp is decoupled
-// from SystemParameters).
+/**
+ * @file phoenix_project_test.cpp
+ * @brief Pins the .phoenix project container's round-trips, manifest honesty, and schema checks.
+ */
 
 #include <cstdio>
 #include <filesystem>
@@ -28,24 +25,36 @@ static int g_checks = 0;
         }                                                               \
     } while ( 0 )
 
+/**
+ * @brief Returns the scratch directory the container cases write into.
+ */
 static std::filesystem::path testDir() {
     const auto dir = std::filesystem::temp_directory_path() / "phoenix_project_test";
     std::filesystem::create_directories( dir );
     return dir;
 }
 
+/**
+ * @brief Builds 12 complex samples with a recognisable ramp.
+ */
 static std::vector<Type::complex> sampleComplex() {
     std::vector<Type::complex> v( 12 );
     for ( int i = 0; i < 12; ++i ) v[(std::size_t)i] = Type::complex( 0.5 * i, -0.25 * i );
     return v;
 }
 
+/**
+ * @brief Builds 12 real samples with a recognisable ramp.
+ */
 static std::vector<Type::real> sampleReal() {
     std::vector<Type::real> v( 12 );
     for ( int i = 0; i < 12; ++i ) v[(std::size_t)i] = 1.5 * i - 3.0;
     return v;
 }
 
+/**
+ * @brief Fills a save record with the run configuration every profile shares.
+ */
 static PhoenixSaveData baseSave( PhoenixProfile profile ) {
     PhoenixSaveData d;
     d.profile          = profile;
@@ -69,6 +78,9 @@ static PhoenixSaveData baseSave( PhoenixProfile profile ) {
     return d;
 }
 
+/**
+ * @brief Compares two complex vectors element-wise.
+ */
 static bool equalComplex( const std::vector<Type::complex>& a, const std::vector<Type::complex>& b ) {
     if ( a.size() != b.size() ) return false;
     for ( std::size_t i = 0; i < a.size(); ++i )
@@ -76,6 +88,9 @@ static bool equalComplex( const std::vector<Type::complex>& a, const std::vector
     return true;
 }
 
+/**
+ * @brief Compares two real vectors element-wise.
+ */
 static bool equalReal( const std::vector<Type::real>& a, const std::vector<Type::real>& b ) {
     if ( a.size() != b.size() ) return false;
     for ( std::size_t i = 0; i < a.size(); ++i )
@@ -83,6 +98,9 @@ static bool equalReal( const std::vector<Type::real>& a, const std::vector<Type:
     return true;
 }
 
+/**
+ * @brief Pins that every matrix container round-trips config plus state through save and load.
+ */
 static void testRoundTrip() {
     std::printf( "-- unit: config+state round-trip (all matrix containers) --\n" );
     const auto dir = testDir();
@@ -129,6 +147,9 @@ static void testRoundTrip() {
     }
 }
 
+/**
+ * @brief Pins that a config-only save carries no state and no matrices.
+ */
 static void testConfigOnlyHonesty() {
     std::printf( "-- unit: config-only writes no state/matrices (manifest honesty) --\n" );
     const auto dir  = testDir();
@@ -154,6 +175,12 @@ static void testConfigOnlyHonesty() {
     CHECK( out.manifest.matrices.empty(), "manifest lists no matrices" );
 }
 
+/**
+ * @brief Pins that the embedded system definition round-trips and its hash matches the text.
+ * @par Implementation
+ * The FNV-1a expectations are shared with the Python client's hash_system(); changing one side
+ * without the other breaks project compatibility.
+ */
 static void testSystemDefinition() {
     std::printf( "-- unit: embedded system definition + hash --\n" );
     const auto   dir  = testDir();
@@ -178,11 +205,13 @@ static void testSystemDefinition() {
     CHECK( PhoenixProject::readSystemDefinition( path, name, text_out, rerr ), "readSystemDefinition" );
     CHECK( name == "gpscalar" && text_out == text, "readSystemDefinition content" );
 
-    // FNV-1a vectors shared with Python (pyphoenix.project.hash_system).
     CHECK( PhoenixProject::hashSystem( "" ) == "cbf29ce484222325", "fnv empty" );
     CHECK( PhoenixProject::hashSystem( "a" ) == "af63dc4c8601ec8c", "fnv a" );
 }
 
+/**
+ * @brief Pins the lightweight readers for the runstring and the manifest.
+ */
 static void testReadConfigRunstringAndManifest() {
     std::printf( "-- unit: lightweight readers --\n" );
     const auto   dir  = testDir();
@@ -201,6 +230,9 @@ static void testReadConfigRunstringAndManifest() {
     CHECK( mf.profile == "config+state" && mf.execution_mode == "fused", "manifest fields" );
 }
 
+/**
+ * @brief Runs every project-container case and returns non-zero on any failed check.
+ */
 int main() {
     testRoundTrip();
     testConfigOnlyHonesty();

@@ -7,7 +7,7 @@
  * @brief GUI-side helpers over the shared ParameterRegistry.
  */
 
-#include "gui/core/gui_context.hpp" // ParamEditContext
+#include "gui/core/gui_context.hpp"
 #include "system/parameter_registry.hpp"
 
 namespace PHOENIX::Gui {
@@ -25,21 +25,22 @@ namespace PHOENIX::Gui {
     using ::PHOENIX::ParameterRegistry::findParameter;
 
 /**
- * @brief Is this parameter editable in the given context?
+ * @brief Whether @p d is editable in the given context.
  *
- * Running - only what can be applied to a live solver (`runtime_updatable`).
- * Setup   - anything the registry can actually write. `requires_restart` is
- *           vacuous before there is anything to restart, and the ~30
- *           documentation-only descriptors (envelope syntax, --benchmark,
- *           ...) have no setter, so `d.set != nullptr` already
- *           excludes them. The six STRUCTURAL parameters also have no setter,
- *           on purpose (see launch_runstring.hpp) — they are staged as text in
- *           the Setup window rather than written into a live SystemParameters.
+ * Running allows only what can be applied to a live solver (`runtime_updatable`);
+ * Setup allows anything the registry can write. `requires_restart` is vacuous
+ * before there is anything to restart, and the documentation-only descriptors have
+ * no setter, so `d.set != nullptr` already excludes them.
+ * @param[in] d [const ParameterDescriptor&] TODO
+ * @param[in] c [ParamEditContext] TODO
+ * @return [bool] TODO
+ * @note The six STRUCTURAL parameters have no setter on purpose: the Setup window
+ * stages them as text rather than writing them into a live SystemParameters.
  */
 inline bool editableIn( const ParameterDescriptor& d, ParamEditContext c ) {
     return c == ParamEditContext::Running ? d.runtime_updatable : d.set != nullptr;
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

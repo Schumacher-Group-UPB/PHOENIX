@@ -1,5 +1,9 @@
-// Kernel layout parsing (include/backend/vulkan/vk_kernel_layout.hpp).
-// Pure JSON -> layout: no Vulkan types, so it is unit-testable without a device.
+/**
+ * @file vk_kernel_layout.cpp
+ * @brief Turns slangc reflection JSON into a kernel's Vulkan binding layout.
+ *
+ * Pure JSON to layout, with no Vulkan types, so it is unit-testable without a device.
+ */
 
 #include "backend/vulkan/vk_kernel_layout.hpp"
 
@@ -15,13 +19,25 @@ namespace {
 
 using nlohmann::json;
 
+/**
+ * @brief Throws a parse error prefixed with the function name.
+ * @param[in] what [const std::string&] TODO
+ * @throws std::runtime_error TODO
+ */
 [[noreturn]] void fail( const std::string& what ) {
     throw std::runtime_error( "parseKernelLayout: " + what );
 }
 
-// One entry-point parameter, or one field of a flattened struct parameter.
-// `base` is the enclosing struct's descriptor index (0 at the top level), since
-// field indices in the reflection are RELATIVE to their struct.
+/**
+ * @brief Appends the binding (or push constant) described by one parameter.
+ * Reflection field indices are relative to their struct, so `base` accumulates the
+ * enclosing index while a struct parameter is flattened into one binding per member.
+ * Parameters without a binding are system values and are skipped, not rejected.
+ * @param[in] param [const json&] TODO
+ * @param[in] prefix [const std::string&] TODO
+ * @param[in] base [std::uint32_t] TODO
+ * @param[in,out] out [KernelLayout&] TODO
+ */
 void collect( const json& param, const std::string& prefix, std::uint32_t base, KernelLayout& out ) {
     const auto name_it = param.find( "name" );
     const std::string name =
@@ -29,13 +45,11 @@ void collect( const json& param, const std::string& prefix, std::uint32_t base, 
 
     const auto binding_it = param.find( "binding" );
     if ( binding_it == param.end() || !binding_it->is_object() )
-        return; // system values (SV_DispatchThreadID) carry no binding — not an error
+        return;
 
     const std::string kind = binding_it->value( "kind", std::string{} );
 
     if ( kind == "uniform" ) {
-        // A non-resource uniform: a physical-storage-buffer address in the
-        // push-constant block (the Ptr<Ptr<T>> halo parameter).
         KernelPushConstant pc;
         pc.name = name;
         pc.offset = binding_it->value( "offset", 0u );
@@ -53,9 +67,6 @@ void collect( const json& param, const std::string& prefix, std::uint32_t base, 
 
     const std::uint32_t index = base + binding_it->value( "index", 0u );
 
-    // A struct parameter (the `Arguments` block) is not itself a descriptor: it
-    // is flattened into one binding per member, each member's index relative to
-    // the struct's own index.
     const auto type_it = param.find( "type" );
     if ( type_it != param.end() && type_it->value( "kind", std::string{} ) == "struct" ) {
         const auto fields = type_it->find( "fields" );
@@ -66,10 +77,10 @@ void collect( const json& param, const std::string& prefix, std::uint32_t base, 
         return;
     }
 
-    out.bindings.push_back( KernelBinding{ name, /*set*/ 0u, index } );
+    out.bindings.push_back( KernelBinding{ name, 0u, index } );
 }
 
-} // namespace
+}
 
 KernelLayout parseKernelLayout( const std::string& reflection_json ) {
     json root;
@@ -82,7 +93,6 @@ KernelLayout parseKernelLayout( const std::string& reflection_json ) {
     const auto entry_points = root.find( "entryPoints" );
     if ( entry_points == root.end() || !entry_points->is_array() || entry_points->empty() )
         fail( "reflection JSON contains no entry points" );
-    // The DSL emits exactly one compute entry point per kernel.
     const json& entry = ( *entry_points )[0];
 
     KernelLayout layout;
@@ -96,9 +106,6 @@ KernelLayout parseKernelLayout( const std::string& reflection_json ) {
                    return a.set != b.set ? a.set < b.set : a.binding < b.binding;
                } );
 
-    // Two parameters on one binding would mean the reflection mapping above is
-    // wrong; binding the second over the first would then silently feed a kernel
-    // the wrong buffer, so refuse instead.
     for ( std::size_t i = 1; i < layout.bindings.size(); ++i )
         if ( layout.bindings[i].set == layout.bindings[i - 1].set &&
              layout.bindings[i].binding == layout.bindings[i - 1].binding )
@@ -109,4 +116,4 @@ KernelLayout parseKernelLayout( const std::string& reflection_json ) {
     return layout;
 }
 
-} // namespace PHOENIX::VK
+}

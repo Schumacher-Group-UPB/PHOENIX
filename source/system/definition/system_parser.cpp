@@ -1,8 +1,12 @@
-// One parser for embedded built-in system files and external files:
-// line-oriented sections -> `SystemDocument`, with a collected-diagnostic error
-// report (file:line:column + source line) instead of throwing on the first
-// problem. The hot loop never touches this module: the document is parsed once
-// at startup and exposes precomputed name -> index lookups.
+/**
+ * @file system_parser.cpp
+ * @brief Parses a `.system` source into a `SystemDocument` with collected diagnostics.
+ *
+ * Line-oriented sections become declarations, and every problem is reported as
+ * file:line:column plus its source line rather than stopping at the first. The
+ * document is parsed once at startup and exposes precomputed name-to-index
+ * lookups, so the hot loop never touches this module.
+ */
 
 #include "system/definition/system_document.hpp"
 
@@ -28,6 +32,11 @@ namespace PHOENIX::System {
 
 namespace {
 
+/**
+ * @brief Strips leading and trailing whitespace.
+ * @param[in] s [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string trim( const std::string& s ) {
     auto not_space = []( unsigned char c ) { return !std::isspace( c ); };
     std::size_t b = 0;
@@ -37,16 +46,32 @@ std::string trim( const std::string& s ) {
     return s.substr( b, e - b );
 }
 
+/**
+ * @brief Lowercases every character of a copy of `s`.
+ * @param[in] s [std::string] TODO
+ * @return [std::string] TODO
+ */
 std::string toLower( std::string s ) {
     for ( char& c : s ) c = static_cast<char>( std::tolower( static_cast<unsigned char>( c ) ) );
     return s;
 }
 
+/**
+ * @brief Uppercases every character of a copy of `s`.
+ * @param[in] s [std::string] TODO
+ * @return [std::string] TODO
+ */
 std::string toUpper( std::string s ) {
     for ( char& c : s ) c = static_cast<char>( std::toupper( static_cast<unsigned char>( c ) ) );
     return s;
 }
 
+/**
+ * @brief ASCII case-insensitive equality.
+ * @param[in] a [const std::string&] TODO
+ * @param[in] b [const std::string&] TODO
+ * @return [bool] TODO
+ */
 bool iequals( const std::string& a, const std::string& b ) {
     if ( a.size() != b.size() ) return false;
     for ( std::size_t i = 0; i < a.size(); ++i )
@@ -55,12 +80,29 @@ bool iequals( const std::string& a, const std::string& b ) {
     return true;
 }
 
+/**
+ * @brief True for the first character of a C identifier.
+ * @param[in] c [char] TODO
+ * @return [bool] TODO
+ */
 bool isIdentStart( char c ) {
     return std::isalpha( static_cast<unsigned char>( c ) ) || c == '_';
 }
+
+/**
+ * @brief True for any subsequent character of a C identifier.
+ * @param[in] c [char] TODO
+ * @return [bool] TODO
+ */
 bool isIdentChar( char c ) {
     return std::isalnum( static_cast<unsigned char>( c ) ) || c == '_';
 }
+
+/**
+ * @brief True when `s` is a C identifier.
+ * @param[in] s [const std::string&] TODO
+ * @return [bool] TODO
+ */
 bool isIdentifier( const std::string& s ) {
     if ( s.empty() || !isIdentStart( s[0] ) ) return false;
     for ( char c : s )
@@ -68,6 +110,12 @@ bool isIdentifier( const std::string& s ) {
     return true;
 }
 
+/**
+ * @brief Splits on every occurrence of `delim`, keeping empty fields.
+ * @param[in] s [const std::string&] TODO
+ * @param[in] delim [char] TODO
+ * @return [std::vector<std::string>] TODO
+ */
 std::vector<std::string> splitChar( const std::string& s, char delim ) {
     std::vector<std::string> out;
     std::size_t start = 0;
@@ -83,6 +131,11 @@ std::vector<std::string> splitChar( const std::string& s, char delim ) {
     return out;
 }
 
+/**
+ * @brief Splits on runs of whitespace, dropping empty fields.
+ * @param[in] s [const std::string&] TODO
+ * @return [std::vector<std::string>] TODO
+ */
 std::vector<std::string> splitWhitespace( const std::string& s ) {
     std::vector<std::string> out;
     std::istringstream iss( s );
@@ -91,8 +144,12 @@ std::vector<std::string> splitWhitespace( const std::string& s ) {
     return out;
 }
 
-// Quote-aware whitespace split: a double/single-quoted token is kept whole
-// without its surrounding quotes, so `label "Debug: RK error"` survives.
+/**
+ * @brief Splits an attribute tail into tokens, keeping quoted tokens whole.
+ * A quoted token loses its quotes, so `label "Debug: RK error"` stays one token.
+ * @param[in] raw [const std::string&] TODO
+ * @return [std::vector<std::string>] TODO
+ */
 std::vector<std::string> splitAttrs( const std::string& raw ) {
     std::vector<std::string> out;
     const std::string s = trim( raw );
@@ -120,7 +177,11 @@ std::vector<std::string> splitAttrs( const std::string& raw ) {
     return out;
 }
 
-// Collapse runs of whitespace to single spaces (section-name canonicalisation).
+/**
+ * @brief Collapses whitespace runs to single spaces, for section-name canonicalisation.
+ * @param[in] s [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string collapseWhitespace( const std::string& s ) {
     std::string out;
     bool pending = false;
@@ -136,6 +197,11 @@ std::string collapseWhitespace( const std::string& s ) {
     return out;
 }
 
+/**
+ * @brief True when `s` is a reserved word: a kernel-body builtin, an accessor name or a role keyword.
+ * @param[in] s [const std::string&] TODO
+ * @return [bool] TODO
+ */
 bool isReservedName( const std::string& s ) {
     return s == "arguments" || s == "i" || s == "row_stride" || s == "stage_stride"
         || s == "local_tid" || s == "group_id" || s == "tid" || s == "complex"
@@ -143,12 +209,20 @@ bool isReservedName( const std::string& s ) {
         || s == "state" || s == "input" || s == "output" || s == "auxiliary";
 }
 
+/**
+ * @brief TODO
+ */
 struct Line {
-    std::string text;
-    std::size_t offset = 0;
-    std::size_t raw_len = 0; // excludes the trailing '\n'
+    std::string text; ///< TODO
+    std::size_t offset = 0; ///< TODO
+    std::size_t raw_len = 0; ///< Excludes the trailing '\n'.
 };
 
+/**
+ * @brief Splits the source into lines, recording each line's byte offset.
+ * @param[in] text [const std::string&] TODO
+ * @return [std::vector<Line>] TODO
+ */
 std::vector<Line> splitLines( const std::string& text ) {
     std::vector<Line> out;
     std::size_t start = 0;
@@ -171,8 +245,14 @@ std::vector<Line> splitLines( const std::string& text ) {
     return out;
 }
 
-// Outside kernel/hook bodies `//` is the only comment: a full-line comment or a
-// trailing one. Quote-aware, so a `//` inside a quoted string is kept.
+/**
+ * @brief Removes a trailing `//` comment from one non-body line.
+ * Outside kernel and hook bodies `//` is the only comment form, either on its own
+ * line or trailing. The scan is quote-aware, so a `//` inside a quoted string is
+ * kept.
+ * @param[in] s [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string stripTrailingComment( const std::string& s ) {
     char quote = 0;
     for ( std::size_t i = 0; i < s.size(); ++i ) {
@@ -188,10 +268,15 @@ std::string stripTrailingComment( const std::string& s ) {
     return s;
 }
 
-// The one attribute splitter shared by parameters, matrices and observables:
-// split on a top-level `delim`, i.e. not inside quotes and not inside ( ), [ ]
-// or { }. The bracket depth is kind-agnostic, so a half-open range `[0, inf)`
-// still balances.
+/**
+ * @brief Splits on `delim` at bracket depth zero and outside quotes.
+ * One splitter serves parameters, matrices and observables. The bracket depth is
+ * kind-agnostic — `(`, `[` and `{` all count — so a half-open range `[0, inf)`
+ * still balances.
+ * @param[in] s [const std::string&] TODO
+ * @param[in] delim [char] TODO
+ * @return [std::vector<std::string>] TODO
+ */
 std::vector<std::string> splitTopLevel( const std::string& s, char delim ) {
     std::vector<std::string> out;
     std::string cur;
@@ -219,8 +304,12 @@ std::vector<std::string> splitTopLevel( const std::string& s, char delim ) {
     return out;
 }
 
-// `-- Name --` -> "name" (lowercased, whitespace-collapsed). Returns false when
-// the line is not a section marker.
+/**
+ * @brief Recognises a `-- Name --` section marker and lowercases its name.
+ * @param[in] line [const std::string&] TODO
+ * @param[in,out] name_out [std::string&] TODO
+ * @return [bool] TODO
+ */
 bool isSectionMarker( const std::string& line, std::string& name_out ) {
     const std::string t = trim( line );
     if ( t.size() < 4 || t.rfind( "--", 0 ) != 0 || t.substr( t.size() - 2 ) != "--" ) return false;
@@ -228,19 +317,36 @@ bool isSectionMarker( const std::string& line, std::string& name_out ) {
     return true;
 }
 
+/**
+ * @brief TODO
+ */
 struct Tok {
+    /**
+     * @brief TODO
+     */
     enum class Kind { Ident, Number, Op, LParen, RParen, Comma, End };
-    Kind kind = Kind::End;
-    std::string text;
-    int col = 0;
+    Kind kind = Kind::End; ///< TODO
+    std::string text; ///< TODO
+    int col = 0; ///< TODO
 };
 
+/**
+ * @brief True for the six comparison operators the guard grammar accepts.
+ * @param[in] s [const std::string&] TODO
+ * @return [bool] TODO
+ */
 bool isComparisonOp( const std::string& s ) {
     return s == "==" || s == "!=" || s == "<" || s == "<=" || s == ">" || s == ">=";
 }
 
-// Tokenize an expression body. On an unknown character, sets `err` and returns
-// false. `line` is used only to fill the token columns.
+/**
+ * @brief Tokenises an expression body, appending a terminating End token.
+ * @param[in] s [const std::string&] TODO
+ * @param[in,out] out [std::vector<Tok>&] TODO
+ * @param[in,out] err [std::string&] TODO
+ * @param[in,out] err_col [int&] TODO
+ * @return [bool] false with `err` and `err_col` set on an unknown character.
+ */
 bool tokenizeExpr( const std::string& s, std::vector<Tok>& out, std::string& err, int& err_col ) {
     const std::size_t n = s.size();
     std::size_t i = 0;
@@ -278,7 +384,6 @@ bool tokenizeExpr( const std::string& s, std::vector<Tok>& out, std::string& err
         else if ( c == ')' ) { t.kind = Tok::Kind::RParen; t.text = ")"; ++i; }
         else if ( c == ',' ) { t.kind = Tok::Kind::Comma; t.text = ","; ++i; }
         else {
-            // Two-character operators first.
             const std::string two = ( i + 1 < n ) ? s.substr( i, 2 ) : std::string();
             if ( two == "==" || two == "!=" || two == "<=" || two == ">=" ) {
                 t.kind = Tok::Kind::Op;
@@ -303,18 +408,34 @@ bool tokenizeExpr( const std::string& s, std::vector<Tok>& out, std::string& err
     return true;
 }
 
-// Recursive-descent reader. Two entry points share the token stream:
-// `guard()` (boolean) and `formula()` (arithmetic).
+/**
+ * @brief Recursive-descent expression reader over one token stream.
+ * `guard()` and `formula()` are separate entry points on the same stream: guard
+ * expressions add `and` / `or` / `not` and the `empty` forms, while formulas add
+ * arithmetic and `^`. Neither may consume the other's grammar.
+ */
 struct ExprReader {
-    const std::vector<Tok>& t;
-    std::size_t pos = 0;
-    int line = 0;
-    std::string err;
-    int err_col = 0;
+    const std::vector<Tok>& t; ///< TODO
+    std::size_t pos = 0; ///< TODO
+    int line = 0; ///< TODO
+    std::string err; ///< TODO
+    int err_col = 0; ///< TODO
 
+    /**
+     * @brief TODO
+     * @return [bool] TODO
+     */
     bool atEnd() const { return pos >= t.size() || t[pos].kind == Tok::Kind::End; }
+    /**
+     * @brief TODO
+     * @return [const Tok&] TODO
+     */
     const Tok& cur() const { return t[pos < t.size() ? pos : t.size() - 1]; }
 
+    /**
+     * @brief TODO
+     * @param[in] m [const std::string&] TODO
+     */
     void fail( const std::string& m ) {
         if ( err.empty() ) {
             err = m;
@@ -322,19 +443,41 @@ struct ExprReader {
         }
     }
 
+    /**
+     * @brief TODO
+     * @param[in] id [const char*] TODO
+     * @return [bool] TODO
+     */
     bool acceptIdent( const char* id ) {
         if ( !atEnd() && cur().kind == Tok::Kind::Ident && iequals( cur().text, id ) ) { ++pos; return true; }
         return false;
     }
+    /**
+     * @brief TODO
+     * @param[in] op [const char*] TODO
+     * @return [bool] TODO
+     */
     bool acceptOp( const char* op ) {
         if ( !atEnd() && cur().kind == Tok::Kind::Op && cur().text == op ) { ++pos; return true; }
         return false;
     }
+    /**
+     * @brief TODO
+     * @param[in] k [Tok::Kind] TODO
+     * @return [bool] TODO
+     */
     bool accept( Tok::Kind k ) {
         if ( !atEnd() && cur().kind == k ) { ++pos; return true; }
         return false;
     }
 
+    /**
+     * @brief TODO
+     * @param[in] k [ExprAst::Kind] TODO
+     * @param[in] text [std::string] TODO
+     * @param[in] op [std::string] TODO
+     * @return [ExprAst] TODO
+     */
     ExprAst make( ExprAst::Kind k, std::string text = {}, std::string op = {} ) {
         ExprAst e;
         e.kind = k;
@@ -344,12 +487,22 @@ struct ExprReader {
         return e;
     }
 
+    /**
+     * @brief TODO
+     * @param[in,out] out [ExprAst&] TODO
+     * @return [bool] TODO
+     */
     bool guard( ExprAst& out ) {
         if ( !parseOr( out ) ) return false;
         if ( !atEnd() ) { fail( "unexpected token '" + cur().text + "'" ); return false; }
         return true;
     }
 
+    /**
+     * @brief TODO
+     * @param[in,out] out [ExprAst&] TODO
+     * @return [bool] TODO
+     */
     bool parseOr( ExprAst& out ) {
         ExprAst left;
         if ( !parseAnd( left ) ) return false;
@@ -365,6 +518,11 @@ struct ExprReader {
         return true;
     }
 
+    /**
+     * @brief TODO
+     * @param[in,out] out [ExprAst&] TODO
+     * @return [bool] TODO
+     */
     bool parseAnd( ExprAst& out ) {
         ExprAst left;
         if ( !parseUnary( left ) ) return false;
@@ -380,6 +538,11 @@ struct ExprReader {
         return true;
     }
 
+    /**
+     * @brief TODO
+     * @param[in,out] out [ExprAst&] TODO
+     * @return [bool] TODO
+     */
     bool parseUnary( ExprAst& out ) {
         if ( acceptIdent( "not" ) ) {
             ExprAst c;
@@ -392,6 +555,16 @@ struct ExprReader {
         return parseGuardPrimary( out );
     }
 
+    /**
+     * @brief Parses a guard primary: parenthesised group, or one of the four
+     *        identifier forms.
+     * Order matters. `x not empty` is tried before `x empty`, and it restores the
+     * position when the `empty` does not follow, so a bare `not` never leaks into
+     * the presence fallback. The remaining forms are `x <op> value` and the bare
+     * presence test.
+     * @param[in,out] out [ExprAst&] TODO
+     * @return [bool] TODO
+     */
     bool parseGuardPrimary( ExprAst& out ) {
         if ( atEnd() ) { fail( "unexpected end of expression" ); return false; }
         if ( accept( Tok::Kind::LParen ) ) {
@@ -405,7 +578,6 @@ struct ExprReader {
         const std::string name = cur().text;
         ++pos;
 
-        // `x not empty`
         if ( !atEnd() && cur().kind == Tok::Kind::Ident && iequals( cur().text, "not" ) ) {
             const std::size_t save = pos;
             ++pos;
@@ -416,13 +588,11 @@ struct ExprReader {
             }
             pos = save;
         }
-        // `x empty`
         if ( !atEnd() && cur().kind == Tok::Kind::Ident && iequals( cur().text, "empty" ) ) {
             ++pos;
             out = make( ExprAst::Kind::Empty, name );
             return true;
         }
-        // `x <op> value`
         if ( !atEnd() && cur().kind == Tok::Kind::Op && isComparisonOp( cur().text ) ) {
             const std::string op = cur().text;
             ++pos;
@@ -440,17 +610,26 @@ struct ExprReader {
             out = std::move( n );
             return true;
         }
-        // bare presence test
         out = make( ExprAst::Kind::Present, name );
         return true;
     }
 
+    /**
+     * @brief TODO
+     * @param[in,out] out [ExprAst&] TODO
+     * @return [bool] TODO
+     */
     bool formula( ExprAst& out ) {
         if ( !parseAdd( out ) ) return false;
         if ( !atEnd() ) { fail( "unexpected token '" + cur().text + "'" ); return false; }
         return true;
     }
 
+    /**
+     * @brief TODO
+     * @param[in,out] out [ExprAst&] TODO
+     * @return [bool] TODO
+     */
     bool parseAdd( ExprAst& out ) {
         ExprAst left;
         if ( !parseMul( left ) ) return false;
@@ -468,6 +647,11 @@ struct ExprReader {
         return true;
     }
 
+    /**
+     * @brief TODO
+     * @param[in,out] out [ExprAst&] TODO
+     * @return [bool] TODO
+     */
     bool parseMul( ExprAst& out ) {
         ExprAst left;
         if ( !parseFormulaUnary( left ) ) return false;
@@ -485,6 +669,11 @@ struct ExprReader {
         return true;
     }
 
+    /**
+     * @brief TODO
+     * @param[in,out] out [ExprAst&] TODO
+     * @return [bool] TODO
+     */
     bool parseFormulaUnary( ExprAst& out ) {
         if ( !atEnd() && cur().kind == Tok::Kind::Op && ( cur().text == "-" || cur().text == "+" ) ) {
             const std::string op = cur().text;
@@ -499,6 +688,11 @@ struct ExprReader {
         return parsePower( out );
     }
 
+    /**
+     * @brief TODO
+     * @param[in,out] out [ExprAst&] TODO
+     * @return [bool] TODO
+     */
     bool parsePower( ExprAst& out ) {
         ExprAst left;
         if ( !parseFormulaPrimary( left ) ) return false;
@@ -516,6 +710,11 @@ struct ExprReader {
         return true;
     }
 
+    /**
+     * @brief TODO
+     * @param[in,out] out [ExprAst&] TODO
+     * @return [bool] TODO
+     */
     bool parseFormulaPrimary( ExprAst& out ) {
         if ( atEnd() ) { fail( "unexpected end of expression" ); return false; }
         if ( accept( Tok::Kind::LParen ) ) {
@@ -556,9 +755,17 @@ struct ExprReader {
     }
 };
 
-// Walk a verbatim kernel/summation body, skipping comments and string/char
-// literals. Records every `in(<name>)` / `out(<name>)` accessor and every other
-// identifier (used to resolve which declared parameters the body references).
+/**
+ * @brief Records the accessors and identifiers of a verbatim kernel or hook body.
+ * The walk skips comments and string/char literals, so an `in(...)` written inside
+ * either is not a binding. Every other identifier is recorded too: it is how the
+ * parser learns which declared parameters the body references.
+ * @param[in] body [const std::string&] TODO
+ * @param[in] start_line [int] TODO
+ * @param[in,out] inputs [std::vector<BindingDecl>&] TODO
+ * @param[in,out] outputs [std::vector<BindingDecl>&] TODO
+ * @param[in,out] identifiers [std::vector<std::string>&] TODO
+ */
 void scanBody( const std::string& body, int start_line,
                std::vector<BindingDecl>& inputs, std::vector<BindingDecl>& outputs,
                std::vector<std::string>& identifiers ) {
@@ -636,7 +843,12 @@ void scanBody( const std::string& body, int start_line,
     }
 }
 
-// Parse `[0, inf)` / `(0, 1]`; consumes the range from `s`.
+/**
+ * @brief Parses one range bound, accepting the spelled-out infinities.
+ * @param[in] text [const std::string&] TODO
+ * @param[in,out] out [double&] TODO
+ * @return [bool] TODO
+ */
 bool parseBound( const std::string& text, double& out ) {
     std::string t = toLower( trim( text ) );
     if ( t == "inf" || t == "+inf" || t == "infinity" || t == "+infinity" ) {
@@ -652,6 +864,11 @@ bool parseBound( const std::string& text, double& out ) {
     return end != t.c_str() && *end == '\0';
 }
 
+/**
+ * @brief Removes one matching pair of surrounding quotes, after trimming.
+ * @param[in] s [std::string] TODO
+ * @return [std::string] TODO
+ */
 std::string stripQuotes( std::string s ) {
     s = trim( s );
     if ( s.size() >= 2 && ( ( s.front() == '"' && s.back() == '"' ) || ( s.front() == '\'' && s.back() == '\'' ) ) )
@@ -659,7 +876,14 @@ std::string stripQuotes( std::string s ) {
     return s;
 }
 
-// Leading value token (quoted string or a run up to whitespace / range / set).
+/**
+ * @brief Takes the leading value token and leaves the remainder in `rest`.
+ * A quoted value may contain spaces; an unquoted one ends at whitespace or at the
+ * start of a range/set, so `= 0.5 & range [0, inf)` splits cleanly.
+ * @param[in] s [const std::string&] TODO
+ * @param[in,out] rest [std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string takeValueToken( const std::string& s, std::string& rest ) {
     std::size_t i = 0;
     while ( i < s.size() && std::isspace( static_cast<unsigned char>( s[i] ) ) ) ++i;
@@ -687,38 +911,60 @@ std::string takeValueToken( const std::string& s, std::string& rest ) {
     return v;
 }
 
+/**
+ * @brief The line-oriented section a declaration belongs to.
+ */
 enum class Section { None, System, Parameters, Matrices, Guards, Observables, Units };
 
-// One `&` attribute segment: its keyword, the raw remainder after it (range/set
-// parse that), the quote-aware remainder tokens, and the physical line it is on.
+/**
+ * @brief One `&` attribute segment: keyword, raw remainder and split arguments.
+ */
 struct Attribute {
-    std::string key;
-    std::string rest;
-    std::vector<std::string> args;
-    int line = 0;
+    std::string key; ///< TODO
+    std::string rest; ///< TODO
+    std::vector<std::string> args; ///< TODO
+    int line = 0; ///< TODO
 };
 
-// One declaration of the Parameters / Matrices / Observables sections: the head
-// (`name : ...` up to the first top-level `&`) plus every attribute segment,
-// including those on `&` continuation lines.
+/**
+ * @brief One declaration: its head up to the first top-level `&`, plus every segment.
+ */
 struct Declaration {
-    Section section = Section::None;
-    std::string head;
-    int line = 0;
-    std::vector<Attribute> attrs;
+    Section section = Section::None; ///< TODO
+    std::string head; ///< TODO
+    int line = 0; ///< TODO
+    std::vector<Attribute> attrs; ///< TODO
     bool poisoned = false; ///< A malformed segment was reported; swallow the rest silently.
 };
 
+/**
+ * @brief One parse of one source: line scanner, declaration assembly and validation.
+ */
 class Parser {
    public:
+    /**
+     * @brief TODO
+     * @param[in] text [std::string] TODO
+     * @param[in] source_name [std::string] TODO
+     */
     Parser( std::string text, std::string source_name )
         : text_( std::move( text ) ), source_( std::move( source_name ) ) {
         if ( source_.empty() ) source_ = "<system>";
     }
 
+    /**
+     * @brief TODO
+     * @return [SystemParseResult] TODO
+     */
     SystemParseResult run();
 
    private:
+    /**
+     * @brief Reports one diagnostic, attaching the offending source line.
+     * @param[in] line [int] TODO
+     * @param[in] col [int] TODO
+     * @param[in] message [const std::string&] TODO
+     */
     void error( int line, int col, const std::string& message ) {
         Diagnostic d;
         d.line = line;
@@ -728,9 +974,17 @@ class Parser {
         result_.diagnostics.push_back( std::move( d ) );
     }
 
-    // Uniqueness is per declaration kind: a parameter, matrix and guard live in
-    // separate namespaces. An `& envelope` matrix IS the slot, named after the
-    // matrix, so there is no separate envelope-slot namespace.
+    /**
+     * @brief Registers `name` in one namespace, or reports a duplicate.
+     * Uniqueness is per declaration kind: parameters, matrices, guards and
+     * observables are separate namespaces. An `& envelope` matrix *is* the slot,
+     * named after the matrix, so no separate envelope-slot namespace exists.
+     * @param[in,out] names [std::map<std::string, int>&] TODO
+     * @param[in] name [const std::string&] TODO
+     * @param[in] line [int] TODO
+     * @param[in] what [const char*] TODO
+     * @return [bool] TODO
+     */
     bool declare( std::map<std::string, int>& names, const std::string& name, int line, const char* what ) {
         const auto it = names.find( name );
         if ( it != names.end() ) {
@@ -742,56 +996,194 @@ class Parser {
         return true;
     }
 
-    // Declaration assembly (head line + `&` continuation lines)
+    /**
+     * @brief TODO
+     * @param[in] section [Section] TODO
+     * @param[in] code [const std::string&] TODO
+     * @param[in] line_no [int] TODO
+     */
     void beginDeclaration( Section section, const std::string& code, int line_no );
+    /**
+     * @brief TODO
+     * @param[in] code [const std::string&] TODO
+     * @param[in] line_no [int] TODO
+     */
     void continueDeclaration( const std::string& code, int line_no );
+    /**
+     * @brief TODO
+     */
     void flushDeclaration();
+    /**
+     * @brief TODO
+     * @param[in,out] d [Declaration&] TODO
+     * @param[in] segments [const std::vector<std::string>&] TODO
+     * @param[in] first [std::size_t] TODO
+     * @param[in] line_no [int] TODO
+     * @return [bool] TODO
+     */
     bool appendAttributes( Declaration& d, const std::vector<std::string>& segments, std::size_t first, int line_no );
 
-    // Section line handlers
+    /**
+     * @brief TODO
+     * @param[in] code [const std::string&] TODO
+     * @param[in] line_no [int] TODO
+     */
     void parseSystemLine( const std::string& code, int line_no );
+    /**
+     * @brief TODO
+     * @param[in] code [const std::string&] TODO
+     * @param[in] line_no [int] TODO
+     */
     void parseUnitLine( const std::string& code, int line_no );
+    /**
+     * @brief TODO
+     * @param[in] decl [const Declaration&] TODO
+     */
     void parseParameter( const Declaration& decl );
+    /**
+     * @brief TODO
+     * @param[in] decl [const Declaration&] TODO
+     */
     void parseMatrix( const Declaration& decl );
+    /**
+     * @brief TODO
+     * @param[in] code [const std::string&] TODO
+     * @param[in] line_no [int] TODO
+     */
     void parseGuard( const std::string& code, int line_no );
+    /**
+     * @brief TODO
+     * @param[in] decl [const Declaration&] TODO
+     */
     void parseObservable( const Declaration& decl );
 
-    // Kernel / hook blocks
+    /**
+     * @brief TODO
+     * @param[in] kind [KernelKind] TODO
+     * @param[in] body [const std::string&] TODO
+     * @param[in] line_no [int] TODO
+     */
     void addKernel( KernelKind kind, const std::string& body, int line_no );
+    /**
+     * @brief TODO
+     * @param[in] body [const std::string&] TODO
+     * @param[in] line_no [int] TODO
+     */
     void addSummation( const std::string& body, int line_no );
 
-    // Helpers
+    /**
+     * @brief TODO
+     * @param[in] type_text [const std::string&] TODO
+     * @param[in] line_no [int] TODO
+     * @param[in,out] out [TypeDecl&] TODO
+     * @param[in] matrix [bool] TODO
+     * @return [bool] TODO
+     */
     bool parseTypeList( const std::string& type_text, int line_no, TypeDecl& out, bool matrix );
+    /**
+     * @brief TODO
+     * @param[in,out] s [std::string&] TODO
+     * @param[in] line_no [int] TODO
+     * @param[in,out] out [Range&] TODO
+     * @return [bool] TODO
+     */
     bool parseRange( std::string& s, int line_no, Range& out );
+    /**
+     * @brief TODO
+     * @param[in,out] s [std::string&] TODO
+     * @param[in] line_no [int] TODO
+     * @param[in,out] out [std::vector<std::string>&] TODO
+     * @return [bool] TODO
+     */
     bool parseSet( std::string& s, int line_no, std::vector<std::string>& out );
+    /**
+     * @brief TODO
+     * @param[in] text [const std::string&] TODO
+     * @param[in] line_no [int] TODO
+     * @param[in,out] out [ExprAst&] TODO
+     * @return [bool] TODO
+     */
     bool parseGuardExpr( const std::string& text, int line_no, ExprAst& out );
+    /**
+     * @brief TODO
+     * @param[in] text [const std::string&] TODO
+     * @param[in] line_no [int] TODO
+     * @param[in,out] out [ExprAst&] TODO
+     * @return [bool] TODO
+     */
     bool parseFormulaExpr( const std::string& text, int line_no, ExprAst& out );
 
+    /**
+     * @brief TODO
+     */
     void validate();
+    /**
+     * @brief TODO
+     */
     void validateKernelSet();
+    /**
+     * @brief TODO
+     */
     void validateParameters();
+    /**
+     * @brief TODO
+     */
     void validateMatrices();
+    /**
+     * @brief TODO
+     */
     void validateBodies();
+    /**
+     * @brief TODO
+     */
     void buildIndexes();
-    // Synthesize `<name>_amp` / `<name>_amp_next` for every `& envelope` matrix.
-    // Run before buildIndexes()/validate().
+
+    /**
+     * @brief Synthesises `<name>_amp` / `<name>_amp_next` for every `& envelope` matrix.
+     * Must run before buildIndexes() and validate().
+     */
     void synthesizeEnvelopeAmplitudes();
+    /**
+     * @brief Synthesises `<name>_amp` / `<name>_amp_next` for every `& envelope` matrix.
+     * Must run before buildIndexes() and validate().
+     */
     void synthesizeFftSpectra();
+    /**
+     * @brief Synthesises `<name>_amp` / `<name>_amp_next` for every `& envelope` matrix.
+     * Must run before buildIndexes() and validate().
+     * @param[in] name [const std::string&] TODO
+     * @return [bool] TODO
+     */
     bool symbolExists( const std::string& name ) const;
+    /**
+     * @brief Synthesises `<name>_amp` / `<name>_amp_next` for every `& envelope` matrix.
+     * Must run before buildIndexes() and validate().
+     * @param[in] e [const ExprAst&] TODO
+     * @param[in] where [const std::string&] TODO
+     */
     void validateExprSymbols( const ExprAst& e, const std::string& where );
 
-    std::string text_;
-    std::string source_;
-    SystemParseResult result_;
-    std::vector<std::string> raw_lines_;
+    std::string text_; ///< TODO
+    std::string source_; ///< TODO
+    SystemParseResult result_; ///< TODO
+    std::vector<std::string> raw_lines_; ///< TODO
     std::optional<Declaration> pending_; ///< The open declaration `&` lines continue.
-    // Per-kind namespaces (see declare()).
-    std::map<std::string, int> param_line_;
-    std::map<std::string, int> matrix_line_;
-    std::map<std::string, int> guard_line_;
-    std::map<std::string, int> observable_line_;
+    std::map<std::string, int> param_line_; ///< TODO
+    std::map<std::string, int> matrix_line_; ///< TODO
+    std::map<std::string, int> guard_line_; ///< TODO
+    std::map<std::string, int> observable_line_; ///< TODO
 };
 
+/**
+ * @brief Parses a `|`-separated type list into a `TypeDecl`.
+ * bool and string must be declared alone; numeric families cannot be mixed and
+ * must be listed highest precision first. `matrix` rejects bool/string outright.
+ * @param[in] type_text [const std::string&] TODO
+ * @param[in] line_no [int] TODO
+ * @param[in,out] out [TypeDecl&] TODO
+ * @param[in] matrix [bool] TODO
+ * @return [bool] TODO
+ */
 bool Parser::parseTypeList( const std::string& type_text, int line_no, TypeDecl& out, bool matrix ) {
     out = TypeDecl{};
     const std::vector<std::string> toks = splitChar( type_text, '|' );
@@ -837,6 +1229,13 @@ bool Parser::parseTypeList( const std::string& type_text, int line_no, TypeDecl&
     return true;
 }
 
+/**
+ * @brief Parses `[lo, hi]` / `(lo, hi)` from the head of `s`, consuming it.
+ * @param[in,out] s [std::string&] TODO
+ * @param[in] line_no [int] TODO
+ * @param[in,out] out [Range&] TODO
+ * @return [bool] false when `s` does not start with a range.
+ */
 bool Parser::parseRange( std::string& s, int line_no, Range& out ) {
     s = trim( s );
     if ( s.empty() || ( s[0] != '[' && s[0] != '(' ) ) return false;
@@ -859,6 +1258,13 @@ bool Parser::parseRange( std::string& s, int line_no, Range& out ) {
     return true;
 }
 
+/**
+ * @brief Parses `{a, b, ...}` from the head of `s`, consuming it.
+ * @param[in,out] s [std::string&] TODO
+ * @param[in] line_no [int] TODO
+ * @param[in,out] out [std::vector<std::string>&] TODO
+ * @return [bool] false when `s` does not start with a value set.
+ */
 bool Parser::parseSet( std::string& s, int line_no, std::vector<std::string>& out ) {
     s = trim( s );
     if ( s.empty() || s[0] != '{' ) return false;
@@ -872,8 +1278,13 @@ bool Parser::parseSet( std::string& s, int line_no, std::vector<std::string>& ou
     return true;
 }
 
-// --- expressions -----------------------------------------------------------
-
+/**
+ * @brief Parses `text` as a guard expression into `out`.
+ * @param[in] text [const std::string&] TODO
+ * @param[in] line_no [int] TODO
+ * @param[in,out] out [ExprAst&] TODO
+ * @return [bool] TODO
+ */
 bool Parser::parseGuardExpr( const std::string& text, int line_no, ExprAst& out ) {
     std::vector<Tok> toks;
     std::string err;
@@ -890,6 +1301,13 @@ bool Parser::parseGuardExpr( const std::string& text, int line_no, ExprAst& out 
     return true;
 }
 
+/**
+ * @brief Parses `text` as an arithmetic formula into `out`.
+ * @param[in] text [const std::string&] TODO
+ * @param[in] line_no [int] TODO
+ * @param[in,out] out [ExprAst&] TODO
+ * @return [bool] TODO
+ */
 bool Parser::parseFormulaExpr( const std::string& text, int line_no, ExprAst& out ) {
     std::vector<Tok> toks;
     std::string err;
@@ -906,10 +1324,14 @@ bool Parser::parseFormulaExpr( const std::string& text, int line_no, ExprAst& ou
     return true;
 }
 
-// --- declaration assembly --------------------------------------------------
-
-// Append the attribute segments `segments[first..]` (already split on the
-// top-level `&`) to `d`. An empty segment (`& &`, a trailing `&`) is an error.
+/**
+ * @brief Appends the attribute segments from `first` to the open declaration.
+ * @param[in,out] d [Declaration&] TODO
+ * @param[in] segments [const std::vector<std::string>&] TODO
+ * @param[in] first [std::size_t] TODO
+ * @param[in] line_no [int] TODO
+ * @return [bool] false on an empty segment (`& &`, or a trailing `&`).
+ */
 bool Parser::appendAttributes( Declaration& d, const std::vector<std::string>& segments, std::size_t first,
                                int line_no ) {
     for ( std::size_t k = first; k < segments.size(); ++k ) {
@@ -927,18 +1349,29 @@ bool Parser::appendAttributes( Declaration& d, const std::vector<std::string>& s
     return true;
 }
 
+/**
+ * @brief Opens a declaration from its head line.
+ * A malformed segment poisons the whole declaration: one diagnostic, no
+ * half-built declaration, and its continuation lines are swallowed.
+ * @param[in] section [Section] TODO
+ * @param[in] code [const std::string&] TODO
+ * @param[in] line_no [int] TODO
+ */
 void Parser::beginDeclaration( Section section, const std::string& code, int line_no ) {
     const std::vector<std::string> segments = splitTopLevel( code, '&' );
     Declaration d;
     d.section = section;
     d.head = trim( segments[0] );
     d.line = line_no;
-    // A malformed segment poisons the whole declaration: one diagnostic, no
-    // half-built declaration, and its continuation lines are swallowed.
     d.poisoned = !appendAttributes( d, segments, 1, line_no );
     pending_ = std::move( d );
 }
 
+/**
+ * @brief Appends the `&` segments of a continuation line to the open declaration.
+ * @param[in] code [const std::string&] TODO
+ * @param[in] line_no [int] TODO
+ */
 void Parser::continueDeclaration( const std::string& code, int line_no ) {
     if ( !pending_ ) {
         error( line_no, 1, "'&' continuation line with no declaration to continue (a blank or comment line, "
@@ -946,11 +1379,13 @@ void Parser::continueDeclaration( const std::string& code, int line_no ) {
         return;
     }
     if ( pending_->poisoned ) return;
-    // `code` starts with `&`, so the first segment is empty.
     const std::vector<std::string> segments = splitTopLevel( code, '&' );
     pending_->poisoned = !appendAttributes( *pending_, segments, 1, line_no );
 }
 
+/**
+ * @brief Hands the open declaration to its section handler, unless it was poisoned.
+ */
 void Parser::flushDeclaration() {
     if ( !pending_ ) return;
     const Declaration d = std::move( *pending_ );
@@ -964,8 +1399,11 @@ void Parser::flushDeclaration() {
     }
 }
 
-// --- section line handlers -------------------------------------------------
-
+/**
+ * @brief Parses one `key : value` line of the `-- System --` section.
+ * @param[in] code [const std::string&] TODO
+ * @param[in] line_no [int] TODO
+ */
 void Parser::parseSystemLine( const std::string& code, int line_no ) {
     const std::size_t colon = code.find( ':' );
     if ( colon == std::string::npos ) { error( line_no, 1, "expected 'key : value'" ); return; }
@@ -980,9 +1418,14 @@ void Parser::parseSystemLine( const std::string& code, int line_no ) {
     else error( line_no, 1, "unknown system key '" + key + "' (expected name/version/title/description/generator)" );
 }
 
-// `-- Units --`: `<dimension> : <unit>` sets the base unit for a dimension;
-// `<name> = <factor> <unit-expr>` defines a custom unit. Stored verbatim (only
-// trimmed) so the unit grammar lives in PHOENIX::Units (system/units.cpp).
+/**
+ * @brief Records one `-- Units --` line verbatim.
+ * `<dimension> : <unit>` sets a base unit and `<name> = <factor> <unit-expr>`
+ * defines a custom one; only trimming is applied here so the unit grammar stays
+ * in PHOENIX::Units.
+ * @param[in] code [const std::string&] TODO
+ * @param[in] line_no [int] TODO
+ */
 void Parser::parseUnitLine( const std::string& code, int line_no ) {
     const std::string line = trim( code );
     if ( line.empty() ) { error( line_no, 1, "empty unit declaration" ); return; }
@@ -995,6 +1438,13 @@ void Parser::parseUnitLine( const std::string& code, int line_no ) {
     result_.document.unit_decls.push_back( line );
 }
 
+/**
+ * @brief Parses one `-- Parameters --` declaration and registers it.
+ * @param[in] decl [const Declaration&] TODO
+ * @note The removed v1 forms are reported and the declaration still registers
+ *       (with the offending tail ignored), so a v1 file yields one migration
+ *       diagnostic per form instead of a cascade of unknown-identifier errors.
+ */
 void Parser::parseParameter( const Declaration& decl ) {
     const int line_no = decl.line;
     const std::size_t colon = decl.head.find( ':' );
@@ -1010,7 +1460,6 @@ void Parser::parseParameter( const Declaration& decl ) {
         error( line_no, 1, "'" + name + "' is a built-in scalar (see builtin_scalars.hpp) and cannot be declared as a parameter" );
         return;
     }
-    // The removed untyped derived form `name : FORMULA(<expr>)`.
     if ( toUpper( rhs ).rfind( "FORMULA", 0 ) == 0 ) {
         error( line_no, 1, "give the derived parameter a type: '" + name + " : float64 | float32 = FORMULA(...)'" );
         return;
@@ -1029,17 +1478,11 @@ void Parser::parseParameter( const Declaration& decl ) {
                             && ( d.type.primary() == DSL::VectorType::Complex64
                                  || d.type.primary() == DSL::VectorType::Complex32 );
 
-    // Whatever follows the default (or the FORMULA) is a v1 attribute tail. It is
-    // reported, and the declaration still registers (with the tail ignored) so a
-    // v1 file gets one migration diagnostic per form instead of a cascade of
-    // unknown-identifier errors.
     const auto reject_bare_tail = [&]( const std::string& tail ) {
         error( line_no, 1, "unexpected '" + tail + "' after the default value: parameter attributes are "
                            "'&'-separated, e.g. '= 0.15 & range [0, inf) & description \"...\"'" );
     };
     if ( toUpper( value ).rfind( "FORMULA", 0 ) == 0 ) {
-        // Derived: `name : <type-list> = FORMULA(<expr>)`; the balanced
-        // parentheses delimit the expression.
         if ( d.type.kind != ScalarKind::Numeric ) {
             error( line_no, 1, "a FORMULA parameter must be numeric (float or complex), not bool/string" );
             return;
@@ -1074,7 +1517,7 @@ void Parser::parseParameter( const Declaration& decl ) {
         if ( !remaining.empty() ) reject_bare_tail( remaining );
     }
 
-    int lifecycle = 0; // live / restart / structural seen
+    int lifecycle = 0;
     for ( const Attribute& a : decl.attrs ) {
         const int ln = a.line;
         const auto one_value = [&]( const char* what ) -> bool {
@@ -1141,6 +1584,14 @@ void Parser::parseParameter( const Declaration& decl ) {
     result_.document.params.push_back( std::move( d ) );
 }
 
+/**
+ * @brief Parses one `-- Matrices --` declaration and registers it.
+ * @param[in] decl [const Declaration&] TODO
+ * @note A removed v1 form is reported and skipped while the declaration still
+ *       registers, so a v1 file yields one migration diagnostic per form instead
+ *       of a cascade of unknown-matrix errors from the kernel bodies. A missing
+ *       or repeated role is reported but the matrix is still registered.
+ */
 void Parser::parseMatrix( const Declaration& decl ) {
     const int line_no = decl.line;
     const std::size_t colon = decl.head.find( ':' );
@@ -1154,7 +1605,6 @@ void Parser::parseMatrix( const Declaration& decl ) {
     d.name = name;
     d.line = line_no;
 
-    // Head: `<types> [= <literal>]`. The default is the first init layer.
     const std::size_t eq = rhs.find( '=' );
     const std::string type_text = trim( eq == std::string::npos ? rhs : rhs.substr( 0, eq ) );
     if ( type_text.empty() ) { error( line_no, 1, "missing datatype for matrix '" + name + "'" ); return; }
@@ -1178,9 +1628,6 @@ void Parser::parseMatrix( const Declaration& decl ) {
         d.init.push_back( std::move( layer ) );
     }
 
-    // A removed v1 form is reported and skipped, and the declaration still
-    // registers, so a v1 file gets one migration diagnostic per form instead of
-    // a cascade of unknown-matrix errors from the kernel bodies.
     int roles = 0;
     for ( const Attribute& a : decl.attrs ) {
         const int ln = a.line;
@@ -1219,7 +1666,6 @@ void Parser::parseMatrix( const Declaration& decl ) {
             if ( !one_arg( "file name" ) ) return;
             d.file_name = args[0];
         } else if ( a.key == "fft" ) {
-            // `& fft` (spectrum only) or `& fft mask <matrix>` (with a filter mask).
             d.fft = true;
             if ( args.size() == 1 && args[0] == "mask" ) {
                 error( ln, 1, "'& fft mask' needs a matrix name on '" + name + "'" );
@@ -1265,8 +1711,6 @@ void Parser::parseMatrix( const Declaration& decl ) {
             } else if ( kind == "empty" ) {
                 layer.kind = InitKind::Empty;
             } else if ( kind == "random" ) {
-                // `& init random <flavour> [scale <param>]`: the optional scale
-                // parameter multiplies the regenerated noise amplitude.
                 layer.kind = InitKind::Random;
                 if ( args.size() >= 2 ) layer.arg = args[1];
                 if ( args.size() > 2 ) {
@@ -1299,7 +1743,6 @@ void Parser::parseMatrix( const Declaration& decl ) {
         }
     }
 
-    // Reported, but still registered (as the last role given, else auxiliary).
     if ( roles != 1 )
         error( line_no, 1, "matrix '" + name + "' needs exactly one role: '& state', '& input' or '& auxiliary'" );
 
@@ -1307,6 +1750,11 @@ void Parser::parseMatrix( const Declaration& decl ) {
     result_.document.matrices.push_back( std::move( d ) );
 }
 
+/**
+ * @brief Parses one `-- Guards --` line into a boolean expression.
+ * @param[in] code [const std::string&] TODO
+ * @param[in] line_no [int] TODO
+ */
 void Parser::parseGuard( const std::string& code, int line_no ) {
     const std::size_t colon = code.find( ':' );
     if ( colon == std::string::npos ) { error( line_no, 1, "expected 'NAME : <boolean expression>'" ); return; }
@@ -1325,6 +1773,12 @@ void Parser::parseGuard( const std::string& code, int line_no ) {
     result_.document.guards.push_back( std::move( g ) );
 }
 
+/**
+ * @brief Parses one `-- Observables --` declaration and registers it.
+ * @param[in] decl [const Declaration&] TODO
+ * @note A v1 attribute tail left inside the expression (`unit`, `every`, `key`)
+ *       is reported as a migration error rather than silently absorbed.
+ */
 void Parser::parseObservable( const Declaration& decl ) {
     const int line_no = decl.line;
     const std::size_t colon = decl.head.find( ':' );
@@ -1358,7 +1812,6 @@ void Parser::parseObservable( const Declaration& decl ) {
     int paren = 0;
     for ( std::size_t k = 1; k < toks.size(); ++k ) {
         const std::string& tok = toks[k];
-        // A v1 attribute tail (`... unit 1/mum^2 key analysis`) left in the expression.
         if ( paren == 0 && k + 1 < toks.size() && ( tok == "unit" || tok == "every" || tok == "key" ) ) {
             error( line_no, 1, "observable '" + name + "': observable attributes are '&'-separated, e.g. "
                                "'sum cabs2(in(psi)) & unit 1 & key analysis & every 2'" );
@@ -1406,6 +1859,12 @@ void Parser::parseObservable( const Declaration& decl ) {
     result_.document.observables.push_back( std::move( o ) );
 }
 
+/**
+ * @brief Adds one kernel block, rejecting a duplicate kind or a misplaced `auto`.
+ * @param[in] kind [KernelKind] TODO
+ * @param[in] body [const std::string&] TODO
+ * @param[in] line_no [int] TODO
+ */
 void Parser::addKernel( KernelKind kind, const std::string& body, int line_no ) {
     SystemDocument& doc = result_.document;
     for ( const KernelBlock& existing : doc.kernels ) {
@@ -1418,8 +1877,6 @@ void Parser::addKernel( KernelKind kind, const std::string& body, int line_no ) 
     KernelBlock block;
     block.kind = kind;
     block.line = line_no;
-    // `auto` (SSFM nonlinear only): derive the space-diagonal RHS from the
-    // compute block instead of authoring (and maintaining) a second copy.
     if ( trim( body ) == "auto" ) {
         if ( kind != KernelKind::SsfmNonlinear ) {
             error( line_no, 1, std::string( "'auto' is only valid in the '-- Kernel SSFM Nonlinear --' block (found in '" )
@@ -1437,6 +1894,11 @@ void Parser::addKernel( KernelKind kind, const std::string& body, int line_no ) 
     doc.kernels.push_back( std::move( block ) );
 }
 
+/**
+ * @brief Adds the single `-- Summation Hook --` block, rejecting a duplicate.
+ * @param[in] body [const std::string&] TODO
+ * @param[in] line_no [int] TODO
+ */
 void Parser::addSummation( const std::string& body, int line_no ) {
     SystemDocument& doc = result_.document;
     if ( doc.summation ) {
@@ -1456,12 +1918,22 @@ void Parser::addSummation( const std::string& body, int line_no ) {
     doc.summation = std::move( hook );
 }
 
+/**
+ * @brief True when `name` resolves as a parameter, matrix or guard.
+ * @param[in] name [const std::string&] TODO
+ * @return [bool] TODO
+ */
 bool Parser::symbolExists( const std::string& name ) const {
     const SystemDocument& doc = result_.document;
     return doc.findParameter( name ) >= 0 || doc.findMatrix( name ) >= 0
         || doc.findGuard( name ) >= 0;
 }
 
+/**
+ * @brief Reports every unresolved identifier in an expression tree.
+ * @param[in] e [const ExprAst&] TODO
+ * @param[in] where [const std::string&] TODO
+ */
 void Parser::validateExprSymbols( const ExprAst& e, const std::string& where ) {
     switch ( e.kind ) {
         case ExprAst::Kind::Identifier:
@@ -1481,6 +1953,12 @@ void Parser::validateExprSymbols( const ExprAst& e, const std::string& where ) {
     }
 }
 
+/**
+ * @brief Runs every cross-reference check, after synthesis and index building.
+ * Order is kernel set, parameters, matrices, guard symbols, then bodies. Each
+ * check resolves names through the indexes, so all of it must run after
+ * buildIndexes().
+ */
 void Parser::validate() {
     validateKernelSet();
     validateParameters();
@@ -1489,7 +1967,12 @@ void Parser::validate() {
     validateBodies();
 }
 
-// Kernel set: a compute block is required; SSFM blocks are all-or-nothing.
+/**
+ * @brief Requires a compute block and an all-or-nothing SSFM set.
+ * `auto` derives the nonlinear step from the compute block, so the compute block
+ * must assign `out(<state>)` for every state component; otherwise the generated
+ * exponential would consume a buffer nobody writes.
+ */
 void Parser::validateKernelSet() {
     const SystemDocument& doc = result_.document;
     bool has_compute = false;
@@ -1506,9 +1989,6 @@ void Parser::validateKernelSet() {
     if ( ssfm_count > 0 && ssfm_count < 3 )
         error( first_ssfm_line, 1, "SSFM blocks must be declared all three (Linear/Nonlinear/Independent) or none" );
 
-    // `auto` derives the nonlinear step from the compute block, so the compute
-    // block must actually produce a right-hand side for every state component;
-    // otherwise the generated exponential would consume an unwritten buffer.
     const KernelBlock* auto_block = nullptr;
     for ( const KernelBlock& k : doc.kernels )
         if ( k.auto_body ) auto_block = &k;
@@ -1529,7 +2009,11 @@ void Parser::validateKernelSet() {
     }
 }
 
-// Matrix cross-references and on-disk name uniqueness.
+/**
+ * @brief Checks matrix cross-references and on-disk name uniqueness.
+ * File names must be unique because they are on-disk names: two matrices
+ * resolving to the same name would overwrite each other's output.
+ */
 void Parser::validateMatrices() {
     const SystemDocument& doc = result_.document;
     for ( const MatrixDecl& m : doc.matrices ) {
@@ -1560,9 +2044,7 @@ void Parser::validateMatrices() {
         }
     }
 
-    // File names must be unique: they are on-disk names, so two matrices
-    // resolving to the same name would overwrite each other.
-    std::vector<std::pair<std::string, int>> seen; // name -> first line
+    std::vector<std::pair<std::string, int>> seen;
     for ( const MatrixDecl& m : doc.matrices ) {
         const std::string& name = m.fileName();
         bool dup = false;
@@ -1575,9 +2057,12 @@ void Parser::validateMatrices() {
     }
 }
 
-// Derived formulas evaluate in declaration order at setup and after every
-// edit, so every identifier must be a built-in scalar or a parameter declared
-// EARLIER, and never one of the per-step time built-ins.
+/**
+ * @brief Checks `dt_default`'s type and every derived formula's identifiers.
+ * Derived formulas are evaluated at setup and after every edit, so each
+ * identifier must be a built-in scalar or a parameter declared earlier, and never
+ * one of the per-step time built-ins (`t`, `dt`, `t_max`, `w`).
+ */
 void Parser::validateParameters() {
     const SystemDocument& doc = result_.document;
     for ( std::size_t pi = 0; pi < doc.params.size(); ++pi ) {
@@ -1607,13 +2092,14 @@ void Parser::validateParameters() {
     }
 }
 
-// Kernel and summation-hook bodies: accessor legality, bare matrix references,
-// and the declared parameters each body reads.
+/**
+ * @brief Validates kernel and hook bodies: accessor legality and binding lists.
+ * `in()` / `out()` are reserved for state matrices. A bare reference to an
+ * auxiliary or input matrix becomes a read input unless an accessor already binds
+ * it, so a state name surviving the accessor scan is a bare use and an error.
+ */
 void Parser::validateBodies() {
     SystemDocument& doc = result_.document;
-    // Kernel accessors: in()/out() bind state matrices only, and the referenced
-    // matrix must be declared. Also record the declared parameters the body
-    // references (the emitter consumes this list).
     const auto check_bindings = [&]( const std::vector<BindingDecl>& bindings, const std::string& where ) {
         for ( const BindingDecl& b : bindings ) {
             const int mi = doc.findMatrix( b.name );
@@ -1625,10 +2111,6 @@ void Parser::validateBodies() {
             }
         }
     };
-    // Bare matrix references (auxiliary/input matrices such as `dW` or `n_plus`
-    // are accessed by name, not through in()/out(), which are reserved for state
-    // matrices). Record them as read inputs unless the matrix is already bound by
-    // an accessor.
     const auto add_bare = [&]( std::vector<BindingDecl>& bindings, const std::vector<std::string>& ids ) {
         for ( const std::string& id : ids ) {
             if ( doc.findMatrix( id ) < 0 ) continue;
@@ -1650,17 +2132,11 @@ void Parser::validateBodies() {
         std::vector<std::string> ids;
         std::vector<BindingDecl> in, out;
         scanBody( k.body, k.line + 1, in, out, ids );
-        // Built-in stencils are macro-expanded by the kernel-binding bridge,
-        // which only has a halo in the RK compute block. The SSFM bodies are
-        // full-grid kernels (halo 0) and would read out of bounds.
         if ( k.kind != KernelKind::Compute )
             for ( const std::string& id : ids )
                 if ( DSL::isStencilFunction( id ) )
                     error( k.line, 1, where + ": built-in stencil '" + id +
                                           "' is only valid in the -- Kernel -- block" );
-        // A state matrix is reachable only through in()/out(). A bare state
-        // reference (the accessor scanner consumes its target, so a state name
-        // surviving in `ids` is bare) is a document error.
         for ( const std::string& id : ids ) {
             const int mi = doc.findMatrix( id );
             if ( mi >= 0 && doc.matrices[(std::size_t)mi].role == MatrixRole::State )
@@ -1694,6 +2170,10 @@ void Parser::validateBodies() {
     }
 }
 
+/**
+ * @brief Synthesizes the 1-D `<name>_amp` / `<name>_amp_next` buffers of every
+ *        `& envelope` matrix.
+ */
 void Parser::synthesizeEnvelopeAmplitudes() {
     SystemDocument& doc = result_.document;
     std::vector<MatrixDecl> synth;
@@ -1719,9 +2199,11 @@ void Parser::synthesizeEnvelopeAmplitudes() {
     for ( MatrixDecl& d : synth ) doc.matrices.push_back( std::move( d ) );
 }
 
-// Synthesize the child spectrum slot `<matrix>_fft` for every `& fft` matrix:
-// a complex auxiliary full-grid buffer, `& output` by default, holding the
-// owning matrix's k-space spectrum. Never hand-declared.
+/**
+ * @brief Synthesizes the `<matrix>_fft` spectrum slot of every `& fft` matrix.
+ * The child is a complex auxiliary grid buffer flagged `& output`, carrying the
+ * owner's `only_when` gate and label; it is never hand-declared.
+ */
 void Parser::synthesizeFftSpectra() {
     SystemDocument& doc = result_.document;
     std::vector<MatrixDecl> synth;
@@ -1748,6 +2230,9 @@ void Parser::synthesizeFftSpectra() {
     for ( MatrixDecl& d : synth ) doc.matrices.push_back( std::move( d ) );
 }
 
+/**
+ * @brief Rebuilds the four name-to-index maps from the declaration lists.
+ */
 void Parser::buildIndexes() {
     SystemDocument& doc = result_.document;
     doc.param_index.clear();
@@ -1761,6 +2246,14 @@ void Parser::buildIndexes() {
         doc.observable_index.emplace( doc.observables[i].name, (int)i );
 }
 
+/**
+ * @brief Scans every line, then synthesizes and validates the document.
+ * A kernel or hook body is verbatim Slang up to the next section marker, so `#if`
+ * and `//` inside it belong to the body and never reach the line scanner.
+ * @return [SystemParseResult] TODO
+ * @note A file with no `-- System --` name is named after its source: the
+ *       embedded built-in name or the caller's file path.
+ */
 SystemParseResult Parser::run() {
     const std::vector<Line> lines = splitLines( text_ );
     raw_lines_.reserve( lines.size() );
@@ -1772,7 +2265,6 @@ SystemParseResult Parser::run() {
         const int line_no = (int)li + 1;
         const std::string t = trim( line.text );
 
-        // A blank or `//` comment line ends the open declaration.
         if ( t.empty() || t.rfind( "//", 0 ) == 0 ) {
             flushDeclaration();
             continue;
@@ -1794,8 +2286,6 @@ SystemParseResult Parser::run() {
             else if ( sec == "kernel ssfm independent" ) { kind = KernelKind::SsfmIndependent; is_kernel = true; }
 
             if ( is_kernel || sec == "summation hook" ) {
-                // The body is verbatim Slang up to the next section marker
-                // (`#if` and `//` belong to it).
                 std::size_t next = li + 1;
                 std::string dummy;
                 while ( next < lines.size() && !isSectionMarker( lines[next].text, dummy ) ) ++next;
@@ -1832,7 +2322,6 @@ SystemParseResult Parser::run() {
             flushDeclaration();
             continue;
         }
-        // `&` as the first non-blank character continues the open declaration.
         if ( code[0] == '&' ) {
             continueDeclaration( code, line_no );
             continue;
@@ -1856,8 +2345,6 @@ SystemParseResult Parser::run() {
     }
     flushDeclaration();
 
-    // A file without a `-- System --` section is named after its source (the
-    // embedded built-in name or the file path supplied by the caller).
     if ( result_.document.name.empty() && source_ != "<system>" ) result_.document.name = source_;
 
     synthesizeEnvelopeAmplitudes();
@@ -1867,7 +2354,7 @@ SystemParseResult Parser::run() {
     return std::move( result_ );
 }
 
-} // namespace
+}
 
 SystemParseResult parseSystemSource( const std::string& text, const std::string& source_name ) {
     Parser parser( text, source_name );
@@ -1891,4 +2378,4 @@ std::string formatDiagnostics( const std::vector<Diagnostic>& ds, const std::str
     return oss.str();
 }
 
-} // namespace PHOENIX::System
+}

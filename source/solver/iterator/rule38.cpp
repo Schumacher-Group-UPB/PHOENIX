@@ -1,3 +1,8 @@
+/**
+ * @file rule38.cpp
+ * @brief Fixed-step 3/8-rule tableau and its solver registration.
+ */
+
 #include "solver/iterator/rule38.cuh"
 #include "solver/solver_factory.hpp"
 
@@ -19,4 +24,4 @@ Rule38::Rule38( SystemParameters& system ) : Solver( system ) {
 
 REGISTER_SOLVER( "Rule38", Rule38, false, "Third-order Runge-Kutta method (3/8 rule)" );
 
-} // namespace PHOENIX
+}

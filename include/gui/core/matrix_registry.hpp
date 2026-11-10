@@ -19,11 +19,12 @@ class Solver;
 namespace PHOENIX::Gui {
 
 /**
- * @brief One entry for every matrix the GUI can display. Built from the active system
- * document's declared matrix slots: `name` is the declared name, `label` the
- * display name, `group` the declared grouping tag (empty when none) and `role`
- * the declared MatrixRole (as an int, to keep this header free of the
- * system-document include). Device pointers are attached by build(Solver&).
+ * @brief One entry for every matrix the GUI can display.
+ *
+ * Built from the active system document's declared matrix slots: `name` is the
+ * declared name, `label` the display name, `group` the declared grouping tag and
+ * `role` the declared MatrixRole as an int, which keeps this header free of the
+ * system-document include. Device pointers are attached by build(Solver&).
  */
 struct MatrixDescriptor {
     std::string                name;              ///< declared matrix name
@@ -35,51 +36,82 @@ struct MatrixDescriptor {
     bool                       is_phase    = false;     ///< whether the matrix is a phase quantity
     bool                       available   = true;      ///< false → greyed out / skipped
 
-    /** @brief Whether this descriptor is backed by a complex device matrix. */
+    /**
+     * @brief Whether this descriptor is backed by a complex device matrix.
+     * @return [bool] TODO
+     */
     bool isComplex() const { return complex_mat != nullptr; }
 };
 
-/** @brief Owns the descriptors for every matrix the GUI can display. */
+/**
+ * @brief Owns the descriptors for every matrix the GUI can display.
+ */
 class MatrixRegistry {
    public:
     /**
-     * @brief Populate from the active system document's declared matrix slots, resolving
-     * each slot to its concrete device storage (twin-mode and feature-dependent
-     * slots included but flagged unavailable where appropriate).
+     * @brief Populates from the active system document's declared matrix slots,
+     * resolving each to its concrete device storage.
+     *
+     * Twin-mode and feature-dependent slots are included but flagged unavailable
+     * where appropriate.
+     * The synthesized `<slot>_amp` / `<slot>_amp_next` temporal amplitudes are 1-D
+     * buffers rather than grid matrices, so they are excluded, as are slots that are
+     * declared but unbound. Every grid slot is listed, including the unallocated
+     * `& regen` noise field, which is flagged unavailable so the UI can grey it out.
+     * @param[in,out] solver [Solver&] TODO
      */
     void build( Solver& solver );
 
     /**
-     * @brief Null every device pointer and mark every row unavailable, KEEPING the
+     * @brief Nulls every device pointer and marks every row unavailable, keeping the
      * labels so panels and combos still have something to show.
-     *
-     * Must be called before the solver is destroyed. The descriptors point
+     * Labels survive so a panel bound to a matrix keeps its identity across a
+     * stop/relaunch; only the storage-backed part goes away. Must be called before
+     * the owning solver is destroyed.
+     * @warning Must be called before the solver is destroyed. The descriptors point
      * straight at DeviceMatrix objects owned by Solver::matrix, and
-     * PanelManager::update blits from whatever they point at every frame — a
-     * dangling descriptor is a read of freed memory, not a blank panel. Exists
-     * for the stop/relaunch path, where the solver is destroyed while the GUI
+     * PanelManager::update blits from whatever they point at every frame, so a
+     * dangling descriptor reads freed memory rather than showing a blank panel. It
+     * exists for the stop and relaunch path, where the solver dies while the GUI
      * keeps running.
      */
     void detach();
 
-    /** @brief Number of registered matrices. */
+    /**
+     * @brief Number of registered matrices.
+     * @return [int] TODO
+     */
     int  count() const { return (int)items_.size(); }
 
-    /** @brief Whether @p i is a valid index. */
+    /**
+     * @brief Whether @p i is a valid index.
+     * @param[in] i [int] TODO
+     * @return [bool] TODO
+     */
     bool validIndex( int i ) const { return i >= 0 && i < count(); }
 
-    /** @brief Access the descriptor at @p i (validIndex must hold). */
+    /**
+     * @brief Access the descriptor at @p i (validIndex must hold).
+     * @param[in] i [int] TODO
+     * @return [const MatrixDescriptor&] TODO
+     */
     const MatrixDescriptor& operator[]( int i ) const { return items_[i]; }
 
-    /** @brief Iterator to the first descriptor. */
+    /**
+     * @brief Iterator to the first descriptor.
+     * @return [auto] TODO
+     */
     auto begin() const { return items_.begin(); }
-    /** @brief Iterator past the last descriptor. */
+    /**
+     * @brief Iterator past the last descriptor.
+     * @return [auto] TODO
+     */
     auto end() const { return items_.end(); }
 
    private:
     std::vector<MatrixDescriptor> items_; ///< the registered descriptors.
 };
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

@@ -1,3 +1,8 @@
+/**
+ * @file bench_harness.cpp
+ * @brief The config-matrix harness: a clean and an instrumented pass per spec line.
+ */
+
 #include "bench_harness.hpp"
 
 #include <algorithm>
@@ -26,46 +31,59 @@ namespace PHOENIX::BenchHarness {
 
 namespace {
 
+/**
+ * @brief One spec line's merged result from both passes.
+ * The headline wall time comes from the clean pass because that is the number a plain CLI run of
+ * the same runstring would produce. The instrumented pass supplies the per-kernel breakdown and
+ * its own wall time, and the gap between the two is reported as the observer overhead rather than
+ * folded into the headline: instrumentation is not free, and it is not equally costly on every
+ * backend.
+ */
 struct ConfigResult {
-    std::string label;
-    std::string runstring;       // the spec line as written
-    std::string resolved_config; // SystemParameters::toRunstring() after parsing
-    std::string effective_argv;  // the FULL argv the harness ran, injections included
-    size_t spec_index = 0;       // 0-based position of this config in the spec file
-    bool twin      = false;
-    bool reservoir = false;
-    BenchmarkExport::Metadata meta;
-    std::vector<BenchmarkExport::KernelStats> kernels;
-    int    steps          = 0; // recorded steps (<= reps)
+    std::string label; ///< TODO
+    std::string runstring;       ///< the spec line as written
+    std::string resolved_config; ///< SystemParameters::toRunstring() after parsing
+    std::string effective_argv;  ///< the full argv the harness ran, injections included
+    size_t spec_index = 0;       ///< 0-based position of this config in the spec file
+    bool twin      = false; ///< TODO
+    bool reservoir = false; ///< TODO
+    BenchmarkExport::Metadata meta; ///< TODO
+    std::vector<BenchmarkExport::KernelStats> kernels; ///< TODO
+    int    steps          = 0; ///< recorded steps of the clean pass (<= reps)
 
-    // Headline wall time: the CLEAN pass, run WITHOUT --benchmark. This is the
-    // number that must agree with a plain CLI run of the same runstring.
-    double wall_median_us = 0.0;
-    double wall_mean_us   = 0.0;
+    double wall_median_us = 0.0; ///< clean pass, per step
+    double wall_mean_us   = 0.0; ///< clean pass, per step
 
-    // The instrumented pass (with --benchmark), which is where the per-kernel
-    // breakdown comes from. Its wall time is reported separately rather than as
-    // the headline because the instrumentation is not free -- and it is not
-    // EQUALLY not-free across backends: CUDA carries per-kernel event nodes inside
-    // the captured graph, which costs it far more than Vulkan's in-command-buffer
-    // timestamps cost Vulkan.
-    int    instr_steps     = 0;
-    double instr_median_us = 0.0;
-    double instr_mean_us   = 0.0;
+    int    instr_steps     = 0; ///< recorded steps of the instrumented pass
+    double instr_median_us = 0.0; ///< TODO
+    double instr_mean_us   = 0.0; ///< TODO
 
-    // The observer effect as a reported metric: (instrumented - clean) / clean, %.
+    /**
+     * @brief The instrumentation's own cost as a percentage of the clean wall time.
+     * @return [double] 0 when either pass produced no usable timing.
+     */
     double observerOverheadPct() const {
         if ( wall_median_us <= 0.0 || instr_median_us <= 0.0 ) return 0.0;
         return 100.0 * ( instr_median_us - wall_median_us ) / wall_median_us;
     }
 };
 
+/**
+ * @brief Splits a spec line into tokens with the shared quote- and comment-aware reader.
+ * @param[in] line [const std::string&] TODO
+ * @return [std::vector<std::string>] TODO
+ * @note Sharing the reader with `--runs` and `--config` is what lets a spec line carry a path
+ * with spaces.
+ */
 std::vector<std::string> tokenize( const std::string& line ) {
-    // Same quote- and comment-aware reader as `--runs` and `--config`, so a
-    // spec line can carry a path with spaces (`--path "C:\my results"`).
     return PHOENIX::CLIO::tokenizeConfigLine( line );
 }
 
+/**
+ * @brief Joins tokens with single spaces, for display and for the recorded runstring.
+ * @param[in] toks [const std::vector<std::string>&] TODO
+ * @return [std::string] TODO
+ */
 std::string join( const std::vector<std::string>& toks ) {
     std::string out;
     for ( const auto& t : toks ) {
@@ -75,19 +93,29 @@ std::string join( const std::vector<std::string>& toks ) {
     return out;
 }
 
-// The median lives in backend/kernel_timing.hpp: every timing path in PHOENIX
-// has to reduce its samples the same way or the numbers stop being comparable.
+/**
+ * @brief The shared sample reducer, so every timing path in PHOENIX reduces alike.
+ */
 using KernelTiming::medianOf;
 
+/**
+ * @brief Sums the per-kernel mean times of one breakdown.
+ * @param[in] kernels [const std::vector<BenchmarkExport::KernelStats>&] TODO
+ * @return [double] TODO
+ */
 double sumKernelMeans( const std::vector<BenchmarkExport::KernelStats>& kernels ) {
     double s = 0.0;
     for ( const auto& k : kernels ) s += k.mean_us;
     return s;
 }
 
-// Removes the per-config scratch output dir once its SystemParameters/FileHandler
-// are destroyed (the async writer queue is drained on destruction). Only touches
-// dirs the harness itself created — a runstring with its own --path is left alone.
+/**
+ * @brief Removes the per-config scratch output directory.
+ * The retry loop exists because the session's asynchronous writer may still hold the directory
+ * when its FileHandler is destroyed. Only directories the harness created are removed; a
+ * runstring that brought its own `--path` is never touched.
+ * @param[in] work_path [const std::string&] TODO
+ */
 void cleanupWorkDir( const std::string& work_path ) {
     std::error_code ec;
     for ( int attempt = 0; attempt < 5 && std::filesystem::exists( work_path, ec ); ++attempt ) {
@@ -97,32 +125,41 @@ void cleanupWorkDir( const std::string& work_path ) {
     }
 }
 
-// One measured run of a spec line. `instrumented` decides whether --benchmark is
-// injected; everything else about the two passes is identical, which is the
-// point -- the difference between their wall times IS the observer effect.
+/**
+ * @brief One measured run of a spec line, clean or instrumented.
+ * @note Both passes are identical apart from the injected `--benchmark`, so the difference
+ * between their wall times is exactly the observer effect.
+ */
 struct PassResult {
-    bool ok = false;
-    int    steps     = 0;
-    double median_us = 0.0;
-    double mean_us   = 0.0;
-    // Filled from the instrumented pass only (the clean pass records no kernels).
-    std::vector<BenchmarkExport::KernelStats> kernels;
-    BenchmarkExport::Metadata meta;
-    std::string resolved_config;
-    std::string effective_argv;
-    std::string label;
-    bool twin      = false;
-    bool reservoir = false;
+    bool ok = false; ///< TODO
+    int    steps     = 0; ///< TODO
+    double median_us = 0.0; ///< TODO
+    double mean_us   = 0.0; ///< TODO
+    std::vector<BenchmarkExport::KernelStats> kernels; ///< instrumented pass only
+    BenchmarkExport::Metadata meta; ///< TODO
+    std::string resolved_config; ///< TODO
+    std::string effective_argv; ///< TODO
+    std::string label; ///< TODO
+    bool twin      = false; ///< TODO
+    bool reservoir = false; ///< TODO
 };
 
+/**
+ * @brief Runs one spec line once, clean or instrumented, and collects its timing.
+ * `--benchmark` is injected bare, with no `every` argument, because the drive loop bounds the
+ * step count itself and the aggregation slices the warmup off the front. The output path is
+ * redirected to the per-config scratch directory. `--config` is expanded here as well, so the
+ * harness measures the configuration the line names.
+ * @param[in] tokens [const std::vector<std::string>&] TODO
+ * @param[in] cfg [const SystemParameters::HarnessConfig&] TODO
+ * @param[in] work_path [const std::string&] TODO
+ * @param[in] instrumented [bool] true to inject `--benchmark`, which is what fills the per-kernel rows.
+ * @return [PassResult] The pass result; ok stays false when the run threw.
+ */
 PassResult runPass( const std::vector<std::string>& tokens, const SystemParameters::HarnessConfig& cfg,
                     const std::string& work_path, bool instrumented ) {
     PassResult pr;
     try {
-        // Full runstring + scratch output, and --benchmark only on the
-        // instrumented pass. The step count is capped by the drive loop
-        // (warmup + reps), so only the bare flag is injected — the aggregation
-        // below slices the warmup off the front.
         std::vector<std::string> args;
         args.reserve( tokens.size() + 5 );
         args.push_back( "phoenix" );
@@ -130,12 +167,8 @@ PassResult runPass( const std::vector<std::string>& tokens, const SystemParamete
         if ( instrumented ) args.push_back( "--benchmark" );
         args.push_back( "--path" );
         args.push_back( work_path );
-        // Spec lines may carry `--config <file>`; expand it here too so the
-        // harness measures the configuration the line actually names.
         args = PHOENIX::expandConfigTokens( std::move( args ) );
 
-        // What the harness ACTUALLY ran, injections included, so a reader can paste
-        // it and reproduce the number instead of guessing at the defaults.
         pr.effective_argv = join( std::vector<std::string>( args.begin() + 1, args.end() ) );
 
         std::vector<char*> argv;
@@ -146,9 +179,6 @@ PassResult runPass( const std::vector<std::string>& tokens, const SystemParamete
         Compute::Device::select( system.backend, system.cuda_device );
 
         TimeIt::clear();
-        // The cost model is per-configuration (bytes depend on the grid), so it
-        // must not survive into the next config's report — nor from the clean
-        // pass into the instrumented one.
         KernelCostStore::clear();
         auto solver = SolverFactory::create( system );
         solver->initialize();
@@ -162,9 +192,6 @@ PassResult runPass( const std::vector<std::string>& tokens, const SystemParamete
             const auto t0 = std::chrono::high_resolution_clock::now();
             if ( !solver->iterate() ) break;
             const auto t1 = std::chrono::high_resolution_clock::now();
-            // iterate() may fold several fixed steps into one call (batched
-            // replay), so divide by the steps it advanced to keep the figure
-            // per-step, not per-call.
             const Type::uint32 advanced = system.iteration - prev_iteration;
             prev_iteration = system.iteration;
             if ( system.iteration > cfg.warmup && advanced > 0 )
@@ -191,11 +218,6 @@ PassResult runPass( const std::vector<std::string>& tokens, const SystemParamete
                    ( pr.twin ? " multi" : "" ) + ( pr.reservoir ? " err-excl" : "" );
 
         if ( instrumented ) {
-            // UNIT CONVERSION, and it is load-bearing: HarnessConfig::warmup counts
-            // STEPS, while AggregateOptions::warmup counts SAMPLES. The plan's
-            // timestamps are read back only every --benchmark every steps, so passing
-            // the step count straight through discards more samples than exist and
-            // drops every kernel from the report.
             const int every = std::max( 1, system.benchmark.every );
             BenchmarkExport::AggregateOptions opts;
             opts.warmup = ( cfg.warmup + every - 1 ) / every;
@@ -211,27 +233,33 @@ PassResult runPass( const std::vector<std::string>& tokens, const SystemParamete
     }
 }
 
-// Runs one spec line TWICE — once clean, once instrumented — and appends the
-// merged result to `out`. Returns false on failure (reported; the harness
-// continues with the next config).
-//
-// Two passes because the instrumentation is not free and is not equally not-free
-// across backends: the clean pass restores a headline number that matches the
-// CLI, the instrumented pass still supplies the per-kernel breakdown, and the gap
-// between them is reported as the observer overhead.
+/**
+ * @brief Runs one spec line as two passes and appends the merged result.
+ * The clean pass runs first and the instrumented one second, because each pass clears TimeIt and
+ * KernelCostStore on entry, so this ordering leaves the store holding the instrumented data the
+ * breakdown must come from. The step count is divided by the steps iterate() actually advanced,
+ * so a batched replay is still reported per step. HarnessConfig::warmup counts steps while
+ * AggregateOptions::warmup counts samples, so it is converted using the read-back cadence or the
+ * aggregation would discard more samples than exist and drop every kernel. measured_it_s is
+ * derived here rather than taken from collectMetadata, whose generic figure divides by a
+ * runtime sum this loop never records.
+ * @param[in] tokens [const std::vector<std::string>&] TODO
+ * @param[in] cfg [const SystemParameters::HarnessConfig&] TODO
+ * @param[in] out_dir [const std::string&] TODO
+ * @param[in] index [size_t] TODO
+ * @param[in] run_id [const std::string&] TODO
+ * @param[in] work_path [const std::string&] TODO
+ * @param[in,out] out [std::vector<ConfigResult>&] TODO
+ * @return [bool] false when neither pass succeeded; the harness then continues with the next config.
+ */
 bool runOneConfig( const std::vector<std::string>& tokens, const SystemParameters::HarnessConfig& cfg,
                    const std::string& out_dir, size_t index, const std::string& run_id,
                    const std::string& work_path, std::vector<ConfigResult>& out ) {
-    // Clean first: the instrumented pass clears TimeIt / KernelCostStore at its
-    // start, so this ordering leaves the kernel store holding the instrumented
-    // pass's data, which is the one the breakdown must come from.
-    const PassResult clean = runPass( tokens, cfg, work_path, /*instrumented=*/false );
+    const PassResult clean = runPass( tokens, cfg, work_path, false );
     cleanupWorkDir( work_path );
-    const PassResult instr = runPass( tokens, cfg, work_path, /*instrumented=*/true );
+    const PassResult instr = runPass( tokens, cfg, work_path, true );
     if ( !clean.ok && !instr.ok ) return false;
 
-    // Metadata/labels come from whichever pass ran; they are identical by
-    // construction apart from the injected flag.
     const PassResult& desc = instr.ok ? instr : clean;
 
     ConfigResult r;
@@ -252,18 +280,9 @@ bool runOneConfig( const std::vector<std::string>& tokens, const SystemParameter
     r.instr_median_us = instr.median_us;
     r.instr_mean_us   = instr.mean_us;
 
-    // The harness times every step itself, so it knows the real rate exactly.
-    // collectMetadata's generic figure does NOT apply here: it divides the
-    // iteration count by TimeIt::totalRuntime(), which sums every recorded timing
-    // -- and this loop records no "Main-Loop" timer, so that sum is just the kernel
-    // times and yields an absurd iterations/s.
-    //
-    // It is derived from the CLEAN pass: this figure is what gets compared against
-    // a CLI run, and the instrumented pass is not that run.
     const double headline = r.wall_median_us > 0.0 ? r.wall_median_us : r.instr_median_us;
     r.meta.measured_it_s = headline > 0.0 ? 1.0e6 / headline : 0.0;
 
-    // Optional deep-dive export, reusing the existing export primitives.
     if ( cfg.detail ) {
         const auto base = ( std::filesystem::path( out_dir ) /
                             ( "config_" + std::to_string( index ) + "_benchmark_" + run_id ) ).string();
@@ -276,6 +295,10 @@ bool runOneConfig( const std::vector<std::string>& tokens, const SystemParameter
     return true;
 }
 
+/**
+ * @brief Prints the summary table, with `n/a` for a config whose breakdown is empty.
+ * @param[in] results [const std::vector<ConfigResult>&] TODO
+ */
 void printTable( const std::vector<ConfigResult>& results ) {
     std::ostringstream out;
     out << "\n========== Benchmark Harness Summary ==========\n";
@@ -296,8 +319,6 @@ void printTable( const std::vector<ConfigResult>& results ) {
             << std::setw( 13 ) << r.wall_mean_us
             << std::setw( 13 ) << r.instr_median_us
             << std::setw( 12 ) << obs.str();
-        // An empty breakdown is NOT 0.000 us: no kernel crossed the read-back
-        // cadence, so say so rather than report a fake zero.
         if ( r.kernels.empty() ) out << std::setw( 14 ) << "n/a";
         else                     out << std::setw( 14 ) << sumKernelMeans( r.kernels );
         out << "\n";
@@ -317,13 +338,17 @@ void printTable( const std::vector<ConfigResult>& results ) {
     PHOENIX::print::raw( out.str() );
 }
 
+/**
+ * @brief Appends one row per config to the versioned summary CSV.
+ * The schema version lives in the file name, so an existing v1 file keeps its old column set and
+ * is never appended to with a different one. An empty per-kernel breakdown is written as an empty
+ * cell: a blank means "not measured", while 0.000 would read as a real, impossible measurement.
+ * @param[in] out_dir [const std::string&] TODO
+ * @param[in] run_id [const std::string&] TODO
+ * @param[in] results [const std::vector<ConfigResult>&] TODO
+ */
 void appendSummaryCsv( const std::string& out_dir, const std::string& run_id,
                        const std::vector<ConfigResult>& results ) {
-    // Schema v2: `spec_index` (the config's position in the spec file) and
-    // `config` (the per-run runstring as written, CSV-escaped) were added, so a
-    // reader can tell which line of the matrix a row came from. The version is
-    // in the FILE NAME — an existing v1 file keeps its old columns and is never
-    // appended to with a different schema.
     const std::string path = out_dir + "benchmark_harness_v2.csv";
     const bool new_file = !std::filesystem::exists( path );
     std::ofstream f( path, std::ios::app );
@@ -348,15 +373,20 @@ void appendSummaryCsv( const std::string& out_dir, const std::string& run_id,
           << ( r.reservoir ? "on" : "off" ) << ","
           << r.spec_index << "," << BenchmarkExport::csvEscape( r.runstring ) << ","
           << r.steps << "," << r.wall_median_us << "," << r.wall_mean_us << ",";
-        // An empty breakdown stays an EMPTY cell: a blank is "not measured",
-        // 0.000 would read as a real (impossible) measurement.
         if ( !r.kernels.empty() ) f << sumKernelMeans( r.kernels );
         f << "," << r.instr_median_us << "," << r.instr_mean_us << "," << r.observerOverheadPct() << "\n";
     }
 }
 
-// Human-readable per-run report (the "designated" benchmark results file): the
-// complete runstring / resolved config, program version, and per-kernel stats.
+/**
+ * @brief Writes the human-readable per-run report, one section per config.
+ * @param[in] out_dir [const std::string&] TODO
+ * @param[in] run_id [const std::string&] TODO
+ * @param[in] cfg [const SystemParameters::HarnessConfig&] TODO
+ * @param[in] results [const std::vector<ConfigResult>&] TODO
+ * @note The report repeats the effective runstring and the resolved config so a number can be
+ * reproduced without guessing at the defaults.
+ */
 void writeReportFile( const std::string& out_dir, const std::string& run_id,
                       const SystemParameters::HarnessConfig& cfg,
                       const std::vector<ConfigResult>& results ) {
@@ -418,13 +448,11 @@ void writeReportFile( const std::string& out_dir, const std::string& run_id,
     }
 }
 
-} // namespace
+}
 
 int run( const SystemParameters& system ) {
     const auto& cfg = system.harness;
 
-    // Results dir: explicit `out` is an absolute path; empty defaults to the
-    // configured data folder's benchmarks/ subfolder.
     std::string out_dir = cfg.path.empty() ? system.filehandler.outputPath + "benchmarks/"
                                            : cfg.path;
     if ( !out_dir.empty() && out_dir.back() != '/' && out_dir.back() != '\\' ) out_dir += '/';
@@ -465,8 +493,6 @@ int run( const SystemParameters& system ) {
     for ( const auto& toks : configs ) {
         PHOENIX::print::info( "[" + std::to_string( index + 1 ) + "/" + std::to_string( configs.size() ) + "] " + join( toks ), PHOENIX::print::Style::Secondary );
         runOneConfig( toks, cfg, out_dir, index, run_id, work_path, results );
-        // The config's SystemParameters is destroyed inside runOneConfig; the
-        // FileHandler worker is joined by then, so the scratch dir can go.
         cleanupWorkDir( work_path );
         index++;
     }
@@ -484,5 +510,6 @@ int run( const SystemParameters& system ) {
     return 0;
 }
 
-} // namespace PHOENIX::BenchHarness
+}
+
 

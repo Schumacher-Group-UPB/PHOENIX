@@ -1,3 +1,8 @@
+/**
+ * @file vk_allocation_registry.cpp
+ * @brief Registry mapping Vulkan device addresses back to their owning buffers.
+ */
+
 #include "backend/vulkan/vk_allocation_registry.hpp"
 
 #include <map>
@@ -9,26 +14,35 @@ namespace PHOENIX::VK {
 
 namespace {
 
+/**
+ * @brief Size and owning buffer of one registered allocation.
+ */
 struct Entry {
-    vk::DeviceSize bytes = 0;
-    vk::Buffer buffer = nullptr;
+    vk::DeviceSize bytes = 0; ///< TODO
+    vk::Buffer buffer = nullptr; ///< TODO
 };
 
-// std::map, not unordered_map: the lookup is a RANGE query (which allocation
-// contains this address), which needs the ordering. upper_bound gives the first
-// allocation starting AFTER the address, so its predecessor is the only
-// candidate — allocations never overlap.
+/**
+ * @brief Address-ordered allocation table.
+ * `std::map` rather than an unordered container because lookup is a range query:
+ * `upper_bound` yields the first allocation starting above the address, whose
+ * predecessor is the only candidate since allocations never overlap.
+ */
 struct Table {
-    mutable std::mutex mutex;
-    std::map<vk::DeviceAddress, Entry> by_base;
+    mutable std::mutex mutex; ///< TODO
+    std::map<vk::DeviceAddress, Entry> by_base; ///< TODO
 };
 
+/**
+ * @brief The process-wide allocation table.
+ * @return [Table&] TODO
+ */
 Table& table() {
     static Table t;
     return t;
 }
 
-} // namespace
+}
 
 AllocationRegistry& AllocationRegistry::instance() {
     static AllocationRegistry registry;
@@ -57,8 +71,6 @@ bool AllocationRegistry::tryResolve( vk::DeviceAddress address, BufferSlice& out
     Table& t = table();
     const std::lock_guard lock( t.mutex );
 
-    // First allocation strictly above `address`; the one before it is the only
-    // one that can contain it.
     auto it = t.by_base.upper_bound( address );
     if ( it == t.by_base.begin() )
         return false;
@@ -94,4 +106,4 @@ std::size_t AllocationRegistry::size() const {
     return t.by_base.size();
 }
 
-} // namespace PHOENIX::VK
+}

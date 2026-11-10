@@ -1,3 +1,8 @@
+/**
+ * @file bench_runs.cpp
+ * @brief Production batch mode: one full runstring per spec line, plus the batch manifest.
+ */
+
 #include "bench_runs.hpp"
 
 #include "dsl/kernel_format.hpp"
@@ -23,9 +28,15 @@
 #include <vector>
 
 #ifndef PHOENIX_VERSION
+/**
+ * @brief TODO
+ */
 #define PHOENIX_VERSION "unknown"
 #endif
 #ifndef GIT_COMMIT
+/**
+ * @brief TODO
+ */
 #define GIT_COMMIT "unknown"
 #endif
 
@@ -34,21 +45,19 @@ namespace PHOENIX::BenchRuns {
 namespace {
 
 /**
- * @brief Drop any `--path <value>` from a spec line so the batch's own per-run
- *        directory wins.
- *
- * The file handler resolves `--path`/`--workspace`/`--outputPath` with
- * `findInArgvLast`, so an appended `--path` would override a line's own path.
- * Removing it anyway keeps a spec line valid on its own (a copied line writes
- * into the batch root, not into the directory of some earlier batch) and keeps
- * the recorded argv independent of where the line was first used.
+ * @brief Removes any `--path`, `--workspace` or `--outputPath` pair from a spec line.
+ * The file handler resolves these keys with findInArgvLast, so the `--path` the batch appends
+ * would otherwise lose to one written on the line. Removing them keeps a line valid on its own,
+ * and keeps the recorded argv independent of where the line was first used.
+ * @param[in] toks [const std::vector<std::string>&] TODO
+ * @return [std::vector<std::string>] The tokens without those pairs.
  */
 std::vector<std::string> stripPath( const std::vector<std::string>& toks ) {
     std::vector<std::string> out;
     out.reserve( toks.size() );
     for ( std::size_t i = 0; i < toks.size(); ++i ) {
         if ( toks[i] == "--path" || toks[i] == "--workspace" || toks[i] == "--outputPath" ) {
-            ++i; // skip the value as well
+            ++i;
             continue;
         }
         out.push_back( toks[i] );
@@ -57,13 +66,12 @@ std::vector<std::string> stripPath( const std::vector<std::string>& toks ) {
 }
 
 /**
- * @brief Prepare a spec line for an interactive GUI launch.
- *
- * The batch keyword is an execution-time request, so any token that turns the
- * window off on the line itself is dropped: `-headless`, `-norender` and
- * `-nosfml` all set SystemParameters::disableRender, and PhoenixGUI then
- * silently runs headless. `-start` makes the GUI begin the run immediately
- * instead of opening the Setup workspace.
+ * @brief Prepares a spec line for an interactive GUI launch.
+ * @param[in] toks [const std::vector<std::string>&] TODO
+ * @return [std::vector<std::string>] The line with the headless switches removed and `-start` present.
+ * @note The batch keyword, not the line, decides whether a window opens: `-headless`,
+ * `-norender` and `-nosfml` all set SystemParameters::disableRender and the GUI would silently
+ * run headless.
  */
 std::vector<std::string> guiTokens( const std::vector<std::string>& toks ) {
     std::vector<std::string> out;
@@ -78,13 +86,21 @@ std::vector<std::string> guiTokens( const std::vector<std::string>& toks ) {
     return out;
 }
 
+/**
+ * @brief Zero-pads a run index to three digits for the directory name.
+ * @param[in] n [int] TODO
+ * @return [std::string] TODO
+ */
 std::string zeroPad( int n ) {
     std::ostringstream os;
     os << std::setw( 3 ) << std::setfill( '0' ) << n;
     return os.str();
 }
 
-/** @brief Current UTC time as an ISO-8601 `YYYY-MM-DDTHH:MM:SSZ` string. */
+/**
+ * @brief Current UTC time as an ISO-8601 `YYYY-MM-DDTHH:MM:SSZ` string.
+ * @return [std::string] TODO
+ */
 std::string nowIso() {
     const auto now = std::chrono::system_clock::now();
     const std::time_t t = std::chrono::system_clock::to_time_t( now );
@@ -100,11 +116,12 @@ std::string nowIso() {
 }
 
 /**
- * @brief Write the batch manifest through a sibling temp file.
- *
- * The manifest is a convenience for consumers (pyphoenix, HPC tooling): it
- * records one entry per spec line, refreshed after every run so a crash keeps
- * the finished entries. Never let a write failure fail the batch.
+ * @brief Replaces the batch manifest through a sibling temp file.
+ * The manifest is a convenience for consumers that read the batch index, and it is refreshed
+ * after every run so a crash keeps the finished entries. The rename keeps a reader from seeing a
+ * half-written document, and no write failure is allowed to fail the batch.
+ * @param[in] path [const std::string&] TODO
+ * @param[in] doc [const nlohmann::json&] TODO
  */
 void writeBatchManifest( const std::string& path, const nlohmann::json& doc ) {
     try {
@@ -121,7 +138,7 @@ void writeBatchManifest( const std::string& path, const nlohmann::json& doc ) {
     }
 }
 
-} // namespace
+}
 
 int run( const SystemParameters& system ) {
     const auto& cfg = system.runs;
@@ -135,9 +152,6 @@ int run( const SystemParameters& system ) {
     std::vector<std::vector<std::string>> configs;
     std::string line;
     while ( std::getline( spec, line ) ) {
-        // Same tokenizer as every other runstring source: double-quoted
-        // segments stay one token (`--name "two words"`), `\"`/`\\` are
-        // unescaped inside quotes, and `#` outside quotes starts a comment.
         auto toks = PHOENIX::CLIO::tokenizeConfigLine( line );
         if ( toks.empty() || toks[0][0] == '#' ) continue;
         configs.push_back( std::move( toks ) );
@@ -155,8 +169,6 @@ int run( const SystemParameters& system ) {
 
     const std::string name = cfg.name.empty() ? std::string( "run" ) : cfg.name;
 
-    // Batch manifest: <root>/<name>.manifest.json. Named after the batch so
-    // several batches can share a root without overwriting each other's index.
     const std::string manifest_path = root + name + ".manifest.json";
     nlohmann::json batch_doc;
     batch_doc["schema"]          = 1;
@@ -187,9 +199,6 @@ int run( const SystemParameters& system ) {
         const std::string run_dir = root + name + "_" + id + "/";
         std::filesystem::create_directories( run_dir, ec );
 
-        // A skipped line still reserves its index (and therefore its directory
-        // name) so a resumed batch keeps every run where it was. pyphoenix's
-        // `skip_existing=True` fills this list.
         if ( std::find( cfg.skip.begin(), cfg.skip.end(), index ) != cfg.skip.end() ) {
             batch_doc["runs"].push_back( { { "id", id },
                                            { "path", run_dir },
@@ -219,10 +228,6 @@ int run( const SystemParameters& system ) {
         for ( const auto& t : ( render ? guiTokens( line ) : line ) ) args.push_back( t );
         args.push_back( "--path" );
         args.push_back( run_dir );
-        // Expand `--config <file>` per spec line, exactly as process argv is
-        // expanded in main(): the file supplies the base configuration and the
-        // line's own tokens win. Without this a spec line containing --config
-        // silently ran the built-in defaults.
         args = PHOENIX::expandConfigTokens( std::move( args ) );
 
         std::vector<char*> argv;
@@ -237,8 +242,6 @@ int run( const SystemParameters& system ) {
         std::string error;
         try {
             SystemParameters run_system( (int)argv.size(), argv.data() );
-            // Identity is recorded BEFORE the run so a crash still leaves a
-            // reproducible entry behind.
             batch_doc["runs"][slot]["runstring"] = run_system.toRunstring();
             batch_doc["runs"][slot]["system"]    = run_system.system_name;
             batch_doc["runs"][slot]["precision"] = DSL::precisionCeilingName( run_system.precision );
@@ -247,13 +250,8 @@ int run( const SystemParameters& system ) {
             if ( render ) batch_doc["runs"][slot]["gui"] = true;
             writeBatchManifest( manifest_path, batch_doc );
             if ( render ) {
-                // The per-line directory is already unique, so the GUI must not
-                // append another run_NNN level: the batch layout stays flat and
-                // pyphoenix can read this run like any headless one.
-                rc = PHOENIX::GuiMode::run( run_system, PHOENIX::ProjectDirective{}, {}, /*auto_suffix=*/false );
+                rc = PHOENIX::GuiMode::run( run_system, PHOENIX::ProjectDirective{}, {}, false );
             } else {
-                // Process-global flag: a preceding GUI line must not make this
-                // headless run write into a run_NNN subfolder.
                 PHOENIX::SimulationSession::setOutputAutoSuffix( false );
                 rc = PHOENIX::Harness::runSimulation( run_system, PHOENIX::ProjectDirective{} );
             }
@@ -294,5 +292,4 @@ int run( const SystemParameters& system ) {
     return failures == 0 ? 0 : 1;
 }
 
-} // namespace PHOENIX::BenchRuns
-
+}

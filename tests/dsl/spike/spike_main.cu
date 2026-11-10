@@ -1,30 +1,10 @@
-// spike_main.cu — NVRTC pipeline spike harness.
-//
-// Runs the JIT pipeline end-to-end on one scalar `gp_scalar` variant:
-//   Slang body (gp_scalar.slang) -> slangc -> CUDA C++ (build time)
-//   -> NVRTC (-arch, -O3) -> PTX -> cuModuleLoadData -> cuModuleGetFunction
-//   -> cuLaunchKernel with void** args.
-// Verifies (1) cuLaunchKernel kernels capture into a CUDA graph and
-// (2) measures baked vs vector-loads vs AOT-struct-args vs production-AOT
-// steady-state kernel time. Informal: correctness is a printed agreement table
-// (no gate).
-//
-// Variants (all on identical single-subgrid geometry, halo=1, K1 -> ch=0):
-//   baked        NVRTC -O3, geometry + physics folded into immediates
-//   vector_loads NVRTC -O3, physics read from a device params buffer
-//   aot_style    NVRTC -O3, physics as by-value kernel params
-//   aot_prod     embedded production gp_scalar, struct args, -O0 (reality)
-//
-// aot_prod is only meaningful in builds where nvcc generates correct device
-// field reads into the by-value KernelArguments param. In this Debug/MSVC -O0
-// configuration it is miscompiled (the param bytes arrive correctly — verified
-// — but typed field accesses can read wrong offsets), so the harness detects
-// the disagreement and reports aot_prod as unavailable.
-//
-// Usage: PHOENIX_dsl_nvrtc_spike [sizes] [reps] [warmup]
-//   sizes  comma-separated interior grid sizes (default 256,1024)
-//   reps   timed repetitions per variant (default 300)
-//   warmup discarded launches per variant (default 20)
+/**
+ * @file spike_main.cu
+ * @brief Measures the NVRTC JIT pipeline end to end against the AOT reference.
+ *
+ * Built as the PHOENIX_dsl_nvrtc_spike executable. It prints an agreement table and
+ * a timing table rather than asserting, and the production kernel path does not include it.
+ */
 
 #include <cuda.h>
 #include <cuda_runtime_api.h>
@@ -45,18 +25,17 @@
 
 #include "backend/cuda/nvrtc/nvrtc.hpp"
 #include "spike_aot_reference.hpp"
-#include "spike_params.h" // generated: kSpikeParams[7] (physics constants, shared with the baked slangc defines)
+#include "spike_params.h"
 
 namespace NVRTC = PHOENIX::DSL::NVRTC;
 
-// Slang emitted StructuredBuffer<T> ABI mirror (16 bytes: data ptr + count).
+/** @brief Slang's emitted @c StructuredBuffer<T> layout: a data pointer plus a count. */
 struct SlangBuffer {
     const void* data = nullptr;
     size_t count = 0;
 };
 
-// Plain POD so device buffers can be read as raw bytes; layout-identical to
-// thrust::complex<float> / Slang's complex<float> ({r, i}).
+/** @brief Plain POD mirroring @c complex<float>, so device buffers can be read as bytes. */
 struct C2 {
     float re;
     float im;
@@ -64,24 +43,19 @@ struct C2 {
 
 static constexpr int kHalo = 1;
 static constexpr int kBlock = 256;
-// kSpikeParamCount comes from spike_params.h (generated from the same CMake
-// list as the baked slangc defines — single source of truth for the 7 physics
-// constants).
-
-// Variant plumbing
 
 enum VariantId : int { V_AOT_PROD, V_AOT_STYLE, V_VECTOR, V_BAKED };
 
 struct Variant {
     VariantId id;
     const char* name;
-    const NVRTC::CudaModule* module = nullptr; // null for V_AOT_PROD
-    CUfunction fn = nullptr;                   // null for V_AOT_PROD
+    const NVRTC::CudaModule* module = nullptr; ///< null for V_AOT_PROD
+    CUfunction fn = nullptr;                   ///< null for V_AOT_PROD
 };
 
 struct KernelArgs {
     SlangBuffer in, out, params;
-    int geom[5] = {};   // N_c, N_r, halo, ch, row_offset
+    int geom[5] = {};   ///< N_c, N_r, halo, ch, row_offset
     float phys[kSpikeParamCount] = {};
     std::array<void*, 15> ptrs{};
 
@@ -95,11 +69,9 @@ struct KernelArgs {
     }
 };
 
-// Per-size device state
-
 struct SizeBuffers {
     int n = 0;
-    size_t padded = 0; // (N+2*halo)^2 complex elements
+    size_t padded = 0; ///< (N+2*halo)^2 complex elements
     C2* in = nullptr;
     C2* out_aot = nullptr;
     C2* out_vec = nullptr;
@@ -110,8 +82,7 @@ struct SizeBuffers {
     int grid = 0;
 };
 
-// Small helpers
-
+/** @brief Prints @p what with the CUDA error text, then exits, when @p r fails. */
 static void check( cudaError_t r, const char* what ) {
     if ( r != cudaSuccess ) {
         std::fprintf( stderr, "%s: %s\n", what, cudaGetErrorString( r ) );
@@ -119,6 +90,7 @@ static void check( cudaError_t r, const char* what ) {
     }
 }
 
+/** @brief Reads a whole file as text, or returns empty when it is missing. */
 static std::string readFile( const std::string& path ) {
     std::ifstream f( path, std::ios::binary );
     if ( !f ) return {};
@@ -127,6 +99,7 @@ static std::string readFile( const std::string& path ) {
     return ss.str();
 }
 
+/** @brief Reads a generated source file, exiting when it cannot be read. */
 static std::string readGenerated( const std::string& name ) {
     std::string path = std::string( SPIKE_GEN_CU_DIR ) + "/" + name;
     std::string src = readFile( path );
@@ -137,7 +110,7 @@ static std::string readGenerated( const std::string& name ) {
     return src;
 }
 
-// Deterministic pseudo-random complex input on [-1, 1] for re and im.
+/** @brief Fills @p count complex values from a fixed seed on [-1, 1]. */
 static void genInput( C2* data, size_t count ) {
     std::srand( 1234 );
     for ( size_t k = 0; k < count; ++k ) {
@@ -146,13 +119,12 @@ static void genInput( C2* data, size_t count ) {
     }
 }
 
-// Interior cells written by the kernels (halo=1, ch=0): i = row*(r+1)+1+c.
-// Padded index for interior cell (r, c).
+/** @brief Padded flat index of the interior cell at (@p r, @p c). */
 static size_t interiorIndex( int n, int r, int c ) {
     return size_t( n + 2 ) * ( r + 1 ) + 1 + c;
 }
 
-// Max relative difference over the interior between two output buffers.
+/** @brief Maximum relative difference over the interior between two outputs. */
 static double maxRelDiff( const C2* a, const C2* b, int n ) {
     double m = 0.0;
     for ( int r = 0; r < n; ++r ) {
@@ -167,22 +139,21 @@ static double maxRelDiff( const C2* a, const C2* b, int n ) {
     return m;
 }
 
-// Launching
-
+/** @brief Fills the launch arguments for one size's buffers. */
 static void fillArgs( KernelArgs& a, const SizeBuffers& b, bool graph_dummy ) {
     (void)graph_dummy;
     a.in     = { b.in, b.padded };
-    a.out    = { b.out_vec, b.padded }; // scratch target updated by caller
+    a.out    = { b.out_vec, b.padded }; ///< overwritten by the caller before the launch
     a.params = { b.params, size_t( kSpikeParamCount ) };
     a.geom[0] = b.n;
     a.geom[1] = b.n;
     a.geom[2] = kHalo;
-    a.geom[3] = 0; // ch
+    a.geom[3] = 0; ///< ch
     a.geom[4] = b.n + 2 * kHalo;
     std::memcpy( a.phys, kSpikeParams, sizeof( float ) * kSpikeParamCount );
 }
 
-// Direct launch of a JIT variant into the given output buffer.
+/** @brief Launches a JIT variant directly into @p out. */
 static void launchJit( const Variant& v, const SizeBuffers& b, C2* out, void* stream ) {
     KernelArgs a;
     fillArgs( a, b, false );
@@ -190,21 +161,19 @@ static void launchJit( const Variant& v, const SizeBuffers& b, C2* out, void* st
     v.module->launch( v.fn, dim3( b.grid ), dim3( kBlock ), a.get(), static_cast<CUstream>( stream ) );
 }
 
+/** @brief Launches the AOT reference into @p out. */
 static void launchAot( const PHOENIX::DSL::Spike::AotConfig& cfg, const SizeBuffers& b, C2* out, void* stream ) {
     PHOENIX::DSL::Spike::launchAotReference( cfg, b.in, out, stream );
 }
 
-// CUDA graph capture of a cuLaunchKernel launch (the pass/fail check).
-
+/** @brief Captures one launch into a graph and checks that replay matches a direct launch. */
 static bool graphCaptureOk( const Variant& v, const SizeBuffers& b, cudaStream_t stream ) {
-    // 1. direct launch reference
     C2* ref = b.out_graph;
     launchJit( v, b, ref, stream );
     check( cudaStreamSynchronize( stream ), "sync (direct)" );
     std::vector<C2> refHost( b.padded );
     check( cudaMemcpy( refHost.data(), ref, b.padded * sizeof( C2 ), cudaMemcpyDeviceToHost ), "memcpy ref" );
 
-    // 2. capture the single kernel launch
     cudaGraph_t graph = nullptr;
     cudaGraphExec_t exec = nullptr;
     check( cudaStreamBeginCapture( stream, cudaStreamCaptureModeGlobal ), "begin capture" );
@@ -212,7 +181,6 @@ static bool graphCaptureOk( const Variant& v, const SizeBuffers& b, cudaStream_t
     check( cudaStreamEndCapture( stream, &graph ), "end capture" );
     check( cudaGraphInstantiate( &exec, graph, nullptr, nullptr, 0 ), "graph instantiate" );
 
-    // 3. wipe the target, replay, compare
     C2* wiped = b.out_graph;
     check( cudaMemset( wiped, 0, b.padded * sizeof( C2 ) ), "memset" );
     check( cudaGraphLaunch( exec, stream ), "graph launch" );
@@ -230,8 +198,7 @@ static bool graphCaptureOk( const Variant& v, const SizeBuffers& b, cudaStream_t
     return ok;
 }
 
-// Steady-state timing (median us over reps after warmup).
-
+/** @brief Median of @p reps launches in microseconds, after @p warmup discarded ones. */
 static double medianUs( const std::function<void()>& step, int warmup, int reps, cudaStream_t stream ) {
     for ( int i = 0; i < warmup; ++i ) step();
     check( cudaStreamSynchronize( stream ), "sync warmup" );
@@ -257,12 +224,11 @@ static double medianUs( const std::function<void()>& step, int warmup, int reps,
     return double( us[us.size() / 2] );
 }
 
-// main
-
 static int runSpike( int argc, char** argv );
 
+/** @brief Runs the spike, turning an exception into an exit code. */
 int main( int argc, char** argv ) {
-    setvbuf( stdout, nullptr, _IONBF, 0 ); // keep output visible on abort
+    setvbuf( stdout, nullptr, _IONBF, 0 );
     try {
         return runSpike( argc, argv );
     } catch ( const std::exception& e ) {
@@ -271,6 +237,13 @@ int main( int argc, char** argv ) {
     }
 }
 
+/**
+ * @brief Compiles the JIT variants and measures them against the AOT reference.
+ * @par Implementation
+ * The embedded production kernel runs last: a Debug/MSVC -O0 build miscompiles its
+ * by-value KernelArguments field reads and can scribble into neighbouring buffers,
+ * so the JIT outputs are pulled to the host first.
+ */
 static int runSpike( int argc, char** argv ) {
     std::vector<int> sizes = { 256, 1024 };
     int reps = 300;
@@ -284,7 +257,6 @@ static int runSpike( int argc, char** argv ) {
     if ( argc > 2 ) reps = std::atoi( argv[2] );
     if ( argc > 3 ) warmup = std::atoi( argv[3] );
 
-    // --- device setup: primary context current (driver + runtime API mix) ---
     int dev = 0;
     check( cudaSetDevice( dev ), "cudaSetDevice" );
     cudaDeviceProp prop;
@@ -295,8 +267,6 @@ static int runSpike( int argc, char** argv ) {
 
     char arch[32];
     std::snprintf( arch, sizeof( arch ), "-arch=sm_%d%d", prop.major, prop.minor );
-    // NVRTC has no -O flag: device code is optimized at the -O3-equivalent
-    // level by default (matching nvcc's default).
     const std::vector<std::string> options = { arch, "-std=c++17" };
 
     std::printf( "PHOENIX DSL NVRTC pipeline spike\n" );
@@ -304,7 +274,6 @@ static int runSpike( int argc, char** argv ) {
     for ( size_t k = 0; k < sizes.size(); ++k ) std::printf( "%s%d", k ? "," : "", sizes[k] );
     std::printf( "  reps=%d warmup=%d\n\n", reps, warmup );
 
-    // --- NVRTC compile the three JIT variants (baked is per size) ---
     auto compileModule = [&]( const std::string& src, const std::string& name, double& compile_ms )
                              -> NVRTC::CudaModule {
         auto t0 = std::chrono::steady_clock::now();
@@ -339,7 +308,6 @@ static int runSpike( int argc, char** argv ) {
     for ( const auto& b : baked ) std::printf( ", baked-%d %.1f ms", b.n, b.compileMs );
     std::printf( "\n" );
 
-    // --- per-size run ---
     cudaStream_t stream;
     check( cudaStreamCreate( &stream ), "stream create" );
 
@@ -372,7 +340,6 @@ static int runSpike( int argc, char** argv ) {
         check( cudaMemcpy( b.in, hostIn.data(), b.padded * sizeof( C2 ), cudaMemcpyHostToDevice ), "memcpy in" );
         check( cudaMemcpy( b.params, kSpikeParams, sizeof( float ) * kSpikeParamCount, cudaMemcpyHostToDevice ), "memcpy params" );
 
-        // Variants available for this size.
         std::vector<Variant> variants;
         variants.push_back( { V_AOT_PROD, "aot_prod", nullptr, nullptr } );
         variants.push_back( { V_AOT_STYLE, "aot_style(-O3)", &aotModule, aotFn } );
@@ -395,10 +362,6 @@ static int runSpike( int argc, char** argv ) {
             else launchJit( v, b, out, stream );
         };
 
-        // --- correctness: all variants on the same input, pairwise max rel diff ---
-        // The embedded aot_prod runs LAST and, in builds where its param reads
-        // are miscompiled, can scribble into neighbouring device buffers — so
-        // the JIT outputs are pulled to the host BEFORE it runs.
         for ( const auto& v : variants )
             if ( v.id != V_AOT_PROD ) runVariant( v, outFor( v ) );
         check( cudaStreamSynchronize( stream ), "sync correctness (jit)" );
@@ -417,8 +380,6 @@ static int runSpike( int argc, char** argv ) {
         check( cudaStreamSynchronize( stream ), "sync correctness (aot)" );
         auto outAot = pull( b.out_aot );
 
-        // The embedded production kernel (by-value KernelArguments) is broken by
-        // the nvcc -O0 Debug field-read miscompile; detect and exclude it.
         const bool aotUsable = maxRelDiff( outAot.data(), outVec.data(), n ) < 1e-3;
 
         std::printf( "\n=== size %d x %d (interior), padded %d x %d ===\n", n, n, n + 2, n + 2 );
@@ -436,16 +397,14 @@ static int runSpike( int argc, char** argv ) {
         std::printf( "  vector_loads vs baked      : %.3e\n", maxRelDiff( outVec.data(), outBaked.data(), n ) );
         std::printf( "  vector_loads vs aot_style  : %.3e\n", maxRelDiff( outVec.data(), outAotStyle.data(), n ) );
 
-        // --- graph capture check on the vector_loads JIT kernel ---
         const Variant* vecVariant = nullptr;
         for ( const auto& v : variants ) if ( v.id == V_VECTOR ) vecVariant = &v;
         bool captureOk = graphCaptureOk( *vecVariant, b, stream );
         std::printf( "graph capture (cuLaunchKernel JIT kernel): %s\n", captureOk ? "OK - replay matches direct" : "FAILED" );
 
-        // --- steady-state perf: variant x {direct, graph} ---
         std::printf( "\n%-18s %10s %10s\n", "variant", "direct us", "graph us" );
         std::printf( "----------------------------------------------------\n" );
-        double directUs[4] = {}; // by VariantId
+        double directUs[4] = {};
         for ( const auto& v : variants ) {
             if ( v.id == V_AOT_PROD && !aotUsable ) {
                 std::printf( "%-18s %10s %10s\n", v.name, "(n/a)", "-" );
@@ -457,7 +416,6 @@ static int runSpike( int argc, char** argv ) {
 
             double g = -1.0;
             if ( v.id != V_AOT_PROD ) {
-                // capture once, then replay per rep
                 cudaGraph_t graph = nullptr;
                 cudaGraphExec_t exec = nullptr;
                 check( cudaStreamBeginCapture( stream, cudaStreamCaptureModeGlobal ), "begin capture (perf)" );

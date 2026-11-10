@@ -18,20 +18,16 @@
 namespace PHOENIX::Gui {
 
 /**
- * @brief A CPU-writable pixel grid backed by an SFML texture, displayable inside
- * ImGui. Used by the matrix panels, the envelope preview and the snapshot
- * comparison window.
+ * @brief A CPU-writable pixel grid backed by an SFML texture, displayable in ImGui.
  *
- * The texture may hold FEWER texels than the source grid: `width`/`height` are
- * the source-grid dimensions (the geometry every panel's UV, hit-test and
- * overlay math is expressed in), while `tex_w`/`tex_h` are the sampled
- * dimensions actually uploaded. One texel then covers `stride`×`stride` source
- * cells, and the blit writes only that many pixels instead of block-filling the
- * full grid — which is what makes the display-side subsampling real.
- *
- * Upload is a single `sf::Texture::update()` (one texture transfer with 4 bytes
- * per texel) instead of a point cloud of one vertex per source pixel, which at
- * 4096² was 200 MB of vertex data per upload.
+ * Used by the matrix panels, the envelope preview and the snapshot comparison
+ * window. `width`/`height` are the source-grid dimensions every panel's UV,
+ * hit-test and overlay math is expressed in, while `tex_w`/`tex_h` are the sampled
+ * dimensions actually uploaded: one texel covers `stride`x`stride` source cells, so
+ * display-side subsampling is real and the blit writes only the sampled pixels.
+ * Upload is a single `sf::Texture::update()` with 4 bytes per texel, rather than a
+ * point cloud of one vertex per source pixel, which at 4096² was 200 MB of vertex
+ * data per upload.
  */
 struct PixelImage {
     std::unique_ptr<sf::Texture> tex;    ///< GPU texture the pixels are uploaded to.
@@ -42,24 +38,52 @@ struct PixelImage {
     int                          tex_h  = 0; ///< sampled texture height.
     int                          stride = 1; ///< source cells covered by one texel.
 
-    /** @brief Move-only: owns a unique_ptr<sf::Texture>. Explicit for clarity. */
+    /**
+     * @brief Move-only: owns a unique_ptr<sf::Texture>. Explicit for clarity.
+     */
     PixelImage() = default;
+    /**
+     * @brief Move-only: owns a unique_ptr<sf::Texture>. Explicit for clarity.
+     */
     PixelImage( const PixelImage& ) = delete;
+    /**
+     * @brief Move-only: owns a unique_ptr<sf::Texture>. Explicit for clarity.
+     * @return [PixelImage&] TODO
+     */
     PixelImage& operator=( const PixelImage& ) = delete;
+    /**
+     * @brief Move-only: owns a unique_ptr<sf::Texture>. Explicit for clarity.
+     */
     PixelImage( PixelImage&& ) noexcept = default;
+    /**
+     * @brief Move-only: owns a unique_ptr<sf::Texture>. Explicit for clarity.
+     * @return [PixelImage&] TODO
+     */
     PixelImage& operator=( PixelImage&& ) noexcept = default;
+    /**
+     * @brief Move-only: owns a unique_ptr<sf::Texture>. Explicit for clarity.
+     */
     ~PixelImage() = default;
 
-    /** @brief Whether the image has a live texture and a non-zero sampled size. */
+    /**
+     * @brief Whether the image has a live texture and a non-zero sampled size.
+     * @return [bool] TODO
+     */
     [[nodiscard]] bool valid() const { return tex != nullptr && tex_w > 0 && tex_h > 0; }
 
     /**
-     * @brief (Re)allocate the texture for a source grid of @p w × @p h sampled
+     * @brief (Re)allocates the texture for a source grid of @p w x @p h sampled
      *        with @p s.
      *
-     * `width`/`height` keep the SOURCE dimensions; only the texture shrinks, by
-     * `ceil(w/s)` × `ceil(h/s)`. Pass the same stride a blit will use so
-     * pixelBlit() never has to reallocate behind the caller's back.
+     * `width`/`height` keep the source dimensions; only the texture shrinks, to
+     * `ceil(w/s)` x `ceil(h/s)`. Pass the same stride a blit will use so pixelBlit()
+     * never reallocates behind the caller's back.
+     * The background is opaque black, so texels the blit never samples — the ragged
+     * last block of a non-dividing grid — read as empty rather than transparent, and
+     * nearest-neighbour magnification makes each texel one flat block of cells.
+     * @param[in] w [int] TODO
+     * @param[in] h [int] TODO
+     * @param[in] s [int] TODO
      */
     void init( int w, int h, int s = 1 ) {
         stride = std::max( 1, s );
@@ -74,19 +98,21 @@ struct PixelImage {
         tex_w = ( w + stride - 1 ) / stride;
         tex_h = ( h + stride - 1 ) / stride;
 
-        // Opaque black background: texels the blit never samples (ragged last
-        // block of a non-dividing grid) read as empty rather than transparent.
         pixels.assign( (size_t)tex_w * (size_t)tex_h * 4u, 0u );
         for ( size_t i = 3; i < pixels.size(); i += 4 ) pixels[i] = 255u;
 
         tex = std::make_unique<sf::Texture>();
         (void)tex->resize( { (unsigned)tex_w, (unsigned)tex_h } );
-        // Nearest-neighbour magnification: a sampled texel must read as one
-        // flat block of cells, exactly like the old block-filled image.
         tex->setSmooth( false );
     }
 
-    /** @brief Write one texel (index in the sampled grid, row-major tex_w wide). */
+    /**
+     * @brief Write one texel (index in the sampled grid, row-major tex_w wide).
+     * @param[in] i [int] TODO
+     * @param[in] r [int] TODO
+     * @param[in] g [int] TODO
+     * @param[in] b [int] TODO
+     */
     void setColor( int i, int r, int g, int b ) {
         const size_t off = (size_t)i * 4u;
         if ( i < 0 || off + 3 >= pixels.size() ) return;
@@ -96,13 +122,18 @@ struct PixelImage {
         pixels[off + 3] = 255u;
     }
 
-    /** @brief Upload the RGBA texels to the texture (one transfer). */
+    /**
+     * @brief Upload the RGBA texels to the texture (one transfer).
+     */
     void upload() {
         if ( !valid() ) return;
         tex->update( pixels.data() );
     }
 
-    /** @brief ImTextureID encoding matches imgui-SFML's internal memcpy technique. */
+    /**
+     * @brief ImTextureID encoding matches imgui-SFML's internal memcpy technique.
+     * @return [ImTextureID] TODO
+     */
     ImTextureID imguiTextureId() const {
         if ( !valid() ) return 0;
         const unsigned int gl_handle = tex->getNativeHandle();
@@ -112,6 +143,6 @@ struct PixelImage {
     }
 };
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

@@ -1,3 +1,8 @@
+/**
+ * @file commandline_io.cpp
+ * @brief argv lookup, runstring tokenising and keyword-block scanning.
+ */
+
 #include <sstream>
 #include <string>
 #include <vector>
@@ -46,9 +51,6 @@ int PHOENIX::CLIO::findInArgvLast( const std::vector<std::string>& toFind, int a
 }
 
 std::string PHOENIX::CLIO::quoteArg( const std::string& value ) {
-    // A backslash alone does not force quoting (Windows paths stay terse), but
-    // it must be escaped once the token is quoted so the tokenizer cannot treat
-    // `\"` as a closing quote or a trailing `\` as an escape of the delimiter.
     bool need_quotes = value.empty();
     for ( const char c : value ) {
         if ( c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '"' || c == '\'' || c == '#' ) {
@@ -100,7 +102,7 @@ std::vector<std::string> PHOENIX::CLIO::tokenizeConfigLine( const std::string& l
             }
             has = true;
         } else if ( c == '#' ) {
-            break; // comment to end of line
+            break;
         } else if ( c == '"' ) {
             in_quote = true;
             has      = true;
@@ -141,7 +143,6 @@ bool PHOENIX::CLIO::globMatch( const std::string& pattern, const std::string& te
             star = p++;
             mark = t;
         } else if ( star != std::string::npos ) {
-            // Backtrack to the last '*' and let it swallow one more character.
             p = star + 1;
             t = ++mark;
         } else {
@@ -153,27 +154,25 @@ bool PHOENIX::CLIO::globMatch( const std::string& pattern, const std::string& te
 }
 
 namespace {
-/** @brief True when @p s is a negative quantity ("-4", "-4.0ps", "-.5e2mum^2"). */
+/**
+ * @brief True when @p s is a negative quantity ("-4", "-4.0ps", "-.5e2mum^2").
+ * @param[in] s [const std::string&] TODO
+ * @return [bool] TODO
+ */
 bool isSignedNumber( const std::string& s ) {
     if ( s.size() < 2 || s[0] != '-' ) return false;
     const char* begin = s.c_str();
     char*       end   = nullptr;
     std::strtod( begin, &end );
     if ( end == begin ) return false;
-    // A unit suffix may follow the number ("-4ps", "-0.1mum^2").
     for ( const char* p = end; *p; ++p )
         if ( !( std::isalpha( (unsigned char)*p ) || *p == '^' || std::isdigit( (unsigned char)*p ) ) ) return false;
     return true;
 }
-} // namespace
+}
 
 int PHOENIX::CLIO::keywordBlockEnd( int argc, char** argv, int begin ) {
     int i = begin;
-    // A dash-prefixed token is the next flag UNLESS it is a complete number: a
-    // signed value such as `center -4 -2`, `threshold -0.1` or
-    // `--benchmark from -5` must stay inside the block. A bare "-" is also a
-    // value (stdin). Without this rule a negative value silently truncates the
-    // block and drops every keyword that follows it.
     const auto is_flag = []( const char* t ) {
         const std::string s( t ? t : "" );
         if ( s.empty() || s[0] != '-' ) return false;
@@ -185,11 +184,16 @@ int PHOENIX::CLIO::keywordBlockEnd( int argc, char** argv, int begin ) {
 }
 
 namespace {
-// "keyword" or "prefix.keyword", for the getNextInput log line.
+/**
+ * @brief Joins a keyword to its log prefix.
+ * @param[in] prefix [const std::string&] TODO
+ * @param[in] keyword [const std::string&] TODO
+ * @return [std::string] TODO
+ */
 std::string keywordLogName( const std::string& prefix, const std::string& keyword ) {
     return prefix.empty() ? keyword : prefix + "." + keyword;
 }
-} // namespace
+}
 
 bool PHOENIX::CLIO::matchKeyword( char** argv, const int argc, int& index, const std::string& keyword, PHOENIX::Type::real& out, const std::string& log_prefix ) {
     if ( index >= argc || std::string( argv[index] ) != keyword || index + 1 >= argc )

@@ -6,10 +6,8 @@
  * @file pixel_blit.hpp
  * @brief The single colorization path from a host data buffer to a PixelImage.
  *
- * Shared by PanelManager (live matrix panels) and the snapshot-comparison
- * window, so the two can never drift in how a complex/real buffer becomes
- * colours. Options mirror the MatrixPanel fields that drive the 2D blit
- * (matrix_panel_state.hpp).
+ * Shared by PanelManager and the snapshot-comparison window, so the two can never
+ * drift in how a complex or real buffer becomes colours.
  */
 
 #include <algorithm>
@@ -24,7 +22,9 @@
 
 namespace PHOENIX::Gui {
 
-/** @brief Colorization options for one blit. */
+/**
+ * @brief Colorization options for one blit.
+ */
 struct BlitOptions {
     DisplayMode display_mode      = DisplayMode::Abs2; ///< how a complex value is reduced.
     bool        log_scale         = false;             ///< apply the log10 display transform.
@@ -36,8 +36,8 @@ struct BlitOptions {
 };
 
 /**
- * @brief The value ranges the blit actually used, returned so a caller can label a
- * colorbar / publish a history sample / set a result range.
+ * @brief The value ranges the blit used, so a caller can label a colorbar, publish
+ * a history sample or set a result range.
  */
 struct BlitRange {
     double vmin = 0.0, vmax = 1.0;       ///< autoscale/colormap range (display-transformed)
@@ -45,18 +45,27 @@ struct BlitRange {
     bool   valid  = false;               ///< false when nothing was drawn.
 };
 
-/**
- * @brief Colorize `data` (count elements, complex or real) into `img` using `cp`.
- *
- * `img.width`/`img.height` define the SOURCE grid, so `count` must be >= W*H.
- * The texture is `ceil(W/stride)` × `ceil(H/stride)` texels: one colormap
- * colour per sampled cell, nothing is written per source pixel. `img` is
- * re-allocated when its sampling does not match `opt.stride`.
- *
- * Returns the BlitRange (or .valid == false when nothing was drawn, e.g. an
- * empty image or a short buffer).
- */
 template <typename T>
+/**
+ * @brief Colorizes @p data into @p img using @p cp.
+ *
+ * `img.width` and `img.height` define the source grid, so @p count must be at least
+ * W*H. The texture is `ceil(W/stride)` x `ceil(H/stride)` texels, one colormap
+ * colour per sampled cell, and @p img is re-initialized when its sampling does not
+ * match `opt.stride`.
+ * One pass collects the raw, non-log component range for history and result
+ * publishing, plus the display-transformed range when the colormap range is auto.
+ * Phase and manual ranges come from the options instead, so their raw range needs a
+ * short second loop.
+ * @tparam T TODO
+ * @param[in,out] img [PixelImage&] TODO
+ * @param[in] data [const T*] TODO
+ * @param[in] count [std::size_t] TODO
+ * @param[in] opt [const BlitOptions&] TODO
+ * @param[in,out] cp [ColorPalette&] TODO
+ * @return [BlitRange] The ranges the blit used; `.valid` is false when nothing was drawn, e.g.
+ *         an empty image or a short buffer.
+ */
 BlitRange pixelBlit( PixelImage& img, const T* data, std::size_t count,
                      const BlitOptions& opt, ColorPalette& cp ) {
     BlitRange range;
@@ -69,8 +78,6 @@ BlitRange pixelBlit( PixelImage& img, const T* data, std::size_t count,
     const int  cols_s   = ( W + stride - 1 ) / stride;
     const int  rows_s   = ( H + stride - 1 ) / stride;
 
-    // Sample grid must match the requested stride; resize only when it drifted
-    // (a Stride edit, or the first blit after the panel was created).
     if ( img.stride != stride || img.tex_w != cols_s || img.tex_h != rows_s )
         img.init( W, H, stride );
 
@@ -83,15 +90,11 @@ BlitRange pixelBlit( PixelImage& img, const T* data, std::size_t count,
     auto displayVal = [&]( int i ) -> double {
         return displayValue( rawVal( i ), opt.log_scale, is_phase );
     };
-    // Source index of the strided sample shown at texel (ri, ci).
     auto sampleIdx = [&]( int ri, int ci ) -> int {
         return fftShiftIndex( std::min( ri * stride, H - 1 ), std::min( ci * stride, W - 1 ),
                               W, H, opt.fft_shift );
     };
 
-    // One pass over the samples collects the RAW (non-log) component range for
-    // history / result publish, and — whenever the colormap range is auto —
-    // the display-transformed range as well.
     double hmax = -std::numeric_limits<double>::max();
     double hmin =  std::numeric_limits<double>::max();
     auto sampledDisplay = [&]( size_t i ) {
@@ -104,8 +107,6 @@ BlitRange pixelBlit( PixelImage& img, const T* data, std::size_t count,
         (size_t)rows_s * (size_t)cols_s, sampledDisplay,
         { is_phase, opt.use_manual_range, opt.manual_min, opt.manual_max, opt.log_scale } );
 
-    // Phase / manual ranges come from the options, not the data, so the scan
-    // above never ran: take the raw range in a short loop of its own.
     if ( is_phase || opt.use_manual_range ) {
         for ( int ri = 0; ri < rows_s; ri++ )
             for ( int ci = 0; ci < cols_s; ci++ ) {
@@ -121,9 +122,6 @@ BlitRange pixelBlit( PixelImage& img, const T* data, std::size_t count,
     range.raw_max = hmax;
     range.valid   = true;
 
-    // One colormap colour per SAMPLED cell. The texture is exactly cols_s ×
-    // rows_s texels, so this is (W/s)*(H/s) writes instead of W*H block fills;
-    // nearest-neighbour magnification covers the cells a texel stands for.
     const double rng   = vmax - vmin;
     const double scale = ( rng > 0.0 && std::isfinite( rng ) ) ? 1.0 / rng : 0.0;
     for ( int ri = 0; ri < rows_s; ri++ ) {
@@ -139,6 +137,6 @@ BlitRange pixelBlit( PixelImage& img, const T* data, std::size_t count,
     return range;
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

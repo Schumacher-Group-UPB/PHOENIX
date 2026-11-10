@@ -4,20 +4,12 @@
 
 /**
  * @file window_frame.hpp
- * @brief Drop-in replacement for ImGui::Begin/End used by every PHOENIX
- *        subwindow.
+ * @brief Drop-in replacement for ImGui::Begin/End used by every PHOENIX subwindow.
  *
- * Same contract as ImGui's: endWindow() must be called whether or not
- * beginWindow() returned true.
- *
- * On the main surface it adds a "pop out" button to the window's title bar (or
- * to its dock tab bar when the window is docked). On a popped-out surface the
- * hosted window is expanded to fill the OS window and gets a "dock back" button
- * instead.
- *
- * Windows must not call ImGui::Begin directly — the only exceptions are the
- * dockspace host and the notification toasts, neither of which is a dockable
- * subwindow.
+ * Same contract as ImGui's: endWindow() must be called whether or not beginWindow()
+ * returned true. On the main surface a "pop out" button is added to the title bar or
+ * dock tab bar; on a popped-out surface the hosted window fills the OS window and
+ * gets a "dock back" button instead.
  */
 
 #include <functional>
@@ -33,10 +25,9 @@ struct GuiContext;
 /**
  * @brief One tab page of a window: its ImGui label and the call that renders its body.
  *
- * Windows build their tab list through a single `tabs()` method that returns
- * these, and draw them with tabBar(). Because that same method is what
- * buildWindowTable() queries for the tab labels, every tab is automatically a
- * screenshot candidate — there is no second list to keep in sync.
+ * Windows return their tab list from a single `tabs()` method and draw it with
+ * tabBar(). That same method is what buildWindowTable() queries for the labels, so
+ * every tab is automatically a screenshot candidate.
  */
 struct TabPage {
     std::string                      label;  ///< ImGui tab label.
@@ -44,31 +35,39 @@ struct TabPage {
 };
 
 /**
- * @brief Render a tab bar from a window's TabPage list.
- *
- * @param ctx   the shared GUI context.
- * @param id    the ImGui tab-bar id (e.g. "##dev_tabs").
- * @param pages the tab pages, in display order.
- * @param force one-shot tab to force-select this frame (e.g. a programmatic
- *              jump), or -1 for none. During an offscreen screenshot capture
- *              ctx.screenshot_force_tab overrides this so each tab can be
- *              rendered and captured in isolation.
+ * @brief Renders a window's tab pages, forcing one selectable tab per frame.
+ * During an offscreen screenshot capture the forced tab comes from
+ * ctx.screenshot_force_tab and overrides any programmatic jump, so each tab can
+ * be rendered and captured in isolation.
+ * @param[in,out] ctx [GuiContext&] TODO
+ * @param[in] id [const char*] TODO
+ * @param[in] pages [const std::vector<TabPage>&] TODO
+ * @param[in] force [int] One-shot tab to force-select this frame, e.g. a programmatic jump,
+ *        or -1 for none. During an offscreen screenshot capture
+ *        ctx.screenshot_force_tab overrides it so each tab is captured in
+ *        isolation.
  */
 void tabBar( GuiContext& ctx, const char* id, const std::vector<TabPage>& pages, int force = -1 );
 
 /**
- * @brief Begin a subwindow frame with the pop-out/dock-back affordance.
- * @param ctx      the shared GUI context.
- * @param title_id the window's ImGui id string.
- * @param p_open   optional open flag, as in ImGui::Begin.
- * @param flags    ImGui window flags.
- * @return whether the window is visible; endWindow() must be called either way.
+ * @brief Starts a subwindow and adds the pop-out affordance where it applies.
+ * On a popout host the window fills the OS window and p_open is ignored: the OS
+ * close button is the close, and it docks back instead of hiding the window.
+ * Windows nested inside a popout never get a pop-out button, so a popout cannot
+ * spawn another one.
+ * @param[in,out] ctx [GuiContext&] TODO
+ * @param[in] title_id [const char*] TODO
+ * @param[in,out] p_open [bool*] Optional open flag, as in ImGui::Begin.
+ * @param[in] flags [ImGuiWindowFlags] TODO
+ * @return [bool] Whether the window is visible; endWindow() must be called either way.
  */
 bool beginWindow( GuiContext& ctx, const char* title_id, bool* p_open, ImGuiWindowFlags flags = 0 );
 
-/** @brief End a frame opened with beginWindow(). Must be called unconditionally. */
+/**
+ * @brief Closes the frame opened by beginWindow(), adding the dock-back button when hosted.
+ */
 void endWindow();
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

@@ -1,3 +1,8 @@
+/**
+ * @file app_icon.cpp
+ * @brief Caches the embedded logo and applies it as the icon of an OS window.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/sfml/app_icon.hpp"
@@ -14,10 +19,6 @@
 namespace PHOENIX::Gui {
 
 void applyAppIcon( sf::WindowBase& window ) {
-    // Decoded once, reused for every OS window. The loaded flag keeps the
-    // decode out of the per-call path; the image member retains the RGBA pixels
-    // for the whole process (setIcon copies them anyway, but keeping the
-    // sf::Image alive is simplest).
     static sf::Image img;
     static bool      loaded = false;
     if ( !loaded ) {
@@ -29,11 +30,11 @@ void applyAppIcon( sf::WindowBase& window ) {
     }
 
     if ( img.getSize().x == 0 || img.getSize().y == 0 )
-        return; // decode failed, already warned above
+        return;
 
     window.setIcon( img.getSize(), img.getPixelsPtr() );
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

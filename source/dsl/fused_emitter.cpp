@@ -1,3 +1,8 @@
+/**
+ * @file fused_emitter.cpp
+ * @brief Emits a fused RK kernel whose tile lives in groupshared memory.
+ */
+
 #include "dsl/fused_emitter.hpp"
 
 #include <algorithm>
@@ -17,16 +22,36 @@ namespace PHOENIX::DSL {
 
 namespace {
 
+/**
+ * @brief True for the first character of a C identifier.
+ * @param[in] c [unsigned char] TODO
+ * @return [bool] TODO
+ */
 bool isIdentStart( unsigned char c ) { return std::isalpha( c ) || c == '_'; }
+/**
+ * @brief True for any subsequent character of a C identifier.
+ * @param[in] c [unsigned char] TODO
+ * @return [bool] TODO
+ */
 bool isIdentChar( unsigned char c ) { return std::isalnum( c ) || c == '_'; }
 
+/**
+ * @brief True when @p s begins with @p p.
+ * @param[in] s [const std::string&] TODO
+ * @param[in] p [const std::string&] TODO
+ * @return [bool] TODO
+ */
 bool startsWith( const std::string& s, const std::string& p ) {
     return s.size() >= p.size() && s.compare( 0, p.size(), p ) == 0;
 }
 
-// Butcher weight / abscissa as a double-precision Slang literal. The `lf`
-// suffix matters: in Slang an unsuffixed floating literal is fp32, so writing
-// `1.0/6.0` would round before the type cast and quietly lose fp64.
+/**
+ * @brief A Butcher weight or abscissa as a double-precision Slang literal.
+ * The `lf` suffix is required: Slang treats an unsuffixed floating literal as fp32, so
+ * `1.0/6.0` would round before the cast and quietly lose fp64.
+ * @param[in] w [double] TODO
+ * @return [std::string] TODO
+ */
 std::string weightLiteral( double w ) {
     std::ostringstream os;
     os.precision( 17 );
@@ -39,7 +64,11 @@ std::string weightLiteral( double w ) {
     return s;
 }
 
-// The real type a complex/real element resolves to (for the weight cast).
+/**
+ * @brief The real type a complex or real element resolves to, for the weight cast.
+ * @param[in] t [VectorType] TODO
+ * @return [VectorType] TODO
+ */
 VectorType realOf( VectorType t ) {
     switch ( t ) {
         case VectorType::Complex32: return VectorType::Float32;
@@ -48,6 +77,12 @@ VectorType realOf( VectorType t ) {
     }
 }
 
+/**
+ * @brief Indents every line of @p text by @p spaces.
+ * @param[in] text [const std::string&] TODO
+ * @param[in] spaces [int] TODO
+ * @return [std::string] TODO
+ */
 std::string indentBlock( const std::string& text, int spaces ) {
     const std::string pad( std::size_t( spaces ), ' ' );
     std::string out;
@@ -66,10 +101,13 @@ std::string indentBlock( const std::string& text, int spaces ) {
     return out;
 }
 
-// Replace the reserved body index tokens inside a state-accessor index
-// expression with their tile-local counterparts: `i` -> `phx_li`,
-// `row_stride` -> `phx_TW`, `stage_stride` -> `phx_elems`. Comments, strings
-// and `.<member>` accesses are left untouched.
+/**
+ * @brief Rewrites a state index expression into the tile-local frame.
+ * @param[in] expr [const std::string&] TODO
+ * @return [std::string] TODO
+ * @note Maps `i` to `phx_li`, `row_stride` to `phx_TW` and `stage_stride` to
+ *       `phx_elems`, leaving comments, string literals and `.member` accesses untouched.
+ */
 std::string rewriteIndexTokens( const std::string& expr ) {
     std::string out;
     out.reserve( expr.size() + 8 );
@@ -121,7 +159,12 @@ std::string rewriteIndexTokens( const std::string& expr ) {
     return out;
 }
 
-// Find the matching ']' for the '[' at `open`. Returns npos when unbalanced.
+/**
+ * @brief Index of the `]` matching the `[` at @p open, or npos when unbalanced.
+ * @param[in] s [const std::string&] TODO
+ * @param[in] open [std::size_t] TODO
+ * @return [std::size_t] TODO
+ */
 std::size_t matchBracket( const std::string& s, std::size_t open ) {
     int depth = 0;
     for ( std::size_t p = open; p < s.size(); ++p ) {
@@ -133,13 +176,19 @@ std::size_t matchBracket( const std::string& s, std::size_t open ) {
     return std::string::npos;
 }
 
-// Rewrite `in_<c>[expr]` / `out_<c>[expr]` in a physics body to the stage's
-// shared tiles, remapping the index tokens to the tile-local frame. The `in`
-// tile is the pre-stage working state (`cur` for stage 1, `x` otherwise); the
-// `out` tile is the stage's K tile.
+/**
+ * @brief Rewrites `in_<c>[...]` / `out_<c>[...]` reads into the stage's shared tiles.
+ * The `in` tile is the pre-stage working state — `cur_<c>` for stage 1 and `x_<c>`
+ * otherwise — and the `out` tile is the stage's K tile. The index expression is
+ * remapped into the tile-local frame.
+ * @param[in] body [const std::string&] TODO
+ * @param[in] stage [int] TODO
+ * @param[in] components [const std::vector<std::string>&] TODO
+ * @return [std::string] TODO
+ */
 std::string rewriteStateAccessors( const std::string& body, int stage,
                                    const std::vector<std::string>& components ) {
-    std::map<std::string, std::string> accessor; // "in_psi" -> replacement head
+    std::map<std::string, std::string> accessor; ///< "in_psi" to its replacement head
     for ( const std::string& c : components ) {
         accessor["in_" + c] = ( stage == 1 ? "cur_" : "x_" ) + c;
         accessor["out_" + c] = "k" + std::to_string( stage ) + "_" + c;
@@ -201,10 +250,16 @@ std::string rewriteStateAccessors( const std::string& body, int stage,
     return out;
 }
 
-// Rewrite the summation hook's `in()`/`out()` accessors for the fused kernel:
-// the target's own accessors bind to the groupshared result/current tiles (with
-// the tile-local index), `in(<other>)` stays a global input read at the global
-// padded index. Only statements assigning `out(<target>)` survive the slicer.
+/**
+ * @brief Rewrites the summation hook's accessors for the fused kernel.
+ * @param[in] body [const std::string&] TODO
+ * @param[in] target [const std::string&] TODO
+ * @throws std::runtime_error TODO
+ * @return [std::string] TODO
+ * @note The target's own accessors bind to the groupshared result and current tiles at
+ *       the tile-local index, while `in(<other>)` stays a global input read at the global
+ *       padded index. Only statements assigning `out(<target>)` survive the slicer.
+ */
 std::string rewriteFusedHook( const std::string& body, const std::string& target ) {
     std::string out;
     out.reserve( body.size() + 32 );
@@ -249,7 +304,6 @@ std::string rewriteFusedHook( const std::string& body, const std::string& target
                     std::size_t t = k;
                     while ( t < n && std::isspace( static_cast<unsigned char>( body[t] ) ) ) ++t;
                     if ( !name.empty() && t < n && body[t] == ')' ) {
-                        // The accessor is followed by its `[index]`.
                         std::size_t b = t + 1;
                         while ( b < n && std::isspace( static_cast<unsigned char>( body[b] ) ) ) ++b;
                         std::string bracket;
@@ -266,11 +320,11 @@ std::string rewriteFusedHook( const std::string& body, const std::string& target
                                 throw std::runtime_error( "emitFusedSource: hook writes out(" + name
                                                           + ") but this component is " + target );
                             out += "x_" + target + "[phx_li]";
-                        } else { // in
+                        } else {
                             if ( name == target )
                                 out += "cur_" + target + "[phx_li]";
                             else
-                                out += "in_" + name + bracket; // global padded index
+                                out += "in_" + name + bracket;
                         }
                         p = after;
                         continue;
@@ -287,8 +341,15 @@ std::string rewriteFusedHook( const std::string& body, const std::string& target
     return out;
 }
 
-// The right-associative weighted K sum `w_a*A + (w_b*B + ...)`, skipping zero
-// weights. `tileOf(weight_index)` names the K tile a weight multiplies.
+/**
+ * @brief Builds the right-associative weighted sum of the K tiles.
+ * @param[in] weights [const std::vector<double>&] TODO
+ * @param[in] real_type [const std::string&] TODO
+ * @param[in] component [const std::string&] Component whose K tiles the weights multiply.
+ * @return [std::string] TODO
+ * @note Zero weights are skipped; with no weight the result is the exact zero
+ *       `k1_<component> - k1_<component>`.
+ */
 std::string weightedSum( const std::vector<double>& weights, const std::string& real_type,
                          const std::string& component ) {
     std::vector<std::string> terms;
@@ -304,14 +365,28 @@ std::string weightedSum( const std::vector<double>& weights, const std::string& 
     return s;
 }
 
+/**
+ * @brief `base + dt * sum`, conjugated when @p complex_dt is set.
+ * @param[in] base [const std::string&] TODO
+ * @param[in] sum [const std::string&] TODO
+ * @param[in] complex_dt [bool] TODO
+ * @return [std::string] TODO
+ */
 std::string dtUpdate( const std::string& base, const std::string& sum, bool complex_dt ) {
     if ( complex_dt ) return base + " + cmi_conjugate(dt * (" + sum + "))";
     return base + " + dt * (" + sum + ")";
 }
 
-// A stage's region guard in tile-local + padded coordinates. `lo` is the
-// smallest valid padded offset (the stage index, or index-1 for the one-ring
-// larger working region).
+/**
+ * @brief A stage's region guard in tile-local and padded coordinates.
+ * @param[in] lo [int] Smallest valid padded offset: the stage index, or index-1 for the
+ *        one-ring-larger working region.
+ * @param[in] tw [int] TODO
+ * @param[in] th [int] TODO
+ * @param[in] r0 [const char*] TODO
+ * @param[in] c0 [const char*] TODO
+ * @return [std::string] TODO
+ */
 std::string regionGuard( int lo, int tw, int th, const char* r0, const char* c0 ) {
     const std::string L = std::to_string( lo );
     std::string g;
@@ -322,7 +397,7 @@ std::string regionGuard( int lo, int tw, int th, const char* r0, const char* c0 
     return g;
 }
 
-} // namespace
+}
 
 FusedSpec emitFusedSource( const FusedOptions& opts ) {
     if ( opts.physics.empty() )
@@ -336,9 +411,8 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
     if ( opts.tile_c < 1 || opts.tile_r < 1 )
         throw std::runtime_error( "emitFusedSource: tile must be >= 1x1" );
 
-    // -- Reconstruct the tableau from the generated fixed plan -----------------
-    std::map<int, double> w_of;                       // stage -> abscissa
-    std::map<int, std::vector<double>> row_of;        // stage i -> row for stage i+1
+    std::map<int, double> w_of;                       ///< stage to abscissa
+    std::map<int, std::vector<double>> row_of;        ///< stage i to the row for stage i+1
     std::vector<double> final_weights;
     int stages = 0;
     for ( const StageAction& a : opts.plan.actions ) {
@@ -360,16 +434,12 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
     if ( stages < 1 || final_weights.empty() )
         throw std::runtime_error( "emitFusedSource: malformed fixed plan" );
 
-    // A radius-R derivative consumes R rings per stage. The tile halo H is the
-    // solver's halo_size; it must cover all S stages (H >= S*R), otherwise the
-    // first stage already reads outside the loaded tile.
     const int stencil_radius = opts.stencil_radius;
     if ( opts.halo < stages * stencil_radius )
         throw std::runtime_error( "emitFusedSource: halo " + std::to_string( opts.halo ) +
                                   " is smaller than stages*stencil_radius (" +
                                   std::to_string( stages * stencil_radius ) + ")" );
 
-    // -- Active state components (from the physics outputs, filtered by flags) -
     const VectorType complex_sel = resolveType(
         opts.complex_types.empty() ? std::vector<VectorType>{ VectorType::Complex64, VectorType::Complex32 }
                                    : opts.complex_types,
@@ -393,8 +463,6 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
         const bool mentions = bodyMentions( opts.physics.body, opts.flags, "in_" + name )
                               || bodyMentions( opts.physics.body, opts.flags, "out_" + name );
         if ( !mentions ) continue;
-        // The fused kernel loads the current state from `in_<c>`, so a component
-        // the RHS writes but never reads cannot be evolved here.
         if ( !input_decls.count( "in_" + name ) )
             throw std::runtime_error( "emitFusedSource: state component '" + name
                                       + "' has no in() declaration" );
@@ -412,7 +480,6 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
     std::vector<std::string> comp_names;
     for ( const Active& a : active ) comp_names.push_back( a.name );
 
-    // -- Geometry --------------------------------------------------------------
     FusedGeometry geo;
     geo.halo = opts.halo;
     geo.stencil_radius = stencil_radius;
@@ -429,11 +496,8 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
                        * static_cast<long long>( vectorTypeSize( tile_type ) );
     geo.fits = geo.shared_bytes <= opts.max_shared_bytes;
 
-    // -- Assemble the DslSource ------------------------------------------------
     DslSource src;
 
-    // Scalars: the physics set without `w` (each stage defines its own local
-    // `w`), plus `dt` for the weighted updates, plus every hook scalar.
     std::set<std::string> scalar_names;
     for ( const DeclaredScalar& s : opts.physics.scalars ) {
         if ( s.name == "w" ) continue;
@@ -453,8 +517,6 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
                 src.scalars.push_back( { s.name, s.types } );
     }
 
-    // Inputs: every bare/aux physics input plus `in_<c>` for the ACTIVE
-    // components (the load source), plus every hook input.
     std::set<std::string> input_names;
     const auto add_input = [&]( const std::string& name, const std::vector<VectorType>& types ) {
         if ( input_names.insert( name ).second ) src.inputs.push_back( { name, types, false } );
@@ -463,8 +525,8 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
         if ( startsWith( m.name, "in_" ) ) {
             const std::string base = m.name.substr( 3 );
             if ( std::find( comp_names.begin(), comp_names.end(), base ) != comp_names.end() )
-                add_input( m.name, m.types ); // active state's current buffer
-            continue;                          // inactive state input dropped
+                add_input( m.name, m.types );
+            continue;
         }
         add_input( m.name, m.types );
     }
@@ -474,10 +536,8 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
             add_input( m.name, m.types );
     }
 
-    // Outputs: the final state, one per active component.
     for ( const Active& a : active ) src.outputs.push_back( { "out_" + a.name, a.types, false } );
 
-    // Shared tiles: cur + x + k1..kS per active component.
     const int tile_elems = geo.tw * geo.th;
     for ( const Active& a : active ) {
         src.shared.push_back( { "cur_" + a.name, a.types, tile_elems } );
@@ -486,11 +546,9 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
             src.shared.push_back( { "k" + std::to_string( st ) + "_" + a.name, a.types, tile_elems } );
     }
 
-    // -- Generated body --------------------------------------------------------
     const std::string real_type = slangElementType( realOf( tile_type ) );
     std::string body;
 
-    // Load the current state over the full tile (halo included) into shared.
     body += "for (int phx_cell = phx_tid; phx_cell < phx_elems; phx_cell += PHOENIX_BLOCK_SIZE)\n{\n";
     body += "    const int phx_sy = phx_cell / phx_TW;\n";
     body += "    const int phx_sx = phx_cell % phx_TW;\n";
@@ -502,11 +560,8 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
                 + "[phx_ok ? (phx_row * phx_gr + phx_gc) : 0];\n";
     body += "}\nGroupMemoryBarrierWithGroupSync();\n";
 
-    // One inlined stage block per RK stage.
     for ( int st = 1; st <= stages; ++st ) {
         if ( st >= 2 ) {
-            // Working state X_st = cur + dt * sum(row * K) over the one-ring
-            // larger region the stage body needs.
             body += "for (int phx_cell = phx_tid; phx_cell < phx_elems; phx_cell += PHOENIX_BLOCK_SIZE)\n{\n";
             body += "    const int phx_sy = phx_cell / phx_TW;\n";
             body += "    const int phx_sx = phx_cell % phx_TW;\n";
@@ -520,8 +575,6 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
             body += "    }\n}\nGroupMemoryBarrierWithGroupSync();\n";
         }
 
-        // The physics RHS at stage `st`: reads the (shared) input tile, writes
-        // the stage K tile. `i` stays global for the aux envelope reads.
         const std::string rewritten = rewriteStateAccessors( opts.physics.body, st, comp_names );
         body += "for (int phx_cell = phx_tid; phx_cell < phx_elems; phx_cell += PHOENIX_BLOCK_SIZE)\n{\n";
         body += "    const int phx_sy = phx_cell / phx_TW;\n";
@@ -534,9 +587,6 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
         body += "    }\n}\nGroupMemoryBarrierWithGroupSync();\n";
     }
 
-    // Final sum + hook + store, per component. The write region is the tile
-    // interior: the intersection of all K stages, but never smaller than the
-    // tile's own halo (the tile interior is [H, P-1-H]).
     const int final_lo = std::max( stages * stencil_radius, geo.halo );
     for ( const Active& a : active ) {
         body += "for (int phx_cell = phx_tid; phx_cell < phx_elems; phx_cell += PHOENIX_BLOCK_SIZE)\n{\n";
@@ -570,4 +620,4 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
     return spec;
 }
 
-} // namespace PHOENIX::DSL
+}

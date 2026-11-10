@@ -1,40 +1,44 @@
+/**
+ * @file spirv_opcount.cpp
+ * @brief Walks a SPIR-V word stream to tally its instruction mix.
+ */
+
 #include "backend/vulkan/spirv_opcount.hpp"
 
 namespace PHOENIX::VK {
 
 namespace {
 
-// SPIR-V opcodes we care about. Spelled out rather than pulled from
-// spirv.hpp so this file stays a plain word-stream reader with no dependency on
-// which Vulkan-Headers revision is fetched.
+/**
+ * @brief The SPIR-V opcodes the cost model counts.
+ * Spelled out rather than taken from `spirv.hpp`, so the reader depends on no
+ * particular Vulkan-Headers revision.
+ */
 enum : std::uint16_t {
-    OpLoad = 61,
-    OpStore = 62,
-    OpCopyMemory = 63,
-    OpAccessChain = 65,
+    OpLoad = 61, ///< TODO
+    OpStore = 62, ///< TODO
+    OpCopyMemory = 63, ///< TODO
+    OpAccessChain = 65, ///< TODO
 
-    OpFNegate = 127,
-    OpFAdd = 129,
-    OpFSub = 131,
-    OpFMul = 133,
-    OpFDiv = 136,
-    OpFMod = 141,
-    OpFRem = 140,
+    OpFNegate = 127, ///< TODO
+    OpFAdd = 129, ///< TODO
+    OpFSub = 131, ///< TODO
+    OpFMul = 133, ///< TODO
+    OpFDiv = 136, ///< TODO
+    OpFMod = 141, ///< TODO
+    OpFRem = 140, ///< TODO
 
-    OpVectorTimesScalar = 142,
-    OpDot = 148,
+    OpVectorTimesScalar = 142, ///< TODO
+    OpDot = 148, ///< TODO
 
-    OpExtInst = 12, // GLSL.std.450: sqrt/sin/cos/exp/log/...
+    OpExtInst = 12, ///< GLSL.std.450: sqrt/sin/cos/exp/log/...
 };
 
-} // namespace
+}
 
 KernelCostStore::Cost countSpirvOps( const std::uint32_t* words, std::size_t word_count ) {
     KernelCostStore::Cost cost;
 
-    // Magic number + 5-word header. A module that fails this is not SPIR-V, and
-    // returning zeros is right: the counts are diagnostics, and refusing to
-    // report them is better than reporting garbage from a misread stream.
     if ( !words || word_count < 5 || words[0] != 0x07230203u ) return cost;
 
     std::size_t i = 5;
@@ -43,8 +47,6 @@ KernelCostStore::Cost countSpirvOps( const std::uint32_t* words, std::size_t wor
         const std::uint16_t opcode = std::uint16_t( first & 0xFFFFu );
         const std::uint16_t length = std::uint16_t( first >> 16 );
 
-        // A zero length would not advance and would spin forever on a truncated
-        // or corrupt module.
         if ( length == 0 || i + length > word_count ) break;
 
         switch ( opcode ) {
@@ -72,9 +74,6 @@ KernelCostStore::Cost countSpirvOps( const std::uint32_t* words, std::size_t wor
                 break;
 
             case OpExtInst:
-                // Every GLSL.std.450 import here is a transcendental or a
-                // similar library call; the cheap ones (min/max/abs) are also
-                // counted, which overstates this bucket slightly.
                 cost.transcendentals++;
                 break;
 
@@ -88,4 +87,4 @@ KernelCostStore::Cost countSpirvOps( const std::uint32_t* words, std::size_t wor
     return cost;
 }
 
-} // namespace PHOENIX::VK
+}

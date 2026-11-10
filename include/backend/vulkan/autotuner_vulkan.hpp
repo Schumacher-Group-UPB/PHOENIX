@@ -2,15 +2,10 @@
 
 /**
  * @file autotuner_vulkan.hpp
- * @brief Vulkan half of the autotuner (include/backend/autotuner.hpp).
+ * @brief Vulkan realisation of the shared Autotuner.
  *
- * Two overrides, exactly like AutotunerCUDA; the candidate space, the per-step
- * proxy and the disk cache all live in the backend-neutral base.
- *
- * Timing is not part of the seam. A Vulkan launch outside a recorded plan blocks
- * on a fence for ~100 us, so Dispatcher::timeBatched records a batch of launches
- * into one plan instead: the round trip is paid once per batch and there is
- * nothing to subtract. See backend/kernel_timing.hpp.
+ * A Vulkan launch outside a recorded plan blocks on a fence for ~100 us, so timing records a batch
+ * of launches into one plan and nothing needs subtracting.
  */
 
 #include "backend/autotuner.hpp"
@@ -29,22 +24,27 @@ class Context;
 class AutotunerVulkan final : public Autotuner {
    public:
     /**
-     * @brief Construct the Vulkan autotuner.
-     * @param solver   the solver whose system settings the sweep applies to.
-     * @param context  the Vulkan context the device limit is read from.
+     * @brief Constructs the autotuner from @p solver and the device limit in @p context.
+     * @param[in,out] solver [Solver&] TODO
+     * @param[in,out] context [VK::Context&] TODO
      */
     AutotunerVulkan( Solver& solver, VK::Context& context ) : Autotuner( solver ), context_( context ) {}
 
    protected:
     /**
-     * @brief The running device's max invocations per workgroup.
+     * @brief Caps candidate block sizes at the device's invocations-per-workgroup limit.
+     * Reads the limit cached at device enumeration instead of re-querying, so the cap
+     * cannot name a different device than the run uses. A zero probe result falls back
+     * to 1024, the floor every Vulkan 1.1 implementation guarantees.
+     * @return [Type::uint32] TODO
      */
     Type::uint32 maxThreadsPerBlock() const override;
 
     /**
-     * @brief Part of the tuning cache key, which is what stops a CUDA result from ever
-     * being served to a Vulkan run (the two backends have entirely different
-     * optimal block sizes, and applying the wrong one is silent).
+     * @brief The tuning cache key tag for Vulkan.
+     * @return [const char*] TODO
+     * @note The tag keeps a CUDA result from being served to a Vulkan run, which would silently
+     * apply the wrong block size.
      */
     const char* backendTag() const override {
         return "vulkan";
@@ -54,4 +54,4 @@ class AutotunerVulkan final : public Autotuner {
     VK::Context& context_; ///< the Vulkan context the device limit is read from
 };
 
-} // namespace PHOENIX
+}

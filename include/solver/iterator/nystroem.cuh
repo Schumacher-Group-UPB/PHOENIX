@@ -1,21 +1,24 @@
 #pragma once
-#include "solver/solver.hpp"
 
 /**
  * @file nystroem.cuh
  * @brief Fixed-step Nystroem 5th-order Runge-Kutta stepper.
  */
 
+#include "solver/solver.hpp"
+
 namespace PHOENIX {
 
-/** @brief Fixed-step Nystroem 5th-order stepper. */
+/**
+ * @brief Fixed-step Nystroem 5th-order stepper.
+ */
 class Nystroem : public Solver {
    public:
     /**
-     * @brief Construct the stepper.
-     * @param system  the run's parameters.
+     * @brief Constructs the stepper; @p system carries the run's parameters.
+     * @param[in,out] system [SystemParameters&] TODO
      */
     Nystroem( SystemParameters& system );
 };
 
-} // namespace PHOENIX
+}

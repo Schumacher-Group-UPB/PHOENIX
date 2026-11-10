@@ -1,3 +1,8 @@
+/**
+ * @file dispatcher_cuda.cu
+ * @brief CUDA realisation of the Dispatcher: the graph plan primitives and the factories.
+ */
+
 #include "backend/cuda/dispatcher_cuda.hpp"
 #include "backend/cuda/autotuner_cuda.hpp"
 #include "backend/cuda/buffer_cuda.hpp"
@@ -21,8 +26,6 @@ DispatcherCUDA::DispatcherCUDA( Solver& solver ) : Dispatcher( solver ) {
 
 DispatcherCUDA::~DispatcherCUDA() {
     teardownPlan();
-    // The timing events outlive individual plans (a re-record reuses them), so
-    // they are released here rather than in teardownPlan.
     for ( cudaEvent_t ev : timestamps_ )
         if ( ev ) cudaEventDestroy( ev );
     timestamps_.clear();
@@ -44,8 +47,6 @@ void DispatcherCUDA::endPlanRecord() {
     cudaGraphInstantiate( &instance_, graph_, NULL, NULL, 0 );
     graph_created_ = true;
     solverMarkParametersClean( solver_ );
-    // Node count for the note only; a local vector, not a member — nothing else
-    // needs the nodes.
     size_t num_nodes = 0;
     cudaGraphGetNodes( graph_, nullptr, &num_nodes );
     std::vector<cudaGraphNode_t> nodes( num_nodes );
@@ -65,8 +66,6 @@ unsigned DispatcherCUDA::timestampCapacity() const {
 void DispatcherCUDA::ensureTimestamps( unsigned index ) {
     while ( timestamps_.size() <= index ) {
         cudaEvent_t ev = nullptr;
-        // Timing enabled (the default): cudaEventDisableTiming would make these
-        // usable as dependencies only, which is the opposite of the point.
         cudaEventCreateWithFlags( &ev, cudaEventDefault );
         timestamps_.push_back( ev );
     }
@@ -75,13 +74,6 @@ void DispatcherCUDA::ensureTimestamps( unsigned index ) {
 void DispatcherCUDA::recordTimestamp( unsigned index ) {
     if ( index >= KernelTiming::kMaxTimestampSlots ) return;
     ensureTimestamps( index );
-    // On the PLAN stream, not the default one. Recording on stream 0 while a
-    // capture is in progress on another stream is what makes the plan
-    // impossible to capture.
-    //
-    // cudaEventRecordExternal is REQUIRED while capturing: without it the event
-    // becomes internal to the graph, usable only as a dependency between its
-    // nodes, and cudaEventElapsedTime from outside reports 0.
     if ( plan_recording_ )
         cudaEventRecordWithFlags( timestamps_[index], static_cast<cudaStream_t>( planStream() ),
                                   cudaEventRecordExternal );
@@ -95,8 +87,6 @@ void DispatcherCUDA::resolveTimestampPairs( unsigned first, unsigned pair_count,
         const unsigned a = 2 * ( first + i ), b = a + 1;
         if ( b >= timestamps_.size() ) break;
         float ms = 0.f;
-        // A pair that was never recorded returns an error rather than a time;
-        // leaving the slot at 0 is right, it simply did not run this step.
         if ( cudaEventElapsedTime( &ms, timestamps_[a], timestamps_[b] ) == cudaSuccess )
             out_us[i] = double( ms ) * 1000.0;
     }
@@ -119,8 +109,6 @@ std::unique_ptr<Autotuner> DispatcherCUDA::makeAutotuner() {
 }
 
 long long DispatcherCUDA::fusedSharedMemoryBudget() const {
-    // Static per-block shared memory (see the header): the opt-in budget needs a
-    // cudaFuncSetAttribute the fused emitter never issues.
     int bytes = 48 * 1024;
     if ( cudaDeviceGetAttribute( &bytes, cudaDevAttrMaxSharedMemoryPerBlock, solver_.system.cuda_device ) != cudaSuccess )
         bytes = 48 * 1024;
@@ -142,11 +130,6 @@ std::unique_ptr<Compute::Device::RNG> DispatcherCUDA::getRNG() {
     return std::make_unique<RngCUDA>( *kernels_, *this, engine, solver_.system.block_size );
 }
 
-// The reduction verbs are backend-neutral (Dispatcher::reduceNorm /
-// reduceExtrema / reduceSum in source/backend/dispatcher.cpp), so CUDA supplies
-// nothing for them: the two-pass launches go through kernels_->launch and the
-// partials live in a Buffer from getBuffer(). See include/backend/reduce_plan.hpp.
-
 void DispatcherCUDA::haloToFullGrid( void* full_grid, void* subgrid_ptrs, DSL::VectorType elem,
                                      const HaloTransferGeometry& geometry, StreamHandle stream ) {
     launchHaloGridTransfer( KernelRuntime::Family::HaloToFull, full_grid, subgrid_ptrs, elem, geometry, stream );
@@ -165,10 +148,7 @@ void DispatcherCUDA::teardownPlan() {
     graph_         = nullptr;
     stream_        = nullptr;
     graph_created_ = false;
-    // Per-subgrid launch argument lists reference the old subgrid pointer
-    // layouts; drop them so they are rebuilt for the re-recorded plan. The
-    // reduce scratch is a persistent Buffer, so it is not freed here.
     kernels_->invalidate();
 }
 
-} // namespace PHOENIX
+}

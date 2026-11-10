@@ -1,3 +1,8 @@
+/**
+ * @file solver.cpp
+ * @brief The Solver body: construction, plan batching, per-step orchestration and timing.
+ */
+
 #include <omp.h>
 #include <limits>
 #include <cmath>
@@ -22,8 +27,6 @@
 
 namespace PHOENIX {
 
-// Host-safe Solver accessors for the backend-neutral KernelRuntime; see
-// include/solver/solver_access.hpp for why they exist.
 SystemParameters& solverSystem( Solver& solver ) {
     return solver.system;
 }
@@ -54,21 +57,12 @@ const std::map<std::string, std::vector<bool>>& solverForcedCachedLayers( const 
 
 Solver::Solver( SystemParameters& system )
     : system( system ), filehandler( system.filehandler ), dispatcher_( makeDispatcher( system.backend, *this ) ), fft_( dispatcher_->getFFT() ), rng_( dispatcher_->getRNG() ) {
-    // Pick the per-subgrid execution strategy from the run's mode. `fused` is
-    // rejected here too (the factory gates it earlier with a scheme-aware
-    // message) so a directly constructed solver can never run a mode it cannot
-    // honour. Uses dispatcher_, which the initializer list has already built.
     execution_strategy_ = makeExecutionStrategy( system.execution_mode, *dispatcher_ );
     rng_->reseed( system.random_seed );
     PHOENIX::print::trace( "Solver constructed (backend='" + system.backend + "', iterator='" + system.iterator + "')" );
 }
 
 Solver::~Solver() {
-    // Order matters: everything allocated from the backend device must go before
-    // the dispatcher that owns the device. Members are destroyed after this body
-    // runs, and dispatcher_ is declared first precisely so it is destroyed last
-    // (see solver.hpp) — but the static staging cache belongs to no member at
-    // all, so it has to be released explicitly here.
     PHOENIX::print::trace( "Solver destroying; releasing shared staging buffers" );
     DeviceMatrix<Type::complex>::releaseSharedStaging();
     DeviceMatrix<Type::real>::releaseSharedStaging();
@@ -85,19 +79,10 @@ void Solver::initializeTemporalAmplitudes() {
         const System::EnvelopeSlot& s = reg.slot( (std::size_t)si );
         TemporalAmplitude ta;
         ta.slot = s.name;
-        ta.envelope = s.envelope; // resolved once; no per-step name lookup
-        // One amplitude element per envelope group; refreshed every step in
-        // updateKernelTime() (a live envelope edit can change the group count).
+        ta.envelope = s.envelope;
         ta.group_count = ta.envelope ? std::size_t( ta.envelope->groupSize() ) : 0;
         dev_temporal_amplitudes.push_back( std::move( ta ) );
     }
-    // Tag every amplitude buffer with the run's complex ceiling up front. A
-    // temporal slot that is not configured stays empty (count 0, no
-    // allocation), but the emitted kernel still declares its `<slot>_amp`
-    // bindings, so the element size has to match the kernel's resolved type or
-    // the KernelArgList cross-check rejects the binding (fp64 runs with any
-    // unconfigured temporal slot: fp64 tag 8 vs complex64 16). A later
-    // updateKernelTime() re-allocates a non-empty slot with its real count.
     const DSL::VectorType osc_type = system.precision == DSL::PrecisionCeiling::FP64
                                          ? DSL::VectorType::Complex64
                                          : DSL::VectorType::Complex32;
@@ -114,7 +99,6 @@ const TaggedDeviceBuffer* Solver::temporalAmplitude( const std::string& slot ) c
 }
 
 std::size_t Solver::temporalAmplitudeCount( const std::string& slot ) const {
-    // The per-step group count, not the buffer's batch-sliced element count.
     for ( const auto& ta : dev_temporal_amplitudes )
         if ( ta.slot == slot ) return ta.group_count;
     return 0;
@@ -125,9 +109,6 @@ void Solver::updateEnvelopeMotion() {
     for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() ) {
         if ( !s.envelope ) continue;
         Envelope& env = *s.envelope;
-        // Auto slots only, and only while something actually moves.
-        // Only `auto` participates in adaptive caching; an explicit mode (or one
-        // normalised to device because the slot moves) is already decided.
         if ( env.resolvedComputeMode() != Envelope::ComputeMode::Auto ) continue;
         if ( !env.hasMove() || env.cache_after_steps <= 0 ) continue;
 
@@ -140,7 +121,6 @@ void Solver::updateEnvelopeMotion() {
         forced.assign( (std::size_t)ng, false );
 
         bool changed = false;
-        // Motion signature of a layer's moving terms at time `tb`.
         auto layer_sig = [&]( const std::vector<int>& moves, Type::real tb ) -> std::string {
             std::ostringstream sig;
             sig << std::setprecision( 17 );
@@ -164,19 +144,15 @@ void Solver::updateEnvelopeMotion() {
         };
 
         for ( int g = 0; g < ng; ++g ) {
-            // The MOVING terms of this layer.
             std::vector<int> moves;
             for ( int c = 0; c < env.size(); ++c ) {
                 if ( c >= (int)env.group_identifier.size() || env.group_identifier[(std::size_t)c] != g ) continue;
                 const Envelope::Move mk = c < (int)env.move_kind.size() ? env.move_kind[(std::size_t)c] : Envelope::Move::None;
                 if ( mk != Envelope::Move::None ) moves.push_back( c );
             }
-            if ( moves.empty() ) continue; // static layer: already on the cached path
+            if ( moves.empty() ) continue;
 
             EnvelopeMotionLayer& L = mo.layers[(std::size_t)g];
-            // A layer may be cached only when its spatial profile is constant
-            // across the WHOLE recorded batch: the fill uses the batch-start
-            // time, and the batch executes every step in between.
             const std::string sig0 = layer_sig( moves, system.p.t );
             bool batch_constant = true;
             for ( int b = 1; b < B; ++b ) {
@@ -201,8 +177,6 @@ void Solver::updateEnvelopeMotion() {
         }
 
         if ( changed ) {
-            // Fill the now-cached layers before the kernel switches to reading
-            // them, then re-record (the emitted kernel changes).
             materializeEnvelopeMatrix( s.name );
             parameters_are_dirty.store( true );
             bool any_inline_left = false;
@@ -218,7 +192,6 @@ void Solver::updateEnvelopeMotion() {
 void Solver::benchStart( const std::string& name ) {
     if ( !system.benchmarkingActive() ) return;
 
-    // Which range this launch belongs to (see solver.hpp).
     const bool in_plan = dispatcher_->planRecording();
     std::vector<std::string>& labels = in_plan ? bench_plan_labels_ : bench_extra_labels_;
     size_t& idx = in_plan ? bench_plan_idx_ : bench_extra_idx_;
@@ -252,46 +225,29 @@ void Solver::benchFlush() {
     if ( !system.benchmarkingActive() ) return;
     if ( !dispatcher_->supportsTimestamps() ) return;
 
-    // Drains `count` pairs starting at `base` into TimeIt, summing per label so a
-    // kernel launched once per subgrid reports one number per step.
     const auto drain = [&]( size_t base, size_t count, const std::vector<std::string>& labels ) {
         if ( count == 0 ) return;
         dispatcher_->resolveTimestampPairs( unsigned( base ), unsigned( count ), bench_us_ );
         std::map<std::string, double> sums;
         std::map<std::string, int> hits;
         for ( size_t i = 0; i < count && i < labels.size(); ++i ) {
-            if ( i >= bench_us_.size() ) break; // out_us is indexed from 0, not from base
-            sums[labels[i]] += bench_us_[i] * 1e-6; // TimeIt stores seconds
+            if ( i >= bench_us_.size() ) break;
+            sums[labels[i]] += bench_us_[i] * 1e-6;
             hits[labels[i]]++;
         }
         for ( auto& [n, d] : sums ) {
             TimeIt::addTime( n, d );
-            // Launches per step, which the roofline needs to turn a per-call byte
-            // count into a per-step one. Sample counts cannot stand in for this:
-            // the two ranges are read at different cadences, so their call counts
-            // are not comparable.
             KernelCostStore::recordLaunchesPerStep( n, std::uint32_t( hits[n] ) );
         }
     };
 
-    // A step that recorded the plan refills the labels; every later step replays
-    // and records nothing, so the recording's mapping still stands.
     if ( plan_recorded > 0 ) bench_plan_pairs_ = plan_recorded;
 
-    // Eager launches happen on output steps only and are re-labelled each time,
-    // so they are drained on the step they occur rather than on the sampling
-    // cadence -- otherwise their slots would be stale by the time we looked.
     if ( extra_recorded > 0 ) {
         dispatcher_->synchronizeDevice();
         drain( kPlanSlotPairs, extra_recorded, bench_extra_labels_ );
     }
 
-    // The plan's timestamps are overwritten by every replay and reading them
-    // needs a device sync, so the readback cadence IS the sampling rate; every
-    // other step is an untouched replay. Count SIMULATED steps, not calls: a
-    // batched iterate() advances `batch_steps_` steps, and counting calls would
-    // make `--benchmark every` wait many times too long (an empty breakdown on a
-    // short run).
     if ( bench_plan_pairs_ == 0 ) return;
     const int every = std::max( 1, system.benchmark.every );
     bench_since_read_ += (size_t)std::max( 1, batch_steps_ );
@@ -302,7 +258,6 @@ void Solver::benchFlush() {
     drain( 0, bench_plan_pairs_, bench_plan_labels_ );
 }
 
-// PHOENIX::Bench::Sink implementation.
 void Solver::begin( const std::string& name ) {
     benchStart( name );
 }
@@ -312,10 +267,14 @@ void Solver::end() {
 }
 
 namespace {
-// A kernel body that references the absolute time `t` cannot be folded into a
-// batch: the plan uploads the batch-start t once, so every folded step would see
-// the same t. The GP bodies do not use t (envelopes are host-evaluated), so this
-// is normally false; a custom system that does use it simply stays un-batched.
+/**
+ * @brief Whether any kernel body reads the absolute time scalar `t`.
+ * A body that references `t` cannot be folded into a batch, because the plan uploads the
+ * batch-start t once and every folded step would see the same value. The built-in systems do not
+ * use t (their envelopes are host-evaluated), so this is normally false and a custom system that
+ * does use it simply stays un-batched.
+ * @return [bool] TODO
+ */
 bool documentReferencesTime() {
     const System::SystemDocument& doc = System::activeDocument();
     for ( const System::KernelBlock& b : doc.kernels )
@@ -326,7 +285,7 @@ bool documentReferencesTime() {
             if ( id == "t" ) return true;
     return false;
 }
-} // namespace
+}
 
 bool Solver::anyEnvelopeChain() const {
     for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() )
@@ -356,13 +315,9 @@ bool Solver::anyEnvelopeInline() const {
     return false;
 }
 
-int Solver::computeBatchSteps( bool force_fixed_time_step ) {    // --solver batch nobatch / batch 0.
+int Solver::computeBatchSteps( bool force_fixed_time_step ) {
     if ( system.batch_mode == BatchMode::Off ) return 1;
-    // A caller-forced fixed step must land on an exact time: single step, and
-    // silent (it is an internal decision, not the user's batch request failing).
     if ( force_fixed_time_step ) return 1;
-    // An explicit `--solver batch N` that cannot take effect would otherwise
-    // step one at a time with no explanation: say so once, naming the reason.
     const bool explicit_batch = system.batch_mode == BatchMode::Fixed;
     const auto refuse = [&]( const char* reason ) {
         if ( explicit_batch && !batch_warning_emitted_ ) {
@@ -372,36 +327,21 @@ int Solver::computeBatchSteps( bool force_fixed_time_step ) {    // --solver bat
         }
         return 1;
     };
-    // Anything with a per-step host action or a variable dt stays un-batched.
     if ( is_adaptive_ && system.use_adaptive_timestep ) return refuse( "adaptive time stepping is on" );
-    // The batched plan advances the state k steps per iterate() call only when
-    // step() drives the dispatcher's recorded sequence. A scheme with its own
-    // step body (SSFM) runs exactly one step, so batching would advance `t` by
-    // k*dt while the state moves dt.
     if ( !batchesFixedSteps() ) return refuse( "the solver does not fold batched steps" );
     if ( system.p.dt <= 0 ) return refuse( "the timestep is not positive" );
     if ( system.use_imaginary_time && system.imag_time_amplitude != 0.0 ) return refuse( "imaginary-time propagation is on" );
     if ( system.evaluateStochastic() ) return refuse( "stochastic noise is enabled" );
     if ( system.benchmarkingActive() ) return refuse( "benchmarking is active" );
     if ( !system.dt_schedule.empty() ) return refuse( "a dt schedule is in use" );
-    // Subgrid halo rings are exchanged once at the plan head, so only a
-    // single-subgrid run can chain steps (the fused default is 1x1).
     if ( system.p.subgrids_columns * system.p.subgrids_rows > 1 ) return refuse( "the run uses more than one subgrid" );
     if ( system.p.periodic_boundary_x || system.p.periodic_boundary_y ) return refuse( "periodic boundaries are in use" );
     if ( system.p.boundary_x.isAbsorber() || system.p.boundary_y.isAbsorber() )
         return refuse( "an absorbing boundary must be applied every step" );
     if ( documentReferencesTime() ) return refuse( "the kernel body references t" );
-    // An inline (moving) envelope uses the batch-start `t` for its movement, so
-    // only single steps keep the spatial movement exact. Resumes once cached.
     if ( anyEnvelopeInline() ) return refuse( "an inline (moving) envelope is active" );
-    // A chain is host-evaluated once per step; one matrix cannot represent
-    // several different times inside a batched plan.
     if ( anyEnvelopeChain() ) return refuse( "a chained envelope is active" );
 
-    // Nearest boundary, in STEPS from the current state, across both time-valued
-    // and iteration-valued boundaries. A time boundary may be landed (floor:
-    // output/t_max/timeline) or crossed (ceil: the ps FFT cadence, which runs the
-    // filter once t passes it). An iteration boundary is always landed exactly.
     const double t = system.p.t;
     const double dt = system.p.dt;
     const auto steps_time = [&]( double bt, bool is_fft ) -> long long {
@@ -420,17 +360,12 @@ int Solver::computeBatchSteps( bool force_fixed_time_step ) {    // --solver bat
         if ( bt <= t ) return;
         const long long s = steps_time( bt, is_fft );
         if ( s < 1 ) {
-            // The boundary is closer than one full step. Do NOT ignore it and
-            // batch to t_max: stop after this one step so the session can
-            // service the channel (overshooting by <= one step is the
-            // documented non-`exactly` behaviour).
             if ( best_steps > 1 ) {
                 best_steps = 1; best_is_fft = is_fft; best_is_iter = false;
                 best_time = bt; best_iter = -1;
             }
             return;
         }
-        // Non-FFT boundaries win ties: they must be LANDED, not merely crossed.
         if ( s < best_steps || ( s == best_steps && best_is_fft && !is_fft ) ) {
             best_steps = s; best_is_fft = is_fft; best_is_iter = false;
             best_time = bt; best_iter = -1;
@@ -446,13 +381,9 @@ int Solver::computeBatchSteps( bool force_fixed_time_step ) {    // --solver bat
         }
     };
 
-    // Landed time boundaries.
     if ( next_boundary_time_ > 0.0 ) consider_time( next_boundary_time_, false );
     if ( auto ev = system.timeline.peek() ) consider_time( ev->sim_time + system.timeline.time_offset, false );
 
-    // FFT boundaries. The walltime unit is unknowable, so it sets none (the
-    // filter is applied after a batch finishes, overshooting by <= one batch).
-    // A `once` filter that already fired is not a boundary any more.
     if ( system.fftScheduled() && !fft_once_applied_ ) {
         if ( system.fft_cadence.unit == CadenceUnit::Picoseconds )
             consider_time( fft_cached_t_ + system.fft_cadence.value, true );
@@ -461,16 +392,11 @@ int Solver::computeBatchSteps( bool force_fixed_time_step ) {    // --solver bat
                            + static_cast<long long>( std::ceil( system.fft_cadence.value ) ) );
     }
 
-    // Caller (output / analysis) iteration boundary.
     if ( next_boundary_iteration_ >= 0 ) consider_iter( next_boundary_iteration_ );
 
     const long long n_full = best_steps;
     if ( n_full < 1 ) return 1;
 
-    // Choose the batch length ONCE per interval (when the boundary changes) and
-    // hold it, so the plan's block count is stable for the whole interval and it
-    // is not re-recorded every step. The choice divides the FULL interval, not
-    // the shrinking remainder (which would pick a different divisor each batch).
     if ( best_time != latched_batch_boundary_ ||
          best_iter != latched_batch_iter_boundary_ ||
          best_is_iter != latched_batch_is_iter_ ) {
@@ -480,8 +406,6 @@ int Solver::computeBatchSteps( bool force_fixed_time_step ) {    // --solver bat
         if ( system.batch_mode == BatchMode::Fixed ) {
             latched_batch_steps_ = int( std::min<long long>( system.batch_steps, kMaxBatchSteps ) );
         } else {
-            // Auto: largest batch <= min(cap, interval) that DIVIDES the interval,
-            // so every batch lands exactly and the interval needs no tail.
             int cand = int( std::min<long long>( kMaxBatchSteps, n_full ) );
             int d = cand;
             while ( d > 1 && ( n_full % d ) != 0 ) --d;
@@ -491,13 +415,11 @@ int Solver::computeBatchSteps( bool force_fixed_time_step ) {    // --solver bat
 
     int K = latched_batch_steps_;
     if ( K < 1 ) return 1;
-    if ( static_cast<long long>( K ) > n_full ) K = int( n_full ); // never cross
+    if ( static_cast<long long>( K ) > n_full ) K = int( n_full );
     return std::max( 1, K );
 }
 
 bool Solver::iterate( bool force_fixed_time_step ) {
-    // Pseudo-adaptive dt schedule: advance through sorted (trigger_time, new_dt) pairs.
-    // The while-loop handles the case where multiple entries are passed in a single step.
     {
         auto& sched = system.dt_schedule;
         while ( dt_schedule_index_ < (int)sched.size() && system.p.t >= sched[dt_schedule_index_].first ) {
@@ -514,24 +436,12 @@ bool Solver::iterate( bool force_fixed_time_step ) {
     if ( system.p.t >= system.t_max )
         return false;
 
-    // Install the benchmark sink for the kernel launches of this step (solver
-    // thread). Cleared by benchFlush (GPU) or explicitly below (CPU).
     PHOENIX::Bench::current() = system.benchmarkingActive() ? this : nullptr;
-    // Fresh cursor each step. A step that records the plan refills the labels; a
-    // step that only replays leaves it at 0, which is how benchFlush knows the
-    // previous recording's mapping still applies.
     bench_plan_idx_ = 0;
     bench_extra_idx_ = 0;
 
-    // Re-evaluate the active `& regen` matrices (the stochastic `dW`) before the
-    // step. This stays outside the recorded plan and is a no-op when no regen
-    // guard is active.
     regenerateRegenMatrices();
 
-    // Fold up to kMaxBatchSteps fixed steps into the recorded plan: one GPU
-    // submission then advances the state that many steps, amortizing the
-    // driver's per-submit latency. Capped so no output, FFT, dt-schedule or
-    // timeline boundary is crossed; when the length changes, re-record.
     const int batch = computeBatchSteps( force_fixed_time_step );
     if ( batch != batch_steps_ || Type::uint32( batch ) != dispatcher_->planBatchSteps() ) {
         batch_steps_ = batch;
@@ -541,8 +451,6 @@ bool Solver::iterate( bool force_fixed_time_step ) {
 
     updateKernelTime();
     updateEnvelopeMotion();
-    // An operator-chain slot is materialized at the step's start time, exactly
-    // like the kernel's `t` scalar (movement uses the same reference).
     refreshChainEnvelopes();
 
     system.p.t = system.p.t + system.p.dt * Type::real( batch_steps_ );
@@ -553,10 +461,6 @@ bool Solver::iterate( bool force_fixed_time_step ) {
 
     system.iteration += Type::uint32( batch_steps_ );
 
-    // FFT filter cadence. The unit decides the trigger: iterations, sim time, or
-    // wall-clock time. The walltime path seeds its marker on first use so a huge
-    // first (JIT-warm-up) step does not fire the filter retroactively. A `once`
-    // cadence fires at its first due step and is then latched off.
     if ( system.fftScheduled() && !fft_once_applied_ ) {
         bool due = false;
         switch ( system.fft_cadence.unit ) {
@@ -578,17 +482,12 @@ bool Solver::iterate( bool force_fixed_time_step ) {
             fft_cached_iter_ = system.iteration;
             fft_cached_wall_ = std::chrono::steady_clock::now();
             applyFFTFilter( true );
-            // `once`: latch so the filter never re-applies later in the run.
             if ( system.fft_cadence.once ) fft_once_applied_ = true;
         }
     }
 
-    // Drains the plan's timestamps into TimeIt, but only every --benchmark every
-    // steps: the readback needs a device sync. No-op when idle.
     benchFlush();
 
-    // A completed batch is a new device-state generation: every host-mirror
-    // consumer then shares at most one download (DeviceMatrix::ensureHostCurrent).
     DeviceMatrixBase::state_generation.fetch_add( 1, std::memory_order_relaxed );
 
     return true;
@@ -597,12 +496,6 @@ bool Solver::iterate( bool force_fixed_time_step ) {
 void Solver::regenerateRegenMatrices() {
     if ( !system.evaluateStochastic() ) return;
 
-    // A `& regen` matrix re-evaluates its init layers every iteration, but only
-    // while its guard is active. The only bound regen matrices are the
-    // RNG-backed noise fields (the GP bodies call theirs `dW`). Regeneration is
-    // deliberately outside the recorded plan. Driven by the resolved regen
-    // field list, so the field's declared name is irrelevant; each field's
-    // amplitude is its declared `scale <param>` (1.0 without one) times sqrt(dt).
     const Type::real sqrt_dt = std::sqrt( system.p.dt );
 
     Compute::Device::NoiseRequest req;
@@ -616,12 +509,6 @@ void Solver::regenerateRegenMatrices() {
     for ( const MatrixContainer::RegenField& rf : matrix.regenFields() ) {
         if ( !rf.grid || !rf.full ) continue;
         const Type::real amp = system.regenScale( rf.name ) * sqrt_dt;
-        // Generate the WHOLE-grid noise field, then scatter it into the
-        // per-subgrid buffers. Generating on the full grid keeps correlated
-        // noise continuous across subgrid boundaries, and the per-subgrid
-        // scatter gives every subgrid an independent slice. Halos are
-        // synchronized from neighbours afterwards, exactly like the
-        // wavefunction.
         rng_->generateNoise( rf.full->getDevicePtr( 0 ), system.p.N2,
                              rf.full->deviceElemType(), amp, amp, req );
         rf.grid->toSubgrids( rf.full->getDevicePtr( 0 ) );
@@ -632,8 +519,6 @@ void Solver::regenerateRegenMatrices() {
 }
 
 bool Solver::adaptTimeStep( const Type::real power, bool use_discrete_update_steps ) {
-    // The error norm (errorK) accumulates over every non-excluded state
-    // component, so the denominator sums the same components' step buffers.
     Type::real normalization_factor = 0.0;
     for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
         if ( c.error_exclude ) continue;
@@ -655,11 +540,6 @@ bool Solver::adaptTimeStep( const Type::real power, bool use_discrete_update_ste
         final_error = std::numeric_limits<Type::real>::max();
     }
 
-    // Was THIS attempted step already at the floor? If so, rejecting it can
-    // never help: the next attempt would use the same dt and produce the same
-    // error, so the rejection loop below would spin forever (e.g. a rough
-    // `--initRandom` field at very tight `adaptive tol`). Accept such a step
-    // and warn once; a tiny floor is a user-set accuracy/robustness trade.
     const Type::real floor = system.dt_min;
     const bool       was_at_floor = floor > Type::real( 0 ) && system.p.dt <= floor * ( Type::real( 1 ) + 1e-12 );
 
@@ -692,7 +572,7 @@ bool Solver::adaptTimeStep( const Type::real power, bool use_discrete_update_ste
 
 void Solver::reseedRandomNumberGenerator( Type::uint32 seed ) {
     system.random_seed = seed;
-    rng_->reseed( seed ); // restarts the RNG stream on the next stochastic step
+    rng_->reseed( seed );
 }
 
 std::uint64_t Solver::rngStep() const {
@@ -704,8 +584,6 @@ void Solver::setRngStep( std::uint64_t step ) {
 }
 
 void Solver::clearRandomNumberBuffer() {
-    // The buffers are only constructed for active regen noise fields; without
-    // one there is nothing to clear.
     for ( const MatrixContainer::RegenField& rf : matrix.regenFields() ) {
         if ( rf.grid ) rf.grid->zeroDevice();
         if ( rf.full ) rf.full->zeroDevice();
@@ -714,34 +592,27 @@ void Solver::clearRandomNumberBuffer() {
 
 void Solver::setRngEngine( const std::string& engine ) {
     system.rng_engine = engine;
-    rng_ = dispatcher_->getRNG(); // reads system.rng_engine
+    rng_ = dispatcher_->getRNG();
     rng_->reseed( system.random_seed );
 }
 
 void Solver::drainMatricesToHost() {
-    // Iterate the declared state components (current + buffer) instead of
-    // naming GP matrices. The active slot set already encodes the
-    // component gating is already encoded in the resolved StateComponent list.
     for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
-        c.current->deviceToHostSync( 0, /*keep_host=*/true );
-        c.buffer->deviceToHostSync( 0, /*keep_host=*/true );
+        c.current->deviceToHostSync( 0, true );
+        c.buffer->deviceToHostSync( 0, true );
     }
-    // Neutral verb, not cudaDeviceSynchronize: drain/restore is the backend
-    // MIGRATION path, so it must work on whichever backend is currently live.
     dispatcher().synchronizeDevice();
 }
 
 void Solver::restoreMatricesFromHost() {
     for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
         auto restore = [&]( DeviceMatrix<Type::complex>& m ) {
-            m.hostToDeviceSync( 0, /*keep_host=*/false );
+            m.hostToDeviceSync( 0, false );
             dispatcher().synchronizeHalos( 0, m.getSubgridDevicePtrs(), m.deviceElemType() );
         };
         restore( *c.current );
         restore( *c.buffer );
     }
-    // Neutral verb, not cudaDeviceSynchronize: drain/restore is the backend
-    // MIGRATION path, so it must work on whichever backend is currently live.
     dispatcher().synchronizeDevice();
 }
 
@@ -756,10 +627,6 @@ bool Solver::migrateBackend( const std::string& target_backend ) {
         return false;
     }
 
-    // Same-backend round-trip: move all state through the host mirror,
-    // invalidate the recorded plan so the next solverSequence re-records.
-    // A multi-backend build replaces the invalidate step with allocation on
-    // the new backend.
     PHOENIX::print::info( "Migrating backend '" + target_backend + "' (round-trip via host mirror)" );
     drainMatricesToHost();
     dispatcher().invalidate();
@@ -772,4 +639,4 @@ void Solver::swapBuffers() {
         c.current->swap( *c.buffer );
 }
 
-} // namespace PHOENIX
+}

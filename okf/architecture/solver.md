@@ -1,0 +1,235 @@
+---
+type: Architecture
+title: Solver
+description: The Solver's ownership of device state and halos, its step loop and batching, and the pause handshake with the GUI thread.
+resource: include/solver/solver.hpp
+tags: [solver, device-state, halo, batching, threading]
+status: stable
+generated: { by: agent:phoenix-docs/1.0, at: 2026-11-10T00:00:00Z }
+---
+
+# What
+
+`PHOENIX::Solver` (`include/solver/solver.hpp`) is the host-compiler-safe owner of
+a run's device state and the driver of its time stepping. It holds the matrices,
+the backend `Dispatcher`, the device FFT and RNG, and it advances the state by
+calling the selected iterator's `step()`. It contains no physics: the equations
+are the JIT-compiled kernels generated from the system document, and the scheme is
+the iterator compiled into `source/solver/iterator/` (see
+[integrators](/architecture/integrators.md)).
+
+# How
+
+## Ownership
+
+| Member | Owns |
+| --- | --- |
+| `Dispatcher dispatcher_` | The backend device itself (VkDevice and allocator on Vulkan), the execution-plan state, the RK step verbs, the JIT `KernelRuntime` |
+| `MatrixContainer matrix` | Every compute matrix of the run, keyed by declared name |
+| `fft_` / `rng_` | One backend device FFT, one device RNG — both created by the dispatcher |
+| `host_rng_` | Host-side Philox for initial-state noise |
+| `dev_temporal_amplitudes` | One batch-sliced `TaggedDeviceBuffer` pair per declared temporal envelope slot |
+| `env_origin` | Per-subgrid padded-cell origins bound to generated envelope helpers |
+| `fixed_plan_`, `adaptive_plan_`, `execution_strategy_` | The generated stage sequences and the strategy that runs them |
+| `cache_map_scalar` | The `scalar.txt` column store, one `vector<Type::real>` per column |
+
+`system` and `filehandler` are references, not copies: the solver reads the run's
+configuration directly and the `FileHandler` is `system.filehandler`.
+
+The matrix layer is generic over the document. `MatrixContainer::constructAll()`
+walks the `MatrixRegistry` and gives each slot exactly one storage family:
+
+- a `state` slot becomes a `StateComponent` with `current`, `buffer`, a `kstage`
+  matrix of `k_max_` groups, and a host `initial` vector;
+- an `& envelope` slot becomes a grid matrix with the envelope's group count;
+- a synthesized `<m>_fft` slot becomes a full-grid `TaggedDeviceBuffer` plus a
+  display mirror;
+- a mask named by `& fft mask` becomes a tagged buffer, allocated only while its
+  envelope is non-empty;
+- a `regen` + `init random` slot gets a grid matrix and a full-grid staging matrix;
+- a slot feeding a state's `& init envelope` / `& init copy` gets no grid storage
+  at all — it is a host initial-condition source.
+
+The adaptive-step error matrix `rk_error` is constructed unconditionally, because
+every Runge-Kutta iterator expects it even when the system document does not
+declare it.
+
+The hot path reads the precomputed typed handles (`components()`,
+`envelopeBindings()`, `regenFields()`), never a name lookup.
+
+## Subgrids, halos and the geometry contract
+
+A `DeviceMatrix<T>` is not one buffer. It is `subgrids_columns × subgrids_rows`
+padded subgrids of `(subgrid_N + 2*halo)` cells each, allocated through
+`Dispatcher::getBuffer()`, while the host side is the plain `N_c × N_r` grid.
+`deriveSubgridGeometry()` (`include/solver/subgrid_geometry.hpp`) fills the derived
+dimensions from the grid, the layout and the halo; `buildHaloMap()` describes the
+exchange as row spans `{dir, src_off, dst_off, len}` and `buildHaloCopies()`
+expands them to one entry per copied element with the target subgrid, which is the
+list the `halo_sync` kernel consumes.
+
+The halo depth is set by the iterator, not by the user:
+
+```
+p.halo_size = halo_size_ > 0 ? max( halo_size_, k_max_ * stencil_radius ) : 0
+```
+
+so the dispatch of stage `s` uses `halo_size - s * stencil_radius` valid rings
+(`currentHaloFor()` is called with `Index * stencil_radius`). `currentHaloFor()` in
+`include/backend/dispatcher.hpp` throws when a stage index exceeds the declared
+halo, which is the only check that catches an iterator whose `k_max_`/`halo_size_`
+do not cover what its plan dispatches. SSFM has `halo_size_ == 0` and no RK
+stages.
+
+`subgridLayoutError()` is shared by the CLI and the GUI validator, so an invalid
+`--solver subgrid` fails identically in both. Fused and `auto` execution tile
+internally and default to `1×1`, with the layout used only to keep the halo map
+sense.
+
+## Device/host mirror
+
+`DeviceMatrix` keeps a host mirror only when its persistence flags ask for one
+(`PersistentBoth` for the display group while rendering, host-only or device-only
+otherwise). Mirrors are generation-cached: `DeviceMatrixBase::state_generation` is
+a process-wide counter bumped once per completed `iterate()` batch, and
+`HostMirrorSync` (`include/solver/host_mirror_sync.hpp`) records the generation
+each mirror last matched. `ensureHostCurrent()` therefore downloads at most once
+per generation, no matter how many consumers ask.
+
+`syncDisplayMatrices()` is the display path: it walks active slots, gathers tagged
+FFT buffers into their mirrors and calls `syncDisplayAggregate()` for multi-group
+matrices, so one panel shows the group sum. Output and history never depend on the
+mirrors: `Solver::outputMatrices()` gathers the requested region **on device**
+(`DeviceMatrix::extractRegion`) and queues only those elements.
+
+## The step loop
+
+`Solver::iterate(force_fixed_time_step)` does, in order:
+
+1. advance `system.p.dt` through any due `system.dt_schedule` entry;
+2. warn and clear `use_adaptive_timestep` when the scheme is fixed-step;
+3. return `false` when `t >= t_max` (this is the run's termination condition);
+4. install/clear the benchmark sink for this step and reset its cursors;
+5. `regenerateRegenMatrices()` — re-evaluate `& regen` init layers *outside* the
+   recorded plan, so the kernels read a freshly regenerated buffer;
+6. `computeBatchSteps()`; if the length changed, `setPlanBatchSteps()` and
+   `parameters_are_dirty = true` so the plan re-records;
+7. `updateKernelTime()` — push `t`, `dt`, `t_max` and the batch-sliced envelope
+   amplitudes (`t` and `t+dt` per slice) as runtime parameters, no re-bake;
+8. `updateEnvelopeMotion()` (adaptive move-layer caching) and
+   `refreshChainEnvelopes()` (operator chains are host-evaluated per step);
+9. `system.p.t += dt * batch_steps_`;
+10. `step(use_adaptive_timestep && !force_fixed_time_step)`;
+11. imaginary-time renormalization when `imag_time_amplitude != 0`;
+12. `system.iteration += batch_steps_`;
+13. the FFT filter cadence (`--fft every <X>` in iterations, ps or walltime), with
+    the `once` latch;
+14. `benchFlush()`;
+15. one `state_generation` increment.
+
+Adaptive retries live inside `step()`: it records the adaptive plan, calls
+`adaptTimeStep(power, false)`, and repeats until the error estimate is accepted,
+swapping current/buffer only on acceptance.
+
+The recorded sequence is `dispatcher().solverSequence(with_graph, content)`. While
+the plan **records**, `content` runs once per subgrid; afterwards the recorded
+graph or command buffer is replayed and `content` is never called. That is the
+rule that keeps per-iteration host work cheap — and the reason anything that must
+happen every step (regen, time upload, envelope re-evaluation, output) sits
+outside the lambda.
+
+## Batching
+
+`--solver batch` folds up to `kMaxBatchSteps = 16` fixed steps into one recorded
+plan, so one submission advances the state `k` steps and amortizes the per-submit
+driver latency. The default is `batch auto`. `computeBatchSteps()` returns 1 (and warns once if the user asked
+for a fixed size) for every case where folding would be wrong: adaptive stepping
+actually engaged, a scheme that does not fold (`batchesFixedSteps() == false`,
+i.e. SSFM), a non-positive `dt`, imaginary time, stochastic noise, benchmarking, a
+`dt` schedule, more than one subgrid (halos are exchanged once per plan), a
+periodic or absorbing boundary, a kernel body that references `t`, an inline
+(moving) envelope, or a chained envelope.
+
+Otherwise it takes the nearest boundary in steps — `t_max`, the next output or
+analysis boundary set by the caller via `setNextBoundaryTime()` /
+`setNextBoundaryIteration()`, the next FFT boundary, and the next timeline event —
+and picks one length per interval, held until the boundary changes. A time
+boundary is landed (floor) for output and `t_max` and crossed (ceil) for the ps
+FFT cadence; an iteration boundary is always landed exactly. Auto mode picks the
+largest length at most the cap that divides the interval, so no tail batch is
+needed.
+
+## The threading contract with the GUI
+
+The solver runs on its own thread (`SimulationSession::solverThreadFunc`). The GUI
+may touch solver state **only** inside
+`Gui::ScopedSolverPause` (`include/gui/core/solver_control.hpp`), which requests a
+pause through `SolverThreadState::paused` and spins until the solver thread parks
+and sets `solver_actually_paused`, with a 2000 ms budget. Callers that are about
+to mutate device storage must check `ScopedSolverPause::confirmed()` and abort
+otherwise.
+
+Three locks and flags carry the rest:
+
+- `display_mutex` guards the host mirrors: the solver holds it across
+  `syncDisplayMatrices()`, `cacheValues()`, `cacheMatrices()` and the analysis
+  sampling; the GUI holds it while reading a panel or copying a snapshot.
+- `parameters_are_dirty` (atomic) makes the next `solverSequence` tear down and
+  re-record the plan. It is set on real parameter changes only, never per step.
+- `structural_reconcile_requested` is the deferral channel for a guard flip: a
+  timeline event can enable a matrix, which reallocates device storage, so when
+  rendering the solver thread only raises the flag and the GUI frame loop performs
+  `refreshGuardsAndReconcile()` under a pause. Headless runs reconcile inline.
+
+The worker also honours a pause request between steps and between output passes,
+not just at the top of a pass: a single pass can otherwise run for a whole output
+cadence and starve the handshake.
+
+## Destruction order
+
+`dispatcher_` is declared **first** among the device-owning members, so reverse
+member destruction destroys it **last**. Everything allocated from it — matrices,
+envelope amplitude buffers, the FFT, the RNG — is destroyed before the device and
+its allocator go away. Declaring it later frees buffers against a dead allocator.
+`solver.hpp` says not to move it, and the member order is the whole enforcement.
+
+`~Solver()` additionally calls `DeviceMatrix<T>::releaseSharedStaging()` for both
+element types: the full-grid staging buffers live in a static cache that belongs
+to no member and would otherwise be destroyed at program exit, after the
+dispatcher has taken the device with it.
+
+Outside the solver, `SimulationSession::stop()` stops the analysis worker and
+joins the solver thread **before** `solver_.reset()`, because the worker's handler
+dereferences `solver_->cache_map_scalar` and the matrices. The JIT compile workers
+need no separate drain: the runtime's destructor joins them, and it is destroyed
+with the dispatcher.
+
+## Start-up order
+
+`Solver::initialize()` is load-bearing in its order: temporal amplitudes, the
+halo/`k_max_` check, the stencil radius, launch-shape autotuning (which may change
+`block_size` and the subgrid layout), `deriveSubgridGeometry()`, envelope origins,
+fused-execution tuning (which may resolve `auto` and swap the strategy),
+`initializeMatricesFromSystem()`, the initial output dump, and finally
+`jit().prewarm()` — last because the geometry it bakes exists only once the
+matrices are built.
+
+# Why
+
+The device is authoritative and the host mirror is a cache, because a full
+download per output channel per step would dominate a run: the generation counter
+makes N consumers of one step share one transfer. Batching exists because a step's
+kernels can take microseconds while a submission costs tens, so folding is the
+only way a small grid uses the device at all — and every case listed above is a
+case where folding would silently change the answer rather than just the timing.
+
+# Examples
+
+```bash
+PHOENIX --system gpscalar --solver RK4 fused batch 32 --time 100 --output final psi
+PHOENIX --system gpscalar --solver DP45 adaptive tol 1e-6 --time 20 --output final psi
+```
+
+The next layer down is [integrators](/architecture/integrators.md); the loop that
+drives this class and the files it produces is
+[sessions and output](/architecture/session-and-output.md).

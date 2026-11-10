@@ -1,3 +1,8 @@
+/**
+ * @file tracked_points_fft_window.cpp
+ * @brief "Time Evolution FFT" popout: spectra, peak tracking and their analysis tabs.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/windows/tracked_points_window.hpp"
@@ -34,12 +39,21 @@ using namespace PHOENIX::Analysis;
 
 namespace {
 
-// The FFT input series for one component of a point's trailing window.
+/**
+ * @brief The FFT input series for one component of a point's trailing window.
+ */
 struct InputSlice {
-    std::vector<float> re, im;
-    bool complex_input = false;
+    std::vector<float> re, im; ///< TODO
+    bool complex_input = false; ///< TODO
 };
 
+/**
+ * @brief Builds the FFT input for one component bit of a point.
+ * @param[in] tp [const TrackedPoint&] TODO
+ * @param[in] n [int] TODO
+ * @param[in] bit [unsigned] TODO
+ * @return [InputSlice] TODO
+ */
 InputSlice compSlice( const TrackedPoint& tp, int n, unsigned bit ) {
     InputSlice s;
     switch ( bit ) {
@@ -61,22 +75,32 @@ InputSlice compSlice( const TrackedPoint& tp, int n, unsigned bit ) {
             s.im = lastN( tp.values_im, n );
             s.complex_input = true;
             break;
-        default: // CompAbs
+        default:
             s.re = lastN( tp.values_abs, n );
             break;
     }
     return s;
 }
 
-// Full-history mean sample spacing (keeps the frequency axis stable regardless
-// of the window slider).
+/**
+ * @brief Mean sample spacing over the point's whole history.
+ * Taken over the full history rather than the visible window, which keeps the
+ * frequency axis stable while the window control is dragged.
+ * @param[in] tp [const TrackedPoint&] TODO
+ * @return [float] TODO
+ */
 float meanDt( const TrackedPoint& tp ) {
     if ( tp.times.size() >= 2 )
         return ( tp.times.back() - tp.times.front() ) / (float)( (int)tp.times.size() - 1 );
     return 0.f;
 }
 
-// "Psi+ (111,190)" short name for a point.
+/**
+ * @brief "Psi+ (111,190)"-style short name for a point.
+ * @param[in,out] ctx [GuiContext&] TODO
+ * @param[in] tp [const TrackedPoint&] TODO
+ * @return [std::string] TODO
+ */
 std::string pointLabel( GuiContext& ctx, const TrackedPoint& tp ) {
     const std::string& mat = ctx.matrices.validIndex( tp.matrix_idx )
                                  ? ctx.matrices[tp.matrix_idx].label
@@ -86,7 +110,11 @@ std::string pointLabel( GuiContext& ctx, const TrackedPoint& tp ) {
     return buf;
 }
 
-// CompBits bit -> index into standardComponents().
+/**
+ * @brief Index of a CompBits bit inside standardComponents().
+ * @param[in] bit [unsigned] TODO
+ * @return [int] TODO
+ */
 int compIndex( unsigned bit ) {
     int idx = 0;
     unsigned b = bit;
@@ -94,9 +122,14 @@ int compIndex( unsigned bit ) {
     return std::clamp( idx, 0, 5 );
 }
 
-// Display transform for the Linear / Log / dB selector. Linear and Log pass
-// the linear magnitude through (Log uses ImPlot's native Log10 axis); dB maps
-// to 20·log10(mag / max) floored at −120 dB.
+/**
+ * @brief Display transform for the Linear / Log / dB selector.
+ * Linear and Log pass the linear magnitude through — Log only switches ImPlot's
+ * native Log10 axis — while dB maps to 20·log10(mag / max), floored at −120 dB.
+ * @param[in] mag [const std::vector<float>&] TODO
+ * @param[in] db_mode [int] 0 linear, 1 log axis, 2 decibels.
+ * @return [std::vector<float>] TODO
+ */
 std::vector<float> displayMag( const std::vector<float>& mag, int db_mode ) {
     if ( db_mode != 2 ) return mag;
     std::vector<float> out( mag.size() );
@@ -110,7 +143,12 @@ std::vector<float> displayMag( const std::vector<float>& mag, int db_mode ) {
     return out;
 }
 
-// dB value of one magnitude relative to the same line maximum (annotation y).
+/**
+ * @brief dB value of one magnitude relative to the line's maximum.
+ * @param[in] mag [float] TODO
+ * @param[in] line_max [float] TODO
+ * @return [float] TODO
+ */
 float toDb( float mag, float line_max ) {
     constexpr float kFloor = -120.f;
     return ( line_max > 0.f && mag > 0.f )
@@ -118,8 +156,13 @@ float toDb( float mag, float line_max ) {
         : kFloor;
 }
 
-// Track line colour: rotates the hue by the golden angle per track id so the
-// tracks of one point stay distinguishable (independent of the point's colour).
+/**
+ * @brief Track colour: golden-angle hue rotation per track id.
+ * Independent of the point's own colour, so the tracks of one point stay
+ * distinguishable from each other.
+ * @param[in] id [int] TODO
+ * @return [ImVec4] TODO
+ */
 ImVec4 trackColor( int id ) {
     const float h = std::fmod( (float)id * 0.6180339887f, 1.0f );
     float r = 1.f, g = 1.f, b = 1.f;
@@ -127,14 +170,26 @@ ImVec4 trackColor( int id ) {
     return ImVec4( r, g, b, 1.f );
 }
 
-// Is some alive track of `tp` already following a peak near `freq` (within tol)?
+/**
+ * @brief Whether an alive track of @p tp already follows a peak near @p freq.
+ * @param[in] tp [const TrackedPoint&] TODO
+ * @param[in] freq [float] TODO
+ * @param[in] tol [float] TODO
+ * @return [bool] TODO
+ */
 bool isTracking( const TrackedPoint& tp, float freq, float tol ) {
     for ( const auto& tr : tp.peak_tracks )
         if ( tr.alive && std::fabs( tr.last_freq - freq ) <= tol ) return true;
     return false;
 }
 
-// Linear-fit overlay for one track (chirp): draw slope·t+intercept over its span.
+/**
+ * @brief Linear-fit overlay for one track, drawn across its own time span.
+ * @param[in] label [const std::string&] TODO
+ * @param[in] tr [const TrackedPoint::PeakTrack&] TODO
+ * @param[in] fit [const LinearFit&] TODO
+ * @param[in] col [const ImVec4&] TODO
+ */
 void plotFitLine( const std::string& label, const TrackedPoint::PeakTrack& tr,
                   const LinearFit& fit, const ImVec4& col ) {
     if ( !fit.valid || tr.t.size() < 2 ) return;
@@ -149,13 +204,19 @@ void plotFitLine( const std::string& label, const TrackedPoint::PeakTrack& tr,
     ImPlot::PlotLine( label.c_str(), xs, ys, 2, _s );
 }
 
-// Deque -> contiguous vector (std::deque has no data()).
 template <typename T>
+/**
+ * @brief Copies a deque into a contiguous vector.
+ * std::deque has no data(), but ImPlot needs one.
+ * @tparam T TODO
+ * @param[in] dq [const std::deque<T>&] TODO
+ * @return [std::vector<T>] TODO
+ */
 std::vector<T> toVec( const std::deque<T>& dq ) {
     return std::vector<T>( dq.begin(), dq.end() );
 }
 
-} // namespace
+}
 
 void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
     if ( !show_fft_ ) return;
@@ -173,10 +234,6 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
         fft_ui_.cadence_seeded     = true;
     }
 
-    // --- collapsed control groups (bubble toolbar) ---------------------------
-    // The FFT popout is an analysis viewer with tall groups, so a clicked bubble
-    // opens its group as a small detached, draggable panel that stays open while
-    // the user reads the spectra.
     auto body_spectrum = [&]() {
         const SegmentItem db_items[] = { { "Linear", Theme::accent() },
                                          { "Log",    Theme::accent() },
@@ -214,8 +271,6 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
                        "reports the integrated band power per point" );
     };
 
-    // Per-graph CSV export: one button per visible graph row, exporting exactly
-    // the current contents of that graph.
     auto body_export = [&]() {
         ImGui::TextDisabled( "Export:" );
         ImGui::SameLine();
@@ -259,9 +314,6 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
         exportStatusLine( last_export_, last_export_age_ );
     };
 
-    // Plot controls: per-subplot autoscale (for the sub-plots that are shown)
-    // plus the recompute cadence. Purely view controls — grouped apart from the
-    // Spectrum display toggles.
     auto body_plot = [&]() {
         ImGui::TextDisabled( "Spectrum" );
         ImGui::SameLine();
@@ -296,22 +348,16 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
             ImGui::SameLine();
             (void)autoscaleButtons( "##fft_auto_sp", fft_ui_.spacing_follow );
         }
-        // Recompute cadence on the same row, keeping the Plot card one row tall
-        // like the other toolbar cards.
         ImGui::SameLine();
         (void)fftCadenceRow( "##tevfft_rate", fft_ui_.cadence );
     };
 
-    // Sliding window for the spectra — how many samples the FFT runs over.
-    // "Window: All" means the full recorded history, up to the buffer cap.
     auto body_buffer = [&]() {
         int& max_hist = ctx.tracked_points.max_hist;
         HistoryWindowControl h{ hist_window_, max_hist };
         const int old_max = max_hist;
-        // Fixed slider width keeps the Buffer card compact (uniform toolbar row).
         if ( historyWindowRow( "##tevfft_win", h, 220.f ) ) {
             hist_window_ = h.window;
-            // Propagate the cap to the store so the backend keeps that many.
             ctx.tracked_points.setMaxHist( ctx, h.max );
             if ( h.max < old_max )
                 trimHistoryLocked( ctx, h.max );
@@ -335,7 +381,6 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
     toolbarBubbleBarEnd();
     ImGui::Separator();
 
-    // Recompute gate, same FftCadence protocol as the Kymograph.
     bool data_changed = ( (int)points.size() != fft_ui_.n_points_seen );
     for ( int i = 0; i < (int)points.size() && !data_changed; ++i ) {
         const auto& tp = points[i];
@@ -357,22 +402,17 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
     if ( fft_ui_.band_lo >= fft_ui_.band_hi )
         std::swap( fft_ui_.band_lo, fft_ui_.band_hi );
 
-    // Sub-plots (rows shown by their toggles; X is NOT linked across rows:
-    // rows 1 and 3 are frequency axes of different scale, row 2 is time).
     const int   n_rows = 1 + ( fft_ui_.show_peak_track ? 1 : 0 )
                            + ( fft_ui_.show_peak_track_fft ? 1 : 0 )
                            + ( fft_ui_.show_fwhm    ? 1 : 0 )
                            + ( fft_ui_.show_relpow  ? 1 : 0 )
                            + ( fft_ui_.show_spacing ? 1 : 0 );
     const float avail_h = ImGui::GetContentRegionAvail().y;
-    // The stack height is user-draggable via the splitter below; clamped so the
-    // tabs keep at least ~8 % of the window.
     const float max_sub = std::max( 120.f, avail_h * 0.92f );
     fft_ui_.subplot_h   = std::clamp( fft_ui_.subplot_h, 100.f, max_sub );
     const float sub_h   = fft_ui_.subplot_h;
 
     if ( ImPlot::BeginSubplots( "##tevfft_sub", n_rows, 1, ImVec2( -1.f, sub_h ) ) ) {
-        // Row 1: spectrum
         if ( ImPlot::BeginPlot( "##fft_spec", ImVec2( -1.f, 0 ) ) ) {
             ImPlotAxisFlags xf = 0, yf = 0;
             applyAxisFollow( fft_ui_.fft_follow, xf, yf );
@@ -382,7 +422,6 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
             if ( fft_ui_.db_mode == 1 )
                 ImPlot::SetupAxisScale( ImAxis_Y1, ImPlotScale_Log10 );
 
-            // Band shading first (behind the data), then the drag lines.
             if ( fft_ui_.show_band ) {
                 const auto lims = ImPlot::GetPlotLimits();
                 const float xs[2] = { (float)fft_ui_.band_lo, (float)fft_ui_.band_hi };
@@ -403,8 +442,6 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
                 if ( it == fft_ui_.cache.end() ) continue;
                 const auto& c = it->second;
 
-                // Primary line's maximum drives its own dB scale (and the peak
-                // annotations); secondary components use their own maxima.
                 float prim_max = 0.f;
                 if ( !c.comps.empty() )
                     for ( float m : c.comps[0].second.second ) prim_max = std::max( prim_max, m );
@@ -434,8 +471,6 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
             ImPlot::EndPlot();
         }
 
-        // Row 2: peak track — one line per activated peak (frequency vs time),
-        // fractional per track, with amp on Y2 and optional chirp/growth fits.
         if ( fft_ui_.show_peak_track ) {
             if ( ImPlot::BeginPlot( "##fft_ptrack", ImVec2( -1.f, 0 ) ) ) {
                 ImPlotAxisFlags xf = 0, yf = 0;
@@ -446,8 +481,6 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
                 ImPlot::SetupAxisFormat( ImAxis_Y1, "%.4e" );
 
                 if ( fft_ui_.peak_track_mode == 1 ) {
-                    // Scatter (loose): every detected peak, coloured by amplitude,
-                    // no association — the whole energy landscape.
                     std::vector<float> xs, ys, amps;
                     for ( int i = 0; i < (int)points.size(); ++i ) {
                         const auto& tp = points[i];
@@ -484,7 +517,6 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
                         }
                     }
                 } else {
-                    // Mapped: one line per activated peak, amp on Y2, optional fits.
                     const bool need_y2 = fft_ui_.show_amplitude || fft_ui_.overlay_growth;
                     if ( need_y2 ) ImPlot::SetupAxis( ImAxis_Y2, "Peak amplitude" );
                     for ( int i = 0; i < (int)points.size(); ++i ) {
@@ -542,7 +574,6 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
             }
         }
 
-        // Row 3: FFT of each activated peak's frequency drift.
         if ( fft_ui_.show_peak_track_fft ) {
             if ( ImPlot::BeginPlot( "##fft_pfft", ImVec2( -1.f, 0 ) ) ) {
                 ImPlotAxisFlags xf = 0, yf = 0;
@@ -578,7 +609,6 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
             }
         }
 
-        // Optional analytical rows: FWHM (line narrowing) and relative-power share.
         auto plotDequeRow = [&]( const char* pid, const char* xlab, const char* ylab,
                                  AxisFollow& follow,
                                  std::deque<float> TrackedPoint::PeakTrack::* mem ) {
@@ -614,8 +644,6 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
             plotDequeRow( "##fft_relpow", "Time (ps)", "rel. power", fft_ui_.relpow_follow,
                           &TrackedPoint::PeakTrack::rel_power );
 
-        // Optional mode-spacing row: |f_a - f_b| vs t for two activated tracks of
-        // a chosen point (a beat-note / mode-splitting readout).
         if ( fft_ui_.show_spacing ) {
             if ( ImPlot::BeginPlot( "##fft_spacing", ImVec2( -1.f, 0 ) ) ) {
                 ImPlotAxisFlags xf = 0, yf = 0;
@@ -670,7 +698,6 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
         ImPlot::EndSubplots();
     }
 
-    // Splitter: drag the line to resize the graphs vs the tabs.
     (void)draggableSplitterV( "##tevfft_split", fft_ui_.subplot_h, 100.f, max_sub );
 
     ImGui::Separator();
@@ -694,7 +721,6 @@ std::vector<SpectralPeak> TrackedPointsWindow::pointPeaks( int idx ) const {
     const auto it = fft_ui_.cache.find( idx );
     if ( it == fft_ui_.cache.end() || it->second.comps.empty() )
         return {};
-    // Analysis always runs on the linear magnitudes of the primary spectrum.
     return analyzeSpectralPeaks( it->second.freq, it->second.comps[0].second.second,
                                  fft_ui_.peak_threshold, fft_ui_.max_peaks );
 }
@@ -834,7 +860,6 @@ void TrackedPointsWindow::exportPeakGraph( GuiContext& ctx, PeakGraph graph ) {
                 const std::string pn = pointName( i );
                 for ( const auto& tr : tp.peak_tracks ) {
                     if ( !tr.alive ) continue;
-                    // Each track carries its own fwhm / rel_power history.
                     const std::deque<float>& y = fwhm ? tr.fwhm : tr.rel_power;
                     const std::size_t n = std::min( tr.t.size(), y.size() );
                     for ( std::size_t k = 0; k < n; ++k )
@@ -896,7 +921,6 @@ void TrackedPointsWindow::exportPeakGraph( GuiContext& ctx, PeakGraph graph ) {
 void TrackedPointsWindow::renderPeaksTab( GuiContext& ctx ) {
     auto& points = ctx.tracked_points.points;
 
-    // --- collapsed control group (bubble toolbar) ----------------------------
     auto body_peaks = [&]() {
         (void)inlineFloat( "Threshold", "##pk_thr", &fft_ui_.peak_threshold, 180.f, "%.2f" );
         fft_ui_.peak_threshold = std::clamp( fft_ui_.peak_threshold, 0.01f, 0.5f );
@@ -925,8 +949,8 @@ void TrackedPointsWindow::renderPeaksTab( GuiContext& ctx ) {
                 tp.scat_t.clear(); tp.scat_freq.clear(); tp.scat_amp.clear();
                 tp.scat_fwhm.clear(); tp.scat_q.clear(); tp.scat_rel_power.clear();
             }
-            fft_ui_.cache.clear();      // cached spectra refer to the cleared window
-            fft_ui_.n_points_seen = -1; // force a recompute next cadence
+            fft_ui_.cache.clear();
+            fft_ui_.n_points_seen = -1;
         }
         attachTooltip( "Clear every tracked peak (mapped tracks + scatter) for all points.\n"
                        "Peak detection parameters are left unchanged." );
@@ -949,7 +973,6 @@ void TrackedPointsWindow::renderPeaksTab( GuiContext& ctx ) {
                          "(frequency-continuation). Up to %d peaks per point.", TrackedPoint::kMaxTracks );
     ImGui::Separator();
 
-    // Δf of the top two peaks — what identifies a beat note / mode splitting.
     bool any_spacing = false;
     for ( const auto& [i, c] : fft_ui_.cache ) {
         const auto peaks = pointPeaks( i );
@@ -991,12 +1014,12 @@ void TrackedPointsWindow::renderPeaksTab( GuiContext& ctx ) {
                 char idbuf[32];
                 std::snprintf( idbuf, sizeof( idbuf ), "##pk_trk_%d_%d", i, p.bin );
                 if ( toggleChip( idbuf, tracked_state, Theme::accent() ) ) {
-                    if ( tracked_state ) { // activate
-                        if ( !times_ok ) { /* no time to seed */ }
-                        else /* cap reached → addPeakTrack returns false silently */ {
+                    if ( tracked_state ) {
+                        if ( !times_ok ) {  }
+                        else {
                             (void)addPeakTrack( tp, p );
                         }
-                    } else { // deactivate: drop the alive track following this peak
+                    } else {
                         for ( auto it = tp.peak_tracks.begin(); it != tp.peak_tracks.end(); ++it )
                             if ( it->alive && std::fabs( it->last_freq - p.freq ) <= tol ) {
                                 tp.peak_tracks.erase( it );
@@ -1045,8 +1068,6 @@ void TrackedPointsWindow::renderCursorTab( GuiContext& ctx ) {
         for ( const auto& [i, c] : fft_ui_.cache ) {
             const int n = (int)c.freq.size();
 
-            // Interpolated magnitude + phase at the cursor frequency (from the
-            // cached complex bins — no re-FFT).
             bool ok = false;
             float mag = 0.f, phase = 0.f;
             if ( n >= 2 && (int)c.bins.size() == n &&
@@ -1062,7 +1083,6 @@ void TrackedPointsWindow::renderCursorTab( GuiContext& ctx ) {
                 ok = true;
             }
 
-            // Band power + total power from the same bins.
             double band_pow = 0.0, total_pow = 0.0;
             for ( int k = 0; k < n; ++k ) {
                 const double p = std::norm( c.bins[k] ) / (double)( c.win_n * c.win_n );
@@ -1071,7 +1091,6 @@ void TrackedPointsWindow::renderCursorTab( GuiContext& ctx ) {
                     band_pow += p;
             }
 
-            // Spectral centroid: Σ f·mag² / Σ mag².
             double num = 0.0, den = 0.0;
             for ( int k = 0; k < n; ++k ) {
                 const double m = std::abs( c.bins[k] ) / (double)c.win_n;
@@ -1099,7 +1118,6 @@ void TrackedPointsWindow::renderCursorTab( GuiContext& ctx ) {
     }
     ImGui::Separator();
 
-    // Exports through exportDir and the shared writeCsvFile.
     const std::string dir = exportDir( ctx.system(), ExportKind::Csv );
     ImGui::TextDisabled( "Export to: %s", dir.c_str() );
 
@@ -1228,7 +1246,6 @@ void TrackedPointsWindow::renderAnalysisTab( GuiContext& ctx ) {
     attachTooltip( "Onset = first time a track's amplitude reaches this fraction of its max." );
     ImGui::Separator();
 
-    // Mode-spacing point + track selectors.
     std::vector<int> pts_with_tracks;
     for ( int i = 0; i < (int)points.size(); ++i ) {
         int n = 0;
@@ -1274,7 +1291,6 @@ void TrackedPointsWindow::renderAnalysisTab( GuiContext& ctx ) {
         };
         trackCombo( "##an_sp_a", fft_ui_.space_a );
         trackCombo( "##an_sp_b", fft_ui_.space_b );
-        // Ensure the two ids are present and distinct (combo may hold a stale id).
         const auto ia = std::find( tids.begin(), tids.end(), fft_ui_.space_a );
         const auto ib = std::find( tids.begin(), tids.end(), fft_ui_.space_b );
         if ( ia == tids.end() ) fft_ui_.space_a = tids[0];
@@ -1346,7 +1362,7 @@ void TrackedPointsWindow::rebuildFftSpectra( GuiContext& ctx ) {
     fft_ui_.n_points_seen = (int)points.size();
 
     for ( int i = 0; i < (int)points.size(); ++i ) {
-        auto& tp = points[i]; // mutates the peak track below
+        auto& tp = points[i];
         if ( !tp.enabled ) continue;
         const int fft_w = std::min( hist_window_, (int)tp.times.size() );
         if ( fft_w < 2 ) continue;
@@ -1369,8 +1385,6 @@ void TrackedPointsWindow::rebuildFftSpectra( GuiContext& ctx ) {
         c.is_complex = tp.is_complex;
         c.point_name = pointLabel( ctx, tp );
 
-        // Primary = highest-priority enabled component; keep its complex bins
-        // for the phase / band-power readouts. The rest are magnitude-only.
         bool primary_done = false;
         for ( int b = 0; b < 6; ++b ) {
             const unsigned bit = 1u << b;
@@ -1395,20 +1409,13 @@ void TrackedPointsWindow::rebuildFftSpectra( GuiContext& ctx ) {
         }
         if ( c.comps.empty() ) continue;
 
-        // Multi-peak tracking: follow every activated (alive) track forward by
-        // frequency continuity. Only appended when the series actually advanced
-        // (per track), so a paused solver does not fill the deques with
-        // duplicates. The association tolerance is seeded from the resolution.
         const float df = ( c.freq.size() >= 2 ) ? ( c.freq[1] - c.freq[0] ) : 1.f;
         if ( fft_ui_.track_tolerance <= 0.f )
             fft_ui_.track_tolerance = 2.5f * df;
 
         const auto peaks = analyzeSpectralPeaks( c.freq, c.comps[0].second.second,
                                                  fft_ui_.peak_threshold, fft_ui_.max_peaks );
-        // Track continuation runs even when no peak is detected this frame, so an
-        // expired mode is eventually dropped (gap counting) rather than frozen.
         if ( !tp.peak_tracks.empty() ) {
-            // Continuous (alive, not dropped) tracks form the matching pool.
             std::vector<int> elig;
             std::vector<float> last_freq;
             std::vector<int>   gaps;
@@ -1448,10 +1455,6 @@ void TrackedPointsWindow::rebuildFftSpectra( GuiContext& ctx ) {
             }
         }
 
-        // Auto-track new peaks: when enabled, activate any detected peak that is
-        // not already followed by an alive track (within the tolerance), strongest
-        // first, up to the per-point cap. The tolerance check is what keeps a
-        // paused solver / stationary window from re-creating tracks every frame.
         if ( fft_ui_.auto_track_new && !tp.times.empty() ) {
             const float tol = ( fft_ui_.track_tolerance > 0.f )
                 ? fft_ui_.track_tolerance : 2.5f * df;
@@ -1467,9 +1470,6 @@ void TrackedPointsWindow::rebuildFftSpectra( GuiContext& ctx ) {
             }
         }
 
-        // Loose (unmapped) peak dump: record every detected peak once per new
-        // sample time so the Scatter track mode can show the whole energy
-        // landscape without any association.
         if ( ( fft_ui_.peak_track_mode == 1 || fft_ui_.show_peak_track )
              && !tp.times.empty() && !peaks.empty() ) {
             const bool advanced = tp.scat_t.empty() || tp.scat_t.back() != tp.times.back();
@@ -1489,10 +1489,6 @@ void TrackedPointsWindow::rebuildFftSpectra( GuiContext& ctx ) {
             }
         }
 
-        // Per-track FFT of each activated peak's frequency drift: exposes slow
-        // modulation of the oscillation frequency. Mean-subtracted — the DC term
-        // of a peak-frequency series is huge and would swamp everything. Windowed
-        // with the same window function when "Apply Smoothing" is on.
         c.track_pkfft.clear();
         for ( const auto& tr : tp.peak_tracks ) {
             if ( !tr.alive || tr.freq.size() < 4 ) continue;
@@ -1526,9 +1522,7 @@ void TrackedPointsWindow::renderWindowFnPanel() {
     ImGui::Separator();
     static const char* kWinTypeNames[] = { "Gaussian", "Hann", "Blackman", "Flat" };
 
-    // --- collapsed control group (bubble toolbar) ----------------------------
     auto body_windowfn = [&]() {
-        // Controls row: type | sigma (Gaussian only) | power (Gaussian only) | Apply buttons
         const SegmentItem win_items[] = { { "Gaussian", Theme::accent() },
                                           { "Hann",     Theme::accent() },
                                           { "Blackman", Theme::accent() },
@@ -1567,7 +1561,6 @@ void TrackedPointsWindow::renderWindowFnPanel() {
     item( "Window", &fft_card_window_, ICON_SLIDERS, "Window##bb_fft_window", body_windowfn );
     toolbarBubbleBarEnd();
 
-    // Preview plot: only the window function shape
     const int wfn_n = std::max( 2, hist_window_ );
     std::vector<float> wfn_curve, wfn_x( wfn_n );
     buildWindowFn( wfn_curve, wfn_n, window_fn_type_, window_fn_sigma_, window_fn_power_ );
@@ -1584,6 +1577,6 @@ void TrackedPointsWindow::renderWindowFnPanel() {
     }
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

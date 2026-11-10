@@ -1,3 +1,8 @@
+/**
+ * @file matrix_registry.cpp
+ * @brief Building the GUI matrix descriptors from the system's declared matrix slots.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/core/matrix_registry.hpp"
@@ -12,11 +17,6 @@ void MatrixRegistry::build( Solver& solver ) {
 
     auto& mat = solver.matrix;
 
-    // One row per declared grid matrix slot. The synthesized `<slot>_amp` /
-    // `<slot>_amp_next` temporal amplitudes are 1-D buffers, not displayable
-    // grid matrices, and are excluded; slots declared but not bound to concrete
-    // storage are skipped too. Every grid slot is shown, including the `& regen`
-    // noise field (dW), greyed out when it was not allocated for this run.
     for ( const PHOENIX::System::MatrixSlot& slot : mat.registry().slots() ) {
         if ( !slot.grid ) continue;
         auto h = mat.handleFor( slot.name );
@@ -39,8 +39,6 @@ void MatrixRegistry::build( Solver& solver ) {
 }
 
 void MatrixRegistry::detach() {
-    // Labels survive so a panel bound to "Psi+" keeps its identity across a
-    // stop/relaunch; only the device-backed part goes away.
     for ( auto& d : items_ ) {
         d.complex_mat = nullptr;
         d.real_mat    = nullptr;
@@ -48,6 +46,6 @@ void MatrixRegistry::detach() {
     }
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

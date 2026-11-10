@@ -1,3 +1,8 @@
+/**
+ * @file integrator.cpp
+ * @brief Scheme installation and the generic generated-plan Runge-Kutta step for Solver.
+ */
+
 #include "core/types.hpp"
 #include "solver/solver.hpp"
 
@@ -12,12 +17,6 @@ void Solver::configureScheme( const SchemeSpec& spec ) {
     butcher_tableau_ = tableau_.format();
 }
 
-// The generic Runge-Kutta step. Every scheme is data (a SchemeSpec); this body
-// is the one place the generated sequence is executed. The plan is handed to the
-// execution strategy inside the solverSequence content lambda, which runs only
-// while the plan RECORDS (once per re-record); on replay the recorded
-// graph/command buffer runs instead, so there is no per-iteration plan work and
-// no per-iteration strategy dispatch.
 void Solver::step( bool variable_time_step ) {
     const bool adaptive = variable_time_step && is_adaptive_;
 
@@ -40,4 +39,4 @@ void Solver::step( bool variable_time_step ) {
     } while ( !accept );
 }
 
-} // namespace PHOENIX
+}

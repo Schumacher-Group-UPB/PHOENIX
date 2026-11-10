@@ -1,3 +1,8 @@
+/**
+ * @file envelope_model.cpp
+ * @brief Conversion between the editor's component structs and a solver Envelope.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/envelope/envelope_model.hpp"
@@ -8,23 +13,21 @@
 namespace PHOENIX::Gui {
 
 const char* const kShapeNames[9] = { "gauss", "sech", "lorentz", "disk", "parabola",
-                                    "sinc", "exp", "lattice", "cross" };
-// The editor picks one entry; a few editor-friendly combinations are included
-// because the CLI composes them from separate flags (e.g. add+complex).
+                                    "sinc", "exp", "lattice", "cross" }; ///< TODO
 const char* const kBehaviorNames[14] = {
     "add", "subtract", "multiply", "divide", "replace", "max", "min", "average",
     "add+complex", "add+adaptive", "multiply+complex", "conjugate", "real", "imag"
-};
-const char* const kTemporalNames[4]     = { "constant", "gauss", "iexp", "cos" };
-const char* const kMoveNames[5]         = { "none", "linear", "orbit", "oscillate", "rotate" };
-const char* const kComputeModeNames[3]  = { "auto", "cached", "device" };
+}; ///< Combine operators plus the editor-friendly combinations of them. The editor selects one entry, so the combinations the CLI spells as separate flags (add + complex, add + adaptive, multiply + complex) need their own entries here.
+const char* const kTemporalNames[4]     = { "constant", "gauss", "iexp", "cos" }; ///< TODO
+const char* const kMoveNames[5]         = { "none", "linear", "orbit", "oscillate", "rotate" }; ///< TODO
+const char* const kComputeModeNames[3]  = { "auto", "cached", "device" }; ///< TODO
 
 int moveArity( int move_idx ) {
     switch ( move_idx ) {
-        case 1: return 2; // linear vx vy
-        case 2: return 2; // orbit radius omega
-        case 3: return 3; // oscillate ax ay omega
-        case 4: return 1; // rotate omega
+        case 1: return 2;
+        case 2: return 2;
+        case 3: return 3;
+        case 4: return 1;
         default: return 0;
     }
 }
@@ -56,8 +59,6 @@ void appendComponentToEnvelope( Envelope& env, const SpatialComponentEdit& comp,
         std::vector<Type::real> pts( comp.move_points.begin(), comp.move_points.end() );
         env.addMove( Envelope::Move::Custom, 0, 0, 0, 0, std::move( pts ), comp.move_path );
     }
-    // Each layer carries a list of temporal components; they are summed on the
-    // host. An empty list means a constant layer.
     if ( temporals.empty() ) {
         env.addTemporal( 0, 0, 0, "constant" );
     } else {
@@ -70,15 +71,11 @@ void appendComponentToEnvelope( Envelope& env, const SpatialComponentEdit& comp,
 Envelope buildEnvelopeFromPanel( const EnvelopeEditorPanel& p ) {
     Envelope tmp;
     for ( const auto& comp : p.components ) {
-        if ( comp.is_noise_layer || !comp.enabled ) continue; // noise layers and disabled handled separately
+        if ( comp.is_noise_layer || !comp.enabled ) continue;
         appendComponentToEnvelope( tmp, comp, comp.temporals );
     }
-    // Slot-level compute strategy (0=auto, 1=cached, 2=device).
     tmp.compute_mode = static_cast<Envelope::ComputeMode>( std::max( 0, std::min( 2, p.compute_mode_idx ) ) );
-    // Compute the minimal buffer set (merges identical spatial/temporal terms).
-    // Silent: preview rebuilds are frequent and must not spam the console.
-    tmp.finalizeLayers( std::string(), /*log=*/false );
-    // Manually initialise cache vector with null pointers so calculate() doesn't go out-of-bounds
+    tmp.finalizeLayers( std::string(), false );
     tmp.cache.resize( tmp.amp.size() );
     return tmp;
 }
@@ -87,11 +84,10 @@ void populatePanelFromEnvelope( EnvelopeEditorPanel& p, const EnvelopeDescriptor
     const Envelope* env = desc.source_env;
     p.components.clear();
     if ( env ) {
-        // Slot-level compute strategy (auto/cached/device).
         p.compute_mode_idx = static_cast<int>( env->compute_mode );
     }
     if ( !env || env->amp.empty() ) {
-        p.selected_component = -1; // leave components empty; snapshot loaded by caller
+        p.selected_component = -1;
         p.preview_dirty = true;
         return;
     }
@@ -119,7 +115,6 @@ void populatePanelFromEnvelope( EnvelopeEditorPanel& p, const EnvelopeDescriptor
         else if ( env->type[i] & Envelope::EnvType::Lattice )  c.shape_idx = 7;
         else if ( env->type[i] & Envelope::EnvType::Cross )    c.shape_idx = 8;
         else                                                   c.shape_idx = 0;
-        // Reverse-map the behaviour bitmask to the editor's index.
         const auto b = env->behavior[i];
         if ( b & Envelope::Behavior::Conjugate ) c.behavior_idx = 11;
         else if ( b & Envelope::Behavior::Real ) c.behavior_idx = 12;
@@ -135,7 +130,6 @@ void populatePanelFromEnvelope( EnvelopeEditorPanel& p, const EnvelopeDescriptor
         else if ( b & Envelope::Behavior::Min )      c.behavior_idx = 6;
         else if ( b & Envelope::Behavior::Average )  c.behavior_idx = 7;
         else                                         c.behavior_idx = 0;
-        // Reverse-map AdsMode to GUI idx (0=none, 1=auto, 2=value)
         if ( i < (int)env->ads_mode.size() ) {
             switch ( env->ads_mode[i] ) {
                 case Envelope::AdsMode::Auto:  c.ads_idx = 1; c.ads_value = 0.f; break;
@@ -143,7 +137,6 @@ void populatePanelFromEnvelope( EnvelopeEditorPanel& p, const EnvelopeDescriptor
                 default:                       c.ads_idx = 0; c.ads_value = 0.f; break;
             }
         }
-        // Movement (the `move` keyword), per term.
         if ( i < (int)env->move_kind.size() ) {
             c.move_idx = (int)env->move_kind[i];
             c.move_p1 = i < (int)env->move_p1.size() ? (float)env->move_p1[i] : 0.f;
@@ -156,7 +149,6 @@ void populatePanelFromEnvelope( EnvelopeEditorPanel& p, const EnvelopeDescriptor
             }
             if ( i < (int)env->move_custom_path.size() ) c.move_path = env->move_custom_path[i];
         }
-        // Every temporal component attached to this term (spatial i).
         for ( int j = 0; j < (int)env->temporal.size(); j++ ) {
             if ( ( j < (int)env->temporal_term.size() ? env->temporal_term[(std::size_t)j] : 0 ) != i )
                 continue;
@@ -170,7 +162,6 @@ void populatePanelFromEnvelope( EnvelopeEditorPanel& p, const EnvelopeDescriptor
             else                                                                   t.type_idx = 0;
             c.temporals.push_back( t );
         }
-        // A layer always has at least one temporal component in the editor.
         if ( c.temporals.empty() ) c.temporals.push_back( TemporalComponentEdit{} );
         p.components.push_back( c );
     }
@@ -184,7 +175,7 @@ void loadMatrixSnapshot( EnvelopeEditorPanel& p, const EnvelopeDescriptor& desc 
     if ( desc.host_target ) {
         p.matrix_snapshot.assign( desc.host_target->begin(), desc.host_target->end() );
     } else if ( desc.cmplx_target ) {
-        const auto& hv = desc.cmplx_target->getHostVector(); // auto-downloads from device
+        const auto& hv = desc.cmplx_target->getHostVector();
         p.matrix_snapshot.assign( hv.begin(), hv.end() );
     } else if ( desc.real_target ) {
         const auto& hv = desc.real_target->getHostVector();
@@ -202,6 +193,6 @@ void resolveNoiseSeed( NoiseState& ns ) {
         ns.last_used_seed = (uint32_t)std::random_device{}();
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

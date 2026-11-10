@@ -1,3 +1,8 @@
+/**
+ * @file phoenix_cli.cpp
+ * @brief Applies the `--project` directive and rewrites the runstring it imports.
+ */
+
 #include "system/phoenix_cli.hpp"
 
 #include "system/definition/active_system.hpp"
@@ -9,20 +14,21 @@
 namespace PHOENIX {
 
 namespace {
-// Tokenize a config.runstring exactly the way readConfigFromFile() flattens a
-// config file (quote-aware, one " " line-separator token per line). This is the
-// single tokenizer shared with the CLI/config/GUI paths.
+
+/**
+ * @brief Forwards to the shared config-file tokenizer.
+ * One tokenizer for the CLI, config and GUI paths keeps a saved runstring
+ * splitting exactly as a config file does.
+ * @param[in] runstring [const std::string&] TODO
+ * @return [std::vector<std::string>] TODO
+ */
 std::vector<std::string> tokenizeRunstring( const std::string& runstring ) {
     return PHOENIX::CLIO::tokenizeRunstring( runstring );
 }
-} // namespace
+
+}
 
 std::string stripRunstringPaths( const std::string& runstring ) {
-    // Drop output-location directives so a ported/cluster run writes where the
-    // importing invocation says, not where the project was created. Both the
-    // canonical spelling and every accepted alias are removed, together with an
-    // absolute `--timeline` (the project's embedded timeline.json is used
-    // instead), and the surviving tokens are re-quoted.
     std::ostringstream out;
     std::istringstream lines( runstring );
     std::string        line;
@@ -37,7 +43,7 @@ std::string stripRunstringPaths( const std::string& runstring ) {
             const std::string& word = toks[i];
             if ( word == "--path" || word == "--workspace" || word == "--outputPath"
                  || word == "--config" || word == "--timeline" ) {
-                ++i; // skip the directive's value
+                ++i;
                 continue;
             }
             keep.push_back( word );
@@ -55,10 +61,6 @@ bool applyProjectDirective( std::vector<std::string>& argv, ProjectDirective& di
     directive = ProjectDirective{};
     boot_tokens.clear();
 
-    // argv[0] is the (ignored) program name; find the --project block among the
-    // rest. The whole thing is a single run directive, so once found, the verb
-    // and everything until the next dash-prefixed token (or the " " line
-    // separator) belongs to it.
     std::size_t idx = argv.size();
     for ( std::size_t i = 1; i < argv.size(); ++i ) {
         if ( argv[i] == "--project" ) {
@@ -67,8 +69,6 @@ bool applyProjectDirective( std::vector<std::string>& argv, ProjectDirective& di
         }
     }
     if ( idx == argv.size() ) {
-        // No directive: the SystemParameters argv is just argv[0] + the raw
-        // tokens (nothing to drop or prepend).
         boot_tokens = std::vector<std::string>( argv.begin() + ( argv.empty() ? 0 : 1 ), argv.end() );
         return true;
     }
@@ -81,9 +81,6 @@ bool applyProjectDirective( std::vector<std::string>& argv, ProjectDirective& di
     if ( verb == "import" ) directive.verb = ProjectDirective::Verb::Import;
     else if ( verb == "export" ) directive.verb = ProjectDirective::Verb::Export;
     else if ( verb == "none" ) {
-        // M6.3: explicit suppression of the end-of-run .phoenix write. The
-        // headless default is already no-export, but `none` lets a caller be
-        // unambiguous and overrides any export implied elsewhere.
         directive.verb      = ProjectDirective::Verb::None;
         directive.no_export = true;
     } else {
@@ -91,7 +88,6 @@ bool applyProjectDirective( std::vector<std::string>& argv, ProjectDirective& di
         return false;
     }
 
-    // Collect: the directive block tokens to drop, and the sub-keywords.
     std::vector<std::size_t> drop = { idx, idx + 1 };
     std::size_t              i   = idx + 2;
 
@@ -122,8 +118,6 @@ bool applyProjectDirective( std::vector<std::string>& argv, ProjectDirective& di
             }
         }
     } else if ( directive.verb == ProjectDirective::Verb::Export ) {
-        // Optional path: the next token, unless it is a keyword, a dash flag, or
-        // the line separator. Then optional `profile <config-only|config+state|full>`.
         if ( i < argv.size() && argv[i] != " " && argv[i][0] != '-' && argv[i] != "profile" ) {
             directive.export_path = argv[i];
             drop.push_back( i++ );
@@ -145,9 +139,6 @@ bool applyProjectDirective( std::vector<std::string>& argv, ProjectDirective& di
         }
     }
 
-    // The caller's original tokens (minus the directive block): what the CLI
-    // actually configured, used by the GUI to overlay precedence on a later
-    // import. No import-prepend here.
     for ( std::size_t k = 0; k < argv.size(); ++k ) {
         bool dropped = false;
         for ( auto d : drop )
@@ -158,8 +149,6 @@ bool applyProjectDirective( std::vector<std::string>& argv, ProjectDirective& di
         if ( !dropped && k != 0 ) boot_tokens.push_back( argv[k] );
     }
 
-    // Assemble the SystemParameters argv: argv[0] + (prepended import config
-    // unless params excluded) + the remaining non-directive tokens.
     std::vector<std::string> result;
     result.push_back( argv[0] );
 
@@ -167,10 +156,6 @@ bool applyProjectDirective( std::vector<std::string>& argv, ProjectDirective& di
         std::string runstring;
         if ( !PhoenixProject::readConfigRunstring( directive.file, runstring, err ) ) return false;
 
-        // Register the project's embedded system definition under the `--system`
-        // token so the SystemParameters built below reproduces the exact system,
-        // even when its external file is absent on this machine. A project
-        // without an embed falls back to name/file resolution.
         std::string sys_name, sys_text;
         if ( !PhoenixProject::readSystemDefinition( directive.file, sys_name, sys_text, err ) ) return false;
         if ( !sys_text.empty() ) {
@@ -182,10 +167,6 @@ bool applyProjectDirective( std::vector<std::string>& argv, ProjectDirective& di
             }
         }
 
-        // Strip --path (and its value) and --config so an absolute output path
-        // never survives into a ported run; the CLI supplies the output location.
-        // stripRunstringPaths preserves the line structure the keyword blocks
-        // rely on (tokenizeRunstring re-adds the " " sentinels).
         for ( const auto& t : tokenizeRunstring( stripRunstringPaths( runstring ) ) )
             result.push_back( t );
     }
@@ -204,4 +185,4 @@ bool applyProjectDirective( std::vector<std::string>& argv, ProjectDirective& di
     return true;
 }
 
-} // namespace PHOENIX
+}

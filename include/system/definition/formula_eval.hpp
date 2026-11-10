@@ -4,14 +4,8 @@
  * @file formula_eval.hpp
  * @brief Derived-formula evaluation.
  *
- * `ParameterDecl::derived_formula` is an arithmetic AST produced by the system
- * parser. This header evaluates it against an identifier resolver, so the caller
- * (SystemParameters) can supply the declared system parameters plus the
- * system-agnostic built-in scalars (builtin_scalars.hpp) without the evaluator
- * knowing about either. The result is real, or complex once a complex operand
- * (e.g. the built-in `minus_i`) is involved.
- * Host-only and backend-neutral; header-only so a host test can exercise it
- * without linking the solver.
+ * Evaluates the arithmetic AST a system parser produces against a caller-supplied identifier
+ * resolver, so the evaluator need not know the built-ins or the declared parameters.
  */
 
 #include <algorithm>
@@ -29,27 +23,37 @@
 namespace PHOENIX::System {
 
 /**
- * @brief The value of a formula (sub)expression: real, or complex once a complex
- *        operand is involved.
- *
- * Real operands stay plain `double` arithmetic, so a formula over real inputs is
- * bit-identical to the same expression written in C++. A real operand combined
- * with a complex one acts component-wise (like `std::complex<double>` with a
- * scalar), never through a promotion to `(x, 0)` followed by a full complex op.
+ * @brief The value of a formula (sub)expression: real, or complex once a complex operand
+ * is involved.
+ * Real operands stay plain double arithmetic, so a real formula is bit-identical to the
+ * same expression written in C++; a real operand combined with a complex one acts
+ * component-wise rather than through a promotion to `(x, 0)`.
  */
 using FormulaValue = std::variant<double, std::complex<double>>;
 
-/** @brief Maps an identifier referenced by a derived formula to its value. */
+/**
+ * @brief Maps an identifier referenced by a derived formula to its value.
+ */
 using FormulaResolver = std::function<FormulaValue( const std::string& )>;
 
-/** @brief True when `v` holds the complex alternative. */
+/**
+ * @brief True when `v` holds the complex alternative.
+ * @param[in] v [const FormulaValue&] TODO
+ * @return [bool] TODO
+ */
 inline bool isComplex( const FormulaValue& v ) {
     return std::holds_alternative<std::complex<double>>( v );
 }
 
 namespace detail {
 
-/** @brief Apply a named arithmetic function to `args` (real arguments only). */
+/**
+ * @brief Apply a named arithmetic function to `args` (real arguments only).
+ * @param[in] fn [const std::string&] TODO
+ * @param[in] args [const std::vector<double>&] TODO
+ * @throws std::runtime_error TODO
+ * @return [double] TODO
+ */
 inline double evalFormulaCall( const std::string& fn, const std::vector<double>& args ) {
     const auto need = [&]( std::size_t n ) {
         if ( args.size() != n )
@@ -73,10 +77,14 @@ inline double evalFormulaCall( const std::string& fn, const std::vector<double>&
 
 /**
  * @brief One binary arithmetic operation.
- *
- * Real (op) real is plain double arithmetic. With one complex operand, `+ - *`
- * and a division BY a real act component-wise; complex (op) complex and
- * real / complex use `std::complex<double>`. `^` is real-only.
+ * Real (op) real stays double arithmetic. With one complex operand, `+ - *` and a division
+ * by a real act component-wise; complex (op) complex and real / complex use
+ * `std::complex<double>`. `^` is real-only.
+ * @param[in] op [const std::string&] TODO
+ * @param[in] a [const FormulaValue&] TODO
+ * @param[in] b [const FormulaValue&] TODO
+ * @throws std::runtime_error TODO
+ * @return [FormulaValue] TODO
  */
 inline FormulaValue evalFormulaBinary( const std::string& op, const FormulaValue& a, const FormulaValue& b ) {
     using C = std::complex<double>;
@@ -116,7 +124,13 @@ inline FormulaValue evalFormulaBinary( const std::string& op, const FormulaValue
     throw std::runtime_error( "unsupported operator '" + op + "'" );
 }
 
-/** @brief Recursively evaluate one AST node. */
+/**
+ * @brief Recursively evaluate one AST node.
+ * @param[in] e [const ExprAst&] TODO
+ * @param[in] resolve [const FormulaResolver&] TODO
+ * @throws std::runtime_error TODO
+ * @return [FormulaValue] TODO
+ */
 inline FormulaValue evalFormulaNode( const ExprAst& e, const FormulaResolver& resolve ) {
     switch ( e.kind ) {
         case ExprAst::Kind::Number:
@@ -159,26 +173,28 @@ inline FormulaValue evalFormulaNode( const ExprAst& e, const FormulaResolver& re
     return 0.0;
 }
 
-} // namespace detail
-
+}
 /**
  * @brief Evaluate a derived formula.
- * @param expr     the parsed arithmetic AST.
- * @param resolve  maps an identifier to its value; an unknown identifier is the
- *                 resolver's responsibility to reject.
- * @return a real value while every operand is real, else a complex value.
+ * @param[in] expr [const ExprAst&] TODO
+ * @param[in] resolve [const FormulaResolver&] Maps an identifier to its value; an unknown identifier is the resolver's
+ * responsibility to reject.
+ * @return [FormulaValue] A real value while every operand is real, else a complex value.
  */
 inline FormulaValue evaluateFormula( const ExprAst& expr, const FormulaResolver& resolve ) {
     return detail::evalFormulaNode( expr, resolve );
 }
 
 /**
- * @brief Visit every identifier a formula references (function names excluded),
- *        in evaluation order.
+ * @brief Visit every identifier a formula references (function names excluded), in
+ * evaluation order.
+ * @param[in] e [const ExprAst&] TODO
+ * @param[in] fn [const std::function<void( const ExprAst& )>&] TODO
  */
 inline void forEachFormulaIdentifier( const ExprAst& e, const std::function<void( const ExprAst& )>& fn ) {
     if ( e.kind == ExprAst::Kind::Identifier ) fn( e );
     for ( const ExprAst& c : e.children ) forEachFormulaIdentifier( c, fn );
 }
 
-} // namespace PHOENIX::System
+}
+

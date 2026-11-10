@@ -2,12 +2,7 @@
 
 /**
  * @file series.hpp
- * @brief Tracked time-series data structures for PHOENIX::Analysis.
- *
- * GUI-independent: used by the GUI's Time Evolution / Kymograph windows AND by
- * the headless analysis engine. They carry the recorded numeric state (times +
- * component series + config) but no display state (colours, ImGui view state),
- * which lives on the GUI wrappers that embed them.
+ * @brief Recorded time-series buffers for tracked pixels and line cuts.
  */
 
 #include <complex>
@@ -19,15 +14,20 @@
 
 namespace PHOENIX::Analysis {
 
-/** @brief Trim a deque from the front down to `max_size` (drop oldest first). */
 template <typename T>
+/**
+ * @brief Trims @p dq from the front down to @p max_size, dropping the oldest first.
+ * @tparam T TODO
+ * @param[in,out] dq [std::deque<T>&] TODO
+ * @param[in] max_size [size_t] TODO
+ */
 void trimFront( std::deque<T>& dq, size_t max_size ) {
     while ( dq.size() > max_size ) dq.pop_front();
 }
 
 /**
- * @brief Component selection bits — the GUI-independent mirror of Gui::CompBits, so the
- * core never depends on ImGui / plot_controls. Same bit layout.
+ * @brief Component selection bits, with the same layout as Gui::CompBits.
+ * @note The two definitions must stay in sync so masks can cross the GUI boundary.
  */
 enum SeriesComp : unsigned {
     SER_ABS  = 1u << 0, ///< |z|.
@@ -38,12 +38,18 @@ enum SeriesComp : unsigned {
     SER_Z    = 1u << 5, ///< complex-input FFT (re + i·im)
 };
 
-/** @brief The recorded scalar components of one complex (or real) sample. */
+/**
+ * @brief The recorded scalar components of one complex (or real) sample.
+ */
 struct ScalarComponents {
     float abs = 0.f, re = 0.f, im = 0.f, arg = 0.f; ///< |z|, real, imaginary, phase
 };
 
-/** @brief Decompose a complex sample into its scalar components. */
+/**
+ * @brief Decompose a complex sample into its scalar components.
+ * @param[in] z [const Type::complex&] TODO
+ * @return [ScalarComponents] TODO
+ */
 inline ScalarComponents decomposeComplex( const Type::complex& z ) {
     const float re = (float)Math::real( z );
     const float im = (float)Math::imag( z );
@@ -55,7 +61,11 @@ inline ScalarComponents decomposeComplex( const Type::complex& z ) {
     return c;
 }
 
-/** @brief Decompose a real sample into its scalar components. */
+/**
+ * @brief Decompose a real sample into its scalar components.
+ * @param[in] x [float] TODO
+ * @return [ScalarComponents] TODO
+ */
 inline ScalarComponents decomposeReal( float x ) {
     ScalarComponents c;
     c.abs = x;
@@ -64,8 +74,7 @@ inline ScalarComponents decomposeReal( float x ) {
 }
 
 /**
- * @brief One tracked pixel: the recorded |z|/Re/Im/arg time series plus config.
- * No peak-track / scatter state here — that lives in spectral_analysis.hpp.
+ * @brief One tracked pixel: its recorded component series plus capture config.
  */
 struct PointSeries {
     std::string matrix;                    ///< matrix name/label (transport-side key)
@@ -77,12 +86,22 @@ struct PointSeries {
 
     std::deque<float> times, values_abs, values_re, values_im, values_arg; ///< parallel sample rings
 
-    /** @brief Whether any sample has been recorded. */
+    /**
+     * @brief Whether any sample has been recorded.
+     * @return [bool] TODO
+     */
     bool hasData() const { return !times.empty(); }
-    /** @brief Number of recorded samples. */
+    /**
+     * @brief Number of recorded samples.
+     * @return [int] TODO
+     */
     int  size() const { return (int)times.size(); }
 
-    /** @brief Append one decomposed sample at time @p t. */
+    /**
+     * @brief Append one decomposed sample at time @p t.
+     * @param[in] t [float] TODO
+     * @param[in] c [const ScalarComponents&] TODO
+     */
     void push( float t, const ScalarComponents& c ) {
         times.push_back( t );
         values_abs.push_back( c.abs );
@@ -92,7 +111,9 @@ struct PointSeries {
         trim();
     }
 
-    /** @brief Drop oldest samples down to the FIFO capacity. */
+    /**
+     * @brief Drop oldest samples down to the FIFO capacity.
+     */
     void trim() {
         while ( (int)times.size() > max_hist ) {
             times.pop_front(); values_abs.pop_front(); values_re.pop_front();
@@ -100,27 +121,36 @@ struct PointSeries {
         }
     }
 
-    /** @brief Drop all samples. */
+    /**
+     * @brief Drop all samples.
+     */
     void clear() {
         times.clear(); values_abs.clear(); values_re.clear();
         values_im.clear(); values_arg.clear();
     }
 
     /**
-     * @brief Last `n` samples of component `comp` (abs2 is computed abs² on the fly).
-     * On a real (single) component only re is populated.
+     * @brief Last @p n samples of component @p comp into @p re_out and @p im_out.
+     * @param[in] comp [unsigned] TODO
+     * @param[in] n [int] TODO
+     * @param[in,out] re_out [std::vector<float>&] TODO
+     * @param[in,out] im_out [std::vector<float>&] TODO
+     * @param[in,out] complex_input [bool&] TODO
+     * @note Abs2 is computed from abs on the fly; on real input only @p re_out is populated.
+     * @note An unrecognised component mask falls back to @c SER_ABS.
      */
     void componentSamples( unsigned comp, int n, std::vector<float>& re_out,
                            std::vector<float>& im_out, bool& complex_input ) const;
 
-    /** @brief Mean sample spacing over the FULL recorded history (ps); 0 when < 2 samples. */
+    /**
+     * @brief Mean sample spacing over the whole history in ps; 0 with fewer than 2 samples.
+     * @return [float] Zero when fewer than two samples exist.
+     */
     float meanDt() const;
 };
 
 /**
- * @brief One tracked line cut: the recorded space-time (kymograph) frame series.
- * Each frame is an N-point slice of one component. The FFT caches are kept
- * separately (kymograph.hpp) so this stays a pure buffer.
+ * @brief One tracked line cut: the recorded space-time frames, one N-point slice each.
  */
 struct CutSeries {
     std::string matrix;          ///< matrix name/label (transport-side key)
@@ -132,12 +162,25 @@ struct CutSeries {
     std::deque<float>              times; ///< per-frame simulation times
     std::deque<std::vector<float>> frames_abs, frames_re, frames_im, frames_arg; ///< per-frame component slices
 
-    /** @brief Whether any frame has been recorded. */
+    /**
+     * @brief Whether any frame has been recorded.
+     * @return [bool] TODO
+     */
     bool hasData() const { return !times.empty(); }
-    /** @brief Number of recorded frames. */
+    /**
+     * @brief Number of recorded frames.
+     * @return [int] TODO
+     */
     int  size() const { return (int)times.size(); }
 
-    /** @brief Append one frame's four component slices at time @p t. */
+    /**
+     * @brief Append one frame's four component slices at time @p t.
+     * @param[in] t [float] TODO
+     * @param[in] abs [std::vector<float>] TODO
+     * @param[in] re [std::vector<float>] TODO
+     * @param[in] im [std::vector<float>] TODO
+     * @param[in] arg [std::vector<float>] TODO
+     */
     void push( float t, std::vector<float> abs, std::vector<float> re,
                std::vector<float> im, std::vector<float> arg ) {
         times.push_back( t );
@@ -148,7 +191,9 @@ struct CutSeries {
         trim();
     }
 
-    /** @brief Drop oldest frames down to the FIFO capacity. */
+    /**
+     * @brief Drop oldest frames down to the FIFO capacity.
+     */
     void trim() {
         while ( (int)times.size() > max_hist ) {
             times.pop_front(); frames_abs.pop_front(); frames_re.pop_front();
@@ -156,17 +201,21 @@ struct CutSeries {
         }
     }
 
-    /** @brief Drop all frames. */
+    /**
+     * @brief Drop all frames.
+     */
     void clear() {
         times.clear(); frames_abs.clear(); frames_re.clear();
         frames_im.clear(); frames_arg.clear();
     }
 
     /**
-     * @brief Slice of the history a window covers: offset (into times) and the frame count.
-     * Returns frame count n and sets `offset`. The caller indexes times[offset + f].
+     * @brief Number of frames a window covers, storing its offset into times in @p offset.
+     * @param[in] hist_window [int] TODO
+     * @param[in,out] offset [int*] Receives the index of the first frame in the window.
+     * @return [int] TODO
      */
     int windowFrames( int hist_window, int* offset ) const;
 };
 
-} // namespace PHOENIX::Analysis
+}

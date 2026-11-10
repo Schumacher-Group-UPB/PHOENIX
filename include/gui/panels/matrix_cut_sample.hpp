@@ -6,10 +6,9 @@
  * @file matrix_cut_sample.hpp
  * @brief Shared 1D line-cut sampling for GUI matrix panels.
  *
- * Factored out so the line-cut view and the matrix 2D view's line-preview inset
- * sample a cut with the exact same rules: a result panel reads its retained
- * buffer, a live panel reads the matrix host mirror under the display lock,
- * fft_shift is undone, and complex/real components are extracted identically.
+ * The line-cut view and the 2D view's line-preview inset sample a cut with the same
+ * rules: a result panel reads its retained buffer, a live panel reads the host
+ * mirror under the display lock, and the components are extracted identically.
  */
 
 #include <algorithm>
@@ -25,7 +24,9 @@
 
 namespace PHOENIX::Gui {
 
-/** @brief One sampled line cut: per-point components plus the physical length. */
+/**
+ * @brief One sampled line cut: per-point components plus the physical length.
+ */
 struct CutSamples {
     std::vector<float> abs_v, re_v, im_v, arg_v; ///< |z|, Re, Im, arg per point
     double L_along    = 0.0;                     ///< physical length along the cut
@@ -33,10 +34,17 @@ struct CutSamples {
 };
 
 /**
- * @brief Sample the line cut at @p index along @p axis (0 = fixed column / vary
- * row → abscissa y; 1 = fixed row / vary column → abscissa x) from the panel's
- * source. Returns false when the panel has no sampleable data. Fills @p out on
- * success.
+ * @brief Samples the line cut at @p index along @p axis from the panel's source.
+ * `fft_shift` is undone per coordinate before the linear index is formed. A result
+ * panel reads its retained buffer with no lock, since nothing writes it any more; a
+ * live panel reads the host mirror under displayLock().
+ * @param[in,out] ctx [GuiContext&] TODO
+ * @param[in] p [const MatrixPanel&] TODO
+ * @param[in] axis [int] 0 fixes the column and varies the row (abscissa y); 1 fixes the row
+ *        and varies the column (abscissa x).
+ * @param[in] index [int] TODO
+ * @param[in,out] out [CutSamples&] Filled on success.
+ * @return [bool] false when the panel has no sampleable data.
  */
 inline bool sampleCutInto( GuiContext& ctx, const MatrixPanel& p, int axis, int index,
                            CutSamples& out ) {
@@ -70,8 +78,6 @@ inline bool sampleCutInto( GuiContext& ctx, const MatrixPanel& p, int axis, int 
 
     const auto fill = [&]( const Type::complex* cdata, const Type::real* rdata ) {
         for ( int i = 0; i < slice_len; i++ ) {
-            // axis==0: fixed column (X), vary row  -> data[row * N_c + col]
-            // axis==1: fixed row   (Y), vary col  -> data[row * N_c + col]
             int si = i, scol = index, srow = index;
             if ( p.fft_shift ) {
                 si   = fftShiftCoord( i, slice_len, true );
@@ -95,7 +101,6 @@ inline bool sampleCutInto( GuiContext& ctx, const MatrixPanel& p, int axis, int 
 
     const std::size_t need = (std::size_t)N_c * (std::size_t)N_r;
     if ( is_result ) {
-        // Retained data: no display lock, nothing is writing it any more.
         if ( is_cmplx ) {
             if ( p.result_complex.size() < need ) return false;
             fill( p.result_complex.data(), nullptr );
@@ -104,7 +109,6 @@ inline bool sampleCutInto( GuiContext& ctx, const MatrixPanel& p, int axis, int 
             fill( nullptr, p.result_real.data() );
         }
     } else {
-        // Host data is written by the solver thread under display_mutex.
         auto lock = ctx.solver_ctl.displayLock();
         const auto& desc = ctx.matrices[p.selected];
         if ( is_cmplx && desc.complex_mat ) {
@@ -122,6 +126,6 @@ inline bool sampleCutInto( GuiContext& ctx, const MatrixPanel& p, int axis, int 
     return true;
 }
 
-} // namespace PHOENIX::Gui
+}
 
-#endif // SFML_RENDER
+#endif

@@ -4,13 +4,8 @@
  * @file cuda_types.hpp
  * @brief CUDA-backend-only type aliases.
  *
- * Kept out of the shared type header (include/core/types.hpp), which must stay
- * CUDA-free: a `cudaStream_t` in a neutral header would drag the CUDA toolkit
- * into every consumer, including the Vulkan backend.
- *
- * Neutral code that needs to name a stream uses `PHOENIX::StreamHandle`
- * (include/backend/launch_types.hpp), an opaque void* the CUDA backend casts
- * back to cudaStream_t.
+ * This header must not be included from backend-neutral code, which names a
+ * stream through the opaque `PHOENIX::StreamHandle` instead.
  */
 
 #include <cuda_runtime_api.h>
@@ -22,4 +17,4 @@ namespace PHOENIX::Type {
  */
 using stream_t = cudaStream_t;
 
-} // namespace PHOENIX::Type
+}

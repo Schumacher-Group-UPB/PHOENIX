@@ -1,10 +1,7 @@
-// host_mirror_sync_test.cpp — host-only unit tests for the generation-based
-// host-mirror cache (include/solver/host_mirror_sync.hpp).
-//
-// The hard property this pins: once a mirror is synced at generation G, any
-// number of requests at G are cache hits and perform exactly ONE device->host
-// copy, and a device read does not re-upload a mirror that a previous
-// device->host transfer already made current.
+/**
+ * @file host_mirror_sync_test.cpp
+ * @brief Pins the generation-based host-mirror cache against redundant device transfers.
+ */
 
 #include <cstdint>
 #include <cstdio>
@@ -26,10 +23,11 @@ static int g_checks = 0;
         }                                                               \
     } while ( 0 )
 
-// A stub matrix with a one-element device + host side, mirroring what
-// DeviceMatrix does per chained matrix: a copyOut on a stale mirror, a copyIn
-// only when a host edit is pending. The generation is passed in so the test is
-// independent of the global clock.
+/**
+ * @brief One-element stand-in for a chained matrix, counting the copies the cache provokes.
+ *
+ * The generation is passed in so the test never depends on the global clock.
+ */
 struct StubMatrix {
     std::uint8_t  device = 0;
     std::uint8_t  host = 0;
@@ -64,6 +62,9 @@ struct StubMatrix {
     }
 };
 
+/**
+ * @brief Pins that many reads at one generation cause exactly one device-to-host copy.
+ */
 static void testOneDownloadPerGeneration() {
     std::printf( "-- one download per generation --\n" );
     StubMatrix m;
@@ -74,36 +75,38 @@ static void testOneDownloadPerGeneration() {
     CHECK( m.copy_in == 1, "host edit uploaded once" );
     CHECK( m.device == 42 && m.host == 42, "upload carried the value" );
 
-    // A new generation: five requests must produce exactly one copyOut.
     gen = 2;
     for ( int i = 0; i < 5; ++i ) m.ensureHostCurrent( gen );
     CHECK( m.copy_out == 1, "five ensureHostCurrent() calls -> one copyOut" );
 
-    // The device is authoritative after the download: a device read must not
-    // re-upload the mirror.
     const int copy_in_before = m.copy_in;
     m.getDevicePtr( gen );
     CHECK( m.copy_in == copy_in_before, "no redundant H2D after a keep-host D2H" );
 
-    // Next generation downloads again.
     gen = 3;
     m.ensureHostCurrent( gen );
     CHECK( m.copy_out == 2, "a new generation triggers one more download" );
 }
 
+/**
+ * @brief Pins that a pending host edit supersedes the device and suppresses the download.
+ */
 static void testPendingHostEditWins() {
     std::printf( "-- pending host edit supersedes the device --\n" );
     StubMatrix m;
     m.construct();
     std::uint64_t gen = 7;
-    m.getDevicePtr( gen ); // device authoritative, no pending host edit
-    m.setTo( 9 );          // host edit pending on the next generation
+    m.getDevicePtr( gen );
+    m.setTo( 9 );
     ++gen;
     m.ensureHostCurrent( gen );
     CHECK( m.copy_out == 0, "no download while a host edit is pending" );
     CHECK( m.host == 9, "the edited host value is returned" );
 }
 
+/**
+ * @brief Pins that an upload invalidates the display aggregate while downloads mark it current.
+ */
 static void testAggregateInvalidation() {
     std::printf( "-- display aggregate invalidation --\n" );
     HostMirrorSync s;
@@ -119,6 +122,9 @@ static void testAggregateInvalidation() {
     CHECK( !s.aggregateCurrent( gen ), "an upload invalidates the aggregate" );
 }
 
+/**
+ * @brief Pins that each matrix in a sync set tracks generations independently.
+ */
 static void testIndependentMatrices() {
     std::printf( "-- matrices track generations independently --\n" );
     HostMirrorSync s;
@@ -130,6 +136,9 @@ static void testIndependentMatrices() {
     CHECK( !s.isCurrent( 2, gen ), "matrix 2 still stale" );
 }
 
+/**
+ * @brief Runs every mirror-sync case and returns non-zero on any failed check.
+ */
 int main() {
     testOneDownloadPerGeneration();
     testPendingHostEditWins();

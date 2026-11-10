@@ -1,3 +1,8 @@
+/**
+ * @file rng.cpp
+ * @brief Host noise fills on the Philox core, including the correlated field.
+ */
+
 #include "compute/host/rng.hpp"
 #include "kernel/philox.hpp"
 
@@ -9,9 +14,18 @@
 
 namespace PHOENIX::Compute::Host {
 
-// Single-channel separable Gaussian convolution.
-// sigma_x / sigma_y are in pixel units.
-// Clamps at borders (zero-flux boundary).
+/**
+ * @brief Separable Gaussian convolution of one channel.
+ * `sigma_x` / `sigma_y` are in pixel units and the kernel half-width is
+ * `ceil(3*sigma)`. Borders clamp to the edge pixel, which is the zero-flux
+ * boundary this convolution uses.
+ * @param[in] src [const std::vector<Type::real>&] TODO
+ * @param[in,out] dst [std::vector<Type::real>&] TODO
+ * @param[in] N_c [size_t] TODO
+ * @param[in] N_r [size_t] TODO
+ * @param[in] sigma_x [Type::real] TODO
+ * @param[in] sigma_y [Type::real] TODO
+ */
 static void gaussianConvolve2D( const std::vector<Type::real>& src,
                                 std::vector<Type::real>&       dst,
                                 size_t N_c, size_t N_r,
@@ -60,7 +74,12 @@ static void gaussianConvolve2D( const std::vector<Type::real>& src,
     }
 }
 
-// Returns 1 for an all-zero buffer to avoid a divide-by-zero at the call site.
+/**
+ * @brief Root-mean-square of a buffer, or 1 for an all-zero buffer.
+ * Returning 1 rather than 0 keeps the caller's `amplitude / rms` rescale finite.
+ * @param[in] v [const std::vector<Type::real>&] TODO
+ * @return [Type::real] TODO
+ */
 static Type::real computeRMS( const std::vector<Type::real>& v ) {
     const Type::real mean_sq = std::transform_reduce(
         v.begin(), v.end(), Type::real( 0 ),
@@ -69,7 +88,16 @@ static Type::real computeRMS( const std::vector<Type::real>& v ) {
     return rms > 0 ? rms : Type::real( 1 );
 }
 
-// White complex noise from the Philox core (per-element counter, seed key).
+/**
+ * @brief Adds white complex noise to `buf`.
+ * The counter is the element index and the key is the seed, so a given seed and
+ * length reproduces the same field.
+ * @param[in,out] buf [Type::complex*] TODO
+ * @param[in] N [size_t] TODO
+ * @param[in] amp [Type::real] TODO
+ * @param[in] seed [Type::uint32] TODO
+ * @param[in] gaussian [bool] TODO
+ */
 static void whiteComplex( Type::complex* buf, size_t N, Type::real amp, Type::uint32 seed, bool gaussian ) {
     for ( size_t i = 0; i < N; ++i ) {
         const PHOENIX::Rng::PhiloxKey     key{ seed, 0 };
@@ -90,6 +118,14 @@ static void whiteComplex( Type::complex* buf, size_t N, Type::real amp, Type::ui
     }
 }
 
+/**
+ * @brief Adds white real noise to `buf`.
+ * @param[in,out] buf [Type::real*] TODO
+ * @param[in] N [size_t] TODO
+ * @param[in] amp [Type::real] TODO
+ * @param[in] seed [Type::uint32] TODO
+ * @param[in] gaussian [bool] TODO
+ */
 static void whiteReal( Type::real* buf, size_t N, Type::real amp, Type::uint32 seed, bool gaussian ) {
     for ( size_t i = 0; i < N; ++i ) {
         const PHOENIX::Rng::PhiloxKey     key{ seed, 0 };
@@ -129,7 +165,6 @@ void RNG::fillCorrelated( Type::complex* buf, size_t N_c, size_t N_r,
                           Type::real correlation_length, Type::real dx, Type::real dy ) {
     const size_t N = N_c * N_r;
 
-    // Sigma in pixel units; fall back to plain Gaussian noise if < 0.5 px
     const Type::real sx = correlation_length / dx;
     const Type::real sy = correlation_length / dy;
     if ( sx < 0.5 && sy < 0.5 ) {
@@ -183,4 +218,4 @@ void RNG::fillCorrelated( Type::real* buf, size_t N_c, size_t N_r,
         buf[i] += corr[i] * scale;
 }
 
-} // namespace PHOENIX::Compute::Host
+}

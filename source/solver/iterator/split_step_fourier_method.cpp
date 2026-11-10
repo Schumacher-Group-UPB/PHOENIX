@@ -1,3 +1,8 @@
+/**
+ * @file split_step_fourier_method.cpp
+ * @brief The Split-Step Fourier Method stepper and its three physics kernel launches.
+ */
+
 #include <omp.h>
 #include "core/types.hpp"
 #include "system/system_parameters.hpp"
@@ -17,11 +22,6 @@ SSFM::SSFM( SystemParameters& system ) : Solver( system ) {
     butcher_tableau_ = "Not a Runge-Kutta method";
 }
 
-// Split Step Fourier Method.
-//
-// The three physics kernels (linear half-step, nonlinear full-step, pulse/
-// stochastic independent step) are the DSL-generated full-grid kernels; the FFT
-// stays a library (cuFFT).
 void SSFM::step( bool variable_time_step ) {
     const LaunchShape shape = getLaunchParameters( system.p.N_c, system.p.N_r );
     auto& jit = dispatcher().jit();
@@ -45,14 +45,6 @@ void SSFM::step( bool variable_time_step ) {
         key.components = int( matrix.declaredStateComponents().size() );
         return key;
     };
-    // The SSFM kernels come from the system document, so their bindings are
-    // `in_<component>` / `out_<component>` over the declared state list. A
-    // component carrying an FFT scratch reads the spectrum and writes its
-    // spatial result; every other component (a reservoir) reads/writes its
-    // current<->buffer pair per stage. The input and output roles differ per
-    // stage: nonlinear reads the current reservoir and writes the advanced
-    // buffer; independent reads the advanced buffer and writes the current
-    // reservoir (the swap).
     auto ssfmBindings = [&]( BufferRole in_role, BufferRole out_role ) {
         KernelRuntime::MatrixBindings m;
         for ( const std::string& n : matrix.declaredStateComponents() ) {
@@ -68,8 +60,6 @@ void SSFM::step( bool variable_time_step ) {
                 m.emplace( StateBindings::in( n ), in_rv.binding( in_rv.getDevicePtr( 0 ), full ) );
                 m.emplace( StateBindings::out( n ), out_rv.binding( out_rv.getDevicePtr( 0 ), full ) );
             } else {
-                // Gated-off component: the kernel declares the accessor but the
-                // guard's #if removes every use, so a null placeholder is safe.
                 m.emplace( StateBindings::in( n ), DSL::SlangBuffer{ nullptr, full } );
                 m.emplace( StateBindings::out( n ), DSL::SlangBuffer{ nullptr, full } );
             }
@@ -81,8 +71,6 @@ void SSFM::step( bool variable_time_step ) {
     auto nonlinearBindings = [&]() { return ssfmBindings( BufferRole::Current, BufferRole::Buffer ); };
     auto independentBindings = [&]() { return ssfmBindings( BufferRole::Buffer, BufferRole::Current ); };
 
-    // Transform every declared FFT-capable component between its spatial state
-    // and its spectrum buffer.
     auto transformSpectra = [&]( FFTDirection dir ) {
         for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
             if ( !c.has_fft ) continue;
@@ -92,22 +80,17 @@ void SSFM::step( bool variable_time_step ) {
 
     transformSpectra( FFTDirection::forward );
     jit.launch( linearKey(), linearBindings(), 0, shape, "linear_half_step", 0, 0 );
-    // Transform back. WF now holds the half-stepped wavefunction.
     transformSpectra( FFTDirection::inverse );
 
     jit.launch( nonlinearKey(), nonlinearBindings(), 0, shape, "nonlinear_full_step", 0, 0 );
-    // WF now holds the nonlinearly evolved wavefunction.
 
     transformSpectra( FFTDirection::forward );
     jit.launch( linearKey(), linearBindings(), 0, shape, "linear_half_step", 0, 0 );
-    // Transform back. WF now holds the half-stepped wavefunction.
     transformSpectra( FFTDirection::inverse );
 
-    // Independent pulse / stochastic step (and reservoir swap)
     jit.launch( independentKey(), independentBindings(), 0, shape, "independent", 0, 0 );
-    // WF now holds the new result
 }
 
 REGISTER_SOLVER( "SSFM", SSFM, false, "Split Step Fourier Method" );
 
-} // namespace PHOENIX
+}

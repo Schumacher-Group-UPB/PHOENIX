@@ -1,9 +1,7 @@
-// The generic system-value store: access, derived-formula evaluation and the
-// noise-field (`& regen`) helpers that read it.
-//
-// Kept apart from system_registry.cpp (argv / envelope / guard plumbing) so a
-// host-only consumer — the registry test — can link the store without the
-// envelope and guard machinery.
+/**
+ * @file system_values.cpp
+ * @brief The system-value store, its derived-formula evaluation and regen helpers.
+ */
 
 #include <stdexcept>
 #include <string>
@@ -21,11 +19,20 @@ namespace PHOENIX {
 
 namespace {
 
+/**
+ * @brief True for the complex vector types.
+ * @param[in] t [DSL::VectorType] TODO
+ * @return [bool] TODO
+ */
 bool isComplexType( DSL::VectorType t ) {
     return t == DSL::VectorType::Complex64 || t == DSL::VectorType::Complex32;
 }
 
-// A numeric system value as a double (0 when absent or non-numeric).
+/**
+ * @brief @p v as a double; zero when it is absent or not numeric.
+ * @param[in] v [const ParamValue&] TODO
+ * @return [double] TODO
+ */
 double numericValue( const ParamValue& v ) {
     if ( const auto* r = std::get_if<Type::real>( &v ) ) return (double)*r;
     if ( const auto* i = std::get_if<int>( &v ) ) return (double)*i;
@@ -33,15 +40,18 @@ double numericValue( const ParamValue& v ) {
     return 0.0;
 }
 
-// The scale parameter named by a matrix's `& init random ... scale <param>`
-// layer, or nullptr when it names none.
+/**
+ * @brief Scale parameter named by the matrix's `& init random ... scale` layer.
+ * @param[in] m [const System::MatrixDecl&] TODO
+ * @return [const std::string*] nullptr when no random layer names one.
+ */
 const std::string* regenScaleParameter( const System::MatrixDecl& m ) {
     for ( const System::InitLayer& l : m.init )
         if ( l.kind == System::InitKind::Random && !l.scale.empty() ) return &l.scale;
     return nullptr;
 }
 
-} // namespace
+}
 
 ParamValue SystemParameters::systemValue( const std::string& name ) const {
     const auto it = system_values.find( name );
@@ -54,15 +64,10 @@ bool SystemParameters::hasSystemValue( const std::string& name ) const {
 }
 
 void SystemParameters::setSystemValue( const std::string& name, const ParamValue& v ) {
-    // Before the first evaluation the grid built-ins are unresolved; the argv
-    // constructor evaluates the formulas once everything is in place.
     if ( !derived_formulas_ready_ ) {
         system_values[name] = v;
         return;
     }
-    // Transactional: a value whose derived formulas cannot be evaluated (e.g. a
-    // division by a new zero turning a real formula complex) is rejected, and
-    // the previous base AND derived values are restored.
     std::unordered_map<std::string, ParamValue> previous = system_values;
     system_values[name] = v;
     try {
@@ -74,11 +79,8 @@ void SystemParameters::setSystemValue( const std::string& name, const ParamValue
 }
 
 ParamValue SystemParameters::resolveIdentifier( const std::string& name ) const {
-    // Built-ins first (grid geometry, time, constants); the parser rejects a
-    // declared parameter that would shadow one.
     if ( const System::BuiltinScalar* b = System::findBuiltinScalar( name ); b && b->get )
         return b->get( *this );
-    // Declared system parameters, including already-evaluated derived ones.
     const auto it = system_values.find( name );
     if ( it != system_values.end() ) return it->second;
     throw std::runtime_error( "unknown identifier '" + name + "'" );
@@ -93,8 +95,6 @@ void SystemParameters::evaluateDerivedFormulas() {
             throw std::runtime_error( "identifier '" + name + "' is a string, not a number" );
         return numericValue( v );
     };
-    // Declaration order: the parser guarantees a formula only references
-    // built-ins and EARLIER parameters, so one pass resolves every value.
     for ( const System::ParameterDecl& d : doc.params ) {
         if ( !d.derived_formula ) continue;
         try {
@@ -138,4 +138,4 @@ Type::real SystemParameters::regenScale( const std::string& matrix ) const {
     return scale ? (Type::real)numericValue( systemValue( *scale ) ) : Type::real( 1 );
 }
 
-} // namespace PHOENIX
+}
