@@ -10,6 +10,7 @@
     #include <iostream>
 
     #include "core/types.hpp"
+    #include "compute/device.hpp"
     #include "gui/phoenix_gui.hpp"
     #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
@@ -53,7 +54,15 @@ int run( SystemParameters& system, const ProjectDirective& project,
         boot.startThread();
 
     while ( running ) {
-        running = gui_window.update();
+        PHOENIX::Compute::Device::bindCurrentThread( system.backend, system.cuda_device );
+
+        try {
+            running = gui_window.update();
+        } catch ( const std::exception& e ) {
+            PHOENIX::print::error( std::string( "GUI frame failed: " ) + e.what(),
+                                   PHOENIX::print::Style::ColorText );
+            running = false;
+        }
 
         if ( system.disableRender && ( !boot.hasSolver() || boot.threadFinished() ) )
             break;

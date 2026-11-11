@@ -396,6 +396,7 @@ bool SimulationSession::initializeSolver() {
             system_.filehandler.useRunSubdirectory();
 
         Compute::Device::select( system_.backend, system_.cuda_device );
+        Compute::Device::bindCurrentThread( system_.backend, system_.cuda_device );
 
         TimeIt::clear();
         KernelCostStore::clear();
@@ -456,6 +457,7 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
     PHOENIX::SolverThreadState& st     = thread_state_;
 
     Compute::Device::select( system.backend, cuda_device );
+    Compute::Device::bindCurrentThread( system.backend, cuda_device );
 
     double complete_duration = 0.0;
 

@@ -33,6 +33,13 @@ namespace GuiMode {
  * @return [int] a process exit code.
  * @note In a build without SFML this forwards to Harness::runSimulation so the binary
  * still links and still runs.
+ * @note The frame loop binds the device to itself before every frame
+ * (Compute::Device::bindCurrentThread): the envelope/matrix reconcile paths compile and launch
+ * kernels from here, and CUDA's driver API only finds the context that is current on the
+ * calling thread. It is one cuCtxGetCurrent once the thread is bound.
+ * @note A frame that throws is reported and the loop stops, so the normal teardown below still
+ * halts and finishes the run. Letting the exception escape would unwind out of main and leave
+ * the run's output half written.
  * @note The symbol stays defined in every build so no dispatch site needs an #ifdef.
  */
 int run( SystemParameters& system, const ProjectDirective& project = {},

@@ -185,6 +185,25 @@ The worker also honours a pause request between steps and between output passes,
 not just at the top of a pass: a single pass can otherwise run for a whole output
 cadence and starve the handshake.
 
+### The device context is per thread, not per process
+
+CUDA's driver API (`cuModuleLoadData`, `cuLaunchKernel`, …) only acts on the
+context that is current on the **calling** thread, so a run spans three kinds of
+device threads: the solver thread, the JIT compile workers, and the GUI frame loop,
+which compiles and launches from
+`refreshGuardsAndReconcile()`/`reinitializeEnvelopeMatrices()` when a guard flip,
+a snapshot restore or an envelope edit reallocates a matrix. Each one calls
+`Compute::Device::bindCurrentThread(backend, device)` before its first device call;
+the frame loop calls it once per frame, which is one `cuCtxGetCurrent` when the
+thread is already bound.
+
+`backend/cuda/primary_context.hpp` retains that context once per device for the
+process lifetime. Neither the runtime API's lazy creation nor its per-thread
+current context is enough on its own: a context that only one thread ever
+referenced dies when that thread exits, which is why a session built on the GUI's
+short-lived launch thread used to leave the frame loop with an
+`invalid device context`.
+
 ## Destruction order
 
 `dispatcher_` is declared **first** among the device-owning members, so reverse

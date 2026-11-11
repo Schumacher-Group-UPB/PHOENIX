@@ -764,6 +764,13 @@ class KernelRuntime {
      * @return [std::string] TODO
      */
     std::string compileNote( const Key& key, bool baked ) const;
+    /**
+     * @brief The calling thread's id as a short string, for `--jit verbose` compile notes.
+     * The notes are the quickest way to tell a compile on the solver thread from one on a worker
+     * or on the GUI frame loop, which is what a context-binding bug looks like from the outside.
+     * @return [std::string] TODO
+     */
+    static std::string compileThreadLabel();
 
     /**
      * @brief Resolve (compiling on miss) the installed kernel for `key`. Both this

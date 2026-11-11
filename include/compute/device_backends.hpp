@@ -40,6 +40,13 @@ int  cudaSelected( int hint_index );
  * @param[in] hint_index [int] TODO
  */
 void cudaSelect( int hint_index );
+/**
+ * @brief Retains the device's primary context and makes it current on the calling thread.
+ * @param[in] hint_index [int] Device index, or a negative value for the runtime's current device.
+ * @note The retain is what keeps the context alive independently of the thread that created it;
+ * see backend/cuda/primary_context.hpp.
+ */
+void cudaBindCurrentThread( int hint_index );
 #endif
 
 #ifdef PHOENIX_BACKEND_VULKAN
@@ -68,6 +75,11 @@ int  vulkanSelected( int hint_index );
  * @param[in] hint_index [int] TODO
  */
 void vulkanSelect( int hint_index );
+/**
+ * @brief No-op; a Vulkan device belongs to its context, not to the calling thread.
+ * @param[in] hint_index [int] TODO
+ */
+void vulkanBindCurrentThread( int hint_index );
 #endif
 
 }

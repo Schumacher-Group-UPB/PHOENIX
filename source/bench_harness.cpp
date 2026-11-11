@@ -177,6 +177,7 @@ PassResult runPass( const std::vector<std::string>& tokens, const SystemParamete
 
         SystemParameters system( (int)argv.size(), argv.data() );
         Compute::Device::select( system.backend, system.cuda_device );
+        Compute::Device::bindCurrentThread( system.backend, system.cuda_device );
 
         TimeIt::clear();
         KernelCostStore::clear();

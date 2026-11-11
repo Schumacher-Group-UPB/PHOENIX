@@ -1,5 +1,8 @@
 # Update Log
 
+## 2026-11-11
+* **Fix**: A run launched from the GUI died with `cuModuleLoadData: invalid device context`. The CUDA primary context was created on the GUI's short-lived launch thread and died with it, and the frame loop — which compiles and launches from the envelope/matrix reconcile paths — never bound a context at all. `backend/cuda/primary_context.hpp` now retains the context per device for the process lifetime and `Compute::Device::bindCurrentThread()` binds it on the solver thread, the JIT workers and the GUI frame loop before their first device call; `--jit verbose` notes the compiling thread id. A frame that throws is now reported and torn down normally instead of unwinding out of `main`. See [solver](architecture/solver.md#the-device-context-is-per-thread-not-per-process).
+
 ## 2026-11-10
 * **Create**: Established the OKF bundle, the [documentation standard](conventions/documentation.md), the `Doxyfile`, and the `docs` workflow.
 * **Create**: `tools/cpp_lex.py`, `tools/doc_verify.py`, and `tools/doc_lint.py` — the comment-aware lexer and the two gates used while migrating the sources.

@@ -8,6 +8,7 @@
 #include "backend/cuda/kernel_runtime_cuda.hpp"
 
 #include "backend/cuda/cuda_availability.hpp"
+#include "backend/cuda/primary_context.hpp"
 #include "backend/cuda/ptx_opcount.hpp"
 
 #include <cstdio>
@@ -120,6 +121,7 @@ std::string resolveNvdisasm() {
 
 KernelRuntimeCUDA::KernelRuntimeCUDA( Solver& solver, Dispatcher& dispatcher )
     : KernelRuntime( solver, dispatcher ) {
+    CUDA::bindCurrentThread( int( solver.system.cuda_device ) );
     startWorkers();
 }
 
@@ -152,8 +154,7 @@ void KernelRuntimeCUDA::probeToolchain( DSL::JitToolchain& tool ) {
 }
 
 void KernelRuntimeCUDA::bindWorkerThread() {
-    cudaSetDevice( device_ );
-    cudaFree( nullptr );
+    CUDA::bindCurrentThread( device_ );
 }
 
 auto KernelRuntimeCUDA::compileProgram( const DSL::DslKernel& meta, const DSL::JitToolchain& tool, bool want_asm )

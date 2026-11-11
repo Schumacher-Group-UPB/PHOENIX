@@ -14,6 +14,7 @@
 #include <sstream>
 
 #include "backend/cuda/cuda_availability.hpp"
+#include "backend/cuda/primary_context.hpp"
 
 #include <cuda_runtime.h>
 
@@ -102,6 +103,11 @@ int cudaSelected( int hint_index ) {
 void cudaSelect( int hint_index ) {
     if ( !CUDA::runtimeAvailable() ) return;
     if ( hint_index >= 0 ) cudaSetDevice( hint_index );
+}
+
+void cudaBindCurrentThread( int hint_index ) {
+    if ( !CUDA::runtimeAvailable() ) return;
+    PHOENIX::CUDA::bindCurrentThread( hint_index );
 }
 
 }

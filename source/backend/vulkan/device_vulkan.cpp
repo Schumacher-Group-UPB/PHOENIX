@@ -49,6 +49,10 @@ void vulkanSelect( int hint_index ) {
     (void)hint_index;
 }
 
+void vulkanBindCurrentThread( int hint_index ) {
+    (void)hint_index;
+}
+
 }
 
 #endif

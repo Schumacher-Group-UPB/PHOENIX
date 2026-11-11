@@ -57,6 +57,9 @@ class KernelRuntimeCUDA final : public KernelRuntime {
    public:
     /**
      * @brief Constructs the runtime for @p solver; @p dispatcher must outlive it.
+     * Retains the primary context of the configured device before any worker exists, so the
+     * workers, the solver thread and the GUI frame loop all bind to one handle that outlives the
+     * thread that happened to create it (see backend/cuda/primary_context.hpp).
      * @param[in,out] solver [Solver&] TODO
      * @param[in,out] dispatcher [Dispatcher&] TODO
      */
@@ -78,8 +81,10 @@ class KernelRuntimeCUDA final : public KernelRuntime {
      */
     void probeToolchain( DSL::JitToolchain& tool ) override;
     /**
-     * @brief Makes the tuned device and its primary context current on the calling worker thread.
-     * @note cuModuleLoadData needs the primary context, which the free call initializes.
+     * @brief Makes the tuned device and its retained primary context current on the calling worker.
+     * @note cuModuleLoadData needs the primary context to be current on the calling thread; see
+     * backend/cuda/primary_context.hpp for why it is retained process-wide instead of inherited
+     * from whichever thread happened to create it.
      */
     void bindWorkerThread() override;
     /**
@@ -100,7 +105,7 @@ class KernelRuntimeCUDA final : public KernelRuntime {
                                    bool want_asm = false ) override;
 
    private:
-    int device_ = 0; ///< the workers' cudaSetDevice target (primary context)
+    int device_ = 0; ///< the workers' bind target (the retained primary context of this device)
 };
 
 }

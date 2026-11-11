@@ -40,6 +40,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <system_error>
+#include <thread>
 
 #include "backend/dispatcher.hpp"
 #include "backend/reduce_types.hpp"
@@ -1122,7 +1123,9 @@ KernelRuntime::CompiledKernel& KernelRuntime::compileInline( const Key& key, Emi
     CompileOutcome res = compileProgram( em.meta, toolchain_, want_asm );
     printNote( compileNote( key, system.bake_parameters )
                + ( res.from_cache ? " [loaded from cache]" : "" )
-               + ( system.jit.verbose ? " " + std::to_string( msSince( started ) ) + " ms" : "" ) );
+               + ( system.jit.verbose ? " " + std::to_string( msSince( started ) ) + " ms on thread "
+                                            + compileThreadLabel()
+                                      : "" ) );
     if ( want_cuda && !res.from_cache )
         dumpKernelCuda( key, em.meta, res.aux_source );
     else if ( want_cuda && res.from_cache )
@@ -1326,7 +1329,9 @@ void KernelRuntime::workerMain( DSL::JitToolchain tool ) {
             auto ck = makeCompiledKernel( req.full_key, std::move( req.meta ), std::move( res.program ), res.cost );
             std::string note = compileNote( req.key, req.baked )
                                + ( res.from_cache ? " [loaded from cache]" : "" )
-                               + ( req.verbose ? " " + std::to_string( elapsed_ms ) + " ms" : "" );
+                               + ( req.verbose ? " " + std::to_string( elapsed_ms ) + " ms on thread "
+                                                     + compileThreadLabel()
+                                               : "" );
             {
                 std::lock_guard<std::mutex> lk( async_mutex_ );
                 async_inflight_.erase( req.full_key );
@@ -1348,6 +1353,12 @@ std::string KernelRuntime::compileNote( const Key& key, bool baked ) const {
     note << "JIT compiled " << familyName( key.family ) << " (stage " << key.stage
          << ", baked=" << ( baked ? "yes" : "no" ) << ")";
     return note.str();
+}
+
+std::string KernelRuntime::compileThreadLabel() {
+    std::ostringstream os;
+    os << std::this_thread::get_id();
+    return os.str();
 }
 
 std::string KernelRuntime::debugDumpDir() const {

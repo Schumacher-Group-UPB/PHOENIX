@@ -61,4 +61,17 @@ int selected( const std::string& backend, int hint_index );
  */
 void select( const std::string& backend, int hint_index );
 
+/**
+ * @brief Binds the selected device to the calling thread, so that backend-driver calls work there.
+ * @param[in] backend [const std::string&] TODO
+ * @param[in] hint_index [int] Device index, or a negative value for the backend's current device.
+ * @note select() is per process and mostly just records a choice; this is the per-thread half.
+ * CUDA's driver API (cuModuleLoadData, cuLaunchKernel, ...) only acts on the context that is
+ * current on the calling thread, so every thread that compiles or launches — the solver thread,
+ * the JIT compile workers and the GUI frame loop — calls this before its first device call.
+ * Idempotent and cheap once a thread is bound, so a frame loop may call it every frame. Vulkan
+ * and unknown backends are no-ops: their device is owned by the context, not by the thread.
+ */
+void bindCurrentThread( const std::string& backend, int hint_index );
+
 }

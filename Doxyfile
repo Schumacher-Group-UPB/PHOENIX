@@ -5,6 +5,7 @@
 
 PROJECT_NAME           = PHOENIX
 PROJECT_BRIEF          = "Solver for the nonlinear 2D Schrodinger equation"
+PROJECT_LOGO           = resources/logo.png height=55px
 OUTPUT_DIRECTORY       = build/doxygen
 CREATE_SUBDIRS         = NO
 ALLOW_UNICODE_NAMES    = YES

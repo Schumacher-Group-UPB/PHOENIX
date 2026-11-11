@@ -56,4 +56,15 @@ void select( const std::string& backend, int hint_index ) {
     (void)hint_index;
 }
 
+void bindCurrentThread( const std::string& backend, int hint_index ) {
+#ifdef PHOENIX_BACKEND_CUDA
+    if ( backend == "cuda" ) { Backends::cudaBindCurrentThread( hint_index ); return; }
+#endif
+#ifdef PHOENIX_BACKEND_VULKAN
+    if ( backend == "vulkan" ) { Backends::vulkanBindCurrentThread( hint_index ); return; }
+#endif
+    (void)backend;
+    (void)hint_index;
+}
+
 }
