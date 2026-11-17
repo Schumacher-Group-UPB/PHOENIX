@@ -28,6 +28,9 @@ examples = ["matplotlib>=3.6", "scipy>=1.9"]
 dev = ["pytest>=7", "pytest-cov", "ruff", "build", "twine"]
 notebook = ["jupyterlab", "ipykernel", "matplotlib>=3.6", "scipy>=1.9"]
 
+[project.scripts]
+pyphoenix = "pyphoenix.__main__:main"
+
 [project.urls]
 "Homepage" = "https://github.com/Schumacher-Group-UPB/PHOENIX"
 

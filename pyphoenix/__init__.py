@@ -35,6 +35,13 @@ from pyphoenix.io import (
     save_matrix,
 )
 from pyphoenix.results import Result, Results, is_complete, results
+from pyphoenix.container import (
+    Capabilities,
+    ContainerError,
+    image_reference,
+    probe,
+    pull,
+)
 from pyphoenix.runner import (
     Batch,
     PhoenixError,
@@ -68,4 +75,9 @@ __all__ = [
     "read_matrix",
     "load_table",
     "load_analysis",
+    "Capabilities",
+    "ContainerError",
+    "image_reference",
+    "probe",
+    "pull",
 ]

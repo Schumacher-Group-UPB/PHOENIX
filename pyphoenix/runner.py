@@ -38,7 +38,10 @@ from pathlib import Path
 from typing import Callable, Iterable, Iterator, Optional, Sequence, Union
 
 from pyphoenix._version import __version__
-from pyphoenix.binary import find_binary
+from pyphoenix.binary import BinaryNotFoundError, find_binary
+
+_RUNTIME_ENV = "PHOENIX_RUNTIME"
+_WINDOWS_ABSOLUTE = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\)")
 
 __all__ = [
     "run",
@@ -247,6 +250,81 @@ def _resolve_binary(binary, directory) -> str:
     if candidate.is_dir():
         return find_binary(directory=candidate)
     return find_binary(path=candidate)
+
+
+def _requested_backend(args: Sequence[str]) -> Optional[str]:
+    """Value of ``--backend`` in *args*, if the caller passed one."""
+    for index, token in enumerate(args):
+        if token == "--backend" and index + 1 < len(args):
+            return str(args[index + 1])
+        if token.startswith("--backend="):
+            return token.split("=", 1)[1]
+    return None
+
+
+@dataclass(frozen=True)
+class _ContainerLaunch:
+    """Everything needed to run one PHOENIX invocation in a container."""
+
+    workspace: Path
+    args: list[str]
+    argv: list[str]
+    reference: str
+    digest: str
+
+
+def _container_launch(
+    args: Sequence[str],
+    *,
+    path: Optional[PathLike],
+    cwd: Optional[PathLike],
+    image: Optional[str],
+    pull: bool,
+    env: Optional[dict],
+) -> _ContainerLaunch:
+    """Resolve an image and turn *args* into a ``docker run`` invocation.
+
+    *args* must already be :func:`_prepare_args` output (``-headless`` and
+    ``--output type npy`` applied).  ``--path`` is stripped and re-appended
+    pointing at the container mount, so the host workspace is always where
+    PHOENIX writes.  On a Windows host any other absolute host path cannot be
+    mounted, so it is rejected loudly rather than silently resolving to a
+    different file inside the container.
+    """
+    from pyphoenix import container  # imported lazily: only the container path needs it
+
+    if path is None:
+        # The user may have passed --path inside the argument list instead of
+        # path=...; the workspace mount has to follow it either way.
+        path = _path_from_args(list(args), cwd)
+    workspace = container.host_workspace(path, cwd)
+    workspace.mkdir(parents=True, exist_ok=True)
+
+    cleaned = _strip_flag(list(args), ("--path", "--workspace", "--outputPath"))
+    if os.name == "nt":
+        offending = [token for token in cleaned if _WINDOWS_ABSOLUTE.match(token)]
+        if offending:
+            raise ValueError(
+                "a container run cannot see absolute Windows paths (%s). Use path=... "
+                "for the workspace and refer to inputs by paths relative to it."
+                % ", ".join(offending)
+            )
+
+    launch = container.prepare_launch(
+        backend=_requested_backend(cleaned),
+        image=image,
+        pull_if_missing=pull,
+        workspace=workspace,
+        env=env,
+    )
+    prepared = [*cleaned, "--path", launch.container_workspace]
+    return _ContainerLaunch(
+        workspace=workspace,
+        args=prepared,
+        argv=launch.argv(prepared),
+        reference=launch.reference,
+        digest=launch.digest,
+    )
 
 
 def _slangc_beside(binary: str) -> Optional[str]:
@@ -480,6 +558,9 @@ def run(
     record: bool = True,
     clean: bool = False,
     gui: bool = False,
+    runtime: str = "auto",
+    image: Optional[str] = None,
+    pull: bool = False,
 ) -> Run:
     """Launch PHOENIX with a regular command-line argument list.
 
@@ -507,19 +588,59 @@ def run(
     changed: PHOENIX overwrites the files it writes but leaves files from the
     previous configuration behind (notably stale history frames).
     """
-    executable = _resolve_binary(binary, directory)
-    prepared = _prepare_args(args, path, gui=gui)
-    output_path = _path_from_args(prepared, cwd)
-    command = [executable, *prepared]
+    mode = (runtime or os.environ.get(_RUNTIME_ENV) or "auto").lower()
+    if mode not in ("auto", "native", "docker"):
+        raise ValueError("runtime must be 'auto', 'native' or 'docker', not %r" % runtime)
+
+    executable: Optional[str] = None
+    if mode != "docker":
+        try:
+            executable = _resolve_binary(binary, directory)
+        except BinaryNotFoundError:
+            if mode == "native":
+                raise
+
+    launcher = None
+    if executable is not None:
+        prepared = _prepare_args(args, path, gui=gui)
+        output_path = _path_from_args(prepared, cwd)
+        command = [executable, *prepared]
+    else:
+        # No local executable (or runtime="docker"): run the container image.
+        if gui:
+            raise ValueError(
+                "a GUI run inside a container needs a display server, which pyphoenix "
+                "does not set up yet. Use runtime='native' for the GUI, or run headless."
+            )
+        launcher = _container_launch(
+            _prepare_args(args, None, gui=gui),
+            path=path,
+            cwd=cwd,
+            image=image,
+            pull=pull,
+            env=env,
+        )
+        prepared = launcher.args
+        output_path = str(launcher.workspace)
+        command = launcher.argv
 
     if clean:
         shutil.rmtree(output_path, ignore_errors=True)
+        if launcher is not None:
+            # The bind-mount source must exist before `docker run`.
+            Path(output_path).mkdir(parents=True, exist_ok=True)
 
     sidecar = None
     started = 0.0
     if record:
         started = time.monotonic()
-        sidecar = _sidecar(prepared, command, executable, cwd, output_path)
+        sidecar = _sidecar(
+            prepared, command, executable or (launcher.reference if launcher else ""), cwd, output_path
+        )
+        if launcher is not None:
+            sidecar.update(runtime="docker", image=launcher.reference, image_digest=launcher.digest)
+        else:
+            sidecar.update(runtime="native")
         if not gui:
             _write_sidecar(output_path, sidecar)
 
