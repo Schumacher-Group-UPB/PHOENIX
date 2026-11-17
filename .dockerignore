@@ -1,0 +1,41 @@
+# Docker build context filter.
+#
+# The repository is ~25 GB of results, examples and prebuilt binaries; none of it
+# is needed to compile PHOENIX. Everything the build reads is listed at the bottom.
+
+# version control / editors / agent state
+.git
+.gitattributes
+.github
+.vscode
+.claude
+.opencode
+
+# build trees and caches
+build
+build_*
+build-aux
+**/CMakeCache.txt
+**/CMakeFiles
+*.pdb
+*.obj
+*.o
+.pytest_cache
+.ruff_cache
+__pycache__
+*.egg-info
+
+# outputs, datasets, examples, prebuilt binaries
+bin
+data
+output
+examples
+bench
+baselines
+
+# not part of the C++ build
+pyphoenix
+tests
+tools
+okf
+docs

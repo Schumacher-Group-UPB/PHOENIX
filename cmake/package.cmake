@@ -42,4 +42,35 @@ elseif(TARGET slang-glsl-module)
     install(FILES "$<TARGET_FILE:slang-glsl-module>" DESTINATION "${_phx_lib_dir}" COMPONENT ${_phx_component})
 endif()
 
+# The SPIR-V back end (slang-glslang). This is NOT optional for a Vulkan build:
+# without it `slangc -target spirv` fails with
+#   error[E00100]: failed to load downstream compiler 'spirv-opt'
+# Slang's own target only exists when SLANG_ENABLE_SLANG_GLSLANG is ON, which
+# cmake/dsl.cmake pins OFF (Slang's vendored glslang defines the same CMake
+# targets as the glslang cmake/vulkan.cmake fetches for VkFFT). Hosts that take
+# the module from the matching official Slang release point this variable at it;
+# it lands beside the other Slang libraries with its release filename intact,
+# because slangc resolves the module by its versioned name on Linux.
+set(PHOENIX_SLANG_GLSLANG_MODULE "" CACHE FILEPATH
+    "Path to the slang-glslang module (SPIR-V back end) to ship in the bundle. \
+Leave empty when the source build produced the slang-glslang target.")
+if(PHOENIX_SLANG_GLSLANG_MODULE)
+    # Absolute or repo-relative; CI passes a repo-relative path because a native
+    # CMake on Windows cannot read the /d/a/... form Git Bash produces.
+    get_filename_component(_phx_slang_module "${PHOENIX_SLANG_GLSLANG_MODULE}" ABSOLUTE
+                           BASE_DIR "${PROJECT_SOURCE_DIR}")
+    if(NOT EXISTS "${_phx_slang_module}")
+        message(FATAL_ERROR
+            "PHOENIX_SLANG_GLSLANG_MODULE is set to '${PHOENIX_SLANG_GLSLANG_MODULE}' "
+            "(resolved to '${_phx_slang_module}'), which does not exist.")
+    endif()
+    if(TARGET slang-glslang)
+        message(WARNING
+            "PHOENIX_SLANG_GLSLANG_MODULE is set, but this build produced its own "
+            "slang-glslang target. Both will be installed; remove the variable if the "
+            "target already exists.")
+    endif()
+    install(FILES "${_phx_slang_module}" DESTINATION "${_phx_lib_dir}" COMPONENT ${_phx_component})
+endif()
+
 install(FILES "${PROJECT_SOURCE_DIR}/cmake/packaging/REQUIREMENTS.md" DESTINATION "." COMPONENT ${_phx_component})

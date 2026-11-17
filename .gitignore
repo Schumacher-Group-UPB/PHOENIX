@@ -16,6 +16,7 @@ data
 *.tar
 *.exe
 build_*
+build-aux
 .ipynb_checkpoints
 __pycache__
 tmp_*

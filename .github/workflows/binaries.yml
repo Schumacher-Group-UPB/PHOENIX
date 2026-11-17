@@ -115,13 +115,65 @@ jobs:
       # between a CUDA (`-T cuda=12.8`) and a Vulkan-only configuration fails with
       # "generator toolset: cuda=12.8 does not match the toolset used previously",
       # and a bare `deps-<os>-` restore-key happily crosses that boundary.
+      #
+      # `build/fftw` is cached as well: no runner installs libfftw3-dev, so
+      # cmake/fftw.cmake downloads the release tarball and compiles FFTW twice
+      # (double + float) on every uncached run.
       - name: Cache fetched dependencies
         uses: actions/cache@v6
         with:
-          path: build/_deps
+          path: |
+            build/_deps
+            build/fftw
           key: deps-${{ matrix.os }}-${{ matrix.name }}-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}
           restore-keys: |
             deps-${{ matrix.os }}-${{ matrix.name }}-
+
+      # The from-source Slang build cannot ship the SPIR-V back end: slangc needs
+      # the `slang-glslang` module, and cmake/dsl.cmake pins
+      # SLANG_ENABLE_SLANG_GLSLANG to OFF because Slang's vendored glslang
+      # defines the same CMake targets as the glslang cmake/vulkan.cmake fetches
+      # for VkFFT. Without the module every Vulkan run dies at the first kernel:
+      #   error[E00100]: failed to load downstream compiler 'spirv-opt'
+      # So take exactly that module from the official release of the SAME tag the
+      # source build used (SLANG_GIT_TAG in cmake/dsl.cmake) and hand its path to
+      # cmake/package.cmake, which installs it beside the other Slang libraries.
+      #
+      # This is what makes the archive standalone: a user machine needs no Vulkan
+      # SDK and no Slang installation, only the GPU driver.
+      - name: Fetch the Slang SPIR-V back end
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$(sed -n 's/^set(SLANG_GIT_TAG[[:space:]]*"\(v[0-9][0-9.]*\)".*/\1/p' cmake/dsl.cmake | head -n 1)"
+          test -n "${tag}"
+          version="${tag#v}"
+          if [ "${OS_KIND}" = "windows" ]; then
+            asset="slang-${version}-windows-x86_64.zip"
+            member="bin/slang-glslang.dll"
+          else
+            asset="slang-${version}-linux-x86_64.tar.gz"
+            member="lib/libslang-glslang-${version}.so"
+          fi
+          mkdir -p build-aux
+          curl -fsSL -o "build-aux/${asset}" \
+            "https://github.com/shader-slang/slang/releases/download/${tag}/${asset}"
+          # GNU tar on the Linux runner cannot read .zip, so each platform uses a
+          # tool the runner is already known to have: bsdtar-free GNU tar for the
+          # tarball, 7z for the zip (this workflow already requires 7z when it
+          # packages the Windows artifact).
+          if [ "${OS_KIND}" = "windows" ]; then
+            7z x -y -o"build-aux" "build-aux/${asset}" "${member}" > /dev/null
+          else
+            tar -xf "build-aux/${asset}" -C build-aux "${member}"
+          fi
+          rm -f "build-aux/${asset}"
+          test -f "build-aux/${member}"
+          # Repo-relative with forward slashes: native CMake on the Windows runner
+          # cannot read Git Bash's /d/a/... form. package.cmake resolves it
+          # against ${PROJECT_SOURCE_DIR}.
+          echo "SLANG_MODULE=build-aux/${member}" >> "$GITHUB_ENV"
+          echo "Bundling ${member} from Slang ${tag}"
 
       - name: Configure
         shell: bash
@@ -135,6 +187,7 @@ jobs:
             -DPHOENIX_BACKEND_CUDA="${CUDA_FLAG}"
             -DPHOENIX_BACKEND_VULKAN="${VULKAN_FLAG}"
             -DPHOENIX_EXE_SUFFIX="_${NAME}"
+            -DPHOENIX_SLANG_GLSLANG_MODULE="${SLANG_MODULE}"
           )
           if [ "${OS_KIND}" = "windows" ]; then
             toolset=()
@@ -189,6 +242,14 @@ jobs:
             find stage -maxdepth 2 -type f | sort
             exit 1
           fi
+          # The SPIR-V back end is what makes a Vulkan build standalone. Its name
+          # is versioned on Linux (libslang-glslang-<version>.so) and plain on
+          # Windows (slang-glslang.dll), so match the family, not the exact name.
+          if ! find stage -maxdepth 2 -type f -iname '*slang-glslang*' | grep -q .; then
+            echo "::error::no SPIR-V back end (slang-glslang) in the bundle: every Vulkan run would fail with 'failed to load downstream compiler spirv-opt'"
+            find stage -maxdepth 2 -type f | sort
+            exit 1
+          fi
           # ... and it must actually load: on Linux a missing SONAME symlink only
           # surfaces as "error while loading shared libraries".
           if [ "${OS_KIND}" != "windows" ]; then
@@ -206,6 +267,28 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # A --help-only smoke test passes even when the SPIR-V back end is
+          # missing, which is exactly how the absent slang-glslang module shipped
+          # unnoticed. Compile a real shader with the bundled toolchain instead:
+          # this is the same call PHOENIX makes for every Vulkan kernel.
+          mkdir -p build/smoke
+          printf '%s\n' \
+            '[shader("compute")]' \
+            '[numthreads(1, 1, 1)]' \
+            'void computeMain(uniform RWStructuredBuffer<float> outBuf) { outBuf[0] = 1.0; }' \
+            > build/smoke/probe.slang
+          if [ "${OS_KIND}" = "windows" ]; then
+            bundled_slangc="stage/slangc.exe"
+          else
+            bundled_slangc="stage/bin/slangc"
+          fi
+          "${bundled_slangc}" -target spirv -o build/smoke/probe.spv build/smoke/probe.slang
+          if [ ! -s build/smoke/probe.spv ]; then
+            echo "::error::the bundled slangc produced no SPIR-V"
+            exit 1
+          fi
+          echo "bundled slangc emitted $(wc -c < build/smoke/probe.spv) bytes of SPIR-V"
+
           if [ "${OS_KIND}" = "windows" ]; then
             "./stage/PHOENIX_GUI_${NAME}.exe" --help > /dev/null
             exit 0
