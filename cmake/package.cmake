@@ -73,4 +73,4 @@ if(PHOENIX_SLANG_GLSLANG_MODULE)
     install(FILES "${_phx_slang_module}" DESTINATION "${_phx_lib_dir}" COMPONENT ${_phx_component})
 endif()
 
-install(FILES "${PROJECT_SOURCE_DIR}/cmake/packaging/REQUIREMENTS.md" DESTINATION "." COMPONENT ${_phx_component})
+install(FILES "${PROJECT_SOURCE_DIR}/cmake/packaging/REQUIREMENTS.txt" DESTINATION "." COMPONENT ${_phx_component})

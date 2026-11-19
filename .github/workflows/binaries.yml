@@ -227,7 +227,7 @@ jobs:
             exe="stage/bin/PHOENIX_GUI_${NAME}"
             slangc="stage/bin/slangc"
           fi
-          for f in "${exe}" "${slangc}" stage/REQUIREMENTS.md; do
+          for f in "${exe}" "${slangc}" stage/REQUIREMENTS.txt; do
             if [ ! -f "$f" ]; then
               echo "::error::missing from release bundle: $f"
               find stage -maxdepth 2 -type f | sort

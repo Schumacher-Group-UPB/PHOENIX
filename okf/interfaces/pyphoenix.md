@@ -47,6 +47,49 @@ Search order: an explicit `path=`/`binary=`, then the current directory and
 `./bin`, then `directory=` and its `bin` subdirectory, then `PHOENIX_PATH` (a file
 or a directory). `BinaryNotFoundError` is raised when nothing is found.
 
+## Containers
+
+When no executable is found - or when a container is asked for explicitly -
+`px.run` runs the solver from an image instead of a process on this machine.
+
+```python
+run = px.run(["--system", "gpscalar", "--N", 256, 256, "--time", 10],
+             path="results", runtime="docker", image="phoenix:vulkan")
+```
+
+`run(..., runtime="auto", image=None, pull=False)` extends the signature above:
+
+| Argument | Meaning |
+| --- | --- |
+| `runtime` | `auto` (default): local executable if one is found, otherwise a container image; `native`: executable only; `docker`: container only |
+| `image` | Image reference used verbatim, e.g. a locally built `phoenix:vulkan`; replaces the registry default |
+| `pull` | Pull the image when it is missing instead of raising |
+
+A local executable always wins under `runtime="auto"`, whatever image is present.
+Batch mode (`px.run_batch`) is native only.
+
+`PHOENIX_RUNTIME`, `PHOENIX_IMAGE`, `PHOENIX_IMAGE_REPOSITORY`,
+`PHOENIX_IMAGE_TAG` and `PHOENIX_CUDA_LANE` override the same choices from the
+environment. The default lanes are `ghcr.io/davidsteinmeyer/phoenix_new:latest-vulkan`
+and `:latest-cuda13.3`; a version tag substitutes for `latest`.
+
+| Call | Returns |
+| --- | --- |
+| `px.probe(reference, refresh=False)` | `Capabilities` for that image on this host: `devices`, `gpu_devices`, `software_only`, `describe()` |
+| `px.image_reference(variant, tag=None, repository=None)` | The reference a lane resolves to |
+| `px.pull(reference)` | Pulls and returns the digest |
+
+`px.probe` runs the image's own `--list-devices json`, which starts the binary and
+exits without compiling, and caches the answer per image digest under
+`~/.cache/pyphoenix/containers/`. `px.probe("phoenix:vulkan").software_only` is
+therefore `True` on a host whose only device is lavapipe.
+
+The workspace is bind-mounted and becomes the container's working directory: on
+POSIX hosts at its own absolute path, on Windows at `/work` with `--path`
+rewritten. `pyphoenix.json` then records `runtime`, `image`, `image_digest` and
+the rewritten argv. [Container](/build/container.md) documents the lanes,
+`pyphoenix doctor`, `pyphoenix images` and which host can reach which device.
+
 ## Launching
 
 ```python

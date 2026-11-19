@@ -58,6 +58,24 @@ px.run(["--headless", "--system", "gpscalar", "--N", 256, 256, "--L", 20, 20,
 psi = px.results("results").latest().load("psi")
 ```
 
+## Container
+
+Two lanes are built from the single `Dockerfile` - a slim Vulkan one that needs
+no CUDA toolkit, and a CUDA 13.3 + Vulkan one that reaches an NVIDIA GPU:
+
+```bash
+docker build --target runtime-vulkan -t phoenix:vulkan .
+mkdir -p out
+docker run --rm -v "$PWD/out:/work/out" phoenix:vulkan -headless \
+  --system gpscalar --N 256 256 --L 40 40 --time 100 --path /work/out
+```
+
+`pyphoenix` uses a local executable when it finds one and falls back to an image
+otherwise: `python -m pyphoenix doctor` reports what would run, and
+`python -m pyphoenix images pull` fetches the published lanes. Which host can
+reach which device, the image sizes, and the exact `docker run` lines are in
+[the container guide](okf/build/container.md).
+
 ## Citation
 
 J. Wingenbach, D. Bauch, X. Ma, R. Schade, C. Plessl, and S. Schumacher.

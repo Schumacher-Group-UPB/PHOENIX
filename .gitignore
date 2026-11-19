@@ -15,15 +15,18 @@ data
 *.zip
 *.tar
 *.exe
-build_*
-build-aux
+# Build trees and outputs. Anchored to the repository root on purpose: a bare
+# `build` also matches the knowledge-base directory okf/build/, which silently
+# kept the whole Build section out of version control.
+/build
+/build_*
+/build-aux
 .ipynb_checkpoints
 __pycache__
 tmp_*
 bin/
 *-info
 *.swp
-build
 .opencode
 
 # Build artefacts and run outputs that kept showing up untracked

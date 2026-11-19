@@ -1,5 +1,10 @@
 # Update Log
 
+## 2026-11-19
+* **Update**: [Container](/build/container.md) rewritten for the current image: one `Dockerfile` with a `runtime-vulkan` lane (`PHOENIX_GUI_vulkan`, 807 MB, no CUDA toolkit) and a `runtime-cuda` lane (`PHOENIX_GUI_cuda_vulkan`, 4.6 GB on the CUDA 13.3 runtime base), both built in one shared stage. The entrypoint is the executable, the host workspace is mounted as the working directory, and the per-host device matrix (including the absence of a Vulkan ICD under Docker Desktop on Windows) is tabulated.
+* **Update**: [pyphoenix](/interfaces/pyphoenix.md) documents the container launcher: `runtime`, `image` and `pull` on `run()`, the `PHOENIX_*` overrides, `px.probe`, the lane naming and the rewritten `pyphoenix.json` fields.
+* **Create**: `.github/workflows/containers.yml` builds and publishes both lanes to the GitHub Container Registry on a version tag or manual dispatch.
+
 ## 2026-11-11
 * **Fix**: A run launched from the GUI died with `cuModuleLoadData: invalid device context`. The CUDA primary context was created on the GUI's short-lived launch thread and died with it, and the frame loop — which compiles and launches from the envelope/matrix reconcile paths — never bound a context at all. `backend/cuda/primary_context.hpp` now retains the context per device for the process lifetime and `Compute::Device::bindCurrentThread()` binds it on the solver thread, the JIT workers and the GUI frame loop before their first device call; `--jit verbose` notes the compiling thread id. A frame that throws is now reported and torn down normally instead of unwinding out of `main`. See [solver](architecture/solver.md#the-device-context-is-per-thread-not-per-process).
 
