@@ -11,6 +11,7 @@
 #include <vector>
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <bit>
 #include <string>
 #include <unordered_map>
@@ -161,6 +162,7 @@ class SystemParameters {
     std::string iterator;         ///< Selected time-stepping iterator.
     ExecutionMode execution_mode = ExecutionMode::Fused; ///< Execution strategy for the selected scheme. @note Defaults to `Fused`: for a fixed-step scheme the whole plan runs as one tiled kernel per subgrid, roughly four field passes per step instead of twenty-three. It degrades silently to the sequential path where it cannot apply (SSFM, adaptive stepping, no tile fitting shared memory).
     bool execution_mode_explicit = false; ///< true when the mode came from the CLI/project (gates the fallback note)
+    bool dt_max_explicit = false; ///< True when `--solver ... max <dt>` was given; otherwise the solver derives dt_max from the scheme's stability limit.
     bool use_adaptive_timestep = false; ///< True when adaptive timestepping is requested (the `adaptive` keyword).
 
     std::string hamilton_stencil = "5cell"; ///< Built-in 2D Laplacian selected for the generic kernel names. @note `--solver <scheme> hamilton <5cell|9cell|9cell4th>`; `5cell` keeps the historical stencil. A body naming a concrete stencil pins it regardless. The emitter bakes the choice into the kernel and its JIT cache key, so it changes nothing at runtime.
@@ -644,6 +646,17 @@ class SystemParameters {
      * @note Runs after evaluateDerivedFormulas(), since the system may declare `dt_default`.
      */
     void resolveTimestep();
+    /**
+     * @brief Largest angular frequency of the kinetic term on the grid.
+     * For the generic kernel names the kinetic prefactor is the declared system parameters
+     * `m_eff_scaled` (-h_bar_s^2 / (2 m_eff)) and `one_over_h_bar_s`, which give
+     * omega_max = |m_eff_scaled| * one_over_h_bar_s * 4 * (1/dx^2 + 1/dy^2) for the five-cell
+     * Laplacian; the `9cell4th` stencil raises the spectral radius by 4/3. Potentials and
+     * nonlinear terms are not included.
+     * @return [std::optional<Type::real>] omega_max in 1/time units, or nullopt when the system does
+     * not declare both parameters as non-zero reals (a custom system with its own kinetic term).
+     */
+    std::optional<Type::real> kineticOmegaMax() const;
     /**
      * @brief Rejects the impossible combinations among the parsed inputs.
      * Throws rather than exiting: the GUI constructs SystemParameters to validate a

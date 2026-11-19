@@ -204,6 +204,10 @@ class Solver : public PHOENIX::Bench::Sink {
 
     bool adaptive_floor_warned_ = false; ///< True once the "accepted at the adaptive dt floor" warning was emitted.
 
+    bool adaptive_nonfinite_warned_ = false; ///< True once the "error estimate is not finite" warning was emitted.
+
+    std::uint64_t adaptive_rejected_steps_ = 0; ///< Adaptive steps rejected and retried so far; reported by finalize().
+
     double latched_batch_boundary_ = -1.0; ///< Boundary the latched batch length was chosen for (-1 = none yet).
     long long latched_batch_iter_boundary_ = -1; ///< Iteration boundary the latched batch length was chosen for (-1 = none).
     bool latched_batch_is_iter_ = false; ///< True when the latched interval is bounded by an iteration count.
@@ -408,6 +412,7 @@ class Solver : public PHOENIX::Bench::Sink {
     /**
      * @brief Bring the solver up: autotune, derive the geometry, allocate and fill the matrices,
      * write the initial output, prewarm the JIT.
+     * The scheme-aware timestep (resolveSchemeTimestep()) is settled first, before anything reads dt.
      * The order is load-bearing: autotuning may change the block size and subgrid layout, so it
      * runs before the geometry derivation; the JIT prewarm runs last because the geometry it
      * bakes only exists once the matrices are built.
@@ -540,7 +545,8 @@ class Solver : public PHOENIX::Bench::Sink {
      * the scalar cache.
      * Both waitForCompletion() calls are load-bearing. The first drains the asynchronous output
      * queued during the run before the final dump is enqueued; the second makes that dump final, so
-     * a write failure surfaces to the caller instead of after finalize() has returned.
+     * a write failure surfaces to the caller instead of after finalize() has returned. An adaptive
+     * run also reports its rejected-step count.
      */
     void finalize();
 
@@ -597,17 +603,18 @@ class Solver : public PHOENIX::Bench::Sink {
 
     /**
      * @brief Scales dt from the embedded error estimate and reports whether the step is accepted.
-     * The new dt is the old one scaled by (tol/2 / error)^power, clamped to [dt_min, dt_max]; a
-     * NaN in either quantity falls back to a 0.9 shrink and a rejected step. The new dt is pushed
-     * to the device before returning.
+     * The error is the relative RMS `err = sqrt(sum |e|^2 / sum |psi|^2)`, with the squared sums
+     * taken over every non-excluded state component; a non-positive or NaN denominator becomes 1.
+     * The step is accepted when `err <= tolerance`, and dt is scaled by
+     * `0.9 * (tolerance / err)^power`, with the factor clamped to [0.2, 5] and the result to
+     * [dt_min, dt_max]. The new dt is pushed to the device before returning.
      *
-     * The error norm accumulates over every non-excluded component, so the denominator sums the same
-     * components' step buffers; a non-positive or NaN denominator becomes 1. A NaN dh or error is
-     * replaced by the safe 0.9 shrink and a maximal error, which forces a retry rather than
-     * propagating the NaN. A step attempted at the dt floor is always accepted, with one warning,
-     * because rejecting it would repeat the same dt and error forever. dt is clamped into
-     * [dt_min, dt_max] and pushed to the device before returning.
-     * @param[in] power [const Type::real] The error-scaling exponent, 1/(order+1) for the scheme.
+     * A non-finite error means the step diverged: it is treated as a maximal error with the
+     * smallest factor (0.2), rejected, and reported once with a warning. A step attempted at the dt
+     * floor is always accepted, with one warning, because rejecting it would repeat the same dt and
+     * error forever.
+     * @param[in] power [const Type::real] The error-scaling exponent, 1/(q + 1) with q the embedded
+     * (lower) order unless the scheme overrides it.
      * @param[in] use_discrete_update_steps [bool] Accepted for the documented intent; not read today.
      * @return [bool] true when the step may be committed; false asks the caller to retry with the new dt.
      */
@@ -746,7 +753,23 @@ class Solver : public PHOENIX::Bench::Sink {
 
     std::unique_ptr<ExecutionStrategy> execution_strategy_; ///< How the generated plans are executed per subgrid. @note Installed once from `system.execution_mode`; step() hands the selected plan to it inside the solverSequence content lambda, so it runs while the plan records and never on replay.
 
-    Type::real adaptive_power_{ 1.0 }; ///< The adaptive dt-scaling exponent (1/(order+1) per scheme); unused when fixed.
+    Type::real adaptive_power_{ 1.0 }; ///< The adaptive dt-scaling exponent: the scheme's explicit value, else 1/(embedded_order + 1). Unused when fixed.
+
+    static constexpr double kStabilitySafety = 0.85; ///< Fraction of the imaginary-axis stability limit used for the default dt and dt_max.
+
+    /**
+     * @brief Makes the default dt and the adaptive dt ceiling respect the scheme's stability limit.
+     * The kinetic term has eigenfrequencies up to omega_max (SystemParameters::kineticOmegaMax()) on
+     * the imaginary axis, so a step is stable for dt * omega_max below the tableau's
+     * imaginaryStabilityLimit() y_lim. Unless `--solver ... max` was given, dt_max becomes the
+     * smaller of itself and 0.85 * y_lim / omega_max. When dt was not given (`do_overwrite_dt`), dt
+     * is the smaller of the magic step and that bound, `base_dt` and any dt-schedule entry equal to
+     * the previous `base_dt` follow, and the change is logged at info level. An explicit dt is kept
+     * and only warned about when it exceeds y_lim / omega_max.
+     * @note Does nothing for a scheme without a tableau (SSFM). When the system declares no kinetic
+     * prefactor the magic step stays and a debug line says so. Call once, before the first step.
+     */
+    void resolveSchemeTimestep();
 
     /**
      * @brief Installs a scheme's tableau and builds both of its step plans eagerly.

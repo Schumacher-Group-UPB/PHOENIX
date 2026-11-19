@@ -40,6 +40,8 @@ void Solver::initialize() {
     fft_cached_wall_ = std::chrono::steady_clock::now();
     fft_wall_initialized_ = false;
 
+    resolveSchemeTimestep();
+
     initializeTemporalAmplitudes();
 
     system.p.halo_size = halo_size_;

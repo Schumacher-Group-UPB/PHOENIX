@@ -50,6 +50,7 @@ need `-DPHOENIX_BACKEND_CUDA=ON`, the Vulkan targets need
 | Executable | Covers |
 | --- | --- |
 | `PHOENIX_integrator_plan_test` | The generated `StepPlan` for each representative scheme against the expected stage sequence. This is the structural correctness gate for the integrator refactor. |
+| `PHOENIX_tableau_test` | Every registered Runge-Kutta tableau: structural invariants, classical order conditions up to order 4 for `b` and `b_hat`, the computed imaginary-axis stability limit against independently derived values, and that `validate()` rejects corrupted tableaus. |
 | `PHOENIX_gather_batch_test` | The batched sample-gather planner: back-to-back regions with byte offsets, and that one invalid request drops the whole batch. |
 | `PHOENIX_host_mirror_sync_test` | The generation-based host-mirror cache: a mirror synced at generation G serves any number of reads with exactly one device-to-host copy, and a device read does not re-upload a current mirror. |
 
@@ -75,6 +76,7 @@ The Vulkan tests exit with code **2** when the machine has no Vulkan device —
 ```bash
 ./bin/system/PHOENIX_system_parser_test
 ./bin/solver/PHOENIX_integrator_plan_test
+./bin/solver/PHOENIX_tableau_test
 ./bin/vulkan/PHOENIX_vulkan_test
 ```
 

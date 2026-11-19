@@ -4,6 +4,7 @@
  */
 
 #include "solver/iterator/heun.cuh"
+#include "solver/iterator/scheme_specs.hpp"
 #include "solver/solver_factory.hpp"
 
 namespace PHOENIX {
@@ -14,12 +15,7 @@ Heun2::Heun2( SystemParameters& system ) : Solver( system ) {
     name_ = "Heun2";
     description_ = "Heun's";
 
-    SchemeSpec spec;
-    spec.tableau.order = 2;
-    spec.tableau.c = { 0.0, 1.0 };
-    spec.tableau.a = { {}, {}, { 1.0 } };
-    spec.tableau.b = { 0.5, 0.5 };
-    configureScheme( spec );
+    configureScheme( schemeSpec( "Heun2" ) );
 }
 
 REGISTER_SOLVER( "Heun2", Heun2, false, "Heun2" );
@@ -30,12 +26,7 @@ Heun3::Heun3( SystemParameters& system ) : Solver( system ) {
     name_ = "Heun3";
     description_ = "Heun's third-order method";
 
-    SchemeSpec spec;
-    spec.tableau.order = 3;
-    spec.tableau.c = { 0.0, 1.0 / 3.0, 2.0 / 3.0 };
-    spec.tableau.a = { {}, {}, { 1.0 / 3.0 }, { 0.0, 2.0 / 3.0 } };
-    spec.tableau.b = { 1.0 / 4.0, 0.0, 3.0 / 4.0 };
-    configureScheme( spec );
+    configureScheme( schemeSpec( "Heun3" ) );
 }
 
 REGISTER_SOLVER( "Heun3", Heun3, false, "Heun3" );

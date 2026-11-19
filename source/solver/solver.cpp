@@ -519,25 +519,32 @@ void Solver::regenerateRegenMatrices() {
 }
 
 bool Solver::adaptTimeStep( const Type::real power, bool use_discrete_update_steps ) {
+    constexpr Type::real safety       = 0.9;
+    constexpr Type::real min_factor   = 0.2;
+    constexpr Type::real max_factor   = 5.0;
+
     Type::real normalization_factor = 0.0;
     for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
         if ( c.error_exclude ) continue;
         normalization_factor += c.buffer->norm();
     }
     if ( normalization_factor <= Type::real( 0 ) ) normalization_factor = Type::real( 1 );
-    Type::real integrated_error = matrix.rk_error.sum();
+    const Type::real integrated_error = matrix.rk_error.sum();
 
-    Type::real final_error = std::abs( integrated_error / normalization_factor );
-    Type::real dh_arg = system.tolerance / 2.0 / Math::max( std::numeric_limits<Type::real>::min(), final_error );
-    Type::real dh = std::pow<Type::real>( dh_arg, Type::real( power ) );
-
-    if ( std::isnan( dh ) ) {
-        dh = 0.9;
-        final_error = std::numeric_limits<Type::real>::max();
-    }
-    if ( std::isnan( final_error ) ) {
-        dh = 0.9;
-        final_error = std::numeric_limits<Type::real>::max();
+    Type::real error = std::sqrt( std::abs( integrated_error / normalization_factor ) );
+    Type::real dh;
+    if ( !std::isfinite( error ) ) {
+        if ( !adaptive_nonfinite_warned_ ) {
+            adaptive_nonfinite_warned_ = true;
+            PHOENIX::print::warn(
+                "Adaptive error estimate is not finite: the solution has diverged or the step is far above the "
+                "scheme's stability limit. Shrinking dt and retrying; if this repeats the run is lost." );
+        }
+        error = std::numeric_limits<Type::real>::max();
+        dh    = min_factor;
+    } else {
+        const Type::real ratio = system.tolerance / Math::max( std::numeric_limits<Type::real>::min(), error );
+        dh = std::clamp<Type::real>( safety * std::pow<Type::real>( ratio, Type::real( power ) ), min_factor, max_factor );
     }
 
     const Type::real floor = system.dt_min;
@@ -548,10 +555,10 @@ bool Solver::adaptTimeStep( const Type::real power, bool use_discrete_update_ste
         new_dt = system.dt_min;
     }
     system.p.dt = new_dt;
-    
+
     updateKernelTime();
 
-    if (final_error < system.tolerance) {
+    if ( error <= system.tolerance ) {
         return true;
     }
     if ( was_at_floor ) {
@@ -559,14 +566,15 @@ bool Solver::adaptTimeStep( const Type::real power, bool use_discrete_update_ste
             adaptive_floor_warned_ = true;
             PHOENIX::print::warn(
                 "Adaptive timestep reached its minimum (" + PHOENIX::CLIO::to_str( floor )
-                + ") while the scaled error was still " + PHOENIX::CLIO::to_str( final_error )
+                + ") while the relative error was still " + PHOENIX::CLIO::to_str( error )
                 + " > tolerance " + PHOENIX::CLIO::to_str( system.tolerance )
                 + "; accepting the step at the floor so the run can progress. "
                   "Loosen the tolerance or lower --solver ... adaptive min for the requested accuracy." );
         }
         return true;
     }
-    
+
+    ++adaptive_rejected_steps_;
     return false;
 }
 

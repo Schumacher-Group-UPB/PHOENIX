@@ -137,7 +137,9 @@ mirrors: `Solver::outputMatrices()` gathers the requested region **on device**
 
 Adaptive retries live inside `step()`: it records the adaptive plan, calls
 `adaptTimeStep(power, false)`, and repeats until the error estimate is accepted,
-swapping current/buffer only on acceptance.
+swapping current/buffer only on acceptance. The error metric, step factor and the
+scheme-aware default `dt` / `dt_max` are in
+[integrators](/architecture/integrators.md#stability-and-the-default-timestep).
 
 The recorded sequence is `dispatcher().solverSequence(with_graph, content)`. While
 the plan **records**, `content` runs once per subgrid; afterwards the recorded

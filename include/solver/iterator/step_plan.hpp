@@ -35,7 +35,7 @@ struct SchemeSpec {
     RKTableau tableau;                  ///< the coefficients
     EmbeddedShape shape = EmbeddedShape::None; ///< embedded-pair flavour
     bool adaptive = false;              ///< true for embedded adaptive schemes
-    double adaptive_power = 1.0;        ///< adaptTimeStep exponent
+    double adaptive_power = 0.0;        ///< adaptTimeStep exponent; 0 = derive 1/(embedded_order + 1) from the tableau
     int fixed_stages = 0;               ///< solution-row length; 0 = derive
     std::vector<double> fixed_weights;  ///< solution weights; empty = firstN(b, fixed_stages)
 

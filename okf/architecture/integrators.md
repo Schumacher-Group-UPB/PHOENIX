@@ -26,11 +26,33 @@ one is [the command line](/usage/cli.md).
 ## The data model
 
 `RKTableau` holds `order`, `embedded_order`, the node times `c`, the stage rows
-`a` (with `a[stage]` the row that builds stage `stage`, 1-based), the solution
-weights `b` and the optional embedded weights `b_hat`. `errorRow()` returns
-`b - b_hat`, which is the adaptive error estimate; `format()` renders the aligned
-tableau printed in the start-up banner, so the displayed coefficients are the ones
-that run.
+`a` (with `a[stage]` the row of `stage - 1` entries that builds the input of
+stage `stage`, 1-based; `a[0]` and `a[1]` are empty), the solution weights `b` and
+the optional embedded weights `b_hat`. `errorRow()` returns `b - b_hat`, which is
+the adaptive error estimate; `format()` renders the aligned tableau printed in the
+start-up banner, so the displayed coefficients are the ones that run.
+
+Two checks live on the tableau itself. `validate(scheme)` throws a
+`std::runtime_error` naming the scheme when the row lengths disagree, `c[0] != 0`,
+a row sum of `a` differs from its `c`, `b` or `b_hat` does not sum to 1, or
+`b_hat` is present without `embedded_order > 0` (or vice versa); the tolerance is
+`1e-9`, which the 11-digit DP85 and NSRK78 coefficients need.
+`imaginaryStabilityLimit()` evaluates the stability polynomial
+`R(z) = 1 + z bT (I - zA)^-1 1` of the propagated weights `b` along `z = iy` and
+returns the first `y` (scan step `1e-3`, up to 12) with `|R(iy)| > 1 + 5e-4`,
+cached on first use. The `5e-4` allowance matters because the embedded pairs have
+`|R(iy)|` just above 1 from the origin on; it then reports where the growth
+becomes material (a per-step growth of 5e-4 compounds to a divergence over a few
+ten thousand steps, which a looser allowance let `Fehlberg2` reach).
+
+| Scheme | `y_lim` |
+| --- | --- |
+| `RK4` | 2.83 |
+| `DP45` / `CashKarp` / `Fehlberg5` | 1.25 / 1.13 / 0.95 |
+| `BoSha` | 1.73 |
+| `Fehlberg2` | 0.25 |
+| `NSRK78` | 2.85 |
+| `DP85` | 5.96 |
 
 `SchemeSpec` adds the policy the tableau cannot express:
 
@@ -39,7 +61,7 @@ that run.
 | `tableau` | The coefficients |
 | `shape` | `None`, `ExtraStage`, `NoExtraStage` — how an embedded pair places its error stage |
 | `adaptive` | True for an embedded pair |
-| `adaptive_power` | The exponent `adaptTimeStep` scales by: `1/(order+1)` in practice |
+| `adaptive_power` | The exponent `adaptTimeStep` scales by; `0` (the default every scheme uses) derives `1/(embedded_order + 1)` |
 | `fixed_stages`, `fixed_weights` | Optional override of the fixed-step solution row |
 
 `solutionStages()` returns the row length (`stages - 1` for `ExtraStage`),
@@ -73,9 +95,33 @@ needing more than `kMaxStagesSupported = 16` stages, so an unsupported scheme
 fails at construction instead of mis-launching.
 
 `configureScheme()` (in `source/solver/iterator/integrator.cpp`) is the single
-consumer: it stores the tableau, records `is_adaptive_` and `adaptive_power_`,
-builds both plans and pre-renders the banner. The plans are built once in the
-constructor and never touched again, so replaying a step costs nothing.
+consumer: it validates the tableau, stores it, records `is_adaptive_` and
+`adaptive_power_`, builds both plans and pre-renders the banner. The plans are
+built once in the constructor and never touched again, so replaying a step costs
+nothing. The coefficient data itself lives in the host-only catalog
+`source/solver/iterator/scheme_specs.cpp` (`schemeSpec( "RK4" )`,
+`schemeKeys()`), which the constructors read and `PHOENIX_tableau_test` walks
+without a device.
+
+## Stability and the default timestep
+
+The kinetic term of the GP equation has purely imaginary eigenvalues up to
+`omega_max = |m_eff_scaled| * one_over_h_bar_s * 4 (1/dx^2 + 1/dy^2)`
+(`SystemParameters::kineticOmegaMax()`, times 4/3 for the `9cell4th` stencil;
+potentials and nonlinear terms are not counted). A step is stable for
+`dt * omega_max` below the scheme's `y_lim`. The magic step `0.5 dx dy` gives
+`dt * omega_max` of about 2.3 for the built-in systems, below RK4's 2.83 but above
+every embedded 5(4) pair, which therefore diverged to NaN at the default.
+
+`Solver::resolveSchemeTimestep()` (first thing in `Solver::initialize()`) applies
+`dt = min(magic, 0.85 y_lim / omega_max)` when no `--time ... step` was given, so
+RK4 and SSFM keep the magic step bit for bit; the lowered value is logged at info
+level, and `base_dt` and any dt-schedule entry equal to the old `base_dt` follow. An
+explicit `step` is honoured and only draws a warning when `dt * omega_max` exceeds
+`y_lim`. Unless `--solver ... max` was given, `dt_max` becomes the smaller of its
+default and `0.85 y_lim / omega_max`. A system that declares no `m_eff_scaled` /
+`one_over_h_bar_s` (`nlse2d`) keeps the magic step; a debug line says so. SSFM has no
+tableau and is skipped.
 
 ## Executing a plan
 
@@ -100,10 +146,13 @@ do {
 ```
 
 `adaptive` is `variable_time_step && is_adaptive_`, so a fixed-step run of an
-embedded pair still takes the plain branch. `adaptTimeStep()` compares
-`rk_error` normalized by the wavefunction norm against the tolerance, rescales
-`dt` by `(tol/2 / error)^power` clamped to `[dt_min, dt_max]`, rejects the step
-when the error is too large, and pushes the new `dt` to the device.
+embedded pair still takes the plain branch. `adaptTimeStep()` forms the relative
+RMS error `err = sqrt(sum |e|^2 / sum |psi|^2)` from `rk_error` and the state norm,
+accepts the step when `err <= tol`, rescales `dt` by `0.9 (tol/err)^power` with
+the factor clamped to `[0.2, 5]` and `dt` to `[dt_min, dt_max]`, and pushes the new
+`dt` to the device. `power` is `1/(q+1)` with `q` the embedded (lower) order. A
+non-finite error is a divergence: it takes the minimum factor, is rejected and
+warns once; a step at the `dt_min` floor is always accepted, with one warning. `Solver::finalize()` logs the number of rejected steps of an adaptive run.
 
 `ExecutionStrategy` (`include/solver/execution_strategy.hpp`) is the seam between
 the plan and the backend. `GlobalIntermediateStrategy` calls
@@ -210,8 +259,9 @@ what the start-up banner and `--help` enumerate.
 ## Adding a scheme
 
 Write a `.cuh` declaring the subclass, a `.cpp` setting `name_`, `description_`,
-`k_max_`, `halo_size_` and a `SchemeSpec`, call `configureScheme(spec)`, and end
-the file with `REGISTER_SOLVER(...)`. Nothing else needs editing: the plan, the
+`k_max_`, `halo_size_`, add its `SchemeSpec` to `scheme_specs.cpp`, call
+`configureScheme( schemeSpec( "KEY" ) )`, and end the file with
+`REGISTER_SOLVER(...)`; `PHOENIX_tableau_test` then checks the new tableau. Nothing else needs editing: the plan, the
 banner, `--solver` parsing and the help listing all derive from that.
 
 # Why

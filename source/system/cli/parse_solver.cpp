@@ -179,6 +179,8 @@ private:
 
     /**
      * @brief Parses `min <dt>` or `max <dt>`, which also turn adaptive stepping on.
+     * An explicit `max` also sets `dt_max_explicit`, so the solver keeps it instead of deriving the
+     * scheme's stability bound.
      * @param[in,out] k [int&] Index of the keyword.
      * @param[out] limit [Type::real&] Receives the timestep bound.
      * @param[in] keyword [const char*] Keyword name for the warning.
@@ -187,6 +189,7 @@ private:
     void parseDtLimit( int& k, Type::real& limit, const char* keyword, const char* label ) {
         if ( hasValue( k ) ) {
             limit = sys.parseQuantityArg( argv[k + 1], Units::Dim::Time, label );
+            if ( &limit == &sys.dt_max ) sys.dt_max_explicit = true;
             sys.use_adaptive_timestep = true;
             ++k;
         } else {

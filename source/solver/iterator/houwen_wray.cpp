@@ -4,6 +4,7 @@
  */
 
 #include "solver/iterator/houwen_wray.cuh"
+#include "solver/iterator/scheme_specs.hpp"
 #include "solver/solver_factory.hpp"
 
 namespace PHOENIX {
@@ -14,12 +15,7 @@ HouwenWray::HouwenWray( SystemParameters& system ) : Solver( system ) {
     name_ = "HouwenWray";
     description_ = "Van der Houwen's/Wray's third-order method";
 
-    SchemeSpec spec;
-    spec.tableau.order = 3;
-    spec.tableau.c = { 0.0, 8.0 / 15.0, 2.0 / 3.0 };
-    spec.tableau.a = { {}, {}, { 8.0 / 15.0 }, { 1.0 / 4.0, 5.0 / 12.0 } };
-    spec.tableau.b = { 1.0 / 4.0, 0.0, 3.0 / 4.0 };
-    configureScheme( spec );
+    configureScheme( schemeSpec( "HW" ) );
 }
 
 REGISTER_SOLVER( "HW", HouwenWray, false, "Houwen-Wray" );

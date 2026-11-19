@@ -154,6 +154,20 @@ void PHOENIX::SystemParameters::resolveTimestep() {
     base_dt = p.dt;
 }
 
+std::optional<PHOENIX::Type::real> PHOENIX::SystemParameters::kineticOmegaMax() const {
+    const auto lookup = [this]( const char* name ) -> std::optional<Type::real> {
+        const auto it = system_values.find( name );
+        const Type::real* v = it != system_values.end() ? std::get_if<Type::real>( &it->second ) : nullptr;
+        if ( !v || !std::isfinite( *v ) || *v == Type::real( 0 ) ) return std::nullopt;
+        return *v;
+    };
+    const std::optional<Type::real> prefactor = lookup( "m_eff_scaled" );
+    const std::optional<Type::real> inv_h_bar = lookup( "one_over_h_bar_s" );
+    if ( !prefactor || !inv_h_bar || p.dx <= 0 || p.dy <= 0 ) return std::nullopt;
+    const Type::real stencil_factor = hamilton_stencil == "9cell4th" ? Type::real( 4.0 / 3.0 ) : Type::real( 1 );
+    return std::abs( *prefactor ) * std::abs( *inv_h_bar ) * 4 * ( 1 / ( p.dx * p.dx ) + 1 / ( p.dy * p.dy ) ) * stencil_factor;
+}
+
 PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemParameters() {
     PHOENIX::parseCliPolicy( argc, argv, cli );
     PHOENIX::print::configure( cli );

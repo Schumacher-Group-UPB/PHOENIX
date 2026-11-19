@@ -102,6 +102,18 @@ Default is `rk4 fused`. Schemes: fixed-step `RK4`, `RK3`, `Heun2`, `Heun3`, `MP`
 which imply it) turns on error control; the values in force are printed at
 start-up.
 
+`tol` (default `1e-4`) bounds the relative RMS error of one step,
+`sqrt(sum |e|^2 / sum |psi|^2)`, so `tol 1e-6` asks for a local error of one part in
+a million. `min` (default `1e-4`) is the step floor. `max` defaults to the
+scheme's stability bound `0.85 y_lim / omega_max` capped at 3; giving it
+overrides that bound.
+
+Unless `--time ... step` is given, the default timestep is the magic step
+`0.5 dx dy` or, for a scheme that is unstable there (every embedded 5(4) pair),
+`0.85 y_lim / omega_max`, with an info line saying so. An explicit `step` is kept
+and warned about when it exceeds the scheme's stability limit. See
+[integrators](/architecture/integrators.md#stability-and-the-default-timestep).
+
 `sequential` runs one kernel per stage plus one per sum, `fused` keeps the
 dependent stages local to each subgrid (the default), and `auto` lets
 `--autotune` measure both; without `--autotune`, `auto` resolves to the default

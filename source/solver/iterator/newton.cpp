@@ -4,6 +4,7 @@
  */
 
 #include "solver/iterator/newton.cuh"
+#include "solver/iterator/scheme_specs.hpp"
 #include "solver/solver_factory.hpp"
 
 namespace PHOENIX {
@@ -14,12 +15,7 @@ Newton::Newton( SystemParameters& system ) : Solver( system ) {
     name_ = "Newton";
     description_ = "Newton's method";
 
-    SchemeSpec spec;
-    spec.tableau.order = 1;
-    spec.tableau.c = { 0.0 };
-    spec.tableau.a = { {}, {} };
-    spec.tableau.b = { 1.0 };
-    configureScheme( spec );
+    configureScheme( schemeSpec( "Newton" ) );
 }
 
 REGISTER_SOLVER( "Newton", Newton, false, "Newton" );

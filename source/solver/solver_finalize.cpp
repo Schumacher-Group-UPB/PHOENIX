@@ -17,6 +17,8 @@ void PHOENIX::Solver::finalize() {
     if ( system.finalOutputEnabled() )
         outputMatrices( 0, system.p.N_c, 0, system.p.N_r, 1u, 1u,
                         "", "", &system.finalOutputKeys(), &system.output_plan.final_rule );
+    if ( system.use_adaptive_timestep && is_adaptive_ )
+        PHOENIX::print::info( "Adaptive stepping rejected " + std::to_string( adaptive_rejected_steps_ ) + " step(s)." );
     PHOENIX::print::info( "Caching to Files... " );
     cacheToFiles();
     filehandler.waitForCompletion();
