@@ -10,8 +10,9 @@ generated: { by: agent:phoenix-docs/1.0, at: 2026-11-10T00:00:00Z }
 
 # What
 
-The parameter registry is one table of `ParameterDescriptor` rows in
-`include/system/parameter_registry.hpp`. Every command-line flag — general or
+The parameter registry is one table of `ParameterDescriptor` rows, declared in
+`include/system/parameter_registry.hpp` and built in
+`source/system/parameter_registry.cpp`. Every command-line flag — general or
 declared by the active system document — is a row, and the row carries the flag's
 name, type, getter, setter, range, unit, help text and GUI metadata. Four
 consumers read the same rows: the argv parser, `--help`, the GUI parameter
@@ -26,9 +27,9 @@ The run-string syntax built on top of it is
 
 The table is assembled from two sources in `ParameterRegistry::all()`:
 
-- `generalParameters()` — a static vector literal covering help, files and paths,
-  time control, solver, output, envelopes, random, hardware, benchmarking,
-  runtime and project flags.
+- `generalParameters()` — a function-local static vector literal covering help,
+  files and paths, time control, solver, output, envelopes, random, hardware,
+  benchmarking, runtime and project flags.
 - `systemParameters(doc)` — one row per declared, non-derived parameter of the
   active `SystemDocument`, synthesized on demand.
 
@@ -43,7 +44,7 @@ vector.
 
 | Field | Meaning |
 | --- | --- |
-| `cli_key`, `aliases` | Canonical flag and space-separated alternatives (`--tmax`, alias `tend`) |
+| `cli_key`, `aliases` | Canonical flag and space-separated alternatives (`--path`, alias `workspace outputPath`) |
 | `display_name`, `tooltip` | GUI label and hover text |
 | `category` | `ParamCategory` — the GUI editor's grouping, titled by `categoryTitle()` |
 | `type` | `Real`, `Int`, `Bool` or `String` |
@@ -61,10 +62,14 @@ vector.
 | `arg_signature`, `unit`, `details`, `examples`, `sub_rows` | Documentation columns |
 | `default_text`, `default_fn` | Static or computed default for the `--help` table |
 
-General rows use the small factories `detail::getK` / `setK` / `getS` / `setS` /
-`getU` / `setI` / `getB` / `getSt`, which build getter/setter lambdas over a
-member pointer. Rows without a `set` document without parsing; rows with a `get`
-but no `set` print a live default but are not applied by the argv pass.
+General rows use the small factories `getK` / `setK` / `getS` / `setS` /
+`getU` / `setU` / `getI` / `setI` / `getB` / `setB` / `getSt` / `setSt`, private to
+`parameter_registry.cpp`, which build getter/setter lambdas over a member pointer. Rows without a `set` document without parsing; rows with a `get`
+but no `set` print a live default but are not applied by the argv pass. Rows with
+`cli_arg = false` (the end time, timestep, timestep schedule, history-matrix
+switch, output format and noise type, among others) are the GUI and timeline keys for fields
+whose command-line form is a grouped clause (`--time`, `--output`, `--noise`,
+`--solver`); they are neither parsed from argv nor listed in `--help`.
 
 ## How a value reaches SystemParameters
 
@@ -113,6 +118,41 @@ values, apply the general registry rows, build and parse the envelope slots, see
 the observable and tracker specs, compute the grid-dependent built-ins, evaluate
 the formulas, resolve the timestep, evaluate the guards, build the envelope
 `dt` schedule, then validate.
+
+## Grouped-clause parsers
+
+The rows with `cli_arg = false` and the multi-value flags are parsed by dedicated
+clause parsers, not by the registry pass. `SystemParameters::init()`
+(`source/system/system_initialization.cpp`) is only the driver: after the registry
+pass it calls the parsers below in this order, and the order is load-bearing
+(`--output` reads the end time from `--time`; the analysis parser reads the envelope
+slots). Each parser is a `SystemParameters` member declared in
+`include/system/system_parameters.hpp` and defined in `source/system/cli/`.
+
+| Order | Clause | File |
+| --- | --- | --- |
+| 1 | `--time` | `parse_time.cpp` |
+| 2 | `--output`, then `--fft` | `parse_output.cpp` (`--output` grammar in `OutputClauseParser`) |
+| 3 | `--solver` | `parse_solver.cpp` |
+| 4 | `--L`, `--N`, `--imagTime` | `system_initialization.cpp` |
+| 5 | `--initRandom`, `--noise` | `parse_random.cpp` |
+| 6 | `--boundary` | `parse_boundary.cpp` |
+| 7 | envelope slots (`parseEnvelopeSlots`) | `source/system/envelope.cpp` |
+| 8 | `--trackPoint`, `--trackCut`, `--matrixStats`, `--trackTopology`, `--trackMode` | `parse_analysis.cpp` |
+| 9 | `--benchmark` | `parse_benchmark.cpp` |
+| 10 | `--jit`, `--autotune` | `parse_jit.cpp` |
+| 11 | `--filehandler` | `parse_output.cpp` |
+| 12 | `--harness`, `--runs` | `parse_runs.cpp` |
+| 13 | `--timeline` | `parse_timeline.cpp` |
+
+`parseCliPolicy()` (`cli_policy.cpp`) handles `--cli` and `-headless` before `init()`.
+The token helpers they share (block separators, the cadence clause, byte sizes) are
+declared in `include/system/cli_clause_helpers.hpp`.
+`toRunstring()` is the inverse of these parsers and lives in `system_runstring.cpp`
+beside the round-trip check, one emitter per clause group, so a parser change and its
+emitter change are made together. An unknown token in an envelope `type`, `behaviour`,
+`time` or `ads` clause throws a `std::runtime_error` that names the token and lists the
+valid ones.
 
 ## `--help` and `--help markdown`
 

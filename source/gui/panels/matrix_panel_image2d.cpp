@@ -276,12 +276,10 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         if ( ctx.matrices.validIndex( p.selected ) && ctx.solver_ctl.lockDisplay( lock ) ) {
             const auto& desc = ctx.matrices[p.selected];
             const std::size_t idx = (std::size_t)r * (std::size_t)p.image.width + (std::size_t)c;
-            if ( desc.complex_mat ) {
-                const auto& hd = desc.complex_mat->getDisplayData();
-                if ( idx < hd.size() ) { val = complexComponent( hd[idx], p.display_mode ); ok = true; }
-            } else if ( desc.real_mat ) {
-                const auto& hd = desc.real_mat->getDisplayData();
-                if ( idx < hd.size() ) { val = (double)hd[idx]; ok = true; }
+            const DisplayView v = desc.displayView();
+            if ( idx < v.size ) {
+                val = v.cdata ? complexComponent( v.cdata[idx], p.display_mode ) : (double)v.rdata[idx];
+                ok  = true;
             }
         }
         const double x_phys = ( c + 0.5 ) * (double)sys.p.dx - 0.5 * (double)sys.p.L_x;

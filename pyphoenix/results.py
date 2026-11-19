@@ -228,7 +228,7 @@ def _config_from_runstring(text: str, args: Sequence[str]) -> dict[str, list[str
 
     PHOENIX's ``toRunstring()`` expands what the solver actually resolved, so the
     canonical text carries values that were never typed (``--N``, ``--L``,
-    ``--tmax``, ``--boundary``, the system defaults).  Merging it under the argv
+    ``--time``, ``--boundary``, the system defaults).  Merging it under the argv
     keeps the keys the user typed exactly as typed while adding the resolved
     configuration for everything else.  Merging never overwrites an argv key:
     the argv that was launched is the authority.
@@ -786,7 +786,7 @@ class Result:
     def history_files(
         self, name: Optional[str] = None, batch: Optional[str] = None
     ) -> list[Path]:
-        """Matrix files written by ``--historyMatrix``, in time order.
+        """Matrix files written by ``--output matrices``, in time order.
 
         Frames live in ``<run>/matrices/<batch>/`` (or the legacy
         ``<run>/timeoutput/``): batches are read in sorted order and, within a
@@ -1159,7 +1159,7 @@ class Results:
         By default the table shows identity columns plus every argument key whose
         value differs between the matching runs, so a scan is readable at a
         glance.  Pass ``columns=[...]`` to choose the varying columns yourself
-        (e.g. ``columns=["g_c", "--tmax"]``).
+        (e.g. ``columns=["g_c", "--time"]``).
         """
         if not self._items:
             print("no PHOENIX runs found in %s" % self.root)

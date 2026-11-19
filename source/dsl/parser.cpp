@@ -10,6 +10,7 @@
 #include <map>
 #include <stdexcept>
 #include <cstddef>
+#include "misc/string_util.hpp"
 
 namespace PHOENIX::DSL {
 
@@ -23,18 +24,6 @@ struct Line {
     std::size_t offset = 0; ///< TODO
     std::size_t raw_len = 0; ///< length in the original text, excluding the newline
 };
-
-/**
- * @brief Copy of @p s without leading or trailing whitespace.
- * @param[in] s [std::string] TODO
- * @return [std::string] TODO
- */
-std::string trim( std::string s ) {
-    auto not_space = []( unsigned char c ) { return !std::isspace( c ); };
-    s.erase( s.begin(), std::find_if( s.begin(), s.end(), not_space ) );
-    s.erase( std::find_if( s.rbegin(), s.rend(), not_space ).base(), s.end() );
-    return s;
-}
 
 /**
  * @brief Splits @p text into lines, stripping any carriage return.
@@ -69,21 +58,8 @@ std::vector<Line> splitLines( const std::string& text ) {
  * @return [bool] TODO
  */
 bool isCommentOrBlank( const std::string& line ) {
-    const std::string t = trim( line );
+    const std::string t = Str::trim( line );
     return t.empty() || t[0] == '#' || t.rfind( "//", 0 ) == 0;
-}
-
-/**
- * @brief True when @p s is a valid C identifier.
- * @param[in] s [const std::string&] TODO
- * @return [bool] TODO
- */
-bool isIdentifier( const std::string& s ) {
-    if ( s.empty() ) return false;
-    if ( !( std::isalpha( static_cast<unsigned char>( s[0] ) ) || s[0] == '_' ) ) return false;
-    for ( char c : s )
-        if ( !( std::isalnum( static_cast<unsigned char>( c ) ) || c == '_' ) ) return false;
-    return true;
 }
 
 /**
@@ -104,10 +80,9 @@ bool isReserved( const std::string& s ) {
  * @return [bool] TODO
  */
 bool isSectionMarker( const std::string& line, std::string& section_out ) {
-    const std::string t = trim( line );
+    const std::string t = Str::trim( line );
     if ( t.size() < 4 || t.rfind( "--", 0 ) != 0 || t.substr( t.size() - 2 ) != "--" ) return false;
-    section_out = trim( t.substr( 2, t.size() - 4 ) );
-    for ( char& c : section_out ) c = static_cast<char>( std::tolower( static_cast<unsigned char>( c ) ) );
+    section_out = Str::toLower( Str::trim( t.substr( 2, t.size() - 4 ) ) );
     return true;
 }
 
@@ -136,14 +111,14 @@ void parseDeclaration( const std::string& line, int line_no, const std::string& 
                        bool in_output_section, const std::map<std::string, std::string>* aliases,
                        std::string& name_out,
                        std::vector<VectorType>& types_out, bool& matrix_out, bool& pointer_array_out ) {
-    const std::string t = trim( line );
+    const std::string t = Str::trim( line );
     const std::size_t colon = t.find( ':' );
     if ( colon == std::string::npos )
         throw std::runtime_error( source_name + ":" + std::to_string( line_no ) + ": expected 'name : type [...]'" );
-    const std::string name = trim( t.substr( 0, colon ) );
-    std::string rhs = trim( t.substr( colon + 1 ) );
+    const std::string name = Str::trim( t.substr( 0, colon ) );
+    std::string rhs = Str::trim( t.substr( colon + 1 ) );
 
-    if ( !isIdentifier( name ) )
+    if ( !Str::isIdentifier( name ) )
         throw std::runtime_error( source_name + ":" + std::to_string( line_no ) + ": invalid name '" + name + "'" );
     if ( isReserved( name ) )
         throw std::runtime_error( source_name + ":" + std::to_string( line_no ) + ": '" + name + "' is a reserved name" );
@@ -155,10 +130,10 @@ void parseDeclaration( const std::string& line, int line_no, const std::string& 
     if ( rhs.size() >= ptr_suffix.size() && rhs.substr( rhs.size() - ptr_suffix.size() ) == ptr_suffix ) {
         is_matrix = true;
         pointer_array = true;
-        rhs = trim( rhs.substr( 0, rhs.size() - ptr_suffix.size() ) );
+        rhs = Str::trim( rhs.substr( 0, rhs.size() - ptr_suffix.size() ) );
     } else if ( rhs.size() >= matrix_suffix.size() && rhs.substr( rhs.size() - matrix_suffix.size() ) == matrix_suffix ) {
         is_matrix = true;
-        rhs = trim( rhs.substr( 0, rhs.size() - matrix_suffix.size() ) );
+        rhs = Str::trim( rhs.substr( 0, rhs.size() - matrix_suffix.size() ) );
     }
     if ( rhs.find( '&' ) != std::string::npos )
         throw std::runtime_error( source_name + ":" + std::to_string( line_no ) + ": '& matrix' must be the trailing qualifier" );
@@ -173,7 +148,7 @@ void parseDeclaration( const std::string& line, int line_no, const std::string& 
         }
         if ( !expansion )
             throw std::runtime_error( source_name + ":" + std::to_string( line_no ) + ": unknown type alias '" + rhs + "' for '" + name + "' (not supplied in EmitConfig::type_aliases)" );
-        rhs = trim( *expansion );
+        rhs = Str::trim( *expansion );
         if ( rhs.empty() )
             throw std::runtime_error( source_name + ":" + std::to_string( line_no ) + ": type alias for '" + name + "' expands to nothing" );
         if ( rhs.find( '$' ) != std::string::npos )
@@ -186,7 +161,7 @@ void parseDeclaration( const std::string& line, int line_no, const std::string& 
     std::size_t pos = 0;
     while ( pos < rhs.size() ) {
         const std::size_t bar = rhs.find( '|', pos );
-        const std::string tok = trim( bar == std::string::npos ? rhs.substr( pos ) : rhs.substr( pos, bar - pos ) );
+        const std::string tok = Str::trim( bar == std::string::npos ? rhs.substr( pos ) : rhs.substr( pos, bar - pos ) );
         if ( tok.empty() )
             throw std::runtime_error( source_name + ":" + std::to_string( line_no ) + ": empty type in '" + rhs + "'" );
         VectorType vt{};

@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -385,11 +386,11 @@ static void testBehaviourChain() {
 
     bool threw = false;
     try {
-        reparse( "pump", { "1", "add", "width", "2", "2", "pol", "plus" } );
+        reparse( "pump", { "1", "add", "10", "10", "0", "0" } );
     } catch ( const std::exception& ) {
         threw = true;
     }
-    CHECK( threw, "the removed 'pol' keyword is rejected" );
+    CHECK( threw, "a positional number where a keyword is expected is rejected" );
 }
 
 /**
@@ -407,6 +408,39 @@ static void testCacheAfterKeyword() {
 }
 
 /**
+ * @brief Pins that an unknown envelope type, behaviour or ads token raises a runtime_error that
+ * names the token and lists the valid ones, instead of a bare out_of_range.
+ */
+static void testUnknownTokens() {
+    std::printf( "-- unit: unknown envelope tokens --\n" );
+    const auto message_of = []( const std::vector<std::string>& tokens ) -> std::string {
+        try {
+            (void)reparse( "pump", tokens );
+        } catch ( const std::runtime_error& e ) {
+            return e.what();
+        } catch ( ... ) {
+            return "<wrong exception type>";
+        }
+        return "<no exception>";
+    };
+
+    const std::string bad_type = message_of( { "1", "add", "width", "2", "2", "type", "bogus" } );
+    CHECK( bad_type.find( "'bogus'" ) != std::string::npos, "unknown type names the token" );
+    CHECK( bad_type.find( "gauss" ) != std::string::npos, "unknown type lists the valid types" );
+
+    const std::string bad_behaviour = message_of( { "1", "bogus", "width", "2", "2" } );
+    CHECK( bad_behaviour.find( "'bogus'" ) != std::string::npos, "unknown behaviour names the token" );
+    CHECK( bad_behaviour.find( "multiply" ) != std::string::npos, "unknown behaviour lists the valid ones" );
+
+    const std::string bad_ads = message_of( { "1", "add", "width", "2", "2", "ads", "bogus" } );
+    CHECK( bad_ads.find( "'bogus'" ) != std::string::npos, "unknown ads value names the token" );
+    CHECK( bad_ads.find( "auto" ) != std::string::npos, "unknown ads value lists the keywords" );
+
+    const std::string fine = message_of( { "1", "add", "width", "2", "2", "ads", "auto" } );
+    CHECK( fine == "<no exception>", "ads auto still parses" );
+}
+
+/**
  * @brief Runs every envelope-movement case and returns non-zero on any failed check.
  */
 int main() {
@@ -419,6 +453,7 @@ int main() {
     testStaticMovingSplit();
     testBehaviourChain();
     testCacheAfterKeyword();
+    testUnknownTokens();
 
     std::printf( "\n%d checks, %d failures\n", g_checks, g_failures );
     if ( g_failures == 0 ) std::printf( "ALL ENVELOPE MOVE CHECKS PASSED\n" );

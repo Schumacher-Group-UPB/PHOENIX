@@ -26,7 +26,7 @@ struct GuiContext;
  *
  * Draws the schedule as a staircase with draggable handles plus a synchronized row
  * table, and commits through the same registry descriptor / apply path as the
- * Parameters window (`--dt-adaptive`).
+ * Parameters window (registry key `--dt-adaptive`).
  * @note The solver cursor into the schedule is monotonic, so triggers already behind
  * the current simulation time cannot take effect this run. They are drawn greyed
  * rather than hidden, with a shaded band left of the current time.

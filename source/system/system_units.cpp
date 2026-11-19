@@ -12,22 +12,11 @@
 #include "system/definition/active_system.hpp"
 #include "system/definition/system_document.hpp"
 #include "misc/print.hpp"
+#include "misc/string_util.hpp"
 
 namespace PHOENIX {
 
 namespace {
-
-/**
- * @brief Strips leading and trailing whitespace.
- * @param[in] s [const std::string&] TODO
- * @return [std::string] TODO
- */
-std::string trim( const std::string& s ) {
-    std::size_t a = 0, b = s.size();
-    while ( a < b && std::isspace( (unsigned char)s[a] ) ) ++a;
-    while ( b > a && std::isspace( (unsigned char)s[b - 1] ) ) --b;
-    return s.substr( a, b - a );
-}
 
 }
 
@@ -37,7 +26,7 @@ void SystemParameters::buildUnitSystem() {
 
     const System::SystemDocument& doc = System::activeDocument();
     for ( const std::string& raw : doc.unit_decls ) {
-        const std::string line = trim( raw );
+        const std::string line = Str::trim( raw );
         if ( line.empty() ) continue;
         const std::size_t colon = line.find( ':' );
         const std::size_t eq    = line.find( '=' );
@@ -45,18 +34,18 @@ void SystemParameters::buildUnitSystem() {
 
         const bool is_base = colon != std::string::npos && ( eq == std::string::npos || colon < eq );
         if ( is_base ) {
-            const std::string dim  = trim( line.substr( 0, colon ) );
-            const std::string unit = trim( line.substr( colon + 1 ) );
+            const std::string dim  = Str::trim( line.substr( 0, colon ) );
+            const std::string unit = Str::trim( line.substr( colon + 1 ) );
             if ( !units_.setBaseUnit( dim, unit, err ) )
                 throw std::runtime_error( "-- Units -- '" + line + "': " + err );
         } else if ( eq != std::string::npos ) {
-            const std::string name = trim( line.substr( 0, eq ) );
-            const std::string rest = trim( line.substr( eq + 1 ) );
+            const std::string name = Str::trim( line.substr( 0, eq ) );
+            const std::string rest = Str::trim( line.substr( eq + 1 ) );
             char*       end    = nullptr;
             const double factor = std::strtod( rest.c_str(), &end );
             if ( end == rest.c_str() ) 
                 throw std::runtime_error( "-- Units -- '" + line + "': expected a factor before the reference unit" );
-            const std::string ref = trim( rest.substr( (std::size_t)( end - rest.c_str() ) ) );
+            const std::string ref = Str::trim( rest.substr( (std::size_t)( end - rest.c_str() ) ) );
             if ( !units_.addCustomUnit( name, factor, ref, err ) )
                 throw std::runtime_error( "-- Units -- '" + line + "': " + err );
         } else {
@@ -102,8 +91,7 @@ ParamValue SystemParameters::parseSystemParameterValue( const System::ParameterD
                                                         const std::string&            text ) {
     switch ( decl.type.kind ) {
         case System::ScalarKind::Bool: {
-            std::string t = text;
-            for ( auto& c : t ) c = (char)std::tolower( (unsigned char)c );
+            const std::string t = Str::toLower( text );
             if ( t == "true" || t == "1" || t == "yes" || t == "on" )  return ParamValue{ true };
             if ( t == "false" || t == "0" || t == "no" || t == "off" ) return ParamValue{ false };
             return ParamValue{ std::strtol( text.c_str(), nullptr, 10 ) != 0 };

@@ -10,6 +10,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <cstddef>
+#include "misc/string_util.hpp"
 
 namespace PHOENIX::DSL {
 
@@ -35,13 +36,6 @@ int ceilingRank( PrecisionCeiling c ) {
  * @return [bool] TODO
  */
 bool isInt( VectorType t ) { return t == VectorType::Int32 || t == VectorType::Int64; }
-
-/**
- * @brief True for the characters an identifier may contain after its first.
- * @param[in] c [unsigned char] TODO
- * @return [bool] TODO
- */
-bool isIdentifierChar( unsigned char c ) { return std::isalnum( c ) || c == '_'; }
 
 /**
  * @brief Rewrites standalone scalar names in @p body to their argument accesses.
@@ -91,7 +85,7 @@ std::string rewriteBody( const std::string& body,
         }
         if ( std::isalpha( static_cast<unsigned char>( c ) ) || c == '_' ) {
             std::size_t end = p + 1;
-            while ( end < n && isIdentifierChar( static_cast<unsigned char>( body[end] ) ) ) ++end;
+            while ( end < n && Str::isIdentChar( static_cast<unsigned char>( body[end] ) ) ) ++end;
             const std::string tok = body.substr( p, end - p );
 
             const auto it = scalars.find( tok );
@@ -202,18 +196,6 @@ bool isNumberLiteral( const std::string& s ) {
     return seen_digit;
 }
 
-/**
- * @brief Copy of @p s without leading or trailing blanks.
- * @param[in] s [std::string] TODO
- * @return [std::string] TODO
- */
-std::string trim( std::string s ) {
-    const std::size_t a = s.find_first_not_of( " \t" );
-    if ( a == std::string::npos ) return {};
-    const std::size_t b = s.find_last_not_of( " \t" );
-    return s.substr( a, b - a + 1 );
-}
-
 }
 
 bool isValidBakedLiteral( const std::string& s ) {
@@ -221,8 +203,8 @@ bool isValidBakedLiteral( const std::string& s ) {
     const std::size_t comma = s.find( ',' );
     if ( comma == std::string::npos ) return isNumberLiteral( s );
     if ( s.find( ',', comma + 1 ) != std::string::npos ) return false;
-    const std::string lhs = trim( s.substr( 0, comma ) );
-    const std::string rhs = trim( s.substr( comma + 1 ) );
+    const std::string lhs = Str::trimBlanks( s.substr( 0, comma ) );
+    const std::string rhs = Str::trimBlanks( s.substr( comma + 1 ) );
     return isNumberLiteral( lhs ) && isNumberLiteral( rhs );
 }
 

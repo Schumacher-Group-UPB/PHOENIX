@@ -23,6 +23,7 @@
 #include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/plot_controls.hpp"
+#include "misc/string_util.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -101,7 +102,7 @@ void HistoryViewerWindow::deleteAll( GuiContext& ctx ) {
         std::error_code ec;
         for ( std::filesystem::directory_iterator it( dir, ec ), end; !ec && it != end; it.increment( ec ) ) {
             const auto& p = it->path();
-            const std::string ext = PHOENIX::Output::toLowerCopy( p.extension().string() );
+            const std::string ext = PHOENIX::Str::toLower( p.extension().string() );
             if ( it->is_regular_file( ec ) && ( ext == ".txt" || ext == ".npy" || ext == ".ash" ) ) {
                 if ( std::filesystem::remove( p, ec ) && !ec ) ++removed;
             }

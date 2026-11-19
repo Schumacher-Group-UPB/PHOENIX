@@ -26,6 +26,7 @@
 #include "backend/backend.hpp"
 #include "compute/device.hpp"
 #include "omp.h"
+#include "misc/string_util.hpp"
 
 #ifndef PHOENIX_VERSION
     /**
@@ -255,16 +256,6 @@ std::string fmtBound( double v ) {
 }
 
 /**
- * @brief Lower-case copy of @p s.
- * @param[in] s [std::string] TODO
- * @return [std::string] TODO
- */
-std::string lowerCopy( std::string s ) {
-    for ( char& c : s ) c = (char)std::tolower( (unsigned char)c );
-    return s;
-}
-
-/**
  * @brief True when @p f contains a `*` or `?` wildcard.
  * @param[in] f [const std::string&] TODO
  * @return [bool] TODO
@@ -283,8 +274,8 @@ bool sectionMatches( const std::string& f, PHOENIX::HelpSection s ) {
     const std::string key   = PHOENIX::helpSectionKey( s );
     const std::string title = PHOENIX::helpSectionTitle( s );
     if ( looksLikeGlob( f ) ) return PHOENIX::CLIO::globMatch( f, key ) || PHOENIX::CLIO::globMatch( f, title );
-    const std::string lf = lowerCopy( f );
-    return lf == lowerCopy( key ) || lf == lowerCopy( title );
+    const std::string lf = PHOENIX::Str::toLower( f );
+    return lf == PHOENIX::Str::toLower( key ) || lf == PHOENIX::Str::toLower( title );
 }
 
 /**
@@ -296,7 +287,7 @@ bool sectionMatches( const std::string& f, PHOENIX::HelpSection s ) {
 bool textMatches( const std::string& filter, const std::string& target ) {
     if ( filter.empty() ) return false;
     if ( looksLikeGlob( filter ) ) return PHOENIX::CLIO::globMatch( filter, target );
-    return lowerCopy( target ).find( lowerCopy( filter ) ) != std::string::npos;
+    return PHOENIX::Str::toLower( target ).find( PHOENIX::Str::toLower( filter ) ) != std::string::npos;
 }
 
 /**
@@ -556,7 +547,7 @@ void PHOENIX::SystemParameters::printHelp( const HelpOptions& options ) {
                 if ( n.empty() ) continue;
                 if ( looksLikeGlob( f ) ) {
                     if ( PHOENIX::CLIO::globMatch( f, n ) ) return true;
-                } else if ( lowerCopy( f ) == lowerCopy( n ) ) {
+                } else if ( PHOENIX::Str::toLower( f ) == PHOENIX::Str::toLower( n ) ) {
                     return true;
                 }
             }
@@ -649,32 +640,6 @@ void PHOENIX::SystemParameters::printHelp( const HelpOptions& options ) {
             }
             os << "]\n    }";
         }
-        os << "\n  ],\n";
-        os << "  \"deprecated\": [\n";
-        const std::pair<const char*, const char*> deprecated[] = {
-            { "--tmax",              "--time <END>" },
-            { "--tend",              "--time <END>" },
-            { "--tstep",             "--time ... step <DT>" },
-            { "--dt",                "--time ... step <DT>" },
-            { "--dt-adaptive",       "--time at <T> step <DT>" },
-            { "--tstep-adaptive",    "--time at <T> step <DT>" },
-            { "--timeline-offset",   "--timeline <FILE> offset <OFFSET>" },
-            { "--historyMatrix",     "--output matrices ..." },
-            { "--hM / --hm",         "--output matrices ..." },
-            { "--outputFileType",    "--output type <npy|ash|txt>" },
-            { "--of",                "--output type <npy|ash|txt>" },
-            { "--fileoutPrecision",  "--output precision <int>" },
-            { "--output every X WHAT", "--output WHAT every X" },
-            { "noDivide",            "omit it (peak amplitude is now the default); use `normalize` for the old division" },
-            { "pol",                 "omit it; the envelope slot name selects the component" }
-        };
-        bool first_dep = true;
-        for ( const auto& [old_key, replacement] : deprecated ) {
-            if ( !first_dep ) os << ",\n";
-            first_dep = false;
-            os << "    { \"key\": " << json_string( old_key )
-               << ", \"replacement\": " << json_string( replacement ) << " }";
-        }
         os << "\n  ]\n}\n";
         PHOENIX::print::raw( os.str() );
         return;
@@ -684,11 +649,6 @@ void PHOENIX::SystemParameters::printHelp( const HelpOptions& options ) {
         std::ostringstream os;
         os << "# PHOENIX command line reference\n\n";
         os << "Generated from `ParameterRegistry` (include/system/parameter_registry.hpp).\n\n";
-        os << "> Deprecated: `--tmax`/`--tstep`/`--dt-adaptive` -> `--time`; "
-              "`--timeline-offset` -> `--timeline ... offset`; `--historyMatrix` -> "
-              "`--output matrices`; `--outputFileType`/`--fileoutPrecision` -> "
-              "`--output type`/`--output precision`; envelope `noDivide` -> omit "
-              "(peak is default) or `normalize`.\n\n";
         bool any = false;
         for ( HelpSection sec : helpSectionOrder() ) {
             std::vector<const ParameterDescriptor*> rows;
@@ -745,9 +705,6 @@ void PHOENIX::SystemParameters::printHelp( const HelpOptions& options ) {
         }
         os << ".\n";
     }
-    os << "Deprecated: --tmax/--tstep/--dt-adaptive -> --time; --timeline-offset -> --timeline ... offset; "
-          "--historyMatrix -> --output matrices; --outputFileType/--fileoutPrecision -> --output type/precision; "
-          "envelope noDivide -> omit (peak is default) or use normalize.\n";
     os << PHOENIX::print::fillLine( width, major_seperator ) << "\n";
 
     bool printed_any = false;

@@ -15,13 +15,14 @@
 #include <sstream>
 
 #include "misc/matrix_io.hpp"
+#include "misc/string_util.hpp"
 
 namespace PHOENIX::System {
 
 bool loadMatrixFile( const std::string& path, MatrixFileData& out, std::string& error ) {
     out = MatrixFileData{};
     const std::size_t dot = path.find_last_of( '.' );
-    const std::string ext = dot == std::string::npos ? std::string() : Output::toLowerCopy( path.substr( dot + 1 ) );
+    const std::string ext = dot == std::string::npos ? std::string() : Str::toLower( path.substr( dot + 1 ) );
     if ( !ext.empty() && ext != "npy" && ext != "ash" && ext != "txt" ) {
         error = "unsupported matrix file extension '." + ext + "' (expected npy, ash or txt)";
         return false;

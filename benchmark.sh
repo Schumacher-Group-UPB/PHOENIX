@@ -7,19 +7,19 @@ makef=false
 
 system_parameters=(
     "--system gpscalar"
-    "--envelope pump 40 add 30 0 0 plus 1 none gauss" # Center Pump
-    "--envelope pump -1 add+adaptive 2.5 0 15 plus 5 none gauss+outerExponent" # Potential Well
-    "--envelope pump -1 add+adaptive 2.5 0 7.5 plus 5 none gauss+outerExponent" # Potential Well
-    "--envelope pump -0.975 add+adaptive 2.5 0 0 plus 5 none gauss+outerExponent" # Potential Well
-    "--envelope pump -0.95 add+adaptive 2.5 0 -7.5 plus 5 none gauss+outerExponent" # Potential Well
-    "--envelope pump -0.93 add+adaptive 2.5 0 -15 plus 5 none gauss+outerExponent" # Potential Well
-    "--envelope pump 10 add 2.5 0 19 plus 1 none gauss" # Narrow
-    #"--output every 200 it"
-    #"--envelope pulse 10 add 2 0 19 plus 1 none gauss 10 1e-2 2"
-    #"--envelope pulse 40 add 2 0 19 plus 1 none gauss 30 1e-2 2"
-    "--tmax 50"
-    "-nosfml"
-    "--output every 200 it psi"
+    "--envelope pump 40 add width 30 30 pos 0 0 exponent 1 charge none type gauss" # Center Pump
+    "--envelope pump -1 add+adaptive width 2.5 2.5 pos 0 15 exponent 5 charge none type gauss+outerExponent" # Potential Well
+    "--envelope pump -1 add+adaptive width 2.5 2.5 pos 0 7.5 exponent 5 charge none type gauss+outerExponent" # Potential Well
+    "--envelope pump -0.975 add+adaptive width 2.5 2.5 pos 0 0 exponent 5 charge none type gauss+outerExponent" # Potential Well
+    "--envelope pump -0.95 add+adaptive width 2.5 2.5 pos 0 -7.5 exponent 5 charge none type gauss+outerExponent" # Potential Well
+    "--envelope pump -0.93 add+adaptive width 2.5 2.5 pos 0 -15 exponent 5 charge none type gauss+outerExponent" # Potential Well
+    "--envelope pump 10 add width 2.5 2.5 pos 0 19 exponent 1 charge none type gauss" # Narrow
+    #"--output scalar every 200it"
+    #"--envelope pulse 10 add width 2 2 pos 0 19 exponent 1 charge none type gauss time iexp t0 10 sigma 2 freq 1e-2"
+    #"--envelope pulse 40 add width 2 2 pos 0 19 exponent 1 charge none type gauss time iexp t0 30 sigma 2 freq 1e-2"
+    "--time 50"
+    "-headless"
+    "--output psi every 200it"
     "--initRandom 0.5 random"
 )
 

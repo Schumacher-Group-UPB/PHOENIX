@@ -170,15 +170,13 @@ bool PanelManager::blitLive( GuiContext& ctx, MatrixPanel& p, const MatrixDescri
 
     std::unique_lock<std::mutex> lock;
     if ( !ctx.solver_ctl.lockDisplay( lock ) ) return false;
-    if ( desc.complex_mat ) {
-        const auto& hd = desc.complex_mat->getDisplayData();
-        blit<Type::complex>( p, hd.data(), hd.size(), cp, true );
-    } else if ( desc.real_mat ) {
-        const auto& hd = desc.real_mat->getDisplayData();
-        blit<Type::real>( p, hd.data(), hd.size(), cp, true );
-    } else {
+    const DisplayView v = desc.displayView();
+    if ( v.cdata )
+        blit<Type::complex>( p, v.cdata, v.size, cp, true );
+    else if ( v.rdata )
+        blit<Type::real>( p, v.rdata, v.size, cp, true );
+    else
         return false;
-    }
     return true;
 }
 

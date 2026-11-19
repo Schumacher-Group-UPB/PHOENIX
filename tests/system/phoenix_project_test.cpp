@@ -58,7 +58,7 @@ static std::vector<Type::real> sampleReal() {
 static PhoenixSaveData baseSave( PhoenixProfile profile ) {
     PhoenixSaveData d;
     d.profile          = profile;
-    d.runstring        = "--N 4 3\n--L 20 15\n--tmax 5\n--path \"C:\\a b\\out\"\n";
+    d.runstring        = "--N 4 3\n--L 20 15\n--time 5\n--path \"C:\\a b\\out\"\n";
     d.precision        = "fp64";
     d.backend          = "cuda";
     d.iterator         = "RK4";
@@ -217,7 +217,7 @@ static void testReadConfigRunstringAndManifest() {
     const auto   dir  = testDir();
     const auto   path = ( dir / "light.phoenix" ).string();
     PhoenixSaveData d   = baseSave( PhoenixProfile::ConfigState );
-    d.runstring         = "--N 4 3\n--tmax 7\n";
+    d.runstring         = "--N 4 3\n--time 7\n";
     std::string err;
     CHECK( PhoenixProject::save( path, d, err ), "save light" );
 

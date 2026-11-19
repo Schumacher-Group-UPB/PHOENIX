@@ -16,7 +16,9 @@ implementations — `DispatcherCUDA` (CUDA-graph plan) and `DispatcherVulkan` (o
 reusable command buffer) — plus a body of backend-neutral code that both reuse
 unchanged: the RK step verbs in `dispatcher_steps.hpp`, the reduction verbs in
 `source/backend/dispatcher.cpp`, the JIT kernel runtime in
-`source/backend/kernel_runtime.cpp`, and the host/device `Buffer` contract in
+`source/backend/kernel_runtime.cpp` (with its emission, compile-worker and debug-dump
+units listed in [the kernel DSL](/architecture/dsl.md#how-the-runtime-is-split)),
+and the host/device `Buffer` contract in
 `include/backend/buffer.hpp`.
 
 Above it sits [the solver](/architecture/solver.md) and

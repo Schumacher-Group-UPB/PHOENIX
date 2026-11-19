@@ -101,7 +101,7 @@ def runstring(args, *, path: str | None = None, gui: bool = False,
 
 #: Bare switches that only say how to run, not what the run computes.
 _MODE_FLAGS = {"-headless", "-start", "-norender", "-nosfml"}
-_MODE_PAIRS = {"--path", "--workspace", "--outputPath", "--outputFileType", "--of"}
+_MODE_PAIRS = {"--path", "--workspace", "--outputPath"}
 
 
 def identity_args(args) -> list[str]:
@@ -680,7 +680,7 @@ def kspace(ax, field, length, title="|FFT|^2", native: bool = True, shift: bool 
 
 
 def waterfall(ax, result, name: str, axis: str = "x", reduce: str = "mean", title=None):
-    """Space-time image of ``--historyMatrix`` frames: one spatial axis vs time."""
+    """Space-time image of ``--output matrices`` frames: one spatial axis vs time."""
     frames = result.history(name)
     stamps = result.history_times(name)
     if not frames:

@@ -32,6 +32,7 @@
 #include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/plot_controls.hpp"
+#include "misc/string_util.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -128,13 +129,7 @@ void padValueRange( double& lo, double& hi ) {
  */
 bool labelMatches( const char* filter, const std::string& label ) {
     if ( !filter || !*filter ) return true;
-    std::string f( filter ), l( label );
-    const auto  lower = []( std::string& s ) {
-        for ( char& c : s ) c = (char)std::tolower( (unsigned char)c );
-    };
-    lower( f );
-    lower( l );
-    return l.find( f ) != std::string::npos;
+    return Str::toLower( label ).find( Str::toLower( filter ) ) != std::string::npos;
 }
 
 /**
@@ -309,13 +304,8 @@ void MatrixStatsSeries::sample( GuiContext& ctx ) {
         if ( !desc.available ) continue;
 
         PHOENIX::Analysis::MatrixStatsFrame f;
-        if ( desc.complex_mat ) {
-            const auto& hd = desc.complex_mat->getDisplayData();
-            if ( !PHOENIX::Analysis::scanMatrixStats( hd.data(), nullptr, hd.size(), f ) ) continue;
-        } else if ( desc.real_mat ) {
-            const auto& hd = desc.real_mat->getDisplayData();
-            if ( !PHOENIX::Analysis::scanMatrixStats( nullptr, hd.data(), hd.size(), f ) ) continue;
-        } else { continue; }
+        const DisplayView v = desc.displayView();
+        if ( !v || !PHOENIX::Analysis::scanMatrixStats( v.cdata, v.rdata, v.size, f ) ) continue;
 
         e.times.push_back( t );
         e.max_abs.push_back( (float)f.max_abs );

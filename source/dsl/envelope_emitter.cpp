@@ -11,23 +11,11 @@
 #include <cstdio>
 #include <sstream>
 #include <stdexcept>
+#include "misc/string_util.hpp"
 
 namespace PHOENIX::DSL {
 
 namespace {
-
-/**
- * @brief True for the first character of a C identifier.
- * @param[in] c [unsigned char] TODO
- * @return [bool] TODO
- */
-bool isIdentStart( unsigned char c ) { return std::isalpha( c ) || c == '_'; }
-/**
- * @brief True for any subsequent character of a C identifier.
- * @param[in] c [unsigned char] TODO
- * @return [bool] TODO
- */
-bool isIdentChar( unsigned char c ) { return std::isalnum( c ) || c == '_'; }
 
 /**
  * @brief Round-trippable numeric literal for Slang.
@@ -51,8 +39,8 @@ std::string num( double v ) {
 bool containsIdent( const std::string& hay, const std::string& needle ) {
     if ( needle.empty() ) return false;
     for ( std::size_t at = hay.find( needle ); at != std::string::npos; at = hay.find( needle, at + 1 ) ) {
-        const bool left = at > 0 && isIdentChar( (unsigned char)hay[at - 1] );
-        const bool right = at + needle.size() < hay.size() && isIdentChar( (unsigned char)hay[at + needle.size()] );
+        const bool left = at > 0 && Str::isIdentChar( (unsigned char)hay[at - 1] );
+        const bool right = at + needle.size() < hay.size() && Str::isIdentChar( (unsigned char)hay[at + needle.size()] );
         if ( !left && !right ) return true;
     }
     return false;
@@ -284,9 +272,9 @@ std::string rewriteSlotReads( const std::string& body, const std::string& slot, 
             prev = c;
             continue;
         }
-        if ( isIdentStart( (unsigned char)c ) ) {
+        if ( Str::isIdentStart( (unsigned char)c ) ) {
             std::size_t e = p + 1;
-            while ( e < n && isIdentChar( (unsigned char)body[e] ) ) ++e;
+            while ( e < n && Str::isIdentChar( (unsigned char)body[e] ) ) ++e;
             const std::string id = body.substr( p, e - p );
             if ( id == slot && prev != '.' ) {
                 std::size_t k = e;

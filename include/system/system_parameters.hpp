@@ -142,7 +142,7 @@ class SystemParameters {
     bool disableRender;      ///< True when live rendering is disabled.
 
     Type::real t_max, dt_max, dt_min, tolerance, random_system_amplitude; ///< RK solver limits.
-    Type::real magic_timestep; ///< The default timestep when `--tstep` is not given: the system's reserved `dt_default` parameter when it declares one, else `0.5 * dx * dy`.
+    Type::real magic_timestep; ///< The default timestep when `--time ... step` is not given: the system's reserved `dt_default` parameter when it declares one, else `0.5 * dx * dy`.
 
     Cadence fft_cadence; ///< FFT-filter cadence (`--fft [every <X[unit]>]`); off by default. @note A configured `& fft mask <matrix>` filter is inert unless `--fft` is given.
 
@@ -187,7 +187,7 @@ class SystemParameters {
     Type::real init_noise_correlation_length = 1.0; ///< Correlation length for `--initRandom ... perlin` (base length unit).
 
     Type::uint32 history_matrix_start_x = 0, history_matrix_start_y = 0, history_matrix_end_x = 0, history_matrix_end_y = 0; ///< TODO
-    Type::uint32 history_matrix_output_increment = 1;   ///< Legacy/GUI single subsample (sets both axes).
+    Type::uint32 history_matrix_output_increment = 1;   ///< GUI single subsample (sets both axes).
     Type::uint32 history_matrix_output_increment_x = 1; ///< History x subsample (--output matrices downsample).
     Type::uint32 history_matrix_output_increment_y = 1; ///< History y subsample.
     bool do_output_history_matrix = false;            ///< True when history matrices are written.
@@ -422,14 +422,14 @@ class SystemParameters {
     const Cadence& outputCadence( OutputChannel c ) const { return output_schedule.effective( c ); }
 
     /**
-     * @brief Selection used by the start-up dump: the `initial` rule, else the legacy list.
+     * @brief Selection used by the start-up dump: the `initial` rule, else the global selection.
      * @return [const std::vector<std::string>&] TODO
      */
     const std::vector<std::string>& initialOutputKeys() const {
         return output_plan.initial.hasKeys() ? output_plan.initial.keys : output_keys;
     }
     /**
-     * @brief Selection used by the end-of-run dump: the `final` rule, else the legacy list.
+     * @brief Selection used by the end-of-run dump: the `final` rule, else the global selection.
      * @return [const std::vector<std::string>&] TODO
      */
     const std::vector<std::string>& finalOutputKeys() const {
@@ -505,11 +505,127 @@ class SystemParameters {
      * defaults to `t_max/50`), and the envelope slots are filled before the `use_*`
      * flags derive from them. A precision the backend cannot run throws instead of
      * exiting, so a GUI launch keeps its session.
-     * @param[in] argc [int] TODO
-     * @param[in,out] argv [char**] TODO
-     * @throws std::runtime_error TODO
+     * The clause parsers below run in the order init() calls them; the ones that read `t_max`,
+     * the grid or the envelope slots depend on that order.
+     * @param[in] argc [int] Argument count.
+     * @param[in,out] argv [char**] Argument vector, `argv[0]` being the program name.
+     * @throws std::runtime_error on a malformed clause or an unsupported precision.
      */
     void init( int argc, char** argv );
+    /**
+     * @brief Parses every `--time` block: the END time, `step <DT>` and `at <T> step <DT>` clauses.
+     * Leaves `t_max` and the base `dt` untouched when no block is given, and sorts the explicit
+     * dt schedule by trigger time.
+     * @param[in] argc [int] Argument count.
+     * @param[in,out] argv [char**] Argument vector.
+     * @throws std::runtime_error on a duplicate END, a missing value, `start`, or an empty block.
+     */
+    void parseTimeClauses( int argc, char** argv );
+    /**
+     * @brief Resets the output state and parses every `--output` clause.
+     * Fills the global selection, the phase rules (`initial`, `interval`, `final`, `matrices`),
+     * the per-channel cadences and the file format defaults; an unconfigured `interval` or
+     * `matrices` phase defaults to `t_max / 50`.
+     * @param[in] argc [int] Argument count.
+     * @param[in,out] argv [char**] Argument vector.
+     * @return [bool] true when a clause without a target set the global cadence.
+     * @throws std::runtime_error on a malformed clause.
+     * @note Must run after parseTimeClauses().
+     */
+    bool parseOutputClauses( int argc, char** argv );
+    /**
+     * @brief Resolves the `matrices` output zone and downsampling against the grid size.
+     * @note Must run after the grid size is parsed and after parseOutputClauses().
+     */
+    void finalizeHistoryZone();
+    /**
+     * @brief Parses the last `--fft [every] <X>` clause into `fft_cadence`.
+     * @param[in] argc [int] Argument count.
+     * @param[in] argv [char**] Argument vector.
+     */
+    void parseFftClause( int argc, char** argv );
+    /**
+     * @brief Parses `--filehandler threads <n> lru <size>` into the file handler.
+     * @param[in] argc [int] Argument count.
+     * @param[in] argv [char**] Argument vector.
+     */
+    void parseFilehandlerClause( int argc, char** argv );
+    /**
+     * @brief Parses the last `--solver <scheme> [keywords...]` clause.
+     * Clears the subgrid layout first, then applies the scheme, execution mode, adaptive
+     * stepping, launch-shape and stencil keywords and logs the explicit choices.
+     * @param[in] argc [int] Argument count.
+     * @param[in,out] argv [char**] Argument vector.
+     */
+    void parseSolverClause( int argc, char** argv );
+    /**
+     * @brief Parses the last `--initRandom <amplitude> [seed] [noise type] [corr <length>]` clause.
+     * @param[in] argc [int] Argument count.
+     * @param[in,out] argv [char**] Argument vector.
+     */
+    void parseInitRandomClause( int argc, char** argv );
+    /**
+     * @brief Parses the last `--noise <type> [corr <length>] [engine <name>]` clause.
+     * @param[in] argc [int] Argument count.
+     * @param[in,out] argv [char**] Argument vector.
+     * @note Must run after the backend is known, since the available RNG engines depend on it.
+     */
+    void parseNoiseClause( int argc, char** argv );
+    /**
+     * @brief Resets the boundaries to their default and parses the last `--boundary` clause.
+     * One condition applies to both axes; two are taken as x then y.
+     * @param[in] argc [int] Argument count.
+     * @param[in] argv [char**] Argument vector.
+     * @throws std::runtime_error on an unknown condition or an absorber coefficient outside [0, 1].
+     */
+    void parseBoundaryClause( int argc, char** argv );
+    /**
+     * @brief Parses the analysis track clauses and loads the observables the active system declares.
+     * Gives every requested measurement channel a simulation-time cadence when no global output
+     * cadence was set.
+     * @param[in] argc [int] Argument count.
+     * @param[in] argv [char**] Argument vector.
+     * @param[in] output_cadence_given [bool] The value parseOutputClauses() returned.
+     * @note Must run after parseEnvelopeSlots(), which provides the FFT mask slots it inspects.
+     */
+    void parseAnalysisClauses( int argc, char** argv, bool output_cadence_given );
+    /**
+     * @brief Parses the last `--benchmark` clause, either the runtime benchmark or `benchmark kernels`.
+     * @param[in] argc [int] Argument count.
+     * @param[in] argv [char**] Argument vector.
+     */
+    void parseBenchmarkClause( int argc, char** argv );
+    /**
+     * @brief Parses the last `--jit` clause into `jit`.
+     * @param[in] argc [int] Argument count.
+     * @param[in] argv [char**] Argument vector.
+     */
+    void parseJitClause( int argc, char** argv );
+    /**
+     * @brief Parses the last `--autotune` clause into `autotune`.
+     * @param[in] argc [int] Argument count.
+     * @param[in] argv [char**] Argument vector.
+     */
+    void parseAutotuneClause( int argc, char** argv );
+    /**
+     * @brief Parses the last `--harness <spec> [keywords...]` clause into `harness`.
+     * @param[in] argc [int] Argument count.
+     * @param[in] argv [char**] Argument vector.
+     */
+    void parseHarnessClause( int argc, char** argv );
+    /**
+     * @brief Parses the last `--runs <spec> [keywords...]` clause into `runs`.
+     * @param[in] argc [int] Argument count.
+     * @param[in] argv [char**] Argument vector.
+     */
+    void parseRunsClause( int argc, char** argv );
+    /**
+     * @brief Parses the last `--timeline <file> [offset <time>]` clause.
+     * @param[in] argc [int] Argument count.
+     * @param[in] argv [char**] Argument vector.
+     * @throws std::runtime_error on a missing offset value or an unexpected token.
+     */
+    void parseTimelineClause( int argc, char** argv );
     /**
      * @brief Derive the grid spacing and the (sub)grid layout from --N / --L / --solver.
      * SSFM indexes the whole grid and transforms it with one 2-D FFT, so a subgrid
@@ -520,7 +636,7 @@ class SystemParameters {
      */
     void calculateAuto();
     /**
-     * @brief Resolve the default timestep (`magic_timestep`), apply it to dt when `--tstep`
+     * @brief Resolve the default timestep (`magic_timestep`), apply it to dt when `--time ... step`
      * was not given, and record `base_dt`.
      * `dt_default` is a reserved parameter name; a system that declares it (the GP
      * systems derive it from m_eff) supplies its own default, otherwise
@@ -553,7 +669,7 @@ class SystemParameters {
      * would pin the axes a relaunch should re-tune. Each keyword block is the
      * inverse of its parser, and order matters where a keyword takes trailing
      * tokens.
-     * @return [std::string] TODO
+     * @return [std::string] One `--flag ...` clause per line, in the order the parsers need.
      */
     std::string toRunstring() const;
 
@@ -829,7 +945,7 @@ class SystemParameters {
 
 /**
  * @brief Serializes, re-parses into a fresh SystemParameters and diffs the two.
- * @param[in] system [const SystemParameters&] TODO
+ * @param[in] system [const SystemParameters&] Configuration to serialise and re-parse.
  * @return [int] Process exit code, 0 when the round trip is a fixed point.
  * @note toRunstring() is the only way a run is rebuilt, so serialise, re-parse and serialise
  * must reproduce the identical string. This reports the differing lines when it does not, but
@@ -841,9 +957,9 @@ int runstringRoundtripTest( const SystemParameters& system );
  * @brief Parse the `--cli` keyword block and the `-headless` shorthand from argv into @p cli.
  * A relative `logfile` is resolved against the run workspace (`--path`), not the
  * process cwd, and `logs` is clamped to the 20 rows the renderer supports.
- * @param[in] argc [int] TODO
- * @param[in,out] argv [char**] TODO
- * @param[in,out] cli [CliConfig&] TODO
+ * @param[in] argc [int] Argument count.
+ * @param[in,out] argv [char**] Argument vector.
+ * @param[in,out] cli [CliConfig&] Receives the parsed policy; fields not mentioned keep their values.
  * @note Called before the --help branch and before init(), so the requested colour and
  * progress policy also applies to the banner and --help.
  */

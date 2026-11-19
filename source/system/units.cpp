@@ -11,6 +11,7 @@
 #include <iomanip>
 #include <limits>
 #include <sstream>
+#include "misc/string_util.hpp"
 
 namespace PHOENIX::Units {
 
@@ -92,18 +93,6 @@ const StdUnit kStandard[] = {
     { "deg", Dim::Angle, kPi / 180.0 },
     { "degree", Dim::Angle, kPi / 180.0 },
 }; ///< Standard SI tokens; aliases of one unit are kept together because a lookup is a linear scan over this table.
-
-/**
- * @brief Removes leading and trailing whitespace.
- * @param[in] s [const std::string&] TODO
- * @return [std::string] TODO
- */
-std::string trim( const std::string& s ) {
-    std::size_t a = 0, b = s.size();
-    while ( a < b && std::isspace( (unsigned char)s[a] ) ) ++a;
-    while ( b > a && std::isspace( (unsigned char)s[b - 1] ) ) --b;
-    return s.substr( a, b - a );
-}
 
 /**
  * @brief Exponent @p k when @p factor is exactly the double 10^k.
@@ -292,9 +281,7 @@ const char* dimensionName( Dim d ) {
 }
 
 bool dimensionFromName( const std::string& name, Dim& out ) {
-    std::string n;
-    n.reserve( name.size() );
-    for ( char c : name ) n.push_back( (char)std::tolower( (unsigned char)c ) );
+    const std::string n = Str::toLower( name );
     if ( n == "length" )      { out = Dim::Length; return true; }
     if ( n == "time" )        { out = Dim::Time; return true; }
     if ( n == "mass" )        { out = Dim::Mass; return true; }
@@ -358,7 +345,7 @@ bool UnitSystem::hasUnit( const std::string& name ) const {
 }
 
 std::optional<UnitExpr> UnitSystem::parse( const std::string& text, std::string& err ) const {
-    const std::string t = trim( text );
+    const std::string t = Str::trim( text );
     if ( t.empty() ) { err = "empty unit"; return std::nullopt; }
     UnitExpr direct;
     if ( lookup( t, direct ) ) return direct;
@@ -395,7 +382,7 @@ bool UnitSystem::addCustomUnit( const std::string& name, double factor, const st
 
 bool parseQuantity( const UnitSystem& us, const std::string& text, const UnitExpr& expected,
                     double& out, std::string& err, Conversion* conv ) {
-    const std::string t = trim( text );
+    const std::string t = Str::trim( text );
     if ( t.empty() ) { err = "empty value"; return false; }
 
     const char* begin = t.c_str();
@@ -403,7 +390,7 @@ bool parseQuantity( const UnitSystem& us, const std::string& text, const UnitExp
     const double number = std::strtod( begin, &end );
     if ( end == begin ) { err = "'" + t + "' is not a number"; return false; }
 
-    const std::string suffix = trim( t.substr( (std::size_t)( end - begin ) ) );
+    const std::string suffix = Str::trim( t.substr( (std::size_t)( end - begin ) ) );
     if ( suffix.empty() ) {
         if ( conv ) {
             conv->applied = false;

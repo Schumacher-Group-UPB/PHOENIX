@@ -6,25 +6,11 @@
 #include "backend/cuda/ptx_opcount.hpp"
 
 #include <cctype>
+#include "misc/string_util.hpp"
 
 namespace PHOENIX {
 
 namespace {
-
-/**
- * @brief Whether @p s starts with @p prefix.
- * @param[in] s [const std::string&] TODO
- * @param[in] prefix [const char*] TODO
- * @return [bool] TODO
- * @note PTX opcodes carry a type suffix (`ld.global.f32`, `fma.rn.f64`), so matching is by stem
- * rather than equality.
- */
-bool startsWith( const std::string& s, const char* prefix ) {
-    std::size_t i = 0;
-    for ( ; prefix[i]; ++i )
-        if ( i >= s.size() || s[i] != prefix[i] ) return false;
-    return true;
-}
 
 /**
  * @brief Whether an opcode is floating-point arithmetic.
@@ -61,20 +47,20 @@ KernelCostStore::Cost countPtxOps( const std::string& ptx ) {
             const std::string op = ptx.substr( i, j - i );
 
             if ( op[0] != '.' && op[0] != '/' && op[0] != '{' && op[0] != '}' && op.back() != ':' ) {
-                if ( startsWith( op, "ld." ) ) {
+                if ( Str::startsWith( op, "ld." ) ) {
                     if ( op.find( ".param" ) == std::string::npos && op.find( ".shared" ) == std::string::npos )
                         cost.loads++;
-                } else if ( startsWith( op, "st." ) ) {
+                } else if ( Str::startsWith( op, "st." ) ) {
                     if ( op.find( ".shared" ) == std::string::npos ) cost.stores++;
-                } else if ( startsWith( op, "fma." ) || startsWith( op, "mad." ) ) {
+                } else if ( Str::startsWith( op, "fma." ) || Str::startsWith( op, "mad." ) ) {
                     if ( isFloat( op ) ) cost.fp_ops += 2;
-                } else if ( startsWith( op, "add." ) || startsWith( op, "sub." ) || startsWith( op, "mul." ) ||
-                            startsWith( op, "div." ) || startsWith( op, "neg." ) || startsWith( op, "abs." ) ||
-                            startsWith( op, "min." ) || startsWith( op, "max." ) ) {
+                } else if ( Str::startsWith( op, "add." ) || Str::startsWith( op, "sub." ) || Str::startsWith( op, "mul." ) ||
+                            Str::startsWith( op, "div." ) || Str::startsWith( op, "neg." ) || Str::startsWith( op, "abs." ) ||
+                            Str::startsWith( op, "min." ) || Str::startsWith( op, "max." ) ) {
                     if ( isFloat( op ) ) cost.fp_ops++;
-                } else if ( startsWith( op, "sqrt." ) || startsWith( op, "rsqrt." ) || startsWith( op, "rcp." ) ||
-                            startsWith( op, "sin." ) || startsWith( op, "cos." ) || startsWith( op, "ex2." ) ||
-                            startsWith( op, "lg2." ) || startsWith( op, "tanh." ) ) {
+                } else if ( Str::startsWith( op, "sqrt." ) || Str::startsWith( op, "rsqrt." ) || Str::startsWith( op, "rcp." ) ||
+                            Str::startsWith( op, "sin." ) || Str::startsWith( op, "cos." ) || Str::startsWith( op, "ex2." ) ||
+                            Str::startsWith( op, "lg2." ) || Str::startsWith( op, "tanh." ) ) {
                     cost.transcendentals++;
                 }
             }

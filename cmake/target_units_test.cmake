@@ -4,6 +4,11 @@ add_executable(PHOENIX_units_test
     "${PROJECT_SOURCE_DIR}/tests/system/units_test.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/units.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/definition/system_parser.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/definition/system_parser_declarations.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/definition/system_parser_validate.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/definition/parser_text.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/definition/parser_expression.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/definition/parser_attributes.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/definition/builtin_scalars.cpp"
 )
 

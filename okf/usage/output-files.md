@@ -71,7 +71,6 @@ Rules that are easy to get wrong:
   `mat never` leaves only the scalar series, `scalar never` leaves only the
   matrices, `<phase> never` removes that phase, `<channel> never` silences
   that channel.
-- `--historyMatrix` is the deprecated spelling of `--output matrices`.
 - A cadence without `exactly` is a magnitude plus unit in one token (`5ps`,
   `10it`, `0.5walltime`). Time units mean simulation time; `walltime` means
   seconds of wall clock. A phase without `every` uses `t_max/50 ps` with
@@ -113,8 +112,7 @@ subsamples the two axes independently (`interval n` is an alias for
 MATLAB `.mat` is deliberately not supported. `--output type` selects the matrix
 format; `.txt` also carries the geometry in its header (`LX ... LY ... DX ... DY
 ... TIME ...`). Without an explicit `--output type`, the default is `txt` for a
-one-shot run and `ash` when the run writes history frames (`--output matrices` /
-`--historyMatrix`) or sets a global `--output ... every` cadence
+one-shot run and `ash` when the run writes history frames (`--output matrices`) or sets a global `--output ... every` cadence
 (`FileHandler::resolveDefaultFiletype`). The `--output interval` phase on its own
 does not change the default.
 

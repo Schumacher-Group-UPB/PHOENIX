@@ -47,7 +47,7 @@ m_eff_scaled     : float64 | float32 = FORMULA(-0.5 * h_bar_s * h_bar_s / m_eff)
                  & description "Kinetic prefactor -h_bar_s^2 / (2 m_eff)."
 one_over_h_bar_s : float64 | float32 = FORMULA(1.0 / h_bar_s)
                  & description "1 / h_bar_s."
-// Reserved name: the default timestep when --tstep is not given (the "magic"
+// Reserved name: the default timestep when --time ... step is not given (the "magic"
 // step, scaled by the free-electron-to-effective mass ratio; m_e and e_e are the
 // built-in SI electron mass and elementary charge).
 dt_default       : float64 = FORMULA(0.5 * dx * dy / (m_e / e_e * 1e8 / m_eff))

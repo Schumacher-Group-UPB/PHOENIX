@@ -21,17 +21,17 @@ namespace PHOENIX {
 struct OutputRule {
     bool configured = false;              ///< the user named this phase
     bool enabled = true;                  ///< false = `--output <phase> never`
-    std::vector<std::string> keys;        ///< selection tokens; empty = inherit the legacy selection
+    std::vector<std::string> keys;        ///< selection tokens; empty = inherit the global selection
     Cadence cadence{ 0.0, CadenceUnit::Picoseconds, true }; ///< Interval/Matrices only
 
     std::string format; ///< Per-output format override (canonical extension: npy/ash/txt). Empty = inherit global.
-    bool        format_set = false; ///< TODO
+    bool        format_set = false; ///< True when `type` was given for this phase.
     int  precision = -1; ///< Per-output text precision override; -1 = inherit global.
-    bool precision_set = false; ///< TODO
+    bool precision_set = false; ///< True when a precision override was given for this phase.
 
     /**
-     * @brief TODO
-     * @return [bool] TODO
+     * @brief True when this phase names its own selection.
+     * @return [bool] Whether `keys` is non-empty.
      */
     bool hasKeys() const { return !keys.empty(); }
 };
@@ -40,28 +40,27 @@ struct OutputRule {
  * @brief The four output phases plus the per-invocation batch folder.
  */
 struct OutputPlan {
-    bool legacy = true;      ///< no phase word was used: behave exactly as before
     OutputRule initial;      ///< `--output initial`
     OutputRule interval;     ///< `--output interval`
     OutputRule final_rule;   ///< `--output final`
     OutputRule matrices;     ///< `--output matrices` (history)
     std::string batch;       ///< `matrices/<batch>/`; empty = auto (`batch_000`, `batch_001`, ...)
 
-    std::string legacy_format; ///< Format/precision for a bare selection block (no phase word).
-    bool        legacy_format_set = false; ///< TODO
-    int         legacy_precision = -1; ///< TODO
-    bool        legacy_precision_set = false; ///< TODO
+    std::string global_format; ///< Run-wide format (canonical extension) from `--output type <fmt>` outside any phase.
+    bool        global_format_set = false; ///< True when a run-wide format was given.
+    int         global_precision = -1; ///< Run-wide text precision from `--output precision <n>` outside any phase.
+    bool        global_precision_set = false; ///< True when a run-wide precision was given.
 
     /**
      * @brief True when any phase word was used.
-     * @return [bool] TODO
+     * @return [bool] True when initial, interval, final or matrices was configured.
      */
     bool hasPhases() const {
         return initial.configured || interval.configured || final_rule.configured || matrices.configured;
     }
     /**
      * @brief True when a periodic full-matrix series is requested.
-     * @return [bool] TODO
+     * @return [bool] True when the interval phase was configured.
      */
     bool hasInterval() const { return interval.configured; }
 };

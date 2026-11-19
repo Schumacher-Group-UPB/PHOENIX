@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include "misc/string_util.hpp"
 
 namespace PHOENIX::DSL {
 
@@ -149,16 +150,6 @@ const Spec* findBase( const std::string& name ) {
 }
 
 /**
- * @brief True when @p s begins with @p p.
- * @param[in] s [const std::string&] TODO
- * @param[in] p [const std::string&] TODO
- * @return [bool] TODO
- */
-bool startsWith( const std::string& s, const std::string& p ) {
-    return s.size() >= p.size() && s.compare( 0, p.size(), p ) == 0;
-}
-
-/**
  * @brief Canonicalises a Hamiltonian selector.
  * @param[in] selector [const std::string&] TODO
  * @throws std::runtime_error TODO
@@ -210,10 +201,10 @@ Resolved resolveSpec( const std::string& name, const std::string& selector ) {
 
     bool hamiltonian = false;
     std::string base = name;
-    if ( startsWith( base, "hamilton_2d" ) ) {
+    if ( Str::startsWith( base, "hamilton_2d" ) ) {
         hamiltonian = true;
         base = "derivative_stencil_2d" + base.substr( std::string( "hamilton_2d" ).size() );
-    } else if ( startsWith( base, "hamiltonian_2d" ) ) {
+    } else if ( Str::startsWith( base, "hamiltonian_2d" ) ) {
         hamiltonian = true;
         base = "derivative_stencil_2d" + base.substr( std::string( "hamiltonian_2d" ).size() );
     } else {
@@ -227,44 +218,6 @@ Resolved resolveSpec( const std::string& name, const std::string& selector ) {
     if ( !s ) return {};
     return { s, hamiltonian };
 }
-
-/**
- * @brief Copy of @p s without leading or trailing whitespace.
- * @param[in] s [const std::string&] TODO
- * @return [std::string] TODO
- */
-std::string trim( const std::string& s ) {
-    const std::size_t a = s.find_first_not_of( " \t\r\n" );
-    if ( a == std::string::npos ) return {};
-    const std::size_t b = s.find_last_not_of( " \t\r\n" );
-    return s.substr( a, b - a + 1 );
-}
-
-/**
- * @brief True when @p s is a valid C identifier.
- * @param[in] s [const std::string&] TODO
- * @return [bool] TODO
- */
-bool isIdentifier( const std::string& s ) {
-    if ( s.empty() ) return false;
-    if ( !( std::isalpha( static_cast<unsigned char>( s[0] ) ) || s[0] == '_' ) ) return false;
-    for ( unsigned char c : s )
-        if ( !( std::isalnum( c ) || c == '_' ) ) return false;
-    return true;
-}
-
-/**
- * @brief True for the first character of a C identifier.
- * @param[in] c [unsigned char] TODO
- * @return [bool] TODO
- */
-bool isIdentStart( unsigned char c ) { return std::isalpha( c ) || c == '_'; }
-/**
- * @brief True for any subsequent character of a C identifier.
- * @param[in] c [unsigned char] TODO
- * @return [bool] TODO
- */
-bool isIdentChar( unsigned char c ) { return std::isalnum( c ) || c == '_'; }
 
 /**
  * @brief One coefficient term: `n/d * name`.
@@ -431,13 +384,13 @@ std::vector<std::string> splitArguments( const std::string& inside ) {
         if ( c == '(' || c == '[' || c == '{' ) ++depth;
         else if ( c == ')' || c == ']' || c == '}' ) --depth;
         if ( c == ',' && depth == 0 ) {
-            out.push_back( trim( cur ) );
+            out.push_back( Str::trim( cur ) );
             cur.clear();
             continue;
         }
         cur.push_back( c );
     }
-    const std::string last = trim( cur );
+    const std::string last = Str::trim( cur );
     if ( !last.empty() ) out.push_back( last );
     return out;
 }
@@ -484,9 +437,9 @@ std::string scanBody( const std::string& body, const std::string& selector, F&& 
             p = end;
             continue;
         }
-        if ( isIdentStart( static_cast<unsigned char>( c ) ) ) {
+        if ( Str::isIdentStart( static_cast<unsigned char>( c ) ) ) {
             std::size_t e = p + 1;
-            while ( e < n && isIdentChar( static_cast<unsigned char>( body[e] ) ) ) ++e;
+            while ( e < n && Str::isIdentChar( static_cast<unsigned char>( body[e] ) ) ) ++e;
             const std::string name = body.substr( p, e - p );
             const Resolved r = isStencilFunction( name ) ? resolveSpec( name, selector ) : Resolved{};
             if ( r.spec ) {
@@ -542,7 +495,7 @@ void requireArity( const std::string& name, const std::vector<std::string>& args
  * @throws std::runtime_error TODO
  */
 void requireBufferAndIndex( const std::string& name, const std::vector<std::string>& args ) {
-    if ( args.empty() || !isIdentifier( args[0] ) )
+    if ( args.empty() || !Str::isIdentifier( args[0] ) )
         throw std::runtime_error( "stencil emitter: '" + name +
                                   "': the first argument must be a matrix/buffer name (e.g. in(psi))" );
     if ( args.size() < 2 || args[1].empty() )
@@ -557,8 +510,7 @@ const std::vector<std::string>& hamiltonianStencilNames() {
 }
 
 std::string canonicalHamiltonianStencil( const std::string& name ) {
-    std::string s = name;
-    for ( char& c : s ) c = static_cast<char>( std::tolower( static_cast<unsigned char>( c ) ) );
+    const std::string s = Str::toLower( name );
     if ( s == "5cell" || s == "5" || s == "5point" ) return "5cell";
     if ( s == "9cell" || s == "9" || s == "9point" ) return "9cell";
     if ( s == "9cell4th" || s == "9cell_4th" || s == "9cell4" || s == "9cell-4th" ) return "9cell4th";
@@ -573,13 +525,13 @@ bool isStencilFunction( const std::string& name ) {
     if ( name.empty() ) return false;
     if ( findBase( name ) ) return true;
     if ( name == "derivative_stencil_2d" ) return true;
-    return startsWith( name, "hamilton_2d" ) || startsWith( name, "hamiltonian_2d" );
+    return Str::startsWith( name, "hamilton_2d" ) || Str::startsWith( name, "hamiltonian_2d" );
 }
 
 int stencilRadius( const std::string& name ) {
     if ( const Spec* s = findBase( name ) ) return s->radius;
-    if ( name == "derivative_stencil_2d" || startsWith( name, "hamilton_2d" ) ||
-         startsWith( name, "hamiltonian_2d" ) )
+    if ( name == "derivative_stencil_2d" || Str::startsWith( name, "hamilton_2d" ) ||
+         Str::startsWith( name, "hamiltonian_2d" ) )
         return 2;
     return 0;
 }
@@ -689,17 +641,17 @@ std::string zeroNeighbourReads( const std::string& body, const std::vector<std::
         if ( c == '.' ) {
             out.push_back( c );
             ++p;
-            if ( p < n && isIdentStart( static_cast<unsigned char>( body[p] ) ) ) {
+            if ( p < n && Str::isIdentStart( static_cast<unsigned char>( body[p] ) ) ) {
                 std::size_t e = p + 1;
-                while ( e < n && isIdentChar( static_cast<unsigned char>( body[e] ) ) ) ++e;
+                while ( e < n && Str::isIdentChar( static_cast<unsigned char>( body[e] ) ) ) ++e;
                 out.append( body, p, e - p );
                 p = e;
             }
             continue;
         }
-        if ( isIdentStart( static_cast<unsigned char>( c ) ) ) {
+        if ( Str::isIdentStart( static_cast<unsigned char>( c ) ) ) {
             std::size_t e = p + 1;
-            while ( e < n && isIdentChar( static_cast<unsigned char>( body[e] ) ) ) ++e;
+            while ( e < n && Str::isIdentChar( static_cast<unsigned char>( body[e] ) ) ) ++e;
             const std::string name = body.substr( p, e - p );
             if ( wanted.count( name ) ) {
                 std::size_t k = e;
@@ -712,7 +664,7 @@ std::string zeroNeighbourReads( const std::string& body, const std::vector<std::
                         else if ( body[q] == ']' && --depth == 0 ) { close = q; break; }
                     }
                     if ( close != std::string::npos ) {
-                        const std::string idx = trim( body.substr( k + 1, close - k - 1 ) );
+                        const std::string idx = Str::trim( body.substr( k + 1, close - k - 1 ) );
                         if ( idx != "i" ) {
                             out += "(" + name + "[i] - " + name + "[i])";
                             p = close + 1;

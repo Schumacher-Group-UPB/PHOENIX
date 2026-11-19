@@ -183,8 +183,7 @@ static void testEnvelopeCliSurface() {
     }
 
     const char* legacy[] = { "--pump",      "--pulse",       "--potential",  "--fftMask",
-                             "--initialState", "--initialReservoir", "--mask",
-                             "--outEvery", "--fftEvery" };
+                             "--initialState", "--initialReservoir", "--mask" };
     for ( const char* k : legacy )
         CHECK( find( all, k ) == nullptr, "legacy per-envelope / removed flag absent from the registry" );
 }

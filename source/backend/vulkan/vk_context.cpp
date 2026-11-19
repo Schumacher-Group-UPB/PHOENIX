@@ -22,6 +22,7 @@ VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
 #include <stdexcept>
 
 #include "misc/print.hpp"
+#include "misc/string_util.hpp"
 
 namespace PHOENIX::VK {
 
@@ -92,11 +93,7 @@ const char* typeName( vk::PhysicalDeviceType type ) {
  */
 bool containsInsensitive( const std::string& haystack, const std::string& needle ) {
     if ( needle.empty() ) return true;
-    const auto lower = []( std::string s ) {
-        std::transform( s.begin(), s.end(), s.begin(), []( unsigned char c ) { return (char)std::tolower( c ); } );
-        return s;
-    };
-    return lower( haystack ).find( lower( needle ) ) != std::string::npos;
+    return Str::toLower( haystack ).find( Str::toLower( needle ) ) != std::string::npos;
 }
 
 /**

@@ -54,7 +54,7 @@ Spatial and temporal profiles are configured per declared envelope slot:
 ```
 
 `amp` and `behaviour` are positional and required; everything else is a named
-keyword in any order. `behaviour` combines (or replaces) the slot's earlier
+keyword in any order. A bare number where a keyword is expected is an error. `behaviour` combines (or replaces) the slot's earlier
 components and carries modifiers: `add`, `subtract`, `multiply`, `divide`,
 `replace`, `max`, `min`, `average`, plus `adaptive`, `complex`, `conjugate`,
 `real`, `imag`. `type` joins shapes and modifiers with `+`: shapes `gauss`
@@ -171,28 +171,6 @@ byte-identical between `--precision fp16` and `fp32`.
 | `--filehandler [threads <n>] [lru <size>]` | Matrix read pool and history-frame cache budget. |
 | `--project import\|export\|none` | Resume from, or write, a `.phoenix` archive; `none` suppresses the end-of-run save. |
 | `-headless`, `-nosfml`/`-norender`, `-start` | No window; no live graphics; skip the launcher screen. |
-
-## Deprecated spellings
-
-These are still parsed and translated; `--help json` carries the machine-readable
-list.
-
-| Old | Use |
-| --- | --- |
-| `--tmax`, `--tend`, `--tstep`, `--dt` | `--time <END>`, `--time ... step <DT>` |
-| `--dt-adaptive`, `--tstep-adaptive` | `--time ... at <T> step <DT>` |
-| `--timeline-offset` | `--timeline <file> offset <ps>` |
-| `--historyMatrix`, `--hM`, `--hm` | `--output matrices` |
-| `--outputFileType`, `--of`, `--fileoutPrecision` | `--output type <fmt>`, `--output precision <n>` |
-
-`--tol`, `--rkvdt`, `--noiseType`, `--noiseCorrLength` and `--rngEngine` are
-**not** aliases: they are rejected with a message naming the grouped spelling
-(`--solver ... adaptive ...`, `--noise ... engine ...`).
-
-`--iterator` and `--fftEvery` are **not** aliases any more either: use
-`--solver <scheme>` and `--fft every <X>`. The envelope modifier `noDivide` is
-gone because peak amplitude is the default; use `normalize` for the old divided
-form.
 
 # Why
 

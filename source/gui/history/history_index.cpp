@@ -20,6 +20,7 @@
 #include <utility>
 #include "misc/matrix_io.hpp"
 #include "system/filehandler.hpp"
+#include "misc/string_util.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -76,7 +77,7 @@ int HistoryIndex::scan( const std::string& dir, double Lx, double Ly, double dx,
         const auto& p = it->path();
         if ( !it->is_regular_file( ec ) ) continue;
 
-        const std::string ext = PHOENIX::Output::toLowerCopy( p.extension().string() );
+        const std::string ext = PHOENIX::Str::toLower( p.extension().string() );
         if ( ext != ".txt" && ext != ".npy" && ext != ".ash" ) continue;
 
         HistoryFrame fr;

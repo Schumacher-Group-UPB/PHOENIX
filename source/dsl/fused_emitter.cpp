@@ -17,33 +17,11 @@
 
 #include "dsl/emitter.hpp"
 #include "dsl/substitution.hpp"
+#include "misc/string_util.hpp"
 
 namespace PHOENIX::DSL {
 
 namespace {
-
-/**
- * @brief True for the first character of a C identifier.
- * @param[in] c [unsigned char] TODO
- * @return [bool] TODO
- */
-bool isIdentStart( unsigned char c ) { return std::isalpha( c ) || c == '_'; }
-/**
- * @brief True for any subsequent character of a C identifier.
- * @param[in] c [unsigned char] TODO
- * @return [bool] TODO
- */
-bool isIdentChar( unsigned char c ) { return std::isalnum( c ) || c == '_'; }
-
-/**
- * @brief True when @p s begins with @p p.
- * @param[in] s [const std::string&] TODO
- * @param[in] p [const std::string&] TODO
- * @return [bool] TODO
- */
-bool startsWith( const std::string& s, const std::string& p ) {
-    return s.size() >= p.size() && s.compare( 0, p.size(), p ) == 0;
-}
 
 /**
  * @brief A Butcher weight or abscissa as a double-precision Slang literal.
@@ -140,9 +118,9 @@ std::string rewriteIndexTokens( const std::string& expr ) {
             member = false;
             continue;
         }
-        if ( isIdentStart( static_cast<unsigned char>( c ) ) ) {
+        if ( Str::isIdentStart( static_cast<unsigned char>( c ) ) ) {
             std::size_t e = p + 1;
-            while ( e < n && isIdentChar( static_cast<unsigned char>( expr[e] ) ) ) ++e;
+            while ( e < n && Str::isIdentChar( static_cast<unsigned char>( expr[e] ) ) ) ++e;
             const std::string tok = expr.substr( p, e - p );
             if ( !member && tok == "i" ) out += "phx_li";
             else if ( !member && tok == "row_stride" ) out += "phx_TW";
@@ -221,9 +199,9 @@ std::string rewriteStateAccessors( const std::string& body, int stage,
             p = end;
             continue;
         }
-        if ( isIdentStart( static_cast<unsigned char>( c ) ) ) {
+        if ( Str::isIdentStart( static_cast<unsigned char>( c ) ) ) {
             std::size_t e = p + 1;
-            while ( e < n && isIdentChar( static_cast<unsigned char>( body[e] ) ) ) ++e;
+            while ( e < n && Str::isIdentChar( static_cast<unsigned char>( body[e] ) ) ) ++e;
             const std::string tok = body.substr( p, e - p );
             const auto it = accessor.find( tok );
             std::size_t k = e;
@@ -288,9 +266,9 @@ std::string rewriteFusedHook( const std::string& body, const std::string& target
             p = end;
             continue;
         }
-        if ( isIdentStart( static_cast<unsigned char>( c ) ) ) {
+        if ( Str::isIdentStart( static_cast<unsigned char>( c ) ) ) {
             std::size_t e = p + 1;
-            while ( e < n && isIdentChar( static_cast<unsigned char>( body[e] ) ) ) ++e;
+            while ( e < n && Str::isIdentChar( static_cast<unsigned char>( body[e] ) ) ) ++e;
             const std::string id = body.substr( p, e - p );
             if ( id == "in" || id == "out" ) {
                 std::size_t k = e;
@@ -299,7 +277,7 @@ std::string rewriteFusedHook( const std::string& body, const std::string& target
                     ++k;
                     while ( k < n && std::isspace( static_cast<unsigned char>( body[k] ) ) ) ++k;
                     const std::size_t m0 = k;
-                    while ( k < n && isIdentChar( static_cast<unsigned char>( body[k] ) ) ) ++k;
+                    while ( k < n && Str::isIdentChar( static_cast<unsigned char>( body[k] ) ) ) ++k;
                     const std::string name = body.substr( m0, k - m0 );
                     std::size_t t = k;
                     while ( t < n && std::isspace( static_cast<unsigned char>( body[t] ) ) ) ++t;
@@ -458,7 +436,7 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
     };
     std::vector<Active> active;
     for ( const DeclaredMatrix& out : opts.physics.outputs ) {
-        if ( !startsWith( out.name, "out_" ) ) continue;
+        if ( !Str::startsWith( out.name, "out_" ) ) continue;
         const std::string name = out.name.substr( 4 );
         const bool mentions = bodyMentions( opts.physics.body, opts.flags, "in_" + name )
                               || bodyMentions( opts.physics.body, opts.flags, "out_" + name );
@@ -522,7 +500,7 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
         if ( input_names.insert( name ).second ) src.inputs.push_back( { name, types, false } );
     };
     for ( const DeclaredMatrix& m : opts.physics.inputs ) {
-        if ( startsWith( m.name, "in_" ) ) {
+        if ( Str::startsWith( m.name, "in_" ) ) {
             const std::string base = m.name.substr( 3 );
             if ( std::find( comp_names.begin(), comp_names.end(), base ) != comp_names.end() )
                 add_input( m.name, m.types );

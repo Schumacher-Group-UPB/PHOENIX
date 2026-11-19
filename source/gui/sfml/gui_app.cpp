@@ -59,6 +59,7 @@
 #include "system/phoenix_cli.hpp"
 #include "system/phoenix_project.hpp"
 #include "system/phoenix_resume.hpp"
+#include "misc/string_util.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -96,10 +97,9 @@ struct StageTimer {
  */
 std::string normalizeMatrixName( const std::string& raw ) {
     std::string n;
-    for ( char c : raw ) {
-        const char l = (char)std::tolower( (unsigned char)c );
-        if ( l == '_' || l == ' ' || l == '-' ) continue;
-        n += l;
+    for ( char c : Str::toLower( raw ) ) {
+        if ( c == '_' || c == ' ' || c == '-' ) continue;
+        n += c;
     }
     return n;
 }
@@ -822,16 +822,15 @@ class GuiApp {
                 const auto&  desc = ctx_.matrices[p.selected];
                 const size_t need = (size_t)sys.p.N_c * (size_t)sys.p.N_r;
                 auto lock = solver_ctl_.displayLock();
-                if ( desc.complex_mat ) {
-                    const auto& hd = desc.complex_mat->getDisplayData();
-                    if ( hd.size() >= need ) {
-                        p.result_complex.assign( hd.begin(), hd.begin() + need );
+                const DisplayView v = desc.displayView();
+                if ( v.cdata ) {
+                    if ( v.size >= need ) {
+                        p.result_complex.assign( v.cdata, v.cdata + need );
                         p.result_is_complex = true;
                     }
-                } else if ( desc.real_mat ) {
-                    const auto& hd = desc.real_mat->getDisplayData();
-                    if ( hd.size() >= need ) {
-                        p.result_real.assign( hd.begin(), hd.begin() + need );
+                } else if ( v.rdata ) {
+                    if ( v.size >= need ) {
+                        p.result_real.assign( v.rdata, v.rdata + need );
                         p.result_is_complex = false;
                     }
                 }

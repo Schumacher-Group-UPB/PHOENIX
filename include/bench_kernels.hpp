@@ -112,7 +112,7 @@ struct Results {
  * capture sink is armed and one ordinary step is taken, which is why the solver's state advances
  * by a step and its plan is torn down afterwards. invalidate() must precede the capture, because
  * solverSequence only walks the verbs while recording and a replay issues no launch at all. A
- * `--tmax 0` run is legal here, so t_max is temporarily extended by one step for the capture and
+ * `--time 0` run is legal here, so t_max is temporarily extended by one step for the capture and
  * restored. Launches are collapsed by label: a kernel launched once per subgrid is the same
  * kernel on different data, so it is measured once and its count carried as launches_per_step.
  * The summation sweep re-declares the K binding per order, because the captured template is bound

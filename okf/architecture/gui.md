@@ -156,7 +156,7 @@ plot contexts. The index convention is uniform across the GUI: `-1` means auto
 document's declared slots. A descriptor points **straight at** the solver's
 `DeviceMatrix<Type::complex>` / `<Type::real>` objects. That is why `detach()` is
 mandatory before the solver is destroyed: a dangling descriptor is a read of
-freed memory, not a blank panel. `PanelManager::updateAll()` refreshes textures
+freed memory, not a blank panel. `MatrixDescriptor::displayView()` returns a `DisplayView` (complex or real pointer plus size) over the host display mirror; callers hold the display lock while reading it. `PanelManager::updateAll()` refreshes textures
 once per published frame, gated on `FrameStats::mirror_serial`, honours each
 panel's freeze and `download_every`, and takes the display lock through
 `SolverControl::lockDisplay()` — non-blocking, 1 ms budget, skip the frame on

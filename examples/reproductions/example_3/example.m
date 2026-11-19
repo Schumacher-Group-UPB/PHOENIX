@@ -77,11 +77,11 @@ mm = marray(mscan,2);
 %% Execute PHOENIX
 str1 = [filename, ' '];                                        
 str2 = '--N 500 500 --L 100 100 --boundary zero zero ';                 
-str3 = '--tmax 10000 ';                                                 
-str4 = ['--envelope initial_state 0.1 add 70 70 0 0 plus 1 ',num2str(mp),' gauss+noDivide --envelope initial_state 0.1 add 70 70 0 0 minus 1 ',num2str(mm),' gauss+noDivide '];  
+str3 = '--time 10000 ';                                                 
+str4 = ['--envelope initial_state_plus 0.1 add width 70 70 pos 0 0 exponent 1 charge ',num2str(mp),' type gauss --envelope initial_state_minus 0.1 add width 70 70 pos 0 0 exponent 1 charge ',num2str(mm),' type gauss '];  
 str5 = '--system gptetm g_pm 6E-7 delta_LT 0.025E-3 ';                                                               
-str6 = ['--envelope pump 100 add ',num2str(wp),' ',num2str(wp),' 0 0 both 1 none gauss+noDivide+ring '];   
-str7 = ['--outEvery 5 --path ',directoryPath_result];                        
+str6 = ['--envelope pump_plus+pump_minus 100 add width ',num2str(wp),' ',num2str(wp),' pos 0 0 exponent 1 charge none type gauss+ring '];   
+str7 = ['--output mat,scalar every 5ps --path ',directoryPath_result];                        
 
 % execute PHOENIX
 inputstr = [str1,str2,str3,str4,str5,str6,str7];

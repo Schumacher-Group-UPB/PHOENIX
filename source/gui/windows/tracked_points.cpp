@@ -81,15 +81,10 @@ void TrackedPointSeries::sample( GuiContext& ctx ) {
         const int idx = tp.row * W + tp.col;
 
         PHOENIX::Analysis::ScalarComponents c;
-        if ( desc.complex_mat ) {
-            const auto& hd = desc.complex_mat->getDisplayData();
-            if ( idx >= (int)hd.size() ) continue;
-            c = PHOENIX::Analysis::decomposeComplex( hd[idx] );
-        } else if ( desc.real_mat ) {
-            const auto& hd = desc.real_mat->getDisplayData();
-            if ( idx >= (int)hd.size() ) continue;
-            c = PHOENIX::Analysis::decomposeReal( (float)hd[idx] );
-        } else { continue; }
+        const DisplayView v = desc.displayView();
+        if ( !v || idx >= (int)v.size ) continue;
+        c = v.cdata ? PHOENIX::Analysis::decomposeComplex( v.cdata[idx] )
+                    : PHOENIX::Analysis::decomposeReal( (float)v.rdata[idx] );
 
         tp.times.push_back( t );
         tp.values_abs.push_back( c.abs );

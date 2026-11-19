@@ -71,11 +71,6 @@ void PHOENIX::FileHandler::init( int argc, char** argv ) {
     if ( ( index = PHOENIX::CLIO::findInArgvLast( "--name", argc, argv ) ) != -1 )
         outputName = PHOENIX::CLIO::getNextStringInput( argv, argc, "name", ++index );
 
-    if ( !outputFiletypeExplicit &&
-         ( index = PHOENIX::CLIO::findInArgvLast( { "of", "outputFileType" }, argc, argv, "--" ) ) != -1 ) {
-        outputFiletype = PHOENIX::CLIO::getNextStringInput( argv, argc, "outputFileType", ++index );
-        PHOENIX::print::warn( "--outputFileType is deprecated; use `--output type <fmt>`." );
-    }
     {
         PHOENIX::Output::MatrixFormat fmt;
         if ( !PHOENIX::Output::parseFormatToken( outputFiletype, fmt ) ) {

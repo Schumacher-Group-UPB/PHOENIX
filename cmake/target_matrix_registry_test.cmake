@@ -3,6 +3,11 @@ if(ENABLE_TESTS)
 add_executable(PHOENIX_matrix_registry_test
     "${PROJECT_SOURCE_DIR}/tests/system/matrix_registry_test.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/definition/system_parser.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/definition/system_parser_declarations.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/definition/system_parser_validate.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/definition/parser_text.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/definition/parser_expression.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/definition/parser_attributes.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/definition/builtin_scalars.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/definition/active_system.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/definition/matrix_registry.cpp"

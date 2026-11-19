@@ -9,6 +9,7 @@
 #include <cctype>
 
 #include "misc/commandline_io.hpp"
+#include "misc/string_util.hpp"
 
 namespace PHOENIX::System {
 
@@ -24,16 +25,6 @@ bool isComplexType( DSL::VectorType t ) {
 }
 
 /**
- * @brief True when `s` ends with `suffix`.
- * @param[in] s [const std::string&] TODO
- * @param[in] suffix [const std::string&] TODO
- * @return [bool] TODO
- */
-bool endsWith( const std::string& s, const std::string& suffix ) {
-    return s.size() >= suffix.size() && s.compare( s.size() - suffix.size(), suffix.size(), suffix ) == 0;
-}
-
-/**
  * @brief True for the synthesized 1-D temporal-amplitude buffers.
  * Only the parser-synthesized `<slot>_amp` / `<slot>_amp_next` pair is 1-D; the
  * `& regen` noise field is a normal grid matrix and must not be excluded.
@@ -41,7 +32,7 @@ bool endsWith( const std::string& s, const std::string& suffix ) {
  * @return [bool] TODO
  */
 bool isVectorBuffer( const std::string& name ) {
-    return endsWith( name, "_amp" ) || endsWith( name, "_amp_next" );
+    return Str::endsWith( name, "_amp" ) || Str::endsWith( name, "_amp_next" );
 }
 
 /**

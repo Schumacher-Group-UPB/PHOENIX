@@ -12,28 +12,11 @@
 #include <cctype>
 #include <stdexcept>
 #include <unordered_set>
+#include "misc/string_util.hpp"
 
 namespace PHOENIX::System {
 
 namespace {
-
-/**
- * @brief True for the first character of a C identifier.
- * @param[in] c [unsigned char] TODO
- * @return [bool] TODO
- */
-bool isIdentStart( unsigned char c ) {
-    return std::isalpha( c ) || c == '_';
-}
-
-/**
- * @brief True for any subsequent character of a C identifier.
- * @param[in] c [unsigned char] TODO
- * @return [bool] TODO
- */
-bool isIdentChar( unsigned char c ) {
-    return std::isalnum( c ) || c == '_';
-}
 
 /**
  * @brief Wraps a space-diagonal RHS body into the SSFM nonlinear step.
@@ -120,9 +103,9 @@ std::string rewriteKernelAccessors( const std::string& body ) {
             i = end;
             continue;
         }
-        if ( isIdentStart( static_cast<unsigned char>( c ) ) ) {
+        if ( Str::isIdentStart( static_cast<unsigned char>( c ) ) ) {
             std::size_t j = i + 1;
-            while ( j < n && isIdentChar( static_cast<unsigned char>( body[j] ) ) ) ++j;
+            while ( j < n && Str::isIdentChar( static_cast<unsigned char>( body[j] ) ) ) ++j;
             const std::string id = body.substr( i, j - i );
             if ( id == "in" || id == "out" ) {
                 std::size_t k = j;
@@ -131,7 +114,7 @@ std::string rewriteKernelAccessors( const std::string& body ) {
                     ++k;
                     while ( k < n && std::isspace( static_cast<unsigned char>( body[k] ) ) ) ++k;
                     std::size_t m = k;
-                    while ( m < n && isIdentChar( static_cast<unsigned char>( body[m] ) ) ) ++m;
+                    while ( m < n && Str::isIdentChar( static_cast<unsigned char>( body[m] ) ) ) ++m;
                     const std::string target = body.substr( k, m - k );
                     std::size_t t = m;
                     while ( t < n && std::isspace( static_cast<unsigned char>( body[t] ) ) ) ++t;

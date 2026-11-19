@@ -6,6 +6,8 @@
 #include <iostream>
 #include <sstream>
 #include <limits>
+#include <map>
+#include <stdexcept>
 #include <algorithm>
 #include <cstdlib>
 #include <unordered_map>
@@ -40,27 +42,44 @@ static std::vector<PHOENIX::Type::real> parseMovePoints( const std::string& spec
 }
 
 /**
- * @brief ORs the enum values of the `+`-separated names in @p input.
- * @tparam eval_enum TODO
- * @param[in] input [const std::string&] TODO
- * @param[in] split_at [std::string] TODO
- * @param[in] eval [std::map<std::string, eval_enum>] TODO
- * @throws std::out_of_range When a name is not in @p eval.
- * @return [eval_enum] TODO
+ * @brief Looks a keyword up in @p eval, or throws naming the keyword and the valid ones.
+ * @tparam eval_enum Enumeration the keyword maps to.
+ * @param[in] name [const std::string&] Keyword to resolve.
+ * @param[in] kind [const char*] What the keyword selects, for the message (`type`, `behaviour`, `temporal`).
+ * @param[in] eval [const std::map<std::string, eval_enum>&] Keyword table.
+ * @throws std::runtime_error When @p name is not a key of @p eval.
+ * @return [eval_enum] The value @p name maps to.
  */
-template <class eval_enum>
-eval_enum _cast_string_list_to_enum( const std::string& input, std::string split_at, std::map<std::string, eval_enum> eval ) {    eval_enum ret = static_cast<eval_enum>( 0 );
+template <class eval_enum> eval_enum _lookup_enum_keyword( const std::string& name, const char* kind, const std::map<std::string, eval_enum>& eval ) {
+    const auto it = eval.find( name );
+    if ( it != eval.end() ) return it->second;
+    std::string valid;
+    for ( const auto& entry : eval )
+        valid += ( valid.empty() ? "" : ", " ) + entry.first;
+    throw std::runtime_error( "Unknown envelope " + std::string( kind ) + " '" + name + "' (valid: " + valid + ")." );
+}
+
+/**
+ * @brief ORs the enum values of the @p split_at separated names in @p input.
+ * @tparam eval_enum Enumeration with a bitwise `|`.
+ * @param[in] input [const std::string&] Names joined by @p split_at, for example `gauss+local`.
+ * @param[in] split_at [std::string] Separator between the names.
+ * @param[in] kind [const char*] What the names select, for the error message.
+ * @param[in] eval [const std::map<std::string, eval_enum>&] Keyword table.
+ * @throws std::runtime_error When a name is not in @p eval.
+ * @return [eval_enum] The combined value.
+ */
+template <class eval_enum> eval_enum _cast_string_list_to_enum( const std::string& input, std::string split_at, const char* kind, const std::map<std::string, eval_enum>& eval ) {
+    eval_enum ret = static_cast<eval_enum>( 0 );
     std::string::size_type pos = 0;
     std::string::size_type prev = 0;
     while ( ( pos = input.find( split_at, prev ) ) != std::string::npos ) {
         const auto substr = input.substr( prev, pos - prev );
-        const eval_enum eval_result = eval.at( substr );
-        ret = ret | eval_result;
+        ret = ret | _lookup_enum_keyword( substr, kind, eval );
         prev = pos + 1;
     }
     const auto substr = input.substr( prev, pos - prev );
-    const eval_enum eval_result = eval.at( substr );
-    ret = ret | eval_result;
+    ret = ret | _lookup_enum_keyword( substr, kind, eval );
     return ret;
 }
 
@@ -73,15 +92,11 @@ void PHOENIX::Envelope::addSpacial( PHOENIX::Type::real amp, PHOENIX::Type::real
     this->exponent.push_back( exponent );
     this->k0_x.push_back( k0_x );
     this->k0_y.push_back( k0_y );
-    if ( s_type.find( "noDivide" ) != std::string::npos )
-        throw std::runtime_error( "Envelope: the 'noDivide' type flag was removed. Peak amplitude is now the default; "
-                                  "pass 'normalize' in `type` to divide by sqrt(2*pi*wx*wy) if you need the old "
-                                  "divided behaviour." );
     this->s_type.push_back( s_type );
-    auto type = _cast_string_list_to_enum<EnvType>( s_type, "+", TypeFromString );
+    auto type = _cast_string_list_to_enum<EnvType>( s_type, "+", "type", TypeFromString );
     this->type.push_back( type );
     this->s_behavior.push_back( s_behavior );
-    auto behavior = _cast_string_list_to_enum<Behavior>( s_behavior, "+", BehaviorFromString );
+    auto behavior = _cast_string_list_to_enum<Behavior>( s_behavior, "+", "behaviour", BehaviorFromString );
     this->behavior.push_back( behavior );
     if ( s_m == "None" or s_m == "none" )
         this->m.emplace_back( 0 );
@@ -113,7 +128,7 @@ void PHOENIX::Envelope::addSpacial( const std::string& path, PHOENIX::Type::real
     s_type.push_back( "" );
     type.push_back( EnvType::Gauss );
     this->s_behavior.push_back( s_behaviour );
-    auto behavior = _cast_string_list_to_enum<Behavior>( s_behaviour, "+", BehaviorFromString );
+    auto behavior = _cast_string_list_to_enum<Behavior>( s_behaviour, "+", "behaviour", BehaviorFromString );
     this->behavior.push_back( behavior );
     m.emplace_back( 0 );
     load_path.push_back( path );
@@ -135,7 +150,7 @@ void PHOENIX::Envelope::addTemporal( PHOENIX::Type::real t0, PHOENIX::Type::real
     this->sigma.push_back( sigma );
     this->freq.push_back( freq );
     this->s_temp.push_back( s_temp );
-    auto temp = _cast_string_list_to_enum<Temporal>( s_temp, "+", TemporalFromString );
+    auto temp = _cast_string_list_to_enum<Temporal>( s_temp, "+", "temporal", TemporalFromString );
     temporal.push_back( temp );
     load_path_temporal.push_back( "" );
 
@@ -610,201 +625,161 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
             PHOENIX::print::debug( "Queuing envelope '" + key + "' to be loaded from file: '" + path + "'", PHOENIX::print::Style::Secondary );
             PHOENIX::Type::real amp = PHOENIX::CLIO::getNextInput( argv, argc, key + "_amp", index );
             auto sbehavior = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_behaviour", index );
-            if ( index < argc && argv[index] ) {
-                const std::string tok = argv[index];
-                if ( tok == "plus" || tok == "minus" || tok == "both" || tok == "pol" ) {
-                    throw std::runtime_error( "Envelope " + key + ": the 'pol' keyword was removed. "
-                                              "The slot name selects the component (e.g. initial_state_plus)." );
-                }
-            }
             ret.addSpacial( path, amp, sbehavior );
         } else {
             index--;
             PHOENIX::Type::real amp = PHOENIX::CLIO::getNextInput( argv, argc, key + "_amp", index );
             auto sbehavior = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_behaviour", index );
 
-            auto syntax_peek = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_syntax_peek", index );
-            const bool named_mode = ( syntax_peek == "width" || syntax_peek == "pos" || syntax_peek == "pol" ||
+            const auto syntax_peek = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_syntax_peek", index );
+            const bool is_keyword = ( syntax_peek == "width" || syntax_peek == "pos" ||
                                       syntax_peek == "exponent" || syntax_peek == "charge" || syntax_peek == "type" ||
                                       syntax_peek == "momenta" || syntax_peek == "time" || syntax_peek == "ads" ||
                                       syntax_peek == "move" || syntax_peek == "compute" || syntax_peek == "cache_after" );
+            if ( !is_keyword && !syntax_peek.empty() && syntax_peek[0] != '-' )
+                throw std::runtime_error( "Envelope " + key + ": expected a keyword after the behaviour, got '" + syntax_peek +
+                                          "'. Envelope parameters are named (width, pos, exponent, charge, type, momenta, ads, "
+                                          "time, move, compute, cache_after), e.g. `--envelope " + key + " 1 add width 10 10 pos 0 0`." );
+            if ( !is_keyword && !syntax_peek.empty() ) index--;
 
             PHOENIX::Type::real width_x, width_y, pos_x, pos_y, exponent, k0_x_val, k0_y_val;
             std::string sm, stype;
-            AdsMode leg_ads_mode = AdsMode::None;
-            PHOENIX::Type::real leg_ads_value = 0.0;
 
-            if ( named_mode ) {
-                width_x = 0; width_y = 0;
-                pos_x = 0; pos_y = 0;
-                exponent = 1.0;
-                sm = "none";
-                stype = "gauss";
-                k0_x_val = 0.0; k0_y_val = 0.0;
+            width_x = 0; width_y = 0;
+            pos_x = 0; pos_y = 0;
+            exponent = 1.0;
+            sm = "none";
+            stype = "gauss";
+            k0_x_val = 0.0; k0_y_val = 0.0;
 
-                std::vector<TemporalSpec> temporals;
-                AdsMode t_ads_mode = AdsMode::None;
-                PHOENIX::Type::real t_ads_value = 0.0;
-                Move pending_move = Move::None;
-                PHOENIX::Type::real pending_move_p[4] = { 0.0, 0.0, 0.0, 0.0 };
-                std::vector<PHOENIX::Type::real> pending_move_points;
-                std::string pending_move_path;
+            std::vector<TemporalSpec> temporals;
+            AdsMode t_ads_mode = AdsMode::None;
+            PHOENIX::Type::real t_ads_value = 0.0;
+            Move pending_move = Move::None;
+            PHOENIX::Type::real pending_move_p[4] = { 0.0, 0.0, 0.0, 0.0 };
+            std::vector<PHOENIX::Type::real> pending_move_points;
+            std::string pending_move_path;
 
-                auto process_keyword = [&]( const std::string& kw ) -> bool {
-                    if ( kw == "width" ) {
-                        width_x = readQuantity( argv, argc, key + "_width_x", index, "mum" );
-                        width_y = readQuantity( argv, argc, key + "_width_y", index, "mum" );
-                    } else if ( kw == "pos" ) {
-                        pos_x = readQuantity( argv, argc, key + "_X", index, "mum" );
-                        pos_y = readQuantity( argv, argc, key + "_Y", index, "mum" );
-                    } else if ( kw == "pol" ) {
-                        throw std::runtime_error( "Envelope " + key + ": the 'pol' keyword was removed. "
-                                                  "The slot name selects the component (e.g. initial_state_plus)." );
-                    } else if ( kw == "exponent" ) {
-                        exponent = PHOENIX::CLIO::getNextInput( argv, argc, key + "_exponent", index );
-                    } else if ( kw == "charge" ) {
-                        sm = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_m", index );
-                    } else if ( kw == "type" ) {
-                        stype = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_type", index );
-                    } else if ( kw == "momenta" ) {
-                        k0_x_val = readQuantity( argv, argc, key + "_k0_x", index, "1/mum" );
-                        k0_y_val = readQuantity( argv, argc, key + "_k0_y", index, "1/mum" );
-                    } else if ( kw == "time" ) {
-                        TemporalSpec ts;
-                        parse_temporal_clause( ts );
-                        if ( !ts.load_path.empty() )
-                            PHOENIX::print::debug( "Queuing temporal envelope '" + key + "' to be loaded from file: '" + ts.load_path + "'", PHOENIX::print::Style::Secondary );
-                        temporals.push_back( std::move( ts ) );
-                    } else if ( kw == "ads" ) {
-                        auto ads_str = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_ads", index );
-                        if ( ads_str.size() >= 2 && ads_str.substr( ads_str.size() - 2 ) == "ps" )
-                            ads_str.erase( ads_str.size() - 2 );
-                        if ( AdsModeFromString.count( ads_str ) ) {
-                            t_ads_mode = AdsModeFromString.at( ads_str );
-                        } else {
-                            t_ads_mode = AdsMode::Value;
-                            t_ads_value = std::stod( ads_str );
-                        }
-                    } else if ( kw == "move" ) {
-                        const std::string kind_str = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_move_kind", index );
-                        auto move_it = MoveFromString.find( kind_str );
-                        if ( move_it == MoveFromString.end() ) {
-                            PHOENIX::print::error( "Envelope " + key + ": unknown move kind '" + kind_str +
-                                                   "' (none|linear|orbit|oscillate|rotate)" );
-                        } else {
-                            pending_move = move_it->second;
-                            const char* units[4] = { "", "", "", "" };
-                            switch ( pending_move ) {
-                                case Move::Linear:    units[0] = "mum/ps"; units[1] = "mum/ps"; break;
-                                case Move::Orbit:     units[0] = "mum";    units[1] = "1/ps";   break;
-                                case Move::Oscillate: units[0] = "mum";    units[1] = "mum";    units[2] = "1/ps"; break;
-                                case Move::Rotate:    units[0] = "1/ps";   break;
-                                case Move::None:      break;
-                            }
-                            const int arity = envelopeMoveArity( pending_move );
-                            for ( int a = 0; a < arity; ++a )
-                                pending_move_p[a] = readQuantity( argv, argc, key + "_move_p" + std::to_string( a ), index, units[a] );
-                            if ( pending_move == Move::Custom ) {
-                                const std::string spec = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_move_custom", index );
-                                if ( spec == "load" ) {
-                                    pending_move_path = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_move_custom_path", index );
-                                } else {
-                                    pending_move_points = parseMovePoints( spec );
-                                    if ( pending_move_points.empty() || pending_move_points.size() % 3 != 0 )
-                                        PHOENIX::print::error( "Envelope " + key
-                                            + ": custom move needs a comma-separated list of t,x,y triples" );
-                                }
-                            }
-                        }
-                    } else if ( kw == "compute" ) {
-                        const std::string mode_str = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_compute", index );
-                        auto mode_it = ComputeModeFromString.find( mode_str );
-                        if ( mode_it == ComputeModeFromString.end() )
-                            PHOENIX::print::error( "Envelope " + key + ": unknown compute mode '" + mode_str +
-                                                   "' (auto|cached|device)" );
-                        else
-                            ret.compute_mode = mode_it->second;
-                    } else if ( kw == "cache_after" ) {
-                        const std::string n = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_cache_after", index );
-                        ret.cache_after_steps = std::max( 0, std::atoi( n.c_str() ) );
-                    } else {
-                        return false;
-                    }
-                    return true;
-                };
-
-                process_keyword( syntax_peek );
-                while ( true ) {
-                    auto kw = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_kw", index );
-                    if ( !process_keyword( kw ) ) {
-                        index--;
-                        break;
-                    }
-                }
-
-                ret.addSpacial( amp, width_x, width_y, pos_x, pos_y, exponent, stype, sbehavior, sm, k0_x_val, k0_y_val, t_ads_mode, t_ads_value );
-                if ( pending_move != Move::None ) {
-                    ret.addMove( pending_move, pending_move_p[0], pending_move_p[1], pending_move_p[2], pending_move_p[3],
-                                 std::move( pending_move_points ), pending_move_path );
-                    pending_move_points.clear();
-                    pending_move_path.clear();
-                }
-                PHOENIX::print::debug( "Added spatial component to envelope '" + key + "'", PHOENIX::print::Style::Secondary );
-
-                if ( temporals.empty() ) {
-                    ret.addTemporal( 0, 0, 0, "constant" );
-                } else {
-                    for ( const TemporalSpec& ts : temporals ) {
-                        if ( !ts.load_path.empty() ) {
-                            ret.addTemporal( ts.load_path );
-                        } else {
-                            ret.addTemporal( ts.t0, ts.sigma, ts.freq, ts.type );
-                            PHOENIX::print::debug( "Added temporal component '" + ts.type + "' to envelope '" + key + "'", PHOENIX::print::Style::Secondary );
-                        }
-                    }
-                }
-                continue;
-            } else {
-                index--;
-                width_x = readQuantity( argv, argc, key + "_width_x", index, "mum" );
-                width_y = readQuantity( argv, argc, key + "_width_y", index, "mum" );
-                pos_x = readQuantity( argv, argc, key + "_X", index, "mum" );
-                pos_y = readQuantity( argv, argc, key + "_Y", index, "mum" );
-                if ( index < argc && argv[index] ) {
-                    const std::string tok = argv[index];
-                    if ( tok == "plus" || tok == "minus" || tok == "both" )
-                        throw std::runtime_error( "Envelope " + key + ": the 'pol' keyword was removed from the "
-                                                  "positional grammar. Use the slot name to select the component." );
-                }
-                exponent = PHOENIX::CLIO::getNextInput( argv, argc, key + "_exponent", index );
-                sm = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_m", index );
-                stype = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_type", index );
-
-                k0_x_val = 0.0; k0_y_val = 0.0;
-                auto momenta_peek = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_momenta_peek", index );
-                if ( momenta_peek == "momenta" ) {
+            auto process_keyword = [&]( const std::string& kw ) -> bool {
+                if ( kw == "width" ) {
+                    width_x = readQuantity( argv, argc, key + "_width_x", index, "mum" );
+                    width_y = readQuantity( argv, argc, key + "_width_y", index, "mum" );
+                } else if ( kw == "pos" ) {
+                    pos_x = readQuantity( argv, argc, key + "_X", index, "mum" );
+                    pos_y = readQuantity( argv, argc, key + "_Y", index, "mum" );
+                } else if ( kw == "exponent" ) {
+                    exponent = PHOENIX::CLIO::getNextInput( argv, argc, key + "_exponent", index );
+                } else if ( kw == "charge" ) {
+                    sm = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_m", index );
+                } else if ( kw == "type" ) {
+                    stype = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_type", index );
+                } else if ( kw == "momenta" ) {
                     k0_x_val = readQuantity( argv, argc, key + "_k0_x", index, "1/mum" );
                     k0_y_val = readQuantity( argv, argc, key + "_k0_y", index, "1/mum" );
-                } else {
-                    index--;
-                }
-                auto ads_peek = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_ads_peek", index );
-                if ( ads_peek == "ads" ) {
+                } else if ( kw == "time" ) {
+                    TemporalSpec ts;
+                    parse_temporal_clause( ts );
+                    if ( !ts.load_path.empty() )
+                        PHOENIX::print::debug( "Queuing temporal envelope '" + key + "' to be loaded from file: '" + ts.load_path + "'", PHOENIX::print::Style::Secondary );
+                    temporals.push_back( std::move( ts ) );
+                } else if ( kw == "ads" ) {
                     auto ads_str = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_ads", index );
                     if ( ads_str.size() >= 2 && ads_str.substr( ads_str.size() - 2 ) == "ps" )
                         ads_str.erase( ads_str.size() - 2 );
-                    if ( AdsModeFromString.count( ads_str ) ) {
-                        leg_ads_mode = AdsModeFromString.at( ads_str );
+                    const auto ads_it = AdsModeFromString.find( ads_str );
+                    if ( ads_it != AdsModeFromString.end() ) {
+                        t_ads_mode = ads_it->second;
                     } else {
-                        leg_ads_mode = AdsMode::Value;
-                        leg_ads_value = std::stod( ads_str );
+                        t_ads_mode = AdsMode::Value;
+                        try {
+                            t_ads_value = std::stod( ads_str );
+                        } catch ( const std::exception& ) {
+                            std::string valid;
+                            for ( const auto& entry : AdsModeFromString )
+                                valid += ( valid.empty() ? "" : ", " ) + entry.first;
+                            throw std::runtime_error( "Envelope " + key + ": unknown ads value '" + ads_str +
+                                                      "' (expected a timestep in ps or one of: " + valid + ")." );
+                        }
                     }
+                } else if ( kw == "move" ) {
+                    const std::string kind_str = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_move_kind", index );
+                    auto move_it = MoveFromString.find( kind_str );
+                    if ( move_it == MoveFromString.end() ) {
+                        PHOENIX::print::error( "Envelope " + key + ": unknown move kind '" + kind_str +
+                                               "' (none|linear|orbit|oscillate|rotate)" );
+                    } else {
+                        pending_move = move_it->second;
+                        const char* units[4] = { "", "", "", "" };
+                        switch ( pending_move ) {
+                            case Move::Linear:    units[0] = "mum/ps"; units[1] = "mum/ps"; break;
+                            case Move::Orbit:     units[0] = "mum";    units[1] = "1/ps";   break;
+                            case Move::Oscillate: units[0] = "mum";    units[1] = "mum";    units[2] = "1/ps"; break;
+                            case Move::Rotate:    units[0] = "1/ps";   break;
+                            case Move::None:      break;
+                        }
+                        const int arity = envelopeMoveArity( pending_move );
+                        for ( int a = 0; a < arity; ++a )
+                            pending_move_p[a] = readQuantity( argv, argc, key + "_move_p" + std::to_string( a ), index, units[a] );
+                        if ( pending_move == Move::Custom ) {
+                            const std::string spec = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_move_custom", index );
+                            if ( spec == "load" ) {
+                                pending_move_path = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_move_custom_path", index );
+                            } else {
+                                pending_move_points = parseMovePoints( spec );
+                                if ( pending_move_points.empty() || pending_move_points.size() % 3 != 0 )
+                                    PHOENIX::print::error( "Envelope " + key
+                                        + ": custom move needs a comma-separated list of t,x,y triples" );
+                            }
+                        }
+                    }
+                } else if ( kw == "compute" ) {
+                    const std::string mode_str = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_compute", index );
+                    auto mode_it = ComputeModeFromString.find( mode_str );
+                    if ( mode_it == ComputeModeFromString.end() )
+                        PHOENIX::print::error( "Envelope " + key + ": unknown compute mode '" + mode_str +
+                                               "' (auto|cached|device)" );
+                    else
+                        ret.compute_mode = mode_it->second;
+                } else if ( kw == "cache_after" ) {
+                    const std::string n = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_cache_after", index );
+                    ret.cache_after_steps = std::max( 0, std::atoi( n.c_str() ) );
                 } else {
+                    return false;
+                }
+                return true;
+            };
+
+            if ( is_keyword ) process_keyword( syntax_peek );
+            while ( is_keyword ) {
+                auto kw = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_kw", index );
+                if ( !process_keyword( kw ) ) {
                     index--;
+                    break;
                 }
             }
 
-            ret.addSpacial( amp, width_x, width_y, pos_x, pos_y, exponent, stype, sbehavior, sm, k0_x_val, k0_y_val, leg_ads_mode, leg_ads_value );
+            ret.addSpacial( amp, width_x, width_y, pos_x, pos_y, exponent, stype, sbehavior, sm, k0_x_val, k0_y_val, t_ads_mode, t_ads_value );
+            if ( pending_move != Move::None ) {
+                ret.addMove( pending_move, pending_move_p[0], pending_move_p[1], pending_move_p[2], pending_move_p[3],
+                             std::move( pending_move_points ), pending_move_path );
+                pending_move_points.clear();
+                pending_move_path.clear();
+            }
+            PHOENIX::print::debug( "Added spatial component to envelope '" + key + "'", PHOENIX::print::Style::Secondary );
+
+            if ( temporals.empty() ) {
+                ret.addTemporal( 0, 0, 0, "constant" );
+            } else {
+                for ( const TemporalSpec& ts : temporals ) {
+                    if ( !ts.load_path.empty() ) {
+                        ret.addTemporal( ts.load_path );
+                    } else {
+                        ret.addTemporal( ts.t0, ts.sigma, ts.freq, ts.type );
+                        PHOENIX::print::debug( "Added temporal component '" + ts.type + "' to envelope '" + key + "'", PHOENIX::print::Style::Secondary );
+                    }
+                }
+            }
+            continue;
         }
 
         PHOENIX::print::debug( "Added spatial component to envelope '" + key + "'", PHOENIX::print::Style::Secondary );

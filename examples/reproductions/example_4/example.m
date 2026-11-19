@@ -130,10 +130,10 @@ for j=1:length(MultP)
         %% Execute PHOENIX
         str1 = [filename, ' --threads 2 '];  
         str2 = ['--N ',num2str(N),' ',num2str(N),' --L ',num2str(L),' ',num2str(L),' --boundary periodic periodic ']; 
-        str3 = ['--tmax ',num2str(tend),' --tstep ',num2str(dt),' '];                                                 
-        str4 = ['--envelope pump load ',directoryPath_load,'pump_plus.txt 1 add plus --envelope initial_reservoir load ',directoryPath_load,'reservoir_plus.txt 1 add plus --envelope initial_state load ',directoryPath_load,'wavefunction_plus.txt 1 add plus ']; 
+        str3 = ['--time ',num2str(tend),' step ',num2str(dt),' '];                                                 
+        str4 = ['--envelope pump load ',directoryPath_load,'pump_plus.txt 1 add --envelope initial_reservoir load ',directoryPath_load,'reservoir_plus.txt 1 add --envelope initial_state load ',directoryPath_load,'wavefunction_plus.txt 1 add ']; 
         str5 = ['--system gpscalar gamma_c ',num2str(gammaC),' gamma_r ',num2str(gammaR),' g_c ',num2str(gc),' g_r ',num2str(gr),' m_eff ',num2str(mc),' h_bar_s ',num2str(hbar),' R ',num2str(R),' stochastic_amplitude 1 '];
-        str6 = ['--historyMatrix 0 ',num2str(N),' 0 ',num2str(N),' 1 --output psi --outEvery ',num2str(tsave),' --path ',directoryPath_result];
+        str6 = ['--output psi every ',num2str(tsave),'ps --output matrices every ',num2str(tsave),'ps zone 0 ',num2str(N),' 0 ',num2str(N),' downsample 1 1 psi --path ',directoryPath_result];
 
         % execute PHOENIX
         inputstr = [str1,str2,str3,str4,str5,str6];

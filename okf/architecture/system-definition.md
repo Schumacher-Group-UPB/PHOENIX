@@ -83,6 +83,16 @@ first), default literal, `Range`, value `set`, `unit`, `description`, repeatable
 
 ## Parse mechanics
 
+The parser is split by concern. `parseSystemSource()` and `Parser::run()` live in
+`source/system/definition/system_parser.cpp` with declaration assembly and the
+kernel blocks; the per-section declaration parsers are in
+`system_parser_declarations.cpp`; synthesis, index building and validation are in
+`system_parser_validate.cpp`. The lexical helpers are in `parser_text.cpp`, the
+attribute and value helpers in `parser_attributes.cpp`, and the guard and formula
+tokenizer and readers in `parser_expression.cpp`. They share the private header
+`include/system/definition/detail/parser_internal.hpp`
+(`PHOENIX::System::detail`), which is not part of the public parsing API.
+
 `Parser::run()` splits the text into physical lines and walks them once:
 
 - A blank or `//` line ends the declaration being accumulated. A `#` line outside

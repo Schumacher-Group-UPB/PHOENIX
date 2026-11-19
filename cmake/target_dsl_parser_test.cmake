@@ -28,6 +28,11 @@ add_custom_target(PHOENIX_dsl_parser_ref_emit
 add_executable(PHOENIX_dsl_parser_test
     "${PROJECT_SOURCE_DIR}/tests/dsl/parser/parser_test_main.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/definition/system_parser.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/definition/system_parser_declarations.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/definition/system_parser_validate.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/definition/parser_text.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/definition/parser_expression.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/definition/parser_attributes.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/definition/builtin_scalars.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/definition/kernel_binding.cpp"
     "${PROJECT_SOURCE_DIR}/source/misc/print.cpp"

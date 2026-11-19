@@ -17,7 +17,8 @@ and hands it to `slangc` and then to NVRTC (CUDA) or the Vulkan driver (SPIR-V).
 Everything that decides what the emitted text looks like lives in
 `include/dsl/` and `source/dsl/`; everything that decides *which* kernel to emit,
 compiles it and launches it lives in `PHOENIX::KernelRuntime`
-(`include/backend/kernel_runtime.hpp`, `source/backend/kernel_runtime.cpp`).
+(`include/backend/kernel_runtime.hpp`, `source/backend/kernel_runtime.cpp`; the
+rest of the runtime is split by concern, see [How the runtime is split](#how-the-runtime-is-split)).
 
 Two kinds of source exist. The equation kernels — the RHS, the three SSFM blocks,
 the summation hook — come from the active `.system` document through
@@ -210,11 +211,33 @@ The completed `KernelCostStore::Cost` goes to the process-wide store, where the
 timing sink's counterpart turns it into an achieved bandwidth and the benchmark
 exporter into a roofline estimate.
 
+## How the runtime is split
+
+`KernelRuntime` is one class spread over files that each own one concern, so no
+translation unit carries emission, threading and launching at once.
+
+| File | Owns |
+| --- | --- |
+| `include/backend/kernel_key.hpp`, `source/backend/kernel_key.cpp` | `KernelKey` (the codegen identity), its `cacheKey()`, the family/element/reduce-map enums and `kernelFamilyName()`. `KernelRuntime::Key`, `Family`, `Elem` and `ReduceMap` are aliases of these. |
+| `include/backend/kernel_emitted.hpp` | `EmittedKernel` (kernel plus identity keys) and `EmitMemo`. |
+| `include/backend/kernel_compiled.hpp`, `kernel_program.hpp` | `CompiledKernel`, `ArgSlot`, `AsyncRequest`, `AsyncResult` and the `KernelProgram` seam. |
+| `source/backend/kernel_emit.cpp`, `include/backend/detail/kernel_emitter.hpp` | `KernelEmitter`: one phase per family group (`emitPhysics`, `emitSsfm`, `emitSummation`, `emitFused`, `emitHalo`, `emitReduce`, `emitUtility`, `emitEnvelopeFill`), then `identify()`. Also `emitContextFingerprint()` and `bakedScalarFingerprint()`. |
+| `source/backend/kernel_compile_workers.cpp` | The worker pool (`startWorkers`, `stopWorkers`, `workerMain`), the queue, `compileKernel`/`compileInline`, `installReadyKernels` and the `--jit stall` policy. |
+| `include/backend/kernel_debug_dump.hpp`, `source/backend/kernel_debug_dump.cpp` | `KernelDebugDump`: the `--jit debug` source, intermediate and assembly dumps. |
+| `source/backend/kernel_runtime.cpp` | Lifecycle, the compiled-kernel cache, scalar resolution and the per-launch path (`launch`, `arglist`, `syncKernelScalars`). |
+| `include/backend/detail/slangc_locator.hpp`, `source/backend/slangc_locator.cpp` | slangc discovery: beside the executable, `PHOENIX_SLANGC`, `PATH`, then the baked in-tree path. |
+| `include/backend/detail/tool_locator.hpp`, `source/backend/tool_locator.cpp` | Generic tool lookup and `runToolToText()`, shared by slangc discovery and both backends' disassembler lookups. |
+
+`KernelEmitter` is a friend of `KernelRuntime`, so the phases read the solver, the
+precision ceiling, the target and the scalar baking without widening the public
+interface. The class stays backend-neutral: no file in this table includes a CUDA
+or Vulkan header.
+
 ## Trace: `kernels/dsl/fft_mask.dsl`
 
 1. **Embed.** `cmake/dsl.cmake` reads `kernels/dsl/fft_mask.dsl` and writes
    `constexpr const char* kDslSource_fft_mask = R"DSL(…)DSL";` into
-   `<build>/dsl/kernels_gen.hpp`, which `source/backend/kernel_runtime.cpp`
+   `<build>/dsl/kernels_gen.hpp`, which `source/backend/kernel_emit.cpp`
    includes as `kernels_gen.hpp`.
 2. **Demand.** `Solver::applyFFTFilter(true)` (`source/solver/solver_fft.cpp`),
    reached from `Solver::iterate`'s FFT cadence, forward-transforms every
@@ -226,12 +249,13 @@ exporter into a roofline estimate.
 3. **Lookup.** `KernelRuntime::launch` builds `key.cacheKey()` once and calls
    `kernel(key, kstr)`, which either hits `emit_memo_` — revalidated against
    `emitContextFingerprint()` and `bakedScalarFingerprint()` — or emits.
-4. **Emit.** `emitKernel(key, kstr)` sets
+4. **Emit.** `emitKernel(key, kstr)` constructs a `KernelEmitter`
+   (`include/backend/detail/kernel_emitter.hpp`), whose constructor sets
    `cfg.kernel_name = "fft_mask_" + hex64(fnv1a64(kstr))`,
    `cfg.ceiling`, `cfg.block_size`, `cfg.target = target()` (CUDA, or
    `DslTarget::Vulkan` from `KernelRuntimeVulkan::target()`), and
    `cfg.geometry = {N_c, N_r, 0, 0, N_c}` — halo 0, so the subgrid prologue
-   degenerates to `i = tid` over `N = N_c*N_r`. The `FftMask` case then calls
+   degenerates to `i = tid` over `N = N_c*N_r`. `emitUtility()` then calls
    `DSL::emitKernel(kDslSource_fft_mask, cfg.kernel_name, cfg)`.
 5. **Parse and emit.** `parseDslSource()` yields one `data` input, one `mask`
    input and one `data` output; `resolveBindings()` dedupes `data` into a single
@@ -241,7 +265,7 @@ exporter into a roofline estimate.
    `StructuredBuffer<complex<T>> data` and `StructuredBuffer<S> mask`, the
    `kCudaPrologue`, and the body verbatim — with `stage_stride` coming from the
    prologue, which is why the file's comment says it equals `N_c*N_r`.
-6. **Identify and install.** `emitKernel` appends the geometry/block-size/system/
+6. **Identify and install.** `KernelEmitter::identify()` appends the geometry/block-size/system/
    guard-digest `geo` string and the source hash to form `full_key`, stores the
    `EmitMemo`, and `compileKernel` resolves or enqueues the compile.
 7. **Compile.** `KernelRuntimeCUDA::compileProgram` → `JitCompiler::compile` →

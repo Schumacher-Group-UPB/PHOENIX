@@ -83,7 +83,7 @@ class Envelope {
         Gauss = 1,              ///< Gaussian envelope (default).
         OuterExponent = 1 << 1, ///< Exponent applies to the total envelope, not just the function argument.
         Ring = 1 << 2,          ///< Multiply the Gaussian by r^2 (a ring/donut).
-        Normalize = 1 << 3,     ///< Divide the peak by sqrt(2*pi*wx*wy) (old `noDivide`-off behaviour).
+        Normalize = 1 << 3,     ///< Divide the peak by sqrt(2*pi*wx*wy).
         Local = 1 << 4,         ///< Grid is treated as -1..1 instead of -xmax..xmax.
         Sech = 1 << 5,          ///< Hyperbolic-secant profile (bright soliton shape).
         Lorentz = 1 << 6,       ///< Lorentzian/Cauchy profile.
@@ -205,39 +205,39 @@ class Envelope {
      * @brief Appends a parametric spatial term and opens a new layer.
      * The term is stamped with the current layer id, which finalizeLayers() later
      * renumbers after collapsing identical profiles; movement starts out as `None`.
-     * @param[in] amp [PHOENIX::Type::real] TODO
-     * @param[in] width_x [PHOENIX::Type::real] TODO
-     * @param[in] width_y [PHOENIX::Type::real] TODO
-     * @param[in] x [PHOENIX::Type::real] TODO
-     * @param[in] y [PHOENIX::Type::real] TODO
-     * @param[in] exponent [PHOENIX::Type::real] TODO
-     * @param[in] s_type [const std::string&] TODO
-     * @param[in] s_behavior [const std::string&] TODO
-     * @param[in] s_m [const std::string&] TODO
-     * @param[in] k0_x [PHOENIX::Type::real] TODO
-     * @param[in] k0_y [PHOENIX::Type::real] TODO
-     * @param[in] p_ads_mode [AdsMode] TODO
-     * @param[in] p_ads_value [PHOENIX::Type::real] TODO
-     * @throws std::runtime_error TODO
-     * @note The removed `noDivide` type flag raises the migration error, because it
-     *       would otherwise surface as an out-of-range enum lookup.
+     * @param[in] amp [PHOENIX::Type::real] Amplitude.
+     * @param[in] width_x [PHOENIX::Type::real] Width in x [mum].
+     * @param[in] width_y [PHOENIX::Type::real] Width in y [mum].
+     * @param[in] x [PHOENIX::Type::real] Centre x position [mum].
+     * @param[in] y [PHOENIX::Type::real] Centre y position [mum].
+     * @param[in] exponent [PHOENIX::Type::real] Profile exponent.
+     * @param[in] s_type [const std::string&] Shape and modifier flags joined with `+`.
+     * @param[in] s_behavior [const std::string&] Combine operator and modifiers joined with `+`.
+     * @param[in] s_m [const std::string&] Topological charge, or `none`.
+     * @param[in] k0_x [PHOENIX::Type::real] Momentum kick in x [1/mum].
+     * @param[in] k0_y [PHOENIX::Type::real] Momentum kick in y [1/mum].
+     * @param[in] p_ads_mode [AdsMode] Adaptive-scaling mode.
+     * @param[in] p_ads_value [PHOENIX::Type::real] Adaptive-scaling value when the mode is `Value`.
+     * @throws std::runtime_error When a type or behaviour flag is unknown; the message lists the valid ones.
      */
     void addSpacial( PHOENIX::Type::real amp, PHOENIX::Type::real width_x, PHOENIX::Type::real width_y, PHOENIX::Type::real x, PHOENIX::Type::real y, PHOENIX::Type::real exponent, const std::string& s_type, const std::string& s_behavior, const std::string& s_m, PHOENIX::Type::real k0_x = 0.0, PHOENIX::Type::real k0_y = 0.0, AdsMode p_ads_mode = AdsMode::None, PHOENIX::Type::real p_ads_value = 0.0 );
     /**
      * @brief Appends a spatial term loaded from @p path and opens a new layer.
-     * @param[in] path [const std::string&] TODO
-     * @param[in] amp [PHOENIX::Type::real] TODO
-     * @param[in] s_behaviour [const std::string&] TODO
+     * @param[in] path [const std::string&] Matrix file the spatial profile is loaded from.
+     * @param[in] amp [PHOENIX::Type::real] Amplitude multiplying the loaded profile.
+     * @param[in] s_behaviour [const std::string&] Combine operator and modifiers joined with `+`.
+     * @throws std::runtime_error When a behaviour flag is unknown; the message lists the valid ones.
      */
     void addSpacial( const std::string& path, PHOENIX::Type::real amp, const std::string& s_behaviour );
     /**
      * @brief Appends a temporal component to the term opened by the last addSpacial().
      * Temporal components are not deduplicated by signature: several may attach to
      * one layer and are summed when updateTemporal() runs.
-     * @param[in] t0 [PHOENIX::Type::real] TODO
-     * @param[in] sigma [PHOENIX::Type::real] TODO
-     * @param[in] freq [PHOENIX::Type::real] TODO
-     * @param[in] s_temp [const std::string&] TODO
+     * @param[in] t0 [PHOENIX::Type::real] Centre time [ps].
+     * @param[in] sigma [PHOENIX::Type::real] Width in time [ps].
+     * @param[in] freq [PHOENIX::Type::real] Oscillation frequency [1/ps].
+     * @param[in] s_temp [const std::string&] Temporal shape flags joined with `+`.
+     * @throws std::runtime_error When a temporal flag is unknown; the message lists the valid ones.
      */
     void addTemporal( PHOENIX::Type::real t0, PHOENIX::Type::real sigma, PHOENIX::Type::real freq, const std::string& s_temp );
     /**
@@ -472,27 +472,28 @@ class Envelope {
 
     /**
      * @brief Builds one slot's envelope from its `--<key>` argument block.
-     * @param[in] argc [int] TODO
-     * @param[in,out] argv [char**] TODO
-     * @param[in] key [const std::string&] TODO
-     * @param[in] time [const bool] TODO
-     * @return [Envelope] TODO
+     * @param[in] argc [int] Argument count.
+     * @param[in,out] argv [char**] Argument vector.
+     * @param[in] key [const std::string&] Slot name, without dashes.
+     * @param[in] time [const bool] Whether `time` clauses are accepted.
+     * @return [Envelope] The finalized envelope.
+     * @throws std::runtime_error When a token other than a keyword follows the behaviour.
      */
     static Envelope fromCommandlineArguments( int argc, char** argv, const std::string& key, const bool time );
     /**
      * @brief Build an envelope from `all_keys` present in argv.
      * A spatial `add` may be followed by zero or more `time` clauses, all attached to
-     * that term; in named-parameter mode they are consumed inside the keyword loop,
-     * so the outer temporal block is skipped. Movement parameters are read in CLI
+     * that term; they are consumed inside the keyword loop. Only the `load <file>` form
+     * reads its `time` clauses in the outer temporal block. Movement parameters are read in CLI
      * order with per-kind units (linear in mum/ps, orbit as radius and 1/ps, rotate as
      * 1/ps). A term without a `time` clause gets one `constant` component, and the
      * result is finalized before it is returned.
-     * @param[in] argc [int] TODO
-     * @param[in,out] argv [char**] TODO
-     * @param[in] all_keys [const std::vector<std::string>&] TODO
-     * @param[in] time [const bool] TODO
-     * @throws std::runtime_error TODO
-     * @return [Envelope] TODO
+     * @param[in] argc [int] Argument count.
+     * @param[in,out] argv [char**] Argument vector.
+     * @param[in] all_keys [const std::vector<std::string>&] Flag names, without dashes, whose blocks are read.
+     * @param[in] time [const bool] Whether `time` clauses are accepted.
+     * @throws std::runtime_error When a token other than a keyword follows the behaviour, or a temporal clause is invalid.
+     * @return [Envelope] The finalized envelope.
      */
     static Envelope fromCommandlineArguments( int argc, char** argv, const std::vector<std::string>& all_keys, const bool time );
 

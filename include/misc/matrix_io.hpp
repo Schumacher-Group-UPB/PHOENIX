@@ -23,6 +23,7 @@
 
 #include "core/types.hpp"
 #include "misc/simple_binary.hpp"
+#include "misc/string_util.hpp"
 
 namespace PHOENIX::Output {
 
@@ -32,22 +33,12 @@ namespace PHOENIX::Output {
 enum class MatrixFormat { Txt, Npy, Ash };
 
 /**
- * @brief Lower-case copy of @p s.
- * @param[in] s [std::string] TODO
- * @return [std::string] TODO
- */
-inline std::string toLowerCopy( std::string s ) {
-    for ( char& c : s ) c = (char)std::tolower( (unsigned char)c );
-    return s;
-}
-
-/**
  * @brief Format for a file extension without the dot (case-insensitive). Unknown -> Txt.
  * @param[in] ext [const std::string&] TODO
  * @return [MatrixFormat] TODO
  */
 inline MatrixFormat formatFromExtension( const std::string& ext ) {
-    const std::string e = toLowerCopy( ext );
+    const std::string e = Str::toLower( ext );
     if ( e == "npy" ) return MatrixFormat::Npy;
     if ( e == "ash" ) return MatrixFormat::Ash;
     return MatrixFormat::Txt;
@@ -88,13 +79,13 @@ inline const char* magicFor( MatrixFormat f ) {
 }
 
 /**
- * @brief Parse a `--outputFileType` token (short or long spelling).
+ * @brief Parse a `--output type` token (short or long spelling).
  * @param[in] token [const std::string&] TODO
  * @param[in,out] out [MatrixFormat&] TODO
  * @return [bool] false for an unknown token; `mat`/`matlab` is intentionally rejected.
  */
 inline bool parseFormatToken( const std::string& token, MatrixFormat& out ) {
-    const std::string t = toLowerCopy( token );
+    const std::string t = Str::toLower( token );
     if ( t == "npy" || t == "numpy" ) { out = MatrixFormat::Npy; return true; }
     if ( t == "ash" || t == "phoenix" ) { out = MatrixFormat::Ash; return true; }
     if ( t == "txt" || t == "text" ) { out = MatrixFormat::Txt; return true; }

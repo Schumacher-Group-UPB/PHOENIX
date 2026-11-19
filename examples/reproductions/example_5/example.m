@@ -101,22 +101,22 @@ str1 = 'PHOENIX --subgrids 2 2 ';
 str2 = ['--N ',num2str(N),' ',num2str(N),' --L ',num2str(L),' ',num2str(L),' --boundary periodic periodic '];                
 
 % Time evolution settings
-str3 = ['--tmax ',num2str(tmax),' --tstep ',num2str(dt),' --envelope fftMask 1.0 add 0.2 0.2 0 0 both 6 none gauss+noDivide+local --fftEvery ',num2str(dt),' '];  
+str3 = ['--time ',num2str(tmax),' step ',num2str(dt),' --envelope fft_mask_plus+fft_mask_minus 1.0 add width 0.2 0.2 pos 0 0 exponent 6 charge none type gauss+local --fft every ',num2str(dt),'ps '];  
            
 % Initial condition
-str4 = ['--initRandom 0 1 --envelope pump ',num2str(p0),' add 1e12 1e12 0 0 plus 1 none gauss+noDivide '];  
-%str4_inherent = '--initRandom 0 1 --envelope initial_reservoir 0 add 1 1 0 0 both 1 none gauss+noDivide ';      %load initial condition and potential
+str4 = ['--initRandom 0 1 --envelope pump_plus ',num2str(p0),' add width 1e12 1e12 pos 0 0 exponent 1 charge none type gauss '];  
+%str4_inherent = '--initRandom 0 1 --envelope initial_reservoir 0 add width 1 1 pos 0 0 exponent 1 charge none type gauss ';      %load initial condition and potential
 
 % Physical parameters
 str5 = ['--system gptetm gamma_c ',num2str(gamma_C),' gamma_r ',num2str(gamma_R),' R ',num2str(R),' g_c ',num2str(gc),' g_r ',num2str(gr),' m_eff ',num2str(mc),' h_bar_s ',num2str(hbar),' delta_LT ',num2str(delta),' g_pm 0 '];   
 
 % Output settings
-str6_plus = ['--historyMatrix 0 ',num2str(N),' ', num2str(N/2),' ',num2str(N/2+1),' 1 --output psi_plus,psi_minus,pulse,scalar --outEvery ',num2str(FFT_sample_rate),' --outputFileType ', outputfiletype,' --path output_git_plus\ ']; %--outputFileType ', outputfiletype,'
-str6_minus = ['--historyMatrix 0 ',num2str(N),' ', num2str(N/2),' ',num2str(N/2+1),' 1 --output psi_plus,psi_minus,pulse,scalar --outEvery ',num2str(FFT_sample_rate),' --outputFileType ', outputfiletype,' --path output_git_minus\ ']; %--outputFileType ', outputfiletype,'
+str6_plus = ['--output psi_plus,psi_minus,pulse,scalar every ',num2str(FFT_sample_rate),'ps type ', outputfiletype,' --output matrices every ',num2str(FFT_sample_rate),'ps zone 0 ',num2str(N),' ',num2str(N/2),' ',num2str(N/2+1),' downsample 1 1 --path output_git_plus\ '];
+str6_minus = ['--output psi_plus,psi_minus,pulse,scalar every ',num2str(FFT_sample_rate),'ps type ', outputfiletype,' --output matrices every ',num2str(FFT_sample_rate),'ps zone 0 ',num2str(N),' ',num2str(N/2),' ',num2str(N/2+1),' downsample 1 1 --path output_git_minus\ '];
 
 % Probe pulse strings (ψ₊ and ψ₋)
-pstr_plus = ['--envelope pulse ', num2str(E0),'i add ', num2str(p_xw), ' ', num2str(p_xw),' 0 0 plus 1 0 gauss+noDivide time iexp ', num2str(t0), ' ',num2str(p_tw), ' ', num2str(omega),' '];
-pstr_minus = ['--envelope pulse ', num2str(E0), ' add ', num2str(p_xw), ' ', num2str(p_xw),' 0 0 minus 1 0 gauss+noDivide time iexp ', num2str(t0), ' ',num2str(p_tw), ' ', num2str(omega),' '];
+pstr_plus = ['--envelope pulse_plus ', num2str(E0),'i add width ', num2str(p_xw), ' ', num2str(p_xw),' pos 0 0 exponent 1 charge 0 type gauss time iexp t0 ', num2str(t0), ' sigma ',num2str(p_tw), ' freq ', num2str(omega),' '];
+pstr_minus = ['--envelope pulse_minus ', num2str(E0), ' add width ', num2str(p_xw), ' ', num2str(p_xw),' pos 0 0 exponent 1 charge 0 type gauss time iexp t0 ', num2str(t0), ' sigma ',num2str(p_tw), ' freq ', num2str(omega),' '];
 
 %% ------------------------------------------------------------------------
 %  5) RUN PHOENIX FOR ψ₊ PROBE AND COMPUTE χ₊(k,ω)

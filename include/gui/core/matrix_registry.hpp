@@ -7,6 +7,7 @@
  * @brief GUI-side registry of the displayable device matrices.
  */
 
+#include <cstddef>
 #include <string>
 #include <vector>
 #include "core/types.hpp"
@@ -17,6 +18,30 @@ class Solver;
 }
 
 namespace PHOENIX::Gui {
+
+/**
+ * @brief Type-erased read-only view of a matrix's host display mirror.
+ * Exactly one of @ref cdata and @ref rdata is non-null for a populated view; both are null for an
+ * empty one. The pointers alias DeviceMatrix::getDisplayData() and stay valid only while the
+ * display lock is held and the owning solver lives.
+ */
+struct DisplayView {
+    const Type::complex* cdata = nullptr; ///< display mirror of a complex matrix, or null
+    const Type::real*    rdata = nullptr; ///< display mirror of a real matrix, or null
+    std::size_t          size  = 0;       ///< element count of the mirror (0 for an empty view)
+
+    /**
+     * @brief Whether the view refers to a display mirror.
+     * @return [bool] true when either data pointer is set.
+     */
+    explicit operator bool() const { return cdata != nullptr || rdata != nullptr; }
+
+    /**
+     * @brief Whether the view refers to a complex mirror.
+     * @return [bool] true when @ref cdata is set.
+     */
+    bool isComplex() const { return cdata != nullptr; }
+};
 
 /**
  * @brief One entry for every matrix the GUI can display.
@@ -41,6 +66,24 @@ struct MatrixDescriptor {
      * @return [bool] TODO
      */
     bool isComplex() const { return complex_mat != nullptr; }
+
+    /**
+     * @brief Host display mirror of whichever device matrix backs this descriptor.
+     * The complex matrix takes precedence, matching isComplex(). Callers must hold the display
+     * lock (SolverControl::lockDisplay / displayLock) while reading through the result.
+     * @return [DisplayView] The mirror, or an empty view when neither matrix is attached.
+     */
+    DisplayView displayView() const {
+        if ( complex_mat ) {
+            const auto& hd = complex_mat->getDisplayData();
+            return { hd.data(), nullptr, hd.size() };
+        }
+        if ( real_mat ) {
+            const auto& hd = real_mat->getDisplayData();
+            return { nullptr, hd.data(), hd.size() };
+        }
+        return {};
+    }
 };
 
 /**

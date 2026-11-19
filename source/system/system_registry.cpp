@@ -21,6 +21,7 @@
 #include "system/definition/guard_eval.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
+#include "misc/string_util.hpp"
 
 namespace {
 
@@ -46,8 +47,7 @@ bool isSeparator( const char* token ) {
 ParamValue parseDeclDefault( const ParameterDecl& d ) {
     switch ( d.type.kind ) {
         case PHOENIX::System::ScalarKind::Bool: {
-            std::string t = d.default_text;
-            for ( auto& c : t ) c = (char)std::tolower( (unsigned char)c );
+            const std::string t = PHOENIX::Str::toLower( d.default_text );
             return ParamValue{ t == "true" || t == "1" || t == "yes" || t == "on" };
         }
         case PHOENIX::System::ScalarKind::String:

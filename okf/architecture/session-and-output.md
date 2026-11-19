@@ -39,7 +39,8 @@ main()
 
 `SystemParameters`' constructor (`source/system/system.cpp`) is where a run string
 becomes a configuration: console policy, `resolveActiveSystem()`, the unit table,
-`init()` (which applies the inline system parameters, then the registry rows),
+`init()` (which applies the inline system parameters, then the registry rows, then the
+clause parsers of [the parameter registry](/architecture/parameter-registry.md#grouped-clause-parsers)),
 `calculateAuto()` for `dx`/`dy`/`dV`, `evaluateDerivedFormulas()`,
 `resolveTimestep()`, `evaluateSystemGuards()`, the envelope-derived `dt`
 schedule, `validateInputs()`, then `FileHandler::init()` and the default container.
@@ -99,8 +100,9 @@ per-channel overrides resolved by `effective(ch)`.
 `OutputPlan` (`include/system/output_plan.hpp`) holds the four WHAT-first phases
 `initial`, `final`, `interval`, `matrices`, each an `OutputRule` with its own key
 list, optional cadence, format and precision, plus the `matrices/<batch>` name.
-`OutputPlan::legacy` is true when no phase word was used, in which case the bare
-selection list behaves as before.
+A `type` or `precision` clause outside any phase is held in
+`OutputPlan::global_format` / `global_precision` and applies to every phase that
+does not override it.
 
 The solver thread keeps one clock per channel (`last_t`, `last_iter`,
 `last_active`). Each outer pass:
@@ -133,7 +135,7 @@ guard, and selected, and resolves the selection through `MatrixRegistry`'s token
 evaluator: `all`, `mat`, a matrix name or on-disk name, a glob, and `not <pat>`
 evaluated left to right, with `never` clearing everything selected before it.
 Phase key lists come from `initialOutputKeys()` / `finalOutputKeys()` /
-`intervalOutputKeys()` / `historyOutputKeys()`, each falling back to the legacy
+`intervalOutputKeys()` / `historyOutputKeys()`, each falling back to the global
 `output_keys` when the phase names none.
 
 Frames go through `FileHandler` (`include/system/filehandler.hpp`), which keeps two

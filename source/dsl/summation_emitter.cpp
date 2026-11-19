@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <functional>
 #include <vector>
+#include "misc/string_util.hpp"
 
 namespace PHOENIX::DSL {
 
@@ -93,19 +94,6 @@ std::string dtUpdate( bool complex_dt, const std::string& lhs, const std::string
 }
 
 /**
- * @brief True for the first character of a C identifier.
- * @param[in] c [unsigned char] TODO
- * @return [bool] TODO
- */
-bool isIdentStartCh( unsigned char c ) { return std::isalpha( c ) || c == '_'; }
-/**
- * @brief True for any subsequent character of a C identifier.
- * @param[in] c [unsigned char] TODO
- * @return [bool] TODO
- */
-bool isIdentCharCh( unsigned char c ) { return std::isalnum( c ) || c == '_'; }
-
-/**
  * @brief True when @p stmt contains an exact `out(<target>)` accessor.
  * @param[in] stmt [const std::string&] TODO
  * @param[in] target [const std::string&] TODO
@@ -126,9 +114,9 @@ bool containsOutAccessor( const std::string& stmt, const std::string& target ) {
             i = end == std::string::npos ? n : end + 1;
             continue;
         }
-        if ( isIdentStartCh( static_cast<unsigned char>( c ) ) ) {
+        if ( Str::isIdentStart( static_cast<unsigned char>( c ) ) ) {
             std::size_t j = i + 1;
-            while ( j < n && isIdentCharCh( static_cast<unsigned char>( stmt[j] ) ) ) ++j;
+            while ( j < n && Str::isIdentChar( static_cast<unsigned char>( stmt[j] ) ) ) ++j;
             const std::string id = stmt.substr( i, j - i );
             if ( id == "out" ) {
                 std::size_t k = j;
@@ -137,7 +125,7 @@ bool containsOutAccessor( const std::string& stmt, const std::string& target ) {
                     ++k;
                     while ( k < n && std::isspace( static_cast<unsigned char>( stmt[k] ) ) ) ++k;
                     const std::size_t m0 = k;
-                    while ( k < n && isIdentCharCh( static_cast<unsigned char>( stmt[k] ) ) ) ++k;
+                    while ( k < n && Str::isIdentChar( static_cast<unsigned char>( stmt[k] ) ) ) ++k;
                     const std::string name = stmt.substr( m0, k - m0 );
                     std::size_t t = k;
                     while ( t < n && std::isspace( static_cast<unsigned char>( stmt[t] ) ) ) ++t;
@@ -283,9 +271,9 @@ std::string rewriteHookAccessors( const std::string& body, const std::string& ta
             i = end;
             continue;
         }
-        if ( isIdentStartCh( static_cast<unsigned char>( c ) ) ) {
+        if ( Str::isIdentStart( static_cast<unsigned char>( c ) ) ) {
             std::size_t j = i + 1;
-            while ( j < n && isIdentCharCh( static_cast<unsigned char>( body[j] ) ) ) ++j;
+            while ( j < n && Str::isIdentChar( static_cast<unsigned char>( body[j] ) ) ) ++j;
             const std::string id = body.substr( i, j - i );
             if ( id == "in" || id == "out" ) {
                 std::size_t k = j;
@@ -294,7 +282,7 @@ std::string rewriteHookAccessors( const std::string& body, const std::string& ta
                     ++k;
                     while ( k < n && std::isspace( static_cast<unsigned char>( body[k] ) ) ) ++k;
                     const std::size_t m0 = k;
-                    while ( k < n && isIdentCharCh( static_cast<unsigned char>( body[k] ) ) ) ++k;
+                    while ( k < n && Str::isIdentChar( static_cast<unsigned char>( body[k] ) ) ) ++k;
                     const std::string name = body.substr( m0, k - m0 );
                     std::size_t t = k;
                     while ( t < n && std::isspace( static_cast<unsigned char>( body[t] ) ) ) ++t;

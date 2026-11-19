@@ -76,9 +76,9 @@ bool fftScheduled( const PHOENIX::SystemParameters& system ) {
 void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::uint32 end_x, const Type::uint32 start_y, const Type::uint32 end_y, const Type::uint32 increment_x, const Type::uint32 increment_y, const std::string& suffix, const std::string& prefix, const std::vector<std::string>* keys, const OutputRule* rule ) {
     const std::vector<std::string>& selection = keys ? *keys : system.output_keys;
     const std::string item_format = ( rule && rule->format_set ) ? rule->format
-                                  : ( system.output_plan.legacy_format_set ? system.output_plan.legacy_format : std::string() );
+                                  : ( system.output_plan.global_format_set ? system.output_plan.global_format : std::string() );
     const int         item_precision = ( rule && rule->precision_set ) ? rule->precision
-                                     : ( system.output_plan.legacy_precision_set ? system.output_plan.legacy_precision : -1 );
+                                     : ( system.output_plan.global_precision_set ? system.output_plan.global_precision : -1 );
 
     for ( const System::MatrixSlot& slot : matrix.registry().slots() ) {
         if ( !slot.active ) continue;
@@ -188,9 +188,9 @@ void PHOENIX::Solver::outputInitialMatrices() {
     auto header_information = PHOENIX::FileHandler::Header( system.p.L_x, system.p.L_y, system.p.dx, system.p.dy, system.p.t );
     const std::vector<std::string>& selection = system.initialOutputKeys();
     const std::string item_format = system.output_plan.initial.format_set ? system.output_plan.initial.format
-                                  : ( system.output_plan.legacy_format_set ? system.output_plan.legacy_format : std::string() );
+                                  : ( system.output_plan.global_format_set ? system.output_plan.global_format : std::string() );
     const int item_precision = system.output_plan.initial.precision_set ? system.output_plan.initial.precision
-                             : ( system.output_plan.legacy_precision_set ? system.output_plan.legacy_precision : -1 );
+                             : ( system.output_plan.global_precision_set ? system.output_plan.global_precision : -1 );
 
     std::size_t selected = 0;
     for ( const System::MatrixSlot& slot : matrix.registry().slots() ) {

@@ -13,9 +13,7 @@
 #     PHOENIX <line> -headless -start --path <out-dir> --output all
 #   then diff <out-dir>/run_*/ (wavefunction, scalar, ...) between the two runs.
 #
-# The lines use `--solver <scheme>` (sequential, fixed-step). For the pre-D1 binary -- which
-# predates `--solver` -- translate `--solver <scheme>` to `--iterator <scheme>`; the two are
-# equivalent there. See baselines/d1_equivalence.md.
+# The lines use `--solver <scheme>` (sequential, fixed-step).
 #
 # Matrix: RK4 (fixed), DP45 / BoSha / NSRK78 (embedded-adaptive tableaus, run here in
 #         FIXED-step mode) and SSFM (operator-split) x gpscalar / gptetm x fp32 / fp64.
@@ -25,31 +23,31 @@
 # Lines must NOT contain --benchmark (the harness injects its own window) or --path.
 
 # --- RK4 (fixed, 4-stage) ---
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver RK4 --precision fp32
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver RK4 --precision fp64
---system gptetm --N 256 256 --L 20 20 --tmax 200 --solver RK4 --precision fp32
---system gptetm --N 256 256 --L 20 20 --tmax 200 --solver RK4 --precision fp64
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver RK4 --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver RK4 --precision fp64
+--system gptetm --N 256 256 --L 20 20 --time 200 --solver RK4 --precision fp32
+--system gptetm --N 256 256 --L 20 20 --time 200 --solver RK4 --precision fp64
 
 # --- DP45 (embedded-adaptive Dormand-Prince 5(4), fixed-step mode here) ---
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver DP45 --precision fp32
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver DP45 --precision fp64
---system gptetm --N 256 256 --L 20 20 --tmax 200 --solver DP45 --precision fp32
---system gptetm --N 256 256 --L 20 20 --tmax 200 --solver DP45 --precision fp64
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver DP45 --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver DP45 --precision fp64
+--system gptetm --N 256 256 --L 20 20 --time 200 --solver DP45 --precision fp32
+--system gptetm --N 256 256 --L 20 20 --time 200 --solver DP45 --precision fp64
 
 # --- BoSha (embedded-adaptive Bogacki-Shampine 3(2), fixed-step mode here) ---
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver BoSha --precision fp32
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver BoSha --precision fp64
---system gptetm --N 256 256 --L 20 20 --tmax 200 --solver BoSha --precision fp32
---system gptetm --N 256 256 --L 20 20 --tmax 200 --solver BoSha --precision fp64
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver BoSha --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver BoSha --precision fp64
+--system gptetm --N 256 256 --L 20 20 --time 200 --solver BoSha --precision fp32
+--system gptetm --N 256 256 --L 20 20 --time 200 --solver BoSha --precision fp64
 
 # --- NSRK78 (embedded-adaptive nullspace RK, 13-stage 8th order, fixed-step mode here) ---
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver NSRK78 --precision fp32
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver NSRK78 --precision fp64
---system gptetm --N 256 256 --L 20 20 --tmax 200 --solver NSRK78 --precision fp32
---system gptetm --N 256 256 --L 20 20 --tmax 200 --solver NSRK78 --precision fp64
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver NSRK78 --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver NSRK78 --precision fp64
+--system gptetm --N 256 256 --L 20 20 --time 200 --solver NSRK78 --precision fp32
+--system gptetm --N 256 256 --L 20 20 --time 200 --solver NSRK78 --precision fp64
 
 # --- SSFM (split-step Fourier, operator-split -- not a Butcher tableau, D-D1-5) ---
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver SSFM --precision fp32
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver SSFM --precision fp64
---system gptetm --N 256 256 --L 20 20 --tmax 200 --solver SSFM --precision fp32
---system gptetm --N 256 256 --L 20 20 --tmax 200 --solver SSFM --precision fp64
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver SSFM --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver SSFM --precision fp64
+--system gptetm --N 256 256 --L 20 20 --time 200 --solver SSFM --precision fp32
+--system gptetm --N 256 256 --L 20 20 --time 200 --solver SSFM --precision fp64

@@ -105,20 +105,6 @@ per-kernel event nodes inside the captured graph, Vulkan writes timestamps into 
 serial command buffer) and the kernel sums come from different hardware counters.
 Compare CUDA against CUDA and Vulkan against Vulkan.
 
-## Before re-running a checked-in spec
-
-Some spec lines predate the current CLI and will be rejected or misread as they
-stand. Translate before use:
-
-| Old token | Current spelling |
-| --- | --- |
-| `--iterator <scheme>` | `--solver <scheme>` (`--iterator` no longer exists) |
-| `--fftEvery <n>` | `--fft every <n>` |
-| `pol <p>` in an envelope | omit (`--envelope <slot> ...` selects the component) |
-| `type ...+noDivide` | omit `+noDivide`; peak amplitude is the default, `normalize` divides |
-
-`--tmax` still works as a deprecated alias for `--time`.
-
 # Why
 
 The baselines contain no thresholds because the runtimes depend on the machine

@@ -57,7 +57,7 @@ class FileHandler {
     std::map<std::string, std::unique_ptr<OutputFile>> files; ///< Open output streams by name. Guarded by filesMutex.
 
     std::string outputPath, workspacePath, outputName, outputFiletype; ///< Output locations. @note `workspacePath` is the `--path` the user chose and what toRunstring() emits; useRunSubdirectory() points `outputPath` at `<workspace>/run_NNN/` so successive GUI launches do not overwrite each other. Both are equal for a headless run.
-    bool outputFiletypeExplicit = false; ///< True when --outputFileType was given (then the run-mode default never applies).
+    bool outputFiletypeExplicit = false; ///< True when `--output type` was given (then the run-mode default never applies).
     int fileout_precision = -1; ///< -1 = full precision (default); otherwise sets significant digits for txt output.
     mutable std::string matrices_batch_; ///< Resolved `matrices/<batch>/` name (empty = auto).
 
@@ -484,8 +484,8 @@ class FileHandler {
      * @brief Applies `--path`/`--workspace`, `--name` and the output format.
      * The workspace directory is created only when the path was given explicitly;
      * the default `data/` appears on the first write, so an early-exit run leaves no
-     * empty folder behind. An explicit `--output type` wins over the deprecated
-     * `--outputFileType` alias, which is normalised to an on-disk extension here.
+     * empty folder behind. The output format is normalised to an on-disk
+     * extension here.
      * @param[in] argc [int] TODO
      * @param[in,out] argv [char**] TODO
      */
@@ -493,7 +493,7 @@ class FileHandler {
 
     /**
      * @brief Resolve the default file format for the resolved run mode when
-     * `--outputFileType` was not given: a history or `--output every` run defaults to binary
+     * `--output type` was not given: a history or `--output every` run defaults to binary
      * (`ash`), a plain one-shot run keeps `txt`. An explicit flag always wins.
      * @param[in] repeated_output [bool] TODO
      */

@@ -14,11 +14,11 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
+#include "backend/detail/tool_locator.hpp"
 #include "backend/vulkan/vk_capabilities.hpp"
 #include "backend/vulkan/vk_context.hpp"
 #include "dsl/jit_cache.hpp"
@@ -29,60 +29,6 @@
 namespace PHOENIX {
 
 namespace {
-
-#if defined( _WIN32 )
-constexpr const char* kExeSuffix = ".exe"; ///< TODO
-#else
-constexpr const char* kExeSuffix = ""; ///< TODO
-#endif
-
-/**
- * @brief True when @p p names an existing regular file.
- * @param[in] p [const std::string&] TODO
- * @return [bool] TODO
- */
-bool regularFile( const std::string& p ) {
-    if ( p.empty() ) return false;
-    std::error_code ec;
-    return std::filesystem::is_regular_file( p, ec );
-}
-
-/**
- * @brief Splits PATH into its directory entries, in search order.
- * @return [std::vector<std::string>] TODO
- */
-std::vector<std::string> pathDirectories() {
-    std::vector<std::string> out;
-    const char* path = std::getenv( "PATH" );
-    if ( !path || !*path ) return out;
-    const std::string p( path );
-#if defined( _WIN32 )
-    const char sep = ';';
-#else
-    const char sep = ':';
-#endif
-    std::size_t start = 0;
-    for ( ;; ) {
-        const std::size_t end = p.find( sep, start );
-        out.push_back( p.substr( start, end == std::string::npos ? std::string::npos : end - start ) );
-        if ( end == std::string::npos ) break;
-        start = end + 1;
-    }
-    return out;
-}
-
-/**
- * @brief Reads @p path as text; empty when the file cannot be opened.
- * @param[in] path [const std::string&] TODO
- * @return [std::string] TODO
- */
-std::string readTextFile( const std::string& path ) {
-    std::ifstream f( path, std::ios::binary );
-    if ( !f ) return {};
-    std::ostringstream ss;
-    ss << f.rdbuf();
-    return ss.str();
-}
 
 /**
  * @brief Locates spirv-dis, the disassembler behind `--jit debug asm`.
@@ -102,13 +48,7 @@ std::string resolveSpirvDis() {
     };
     addBin( "VULKAN_SDK" );
     addBin( "VK_SDK_PATH" );
-    for ( std::string& d : pathDirectories() ) dirs.push_back( std::move( d ) );
-
-    const std::string exe = std::string( "spirv-dis" ) + kExeSuffix;
-    for ( const std::string& d : dirs )
-        if ( regularFile( ( std::filesystem::path( d ) / exe ).string() ) )
-            return ( std::filesystem::path( d ) / exe ).string();
-    return {};
+    return Tool::findExecutable( "spirv-dis", dirs );
 }
 
 }
@@ -169,15 +109,9 @@ KernelRuntime::CompileOutcome KernelRuntimeVulkan::compileProgram( const DSL::Ds
             std::ofstream sf( spv_path, std::ios::binary );
             if ( sf ) sf.write( spirv_bytes.data(), std::streamsize( spirv_bytes.size() ) );
         }
-        std::string cmd;
-#if defined( _WIN32 )
-        cmd = "call ";
-#endif
-        cmd += "\"" + tool.disassembler + "\" -o \"" + asm_path + "\" \"" + spv_path + "\"";
-        if ( std::system( cmd.c_str() ) == 0 ) {
-            std::string asm_text = readTextFile( asm_path );
-            if ( !asm_text.empty() ) out.asm_artifacts.push_back( { ".spvasm", std::move( asm_text ) } );
-        }
+        const std::string cmd = "\"" + tool.disassembler + "\" -o \"" + asm_path + "\" \"" + spv_path + "\"";
+        std::string asm_text = Tool::runToolToText( cmd, asm_path );
+        if ( !asm_text.empty() ) out.asm_artifacts.push_back( { ".spvasm", std::move( asm_text ) } );
         std::error_code ec;
         std::filesystem::remove( spv_path, ec );
         std::filesystem::remove( asm_path, ec );

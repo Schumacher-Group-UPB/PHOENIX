@@ -43,7 +43,7 @@ system_parameters=(
     ##---------------------------- Mask Syntax -------------------------------##
     #"--envelope <slot> <Amplitude> <behaviour> width <wx> <wy> pos <x> <y>
     #          exponent <n> charge <m> type <gauss|sech|lorentz|disk|parabola|sinc|exp|lattice|cross>+<ring|outerExponent|normalize|local>"
-    # Slot name selects the component (e.g. initial_state_plus); there is no `pol` token.
+    # The slot name selects the component (e.g. initial_state_plus).
     # or:
     #"--envelope <slot> load path/to/matrix.txt <Amplitude> <behaviour> # Loaded matrix mask
     #
@@ -62,25 +62,17 @@ system_parameters=(
     #   none or 0: No topological charge
     # Type: gauss (default), sech, lorentz, disk, parabola, sinc, exp, lattice, cross
     # Modifiers: ring, outerExponent, normalize (divide peak by sqrt(2*pi*wx*wy)), local
-    # Peak amplitude is the default; `noDivide` is gone.
+    # Peak amplitude is the default; `normalize` divides it by sqrt(2*pi*wx*wy).
 
     ##-------------------------- FFT Configuration ---------------------------##
-    #"--fftMask <Amp> <Behaviour> <Width X> <Width Y> <X> <Y> <Pol> <Exponent> <M> <Type>"
+    #"--envelope fft_mask <Amp> <Behaviour> width <wx> <wy> pos <x> <y> type gauss+local"
     #"--fft [every <X> [it|ps|s]]"  # FFT filter cadence (off by default)
 
-    ##-------------------------- Pump Configuration --------------------------##
-    #"--pump <Amp> <Behaviour> <Width X> <Width Y> <X> <Y> <Pol> <Exponent> <M> <Type>"
-
-    ##----------------------- Potential Configuration ------------------------##
-    #"--potential <Amp> <Behaviour> <Width X> <Width Y> <X> <Y> <Pol> <Exponent> <M> <Type>"
-
-    ##------------------------- Pulse Configuration --------------------------##
-    # The pulses follow the same syntax as the masks. Additionally, they also take
-    # a T0, Frequency and TWidth parameter.
-    #"--pulse <Amp> <Behaviour> <Width X> <Width Y> <X> <Y> <Pol> <Exponent> <M> <Type> osc <T0> <Frequency> <TWidth>"
-    
-    ##---------------------- Initial State Configuration ---------------------##
-    #"--initialState <Amp> <Behaviour> <Width X> <Width Y> <X> <Y> <Pol> <Exponent> <M> <Type>"
+    ##------------------- Pump, Potential, Pulse, Initial State --------------##
+    # All of them are envelope slots declared by the system, given with the syntax above.
+    # A pulse additionally takes a temporal clause:
+    #"--envelope pulse <Amp> <Behaviour> width <wx> <wy> pos <x> <y> time iexp t0 <T0> sigma <TWidth> freq <Frequency>"
+    #"--envelope initial_state <Amp> <Behaviour> width <wx> <wy> pos <x> <y>"
     #"--initRandom <amp> <seed>" # Randomly initialize the system from -Amp to Amp with defined seed ["random" or number]
 
     ############################ System Parameters #############################

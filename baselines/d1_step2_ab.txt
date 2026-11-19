@@ -22,55 +22,55 @@
 # Lines must NOT contain --benchmark (the harness injects its own window) or --path.
 
 # --- RK3 (fixed, 3-stage) ---
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver RK3 sequential --precision fp32
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver RK3 fused --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver RK3 sequential --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver RK3 fused --precision fp32
 
 # --- RK4 (fixed, 4-stage) ---
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver RK4 sequential --precision fp32
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver RK4 fused --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver RK4 sequential --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver RK4 fused --precision fp32
 
 # --- RK4, twin system (gptetm) ---
---system gptetm --N 256 256 --L 20 20 --tmax 200 --solver RK4 sequential --precision fp32
---system gptetm --N 256 256 --L 20 20 --tmax 200 --solver RK4 fused --precision fp32
+--system gptetm --N 256 256 --L 20 20 --time 200 --solver RK4 sequential --precision fp32
+--system gptetm --N 256 256 --L 20 20 --time 200 --solver RK4 fused --precision fp32
 
 # --- RK4, 2x2 subgrids ---
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --subgrids 2 2 --solver RK4 sequential --precision fp32
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --subgrids 2 2 --solver RK4 fused --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --subgrids 2 2 --solver RK4 sequential --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --subgrids 2 2 --solver RK4 fused --precision fp32
 
 # --- Heun2 / Heun3 (fixed) ---
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver Heun2 sequential --precision fp32
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver Heun2 fused --precision fp32
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver Heun3 sequential --precision fp32
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver Heun3 fused --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver Heun2 sequential --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver Heun2 fused --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver Heun3 sequential --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver Heun3 fused --precision fp32
 
 # --- Ralston / Ralston3 / Ralston4 (fixed) ---
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver Ralston sequential --precision fp32
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver Ralston fused --precision fp32
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver Ralston3 sequential --precision fp32
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver Ralston3 fused --precision fp32
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver Ralston4 sequential --precision fp32
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver Ralston4 fused --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver Ralston sequential --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver Ralston fused --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver Ralston3 sequential --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver Ralston3 fused --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver Ralston4 sequential --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver Ralston4 fused --precision fp32
 
 # --- Rule38 / MP (fixed) ---
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver Rule38 sequential --precision fp32
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver Rule38 fused --precision fp32
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver MP sequential --precision fp32
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver MP fused --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver Rule38 sequential --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver Rule38 fused --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver MP sequential --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver MP fused --precision fp32
 
 # --- SSPRK3 / HW / Nystroem / Newton (fixed) ---
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver SSPRK3 sequential --precision fp32
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver SSPRK3 fused --precision fp32
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver HW sequential --precision fp32
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver HW fused --precision fp32
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver Nystroem sequential --precision fp32
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver Nystroem fused --precision fp32
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver Newton sequential --precision fp32
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver Newton fused --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver SSPRK3 sequential --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver SSPRK3 fused --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver HW sequential --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver HW fused --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver Nystroem sequential --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver Nystroem fused --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver Newton sequential --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver Newton fused --precision fp32
 
 # --- DP45 (embedded-adaptive tableau, fixed-step mode) ---
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver DP45 sequential --precision fp32
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver DP45 fused --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver DP45 sequential --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver DP45 fused --precision fp32
 
 # --- SSFM fallback (fused must defer to sequential; SSFM is not a StepPlan) ---
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver SSFM sequential --precision fp32
---system gpscalar --N 256 256 --L 20 20 --tmax 200 --solver SSFM fused --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver SSFM sequential --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver SSFM fused --precision fp32

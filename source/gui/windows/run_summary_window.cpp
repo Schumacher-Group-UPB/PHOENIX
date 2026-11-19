@@ -32,6 +32,7 @@
 #include "session/simulation_session.hpp"
 #include "solver/device_matrix_base.hpp"
 #include "system/system_parameters.hpp"
+#include "misc/string_util.hpp"
 
 namespace PHOENIX::Gui {
 namespace {
@@ -164,20 +165,16 @@ void RunSummaryWindow::capture( GuiContext& ctx, const std::vector<int>& frozen_
             break;
         }
 
-        if ( desc.complex_mat ) {
-            row.is_complex = true;
-            const auto& hd = desc.complex_mat->getDisplayData();
-            if ( PHOENIX::Analysis::scanMatrixStats( hd.data(), nullptr, hd.size(), row.stats ) ) {
-                if ( row.panel_id == 0 && !hd.empty() )
-                    row.complex_data.assign( hd.begin(), hd.end() );
-                data_.matrices.push_back( std::move( row ) );
-            }
-        } else if ( desc.real_mat ) {
-            row.is_complex = false;
-            const auto& hd = desc.real_mat->getDisplayData();
-            if ( PHOENIX::Analysis::scanMatrixStats( nullptr, hd.data(), hd.size(), row.stats ) ) {
-                if ( row.panel_id == 0 && !hd.empty() )
-                    row.real_data.assign( hd.begin(), hd.end() );
+        const DisplayView v = desc.displayView();
+        if ( v ) {
+            row.is_complex = v.isComplex();
+            if ( PHOENIX::Analysis::scanMatrixStats( v.cdata, v.rdata, v.size, row.stats ) ) {
+                if ( row.panel_id == 0 && v.size > 0 ) {
+                    if ( v.cdata )
+                        row.complex_data.assign( v.cdata, v.cdata + v.size );
+                    else
+                        row.real_data.assign( v.rdata, v.rdata + v.size );
+                }
                 data_.matrices.push_back( std::move( row ) );
             }
         }
@@ -228,13 +225,7 @@ void RunSummaryWindow::renderMatrices( GuiContext& ctx ) {
             auto& row = data_.matrices[i];
 
             if ( matrix_filter_[0] != '\0' ) {
-                std::string hay = row.label;
-                std::string needle = matrix_filter_;
-                std::transform( hay.begin(), hay.end(), hay.begin(),
-                                []( unsigned char c ) { return (char)std::tolower( c ); } );
-                std::transform( needle.begin(), needle.end(), needle.begin(),
-                                []( unsigned char c ) { return (char)std::tolower( c ); } );
-                if ( hay.find( needle ) == std::string::npos ) continue;
+                if ( Str::toLower( row.label ).find( Str::toLower( matrix_filter_ ) ) == std::string::npos ) continue;
             }
 
             ImGui::PushID( (int)i );
