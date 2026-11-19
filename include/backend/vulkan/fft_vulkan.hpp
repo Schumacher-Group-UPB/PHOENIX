@@ -27,8 +27,8 @@ class FFTVulkan final : public Compute::Device::FFT {
    public:
     /**
      * @brief Constructs the backend in @p context; @p ceiling selects the plan precision.
-     * @param[in,out] context [VK::Context&] TODO
-     * @param[in] ceiling [DSL::PrecisionCeiling] TODO
+     * @param[in,out] context [VK::Context&] Context that owns the device; must outlive the backend.
+     * @param[in] ceiling [DSL::PrecisionCeiling] Precision ceiling selecting single- or double-precision plans.
      */
     FFTVulkan( VK::Context& context, DSL::PrecisionCeiling ceiling );
     /**
@@ -42,7 +42,7 @@ class FFTVulkan final : public Compute::Device::FFT {
     FFTVulkan( const FFTVulkan& ) = delete;
     /**
      * @brief Non-copyable: owns the VkFFT application state.
-     * @return [FFTVulkan&] TODO
+     * @return [FFTVulkan&] Never returns; the operator is deleted.
      */
     FFTVulkan& operator=( const FFTVulkan& ) = delete;
 
@@ -50,25 +50,25 @@ class FFTVulkan final : public Compute::Device::FFT {
      * @brief In-place 1-D transform of @p n elements at @p data.
      * @param[in,out] data [void*] A VK_KHR_buffer_device_address carried in a void*, resolved to {VkBuffer, byte
      * offset} through VK::AllocationRegistry; an address no live allocation owns throws.
-     * @param[in] n [Type::uint32] TODO
-     * @param[in] dir [Direction] TODO
-     * @throws std::runtime_error TODO
+     * @param[in] n [Type::uint32] Number of complex samples.
+     * @param[in] dir [Direction] Transform direction.
+     * @throws std::runtime_error when the allocation behind @p data holds fewer bytes than the transform needs.
      */
     void transform_1d( void* data, Type::uint32 n, Direction dir ) override;
     /**
      * @brief 2-D transform of an n0 x n1 grid from @p in to @p out, both device addresses.
-     * @param[in,out] in [void*] TODO
-     * @param[in,out] out [void*] TODO
-     * @param[in] n0 [Type::uint32] TODO
-     * @param[in] n1 [Type::uint32] TODO
-     * @param[in] dir [Direction] TODO
-     * @throws std::runtime_error TODO
+     * @param[in,out] in [void*] Device address of n0 * n1 complex input samples.
+     * @param[in,out] out [void*] Device address of the output; may equal @p in.
+     * @param[in] n0 [Type::uint32] Extent of the slow (row) dimension.
+     * @param[in] n1 [Type::uint32] Extent of the fast (column) dimension.
+     * @param[in] dir [Direction] Transform direction.
+     * @throws std::runtime_error when an allocation holds fewer bytes than the transform needs.
      */
     void transform_2d( void* in, void* out, Type::uint32 n0, Type::uint32 n1, Direction dir ) override;
 
     /**
      * @brief Number of live cached plans; for the standalone plan-reuse test.
-     * @return [std::size_t] TODO
+     * @return [std::size_t] Number of cached plans.
      */
     std::size_t planCount() const;
 

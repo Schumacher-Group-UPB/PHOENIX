@@ -25,8 +25,8 @@ namespace PHOENIX {
 
 /**
  * @brief Whether the halo is fixed for the whole step and must not be rewritten by stages.
- * @param[in] system [const SystemParameters&] TODO
- * @return [bool] TODO
+ * @param[in] system [const SystemParameters&] System whose boundary types and subgrid layout are inspected.
+ * @return [bool] true when the halo is fixed for the whole step.
  * @note True for a single subgrid with no periodic axis, where every stage launches over the
  * interior only and the halo filled at plan head stays untouched. `zero` fills it with 0
  * (Dirichlet); `absorber c` fills it with (1 - c) times the adjacent interior value
@@ -41,8 +41,8 @@ inline bool fixedGhostHalos( const SystemParameters& system ) {
 
 /**
  * @brief Whether the ghost halo can never change during a run, so it is filled once at setup.
- * @param[in] system [const SystemParameters&] TODO
- * @return [bool] TODO
+ * @param[in] system [const SystemParameters&] System whose boundary types and subgrid layout are inspected.
+ * @return [bool] true when the halo is static.
  * @note Requires a single subgrid and a `zero` boundary on both axes. An `absorber` ghost
  * depends on the adjacent interior cell and is not static, and periodicity or multiple
  * subgrids move interior data between subgrids.
@@ -58,11 +58,11 @@ inline bool staticGhostHalos( const SystemParameters& system ) {
 /**
  * @brief Launch shape for the summation families, which process
  * kSummationElementsPerThread elements per thread.
- * @param[in] block_size [Type::uint32] TODO
- * @param[in] N_c [Type::uint32] TODO
- * @param[in] N_r [Type::uint32] TODO
- * @param[in] ch [Type::uint32] TODO
- * @return [LaunchShape] TODO
+ * @param[in] block_size [Type::uint32] Threads per block.
+ * @param[in] N_c [Type::uint32] Domain columns.
+ * @param[in] N_r [Type::uint32] Domain rows.
+ * @param[in] ch [Type::uint32] Number of components processed by the launch.
+ * @return [LaunchShape] Grid and block dimensions.
  */
 inline LaunchShape summationLaunchShape( Type::uint32 block_size, Type::uint32 N_c, Type::uint32 N_r, Type::uint32 ch ) {
     const Type::uint32 domain = ( N_c + 2 * ch ) * ( N_r + 2 * ch );
@@ -75,11 +75,11 @@ inline LaunchShape summationLaunchShape( Type::uint32 block_size, Type::uint32 N
  * Envelope bindings are resolved once at construct time, so there is no per-launch string
  * lookup. Temporal buffers are batch-sliced: `batch_index_` is set around each content()
  * call and is 0 on the un-batched path.
- * @param[in,out] m [KernelRuntime::MatrixBindings&] TODO
- * @param[in,out] solver [Solver&] TODO
- * @param[in,out] matrix [MatrixContainer&] TODO
- * @param[in] subgrid [Type::uint32] TODO
- * @param[in] stage_stride [size_t] TODO
+ * @param[in,out] m [KernelRuntime::MatrixBindings&] Receives the bindings by name.
+ * @param[in,out] solver [Solver&] Solver holding the temporal amplitudes and envelope origin.
+ * @param[in,out] matrix [MatrixContainer&] Matrix container holding the envelope and regen buffers.
+ * @param[in] subgrid [Type::uint32] Subgrid whose device pointers are bound.
+ * @param[in] stage_stride [size_t] Elements of one stage's data in the bound buffers; scales the bound extent.
  * @note Every `& envelope` matrix is bound under its own name, each temporal slot as
  * `<slot>_amp` / `<slot>_amp_next`, and each declared regen slot (null when inactive) so a
  * gated-off argument still resolves.
@@ -120,11 +120,11 @@ inline void bindEnvelopeInputs( KernelRuntime::MatrixBindings& m, Solver& solver
 /**
  * @brief Binds the extra matrices a summation hook may read: regenerated noise and every
  * declared state component via `in(<name>)`.
- * @param[in,out] m [KernelRuntime::MatrixBindings&] TODO
- * @param[in,out] solver [Solver&] TODO
- * @param[in,out] matrix [MatrixContainer&] TODO
- * @param[in] subgrid [Type::uint32] TODO
- * @param[in] stage_stride [size_t] TODO
+ * @param[in,out] m [KernelRuntime::MatrixBindings&] Receives the bindings by name.
+ * @param[in,out] solver [Solver&] Solver the bindings are read from.
+ * @param[in,out] matrix [MatrixContainer&] Matrix container holding the regen buffers.
+ * @param[in] subgrid [Type::uint32] Subgrid whose device pointers are bound.
+ * @param[in] stage_stride [size_t] Elements of one stage's data in the bound buffers; sets the bound extent.
  * @note Supplied as a superset; a kernel declares only what its selected hook statements
  * reference, so unused extras are inert.
  */
@@ -150,7 +150,7 @@ template <Type::uint32 Index>
  * @brief Launches stage @p Index of the physics kernel over the interior.
  * Each stage consumes @c stencil_radius halo rings, so stage s launches on halo - s*radius.
  * The kernel is compiled once per (stage, halo, w, guard defines).
- * @tparam Index TODO
+ * @tparam Index Compile-time stage index, 1-based.
  * @param[in] w [Type::real] Stage abscissa.
  * @param[in] input_role [BufferRole] Selects which state buffer `in` reads.
  * @note Every declared state component is bound. A gated-off component binds a null
@@ -195,8 +195,8 @@ void Dispatcher::calculateK( Type::real w, BufferRole input_role ) {
 template <Type::uint32 Index>
 /**
  * @brief Launches the SumToInput kernel for every declared state component.
- * @tparam Index TODO
- * @param[in] weights [const std::vector<double>&] TODO
+ * @tparam Index Compile-time stage index, 1-based.
+ * @param[in] weights [const std::vector<double>&] Tableau row, positional from K1.
  * @p weights is a tableau row, positional from K1: weight n multiplies K[n+1]
  * (`k[i + n*stage_stride]`), and `k` is bound at stage 0 with `weights.size()` stages in
  * view. A single weight for a later stage must be zero-padded ({0, 0, 1}, not {1});
@@ -243,8 +243,8 @@ void Dispatcher::intermediateSumK( const std::vector<double>& weights ) {
 template <Type::uint32 Index>
 /**
  * @brief Launches the AddToInput kernel for every declared state component.
- * @tparam Index TODO
- * @param[in] weights [const std::vector<double>&] TODO
+ * @tparam Index Compile-time stage index, 1-based.
+ * @param[in] weights [const std::vector<double>&] Tableau row, positional from K1.
  * @note @p weights follows the same tableau-row contract as intermediateSumK().
  */
 void Dispatcher::finalSumK( const std::vector<double>& weights ) {
@@ -285,7 +285,7 @@ void Dispatcher::finalSumK( const std::vector<double>& weights ) {
 
 /**
  * @brief Launches the error kernel for every non-excluded component.
- * @param[in] weights [const std::vector<double>&] TODO
+ * @param[in] weights [const std::vector<double>&] Tableau row applied to the K buffers.
  * @note `reset` is true for the first component only, so later ones accumulate. @p weights
  * follows the same tableau-row contract as intermediateSumK().
  */
@@ -327,7 +327,7 @@ inline void Dispatcher::errorK( const std::vector<double>& weights ) {
  * kernel reads that stable copy while writing the current state, and binding both to the
  * live state would race where neighbouring tiles overlap by the halo. The capability gate
  * (fixed-step plans, a tile that fits groupshared memory) is settled once and cached.
- * @param[in] plan [const StepPlan&] TODO
+ * @param[in] plan [const StepPlan&] Fixed-step plan whose fused tile and counts are launched.
  * @return [bool] false when the fused path is unavailable, so the caller falls back to the
  * global-intermediate plan.
  * @warning The fused prologue derives its tile from a linear thread id and has no
@@ -412,9 +412,9 @@ inline bool Dispatcher::launchFusedRK( const StepPlan& plan ) {
 
 /**
  * @brief Launches the halo_sync kernel for the matrix's copy list.
- * @param[in] stream [StreamHandle] TODO
- * @param[in,out] subgrids [void**] TODO
- * @param[in] elem [DSL::VectorType] TODO
+ * @param[in] stream [StreamHandle] Stream the kernel is launched on.
+ * @param[in,out] subgrids [void**] Per-subgrid device pointers of the matrix whose halos are copied.
+ * @param[in] elem [DSL::VectorType] Element type of the matrix.
  * @note A zero-length copy list returns early: the kernel bakes the list length into its
  * source, so emitting it with none produces `x / 0` and slangc rejects it. This deliberately
  * does not test staticGhostHalos() — setup, upload and structural-change callers are what

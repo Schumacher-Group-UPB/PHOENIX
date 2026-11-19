@@ -52,10 +52,10 @@ struct SpatialComponentEdit {
     float k0_x = 0.f, k0_y = 0.f; ///< k0_x/k0_y = carrier momentum components.
     int   m = 0; ///< topological charge (0 = none)
     int  shape_idx     = 0; ///< Shape (0=gauss, 1=sech, 2=lorentz, 3=disk, 4=parabola, 5=sinc, 6=exp, 7=lattice, 8=cross) plus modifier flags combined into the "gauss+ring+..." type string.
-    bool flag_ring     = false; ///< TODO
-    bool flag_normalize = false; ///< TODO
-    bool flag_outerExp = false; ///< TODO
-    bool flag_local    = false; ///< TODO
+    bool flag_ring     = false; ///< Type modifier "ring" (EnvType::Ring): the profile is multiplied by r², giving a ring.
+    bool flag_normalize = false; ///< Type modifier "normalize" (EnvType::Normalize): the peak is divided by sqrt(2π·wx·wy).
+    bool flag_outerExp = false; ///< Type modifier "outerExponent" (EnvType::OuterExponent): the exponent applies to the whole envelope, not only to the function argument.
+    bool flag_local    = false; ///< Type modifier "local" (EnvType::Local): the grid is treated as -1..1 instead of -xmax..xmax.
     int behavior_idx = 0;     ///< index into kBehaviorNames (see envelope_model.hpp)
     int   ads_idx   = 0;      ///< pseudo-adaptive timestep: 0=none, 1=auto, 2=value
     float ads_value = 0.0f;   ///< pseudo-adaptive timestep value when ads_idx==2.
@@ -85,7 +85,6 @@ struct EnvelopeEditorPanel {
     EnvelopeEditorPanel( const EnvelopeEditorPanel& ) = delete;
     /**
      * @brief Move-only (owns a PixelImage). Lives in std::vector, so move must stay.
-     * @return [EnvelopeEditorPanel&] TODO
      */
     EnvelopeEditorPanel& operator=( const EnvelopeEditorPanel& ) = delete;
     /**
@@ -94,7 +93,7 @@ struct EnvelopeEditorPanel {
     EnvelopeEditorPanel( EnvelopeEditorPanel&& ) noexcept = default;
     /**
      * @brief Move-only (owns a PixelImage). Lives in std::vector, so move must stay.
-     * @return [EnvelopeEditorPanel&] TODO
+     * @return [EnvelopeEditorPanel&] Reference to this panel.
      */
     EnvelopeEditorPanel& operator=( EnvelopeEditorPanel&& ) noexcept = default;
     /**
@@ -158,7 +157,7 @@ struct EnvelopeEditorPanel {
     int      drag_component   = -1;             ///< component being dragged, or -1.
     ImVec2   drag_start_mouse = {};             ///< mouse position at drag start.
     float    drag_start_x = 0.f, drag_start_y = 0.f; ///< drag_start_x/y = centre at drag start, drag_start_wx/wy = widths at drag start.
-    float    drag_start_wx = 0.f, drag_start_wy = 0.f; ///< TODO
+    float    drag_start_wx = 0.f, drag_start_wy = 0.f; ///< Widths (width_x, width_y) of the dragged component at drag start.
 
     std::string last_apply_status; ///< last apply/preview status message.
 

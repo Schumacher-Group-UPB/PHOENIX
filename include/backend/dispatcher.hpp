@@ -39,10 +39,10 @@ class DeviceMatrix;
 
 /**
  * @brief Number of halo rings still valid at stage @p index, with the bound checked.
- * @param[in] halo_size [Type::uint32] TODO
- * @param[in] index [Type::uint32] TODO
- * @param[in] verb [const char*] TODO
- * @throws std::runtime_error TODO
+ * @param[in] halo_size [Type::uint32] Rings allocated around the interior.
+ * @param[in] index [Type::uint32] Stage index, 1-based.
+ * @param[in] verb [const char*] Name of the calling step verb, used in the error message.
+ * @throws std::runtime_error when @p index exceeds @p halo_size.
  * @return [Type::uint32] `halo_size - index`, guaranteed not to have wrapped.
  * @note The K stages consume one ring each, so stage @p index computes on `halo_size - index`
  * rings and the final sum lands on the bare interior. Computed signed because `halo_size` is
@@ -76,7 +76,7 @@ class Dispatcher {
 
     /**
      * @brief Constructs the dispatcher for @p solver, which must outlive it.
-     * @param[in,out] solver [Solver&] TODO
+     * @param[in,out] solver [Solver&] Solver the dispatcher serves; stored by reference.
      */
     explicit Dispatcher( Solver& solver ) : solver_( solver ) {}
 
@@ -91,7 +91,7 @@ class Dispatcher {
     Dispatcher( const Dispatcher& ) = delete;
     /**
      * @brief Non-copyable: the dispatcher owns the backend device itself.
-     * @return [Dispatcher&] TODO
+     * @return [Dispatcher&] Never returns; the operator is deleted.
      */
     Dispatcher& operator=( const Dispatcher& ) = delete;
 
@@ -117,7 +117,7 @@ class Dispatcher {
 
     /**
      * @brief Sets how many fixed steps the next recorded plan folds in.
-     * @param[in] k [Type::uint32] TODO
+     * @param[in] k [Type::uint32] Number of fixed steps folded into one recorded plan; must be at least 1.
      * @note @p content then runs once per subgrid per batched step, with
      * `solver_.batch_index_` set so the envelope bindings select that step's amplitudes, and
      * one submission advances @p k steps. The solver forces a re-record when k changes.
@@ -127,7 +127,7 @@ class Dispatcher {
     }
     /**
      * @brief The batch length the current plan was recorded with.
-     * @return [Type::uint32] TODO
+     * @return [Type::uint32] Batch length, 1 when un-batched.
      */
     Type::uint32 planBatchSteps() const {
         return plan_batch_steps_;
@@ -143,10 +143,10 @@ class Dispatcher {
 
     /**
      * @brief Creates a backend memory handle for the matrices' per-subgrid allocations.
-     * @param[in] bytes [size_t] TODO
-     * @param[in] flags [BufferPersistence] TODO
-     * @param[in] name [const std::string&] TODO
-     * @return [std::unique_ptr<Buffer>] TODO
+     * @param[in] bytes [size_t] Size of the allocation in bytes.
+     * @param[in] flags [BufferPersistence] Which sides (host, device) keep their contents across syncs.
+     * @param[in] name [const std::string&] Label used in diagnostics.
+     * @return [std::unique_ptr<Buffer>] Backend buffer, owned by the caller.
      * @note At least one persistence flag must be set, which the factory enforces; a
      * non-persistent side is freed after the corresponding transfer, which is how a headless
      * run avoids host mirrors.
@@ -171,7 +171,7 @@ class Dispatcher {
 
     /**
      * @brief Static `groupshared` bytes one fused-RK block may request on this backend.
-     * @return [long long] TODO
+     * @return [long long] Budget in bytes.
      * @note The limit is device-specific, so the tile fit check is per backend rather than the
      * emitter's 48 KiB default, which is also CUDA's static limit without the dynamic opt-in.
      */
@@ -181,7 +181,7 @@ class Dispatcher {
 
     /**
      * @brief Streaming-multiprocessor count of the running device, or 0 when unknown.
-     * @return [int] TODO
+     * @return [int] Multiprocessor count, or 0 when unknown.
      * @note Used by the fused tile probe to avoid a tile so large that most SMs idle; 0 means
      * "no occupancy constraint" and is a valid answer.
      */
@@ -191,7 +191,7 @@ class Dispatcher {
 
     /**
      * @brief Creates a backend device-RNG handle for the stochastic noise.
-     * @return [std::unique_ptr<Compute::Device::RNG>] TODO
+     * @return [std::unique_ptr<Compute::Device::RNG>] Owning pointer to the RNG.
      * @note The default engine is counter-based Philox, a pure DSL kernel, so a given seed
      * yields the same stream on every backend; a backend may also expose a native engine
      * (cuRAND) selected through `--rngEngine`.
@@ -200,14 +200,14 @@ class Dispatcher {
 
     /**
      * @brief The JIT kernel runtime every step verb launches through.
-     * @return [KernelRuntime&] TODO
+     * @return [KernelRuntime&] The dispatcher's kernel runtime.
      */
     KernelRuntime& kernels() {
         return *kernels_;
     }
     /**
      * @brief Alternate spelling of kernels(), for callers that say `dispatcher().jit()`.
-     * @return [KernelRuntime&] TODO
+     * @return [KernelRuntime&] The same runtime as kernels().
      */
     KernelRuntime& jit() {
         return *kernels_;
@@ -225,32 +225,32 @@ class Dispatcher {
      * @brief The parameter store, lazily created; the reference is stable for the dispatcher's life.
      * Creation allocates Buffers, so it must happen outside a CUDA-graph capture; a per-step change
      * reaches the device only at the next syncToDevice().
-     * @return [DeviceArguments&] TODO
+     * @return [DeviceArguments&] The parameter store.
      */
     DeviceArguments& parameters();
 
     /**
      * @brief Registers a parameter and returns its index within the element type's vector.
-     * @param[in] name [const std::string&] TODO
-     * @param[in] type [DSL::VectorType] TODO
-     * @param[in] value [double] TODO
+     * @param[in] name [const std::string&] Unique parameter name.
+     * @param[in] type [DSL::VectorType] DSL vector type the parameter lives in.
+     * @param[in] value [double] Initial real value; defaults to 0.
      * @return [DeviceArguments::Index] The index within @p type's vector, i.e. the `[index]` the emitted kernel loads.
      */
     DeviceArguments::Index createParameter( const std::string& name, DSL::VectorType type, double value = 0.0 );
 
     /**
      * @brief Updates a parameter's host value; the device copy follows at the next sync.
-     * @param[in] name [const std::string&] TODO
-     * @param[in] value [double] TODO
+     * @param[in] name [const std::string&] Existing parameter name.
+     * @param[in] value [double] New real value; the imaginary part of a complex parameter is zeroed.
      * @throws std::out_of_range when @p name was never created.
      */
     void setParameter( const std::string& name, double value );
 
     /**
      * @brief Reads a parameter's host value, throwing when the store is still empty.
-     * @param[in] name [const std::string&] TODO
-     * @throws std::out_of_range TODO
-     * @return [double] TODO
+     * @param[in] name [const std::string&] Existing parameter name.
+     * @throws std::out_of_range when the store is empty or @p name was never created.
+     * @return [double] Host value; the real part for a complex parameter.
      */
     double getParameter( const std::string& name ) const;
     /**
@@ -266,9 +266,9 @@ class Dispatcher {
 
     /**
      * @brief Norm of a strided range as a real, decoded from the real partials.
-     * @param[in,out] buffer [Buffer&] TODO
-     * @param[in] count [Type::uint32] TODO
-     * @param[in] elem [DSL::VectorType] TODO
+     * @param[in,out] buffer [Buffer&] Device buffer holding the data; may be larger than the reduced range.
+     * @param[in] count [Type::uint32] Number of elements to reduce.
+     * @param[in] elem [DSL::VectorType] Element type stored in @p buffer.
      * @param[in] offset [Type::uint32] Start this many elements into the device side, which is how a matrix
      * reduces one subgrid out of its packed buffer.
      * @param[in] cols [Type::uint32] Interior of a strided domain (0/0 = contiguous); together they
@@ -284,12 +284,12 @@ class Dispatcher {
 
     /**
      * @brief Minimum and maximum of the selected map over @p count elements.
-     * @param[in,out] buffer [Buffer&] TODO
-     * @param[in] count [Type::uint32] TODO
-     * @param[in] elem [DSL::VectorType] TODO
-     * @param[in] offset [Type::uint32] TODO
-     * @param[in] cols [Type::uint32] TODO
-     * @param[in] row_stride [Type::uint32] TODO
+     * @param[in,out] buffer [Buffer&] Device buffer holding the data.
+     * @param[in] count [Type::uint32] Number of elements to reduce.
+     * @param[in] elem [DSL::VectorType] Element type stored in @p buffer.
+     * @param[in] offset [Type::uint32] Element offset into the device side.
+     * @param[in] cols [Type::uint32] Interior width of a strided domain; 0 for contiguous.
+     * @param[in] row_stride [Type::uint32] Padded row length of a strided domain; 0 for contiguous.
      * @param[in] map [KernelRuntime::ReduceMap] Abs2 (default), Abs, Re or Im; Sum is not meaningful here and falls back to Abs2.
      * @return [std::pair<Type::real, Type::real>] {min, max} of the mapped scalar, both real. The other parameters match reduceNorm().
      */
@@ -299,12 +299,12 @@ class Dispatcher {
 
     /**
      * @brief Absolute sum of a strided range as a real.
-     * @param[in,out] buffer [Buffer&] TODO
-     * @param[in] count [Type::uint32] TODO
-     * @param[in] elem [DSL::VectorType] TODO
-     * @param[in] offset [Type::uint32] TODO
-     * @param[in] cols [Type::uint32] TODO
-     * @param[in] row_stride [Type::uint32] TODO
+     * @param[in,out] buffer [Buffer&] Device buffer holding the data.
+     * @param[in] count [Type::uint32] Number of elements to reduce.
+     * @param[in] elem [DSL::VectorType] Element type stored in @p buffer.
+     * @param[in] offset [Type::uint32] Element offset into the device side.
+     * @param[in] cols [Type::uint32] Interior width of a strided domain; 0 for contiguous.
+     * @param[in] row_stride [Type::uint32] Padded row length of a strided domain; 0 for contiguous.
      * @return [Type::real] The sum as a real; the parameters match reduceNorm().
      */
     Type::real reduceAbs( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0,
@@ -314,12 +314,12 @@ class Dispatcher {
      * @brief The fused per-matrix stats set in one reduction and one readback.
      * The pass-2 outputs are consecutive reals in Reduce::kStatsChannelCount order, so the decode is a
      * fixed offset per channel and never a second device sync.
-     * @param[in,out] buffer [Buffer&] TODO
-     * @param[in] count [Type::uint32] TODO
-     * @param[in] elem [DSL::VectorType] TODO
-     * @param[in] offset [Type::uint32] TODO
-     * @param[in] cols [Type::uint32] TODO
-     * @param[in] row_stride [Type::uint32] TODO
+     * @param[in,out] buffer [Buffer&] Device buffer holding the data.
+     * @param[in] count [Type::uint32] Number of elements to reduce.
+     * @param[in] elem [DSL::VectorType] Element type stored in @p buffer.
+     * @param[in] offset [Type::uint32] Element offset into the device side.
+     * @param[in] cols [Type::uint32] Interior width of a strided domain; 0 for contiguous.
+     * @param[in] row_stride [Type::uint32] Padded row length of a strided domain; 0 for contiguous.
      * @return [Reduce::Stats] {abs2 min/max, Re min/max, Im min/max, sum|z|}; the parameters match reduceNorm().
      * @note Callers that cannot rely on the fused family should gate on supportsFusedStats().
      */
@@ -328,7 +328,7 @@ class Dispatcher {
 
     /**
      * @brief Whether this backend implements the fused stats reduction.
-     * @return [bool] TODO
+     * @return [bool] true when reduceStats() is available.
      * @note A backend without the stats kernel family overrides it false so the caller falls
      * back to the separate reductions.
      */
@@ -338,18 +338,18 @@ class Dispatcher {
 
     /**
      * @brief Gathers a compact region, point or line out of a full-grid device buffer.
-     * @param[in,out] src_full [void*] TODO
-     * @param[in,out] dst [void*] TODO
-     * @param[in] elem [DSL::VectorType] TODO
-     * @param[in] full_w [Type::uint32] TODO
-     * @param[in] full_h [Type::uint32] TODO
-     * @param[in] out_w [Type::uint32] TODO
-     * @param[in] out_h [Type::uint32] TODO
-     * @param[in] x0 [Type::uint32] TODO
-     * @param[in] y0 [Type::uint32] TODO
-     * @param[in] sx [Type::uint32] TODO
-     * @param[in] sy [Type::uint32] TODO
-     * @param[in] stream [StreamHandle] TODO
+     * @param[in,out] src_full [void*] Device address of the full-grid source.
+     * @param[in,out] dst [void*] Device address of the compact output, laid out out_w by out_h.
+     * @param[in] elem [DSL::VectorType] Element type of both buffers.
+     * @param[in] full_w [Type::uint32] Source full-grid width in elements (row stride).
+     * @param[in] full_h [Type::uint32] Source full-grid height in elements.
+     * @param[in] out_w [Type::uint32] Output width in samples.
+     * @param[in] out_h [Type::uint32] Output height in samples.
+     * @param[in] x0 [Type::uint32] Global source x index of the first sample.
+     * @param[in] y0 [Type::uint32] Global source y index of the first sample.
+     * @param[in] sx [Type::uint32] Sample stride along x; 1 for contiguous.
+     * @param[in] sy [Type::uint32] Sample stride along y; 1 for contiguous.
+     * @param[in] stream [StreamHandle] Stream the gather is enqueued on.
      * @note A point is `out_w = out_h = 1`; a row or column cut is a 1-wide region with
      * stride 1; a window may decimate with @p sx / @p sy. @p sx / @p sy are global sample
      * strides and the coordinates are global source indices.
@@ -378,12 +378,12 @@ class Dispatcher {
 
     /**
      * @brief Plain element sum, with no abs2 map and the complex value kept.
-     * @param[in,out] buffer [Buffer&] TODO
-     * @param[in] count [Type::uint32] TODO
-     * @param[in] elem [DSL::VectorType] TODO
-     * @param[in] offset [Type::uint32] TODO
-     * @param[in] cols [Type::uint32] TODO
-     * @param[in] row_stride [Type::uint32] TODO
+     * @param[in,out] buffer [Buffer&] Device buffer holding the data.
+     * @param[in] count [Type::uint32] Number of elements to sum.
+     * @param[in] elem [DSL::VectorType] Element type stored in @p buffer.
+     * @param[in] offset [Type::uint32] Element offset into the device side.
+     * @param[in] cols [Type::uint32] Interior width of a strided domain; 0 for contiguous.
+     * @param[in] row_stride [Type::uint32] Padded row length of a strided domain; 0 for contiguous.
      * @return [Type::complex] The sum of the elements; the parameters match reduceNorm().
      */
     Type::complex reduceSum( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0,
@@ -394,9 +394,9 @@ class Dispatcher {
 
     /**
      * @brief Gathers the per-subgrid buffers into one contiguous full-grid buffer.
-     * @param[in,out] full_grid [void*] TODO
+     * @param[in,out] full_grid [void*] Device address of the full-grid destination.
      * @param[in,out] subgrid_ptrs [void*] A device array of per-subgrid base pointers, not a host array.
-     * @param[in] elem [DSL::VectorType] TODO
+     * @param[in] elem [DSL::VectorType] Element type of the matrix.
      * @param[in] geometry [const HaloTransferGeometry&] The matrix's own layout, which may differ from the solver's (the 1x1
      * halo-0 FFT display matrices); pass the matrix's geometry, never the solver's.
      * @param[in] stream [StreamHandle] None for an eager transfer, or the recorded-plan stream to make the
@@ -408,11 +408,11 @@ class Dispatcher {
     /**
      * @brief Scatters one contiguous full-grid buffer back into the per-subgrid buffers, filling
      * their halo rings.
-     * @param[in,out] full_grid [void*] TODO
-     * @param[in,out] subgrid_ptrs [void*] TODO
-     * @param[in] elem [DSL::VectorType] TODO
-     * @param[in] geometry [const HaloTransferGeometry&] TODO
-     * @param[in] stream [StreamHandle] TODO
+     * @param[in,out] full_grid [void*] Device address of the full-grid source.
+     * @param[in,out] subgrid_ptrs [void*] Device array of per-subgrid base pointers that receive the data.
+     * @param[in] elem [DSL::VectorType] Element type of the matrix.
+     * @param[in] geometry [const HaloTransferGeometry&] The matrix's own layout, which may differ from the solver's.
+     * @param[in] stream [StreamHandle] Stream the transfer is enqueued on, or none for an eager transfer.
      * @note The inverse of haloToFullGrid; @p geometry is again the matrix's own layout.
      */
     virtual void fullGridToHalos( void* full_grid, void* subgrid_ptrs, DSL::VectorType elem,
@@ -431,7 +431,7 @@ class Dispatcher {
 
     /**
      * @brief Evaluates the right-hand side into the K stage matrix for stage @p Index.
-     * @tparam Index TODO
+     * @tparam Index Compile-time stage index, 1-based.
      * @param[in] w [Type::real] Stage abscissa: the time offset `t + w*dt` at which the derivative is evaluated.
      * It is baked into the kernel, so distinct values mean distinct compiled kernels.
      * @param[in] input_role [BufferRole] Which side of each component's current<->buffer pair the stage reads:
@@ -444,7 +444,7 @@ class Dispatcher {
     /**
      * @brief The `sum_to_input` stage update: writes the weighted stage sum into the RK buffer
      * that the next calculateK reads.
-     * @tparam Index TODO
+     * @tparam Index Compile-time stage index, 1-based.
      * @param[in] weights [const std::vector<double>&] The tableau row, following the zero-padding contract in the group note.
      */
     template <Type::uint32 Index>
@@ -453,7 +453,7 @@ class Dispatcher {
     /**
      * @brief The `add_to_input` stage update: accumulates the weighted stage sum into the
      * current state, completing the step.
-     * @tparam Index TODO
+     * @tparam Index Compile-time stage index, 1-based.
      * @param[in] weights [const std::vector<double>&] The tableau row, following the zero-padding contract in the group note.
      * @note @p Index is normally the full `halo_size`, so the result lands on the bare interior.
      */
@@ -481,8 +481,8 @@ class Dispatcher {
 
     /**
      * @brief Pre-seeds the fused-RK interior tile, so launchFusedRK skips its own fit probe.
-     * @param[in] tile_c [int] TODO
-     * @param[in] tile_r [int] TODO
+     * @param[in] tile_c [int] Interior tile width in cells.
+     * @param[in] tile_r [int] Interior tile height in cells.
      * @note A non-positive tile clears the choice, and the probe runs again.
      */
     void setFusedTile( int tile_c, int tile_r ) {
@@ -491,14 +491,14 @@ class Dispatcher {
         if ( tile_c >= 1 && tile_r >= 1 ) fused_unavailable_ = false;
     }
     /**
-     * @brief TODO
+     * @brief Width of the fused-RK interior tile.
      * @return [int] the current fused-RK interior tile width (`-1` = not probed, `0` = none fits).
      */
     int fusedTileC() const {
         return fused_tile_c_;
     }
     /**
-     * @brief TODO
+     * @brief Height of the fused-RK interior tile.
      * @return [int] the current fused-RK interior tile height (`-1` = not probed, `0` = none fits).
      */
     int fusedTileR() const {
@@ -524,11 +524,11 @@ class Dispatcher {
      * The matrix's own geometry is part of the cache key, so a differently shaped matrix compiles its
      * own kernel rather than reusing a stale launch shape.
      * @param[in] family [KernelRuntime::Family] Selects the direction: one DSL kernel launch, nothing backend-specific.
-     * @param[in,out] full_grid [void*] TODO
-     * @param[in,out] subgrid_ptrs [void*] TODO
-     * @param[in] elem [DSL::VectorType] TODO
+     * @param[in,out] full_grid [void*] Device address of the full-grid buffer.
+     * @param[in,out] subgrid_ptrs [void*] Device array of per-subgrid base pointers.
+     * @param[in] elem [DSL::VectorType] Element type of the matrix.
      * @param[in] geometry [const HaloTransferGeometry&] The matrix's layout, not the solver's.
-     * @param[in] stream [StreamHandle] TODO
+     * @param[in] stream [StreamHandle] Stream the transfer is enqueued on, or none for an eager transfer.
      */
     void launchHaloGridTransfer( KernelRuntime::Family family, void* full_grid, void* subgrid_ptrs,
                                  DSL::VectorType elem, const HaloTransferGeometry& geometry, StreamHandle stream );
@@ -538,8 +538,8 @@ class Dispatcher {
      * Pass 2 folds the partials in place — its `out` binding aliases the `partials` buffer — so the
      * decoded result always starts at offset 0 of the scratch, whatever the partial count.
      * @param[in] plan [const Reduce::Plan&] From Reduce::makePlan: families, launch shapes, block count.
-     * @param[in,out] base [void*] TODO
-     * @param[in] count [Type::uint32] TODO
+     * @param[in,out] base [void*] Device base address of the reduced data.
+     * @param[in] count [Type::uint32] Number of elements pass 1 reduces.
      * @note Eager rather than recorded: reductions are host-serialized and read back
      * immediately. The partials are left in the scratch buffer for the caller to decode.
      */
@@ -547,7 +547,7 @@ class Dispatcher {
 
     /**
      * @brief Grows the reduction scratch buffer, reallocating only when it is too small.
-     * @param[in] bytes [size_t] TODO
+     * @param[in] bytes [size_t] Required scratch size in bytes.
      * @note Allocated through getBuffer(PersistentDevice) and never shrunk. One dispatcher
      * per solver thread, and reductions are host-serialized, so no lock is needed.
      */
@@ -555,7 +555,7 @@ class Dispatcher {
 
     /**
      * @brief Grows the batched-gather staging buffer, reallocating only when it is too small.
-     * @param[in] bytes [size_t] TODO
+     * @param[in] bytes [size_t] Required staging size in bytes.
      * @note As ensureReduceScratch(): an eagerly grown, never-shrunk backend buffer.
      */
     void ensureGatherStaging( size_t bytes );
@@ -596,7 +596,7 @@ class Dispatcher {
     virtual StreamHandle planStream() = 0;
 
     /**
-     * @brief TODO
+     * @brief Whether a plan has been recorded.
      * @return [bool] true once a plan has been recorded and is replayable.
      */
     virtual bool planRecorded() const = 0;
@@ -606,7 +606,7 @@ class Dispatcher {
 
     /**
      * @brief Whether to suppress the graph-capture notes around a recording.
-     * @return [bool] TODO
+     * @return [bool] true when recording notes are suppressed.
      * @note They are worth printing once for the solver's long-lived plan, but timeBatched()
      * records one per timed kernel, so a sweep would otherwise bury the report.
      */
@@ -662,7 +662,7 @@ class Dispatcher {
 
     /**
      * @brief Number of timestamp slots available; a launch uses two (start and stop).
-     * @return [unsigned] TODO
+     * @return [unsigned] Slot count; 0 when the backend has no timestamps.
      */
     virtual unsigned timestampCapacity() const {
         return 0;
@@ -670,7 +670,7 @@ class Dispatcher {
 
     /**
      * @brief Writes timestamp @p index into the plan's submission context while it records.
-     * @param[in] index [unsigned] TODO
+     * @param[in] index [unsigned] Timestamp slot to write; below timestampCapacity().
      * @note The stream is not a parameter: it is the protected planStream(), so a caller need
      * not know the plan exists to ask for a timing.
      */
@@ -686,7 +686,7 @@ class Dispatcher {
 
     /**
      * @brief Whether a recording is in progress.
-     * @return [bool] TODO
+     * @return [bool] true between plan begin and end.
      * @note Timing needs this to keep two slot ranges apart: plan kernels keep their slots for
      * the plan's lifetime, while eager launches outside it are transient and would otherwise
      * overwrite them, silently relabelling the plan's timings.
@@ -724,7 +724,7 @@ class Dispatcher {
     Type::uint32 plan_batch_steps_ = 1; ///< How many fixed steps the recorded plan folds in (1 = un-batched).
 
     int fused_tile_c_ = -1; ///< The fused-RK interior tile chosen by the one-time fit probe. @note `-1` = not probed, `0` = no tile fits, `>0` = the cached winner. Fixed for the run, so it is decided on the first launchFusedRK() and reused by every subgrid.
-    int fused_tile_r_ = -1; ///< TODO
+    int fused_tile_r_ = -1; ///< The fused-RK interior tile height chosen by the one-time fit probe; same encoding as fused_tile_c_.
 
     bool fused_unavailable_ = false; ///< Set once the fused path is ruled out for this run, so launchFusedRK returns false immediately and the caller's fallback happens exactly once.
     bool fused_no_fit_noted_ = false; ///< Whether the no-fit note has been printed (guards the repeat).

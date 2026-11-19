@@ -63,7 +63,7 @@ struct MatrixDescriptor {
 
     /**
      * @brief Whether this descriptor is backed by a complex device matrix.
-     * @return [bool] TODO
+     * @return [bool] True when the complex device matrix is bound.
      */
     bool isComplex() const { return complex_mat != nullptr; }
 
@@ -101,7 +101,7 @@ class MatrixRegistry {
      * buffers rather than grid matrices, so they are excluded, as are slots that are
      * declared but unbound. Every grid slot is listed, including the unallocated
      * `& regen` noise field, which is flagged unavailable so the UI can grey it out.
-     * @param[in,out] solver [Solver&] TODO
+     * @param[in,out] solver [Solver&] Solver whose system document and device storage are resolved.
      */
     void build( Solver& solver );
 
@@ -122,32 +122,32 @@ class MatrixRegistry {
 
     /**
      * @brief Number of registered matrices.
-     * @return [int] TODO
+     * @return [int] Number of descriptors.
      */
     int  count() const { return (int)items_.size(); }
 
     /**
      * @brief Whether @p i is a valid index.
-     * @param[in] i [int] TODO
-     * @return [bool] TODO
+     * @param[in] i [int] Index to test.
+     * @return [bool] True when 0 <= @p i < count().
      */
     bool validIndex( int i ) const { return i >= 0 && i < count(); }
 
     /**
      * @brief Access the descriptor at @p i (validIndex must hold).
-     * @param[in] i [int] TODO
-     * @return [const MatrixDescriptor&] TODO
+     * @param[in] i [int] Descriptor index, in [0, count()).
+     * @return [const MatrixDescriptor&] Descriptor at @p i.
      */
     const MatrixDescriptor& operator[]( int i ) const { return items_[i]; }
 
     /**
      * @brief Iterator to the first descriptor.
-     * @return [auto] TODO
+     * @return [auto] Const iterator over the descriptors.
      */
     auto begin() const { return items_.begin(); }
     /**
      * @brief Iterator past the last descriptor.
-     * @return [auto] TODO
+     * @return [auto] Const end iterator over the descriptors.
      */
     auto end() const { return items_.end(); }
 

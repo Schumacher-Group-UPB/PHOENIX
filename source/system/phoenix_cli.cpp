@@ -19,8 +19,8 @@ namespace {
  * @brief Forwards to the shared config-file tokenizer.
  * One tokenizer for the CLI, config and GUI paths keeps a saved runstring
  * splitting exactly as a config file does.
- * @param[in] runstring [const std::string&] TODO
- * @return [std::vector<std::string>] TODO
+ * @param[in] runstring [const std::string&] Whole runstring, possibly spanning several lines.
+ * @return [std::vector<std::string>] Argv-style tokens, with a " " token between lines.
  */
 std::vector<std::string> tokenizeRunstring( const std::string& runstring ) {
     return PHOENIX::CLIO::tokenizeRunstring( runstring );

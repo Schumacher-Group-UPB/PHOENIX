@@ -27,8 +27,8 @@ namespace {
  * @brief A Butcher weight or abscissa as a double-precision Slang literal.
  * The `lf` suffix is required: Slang treats an unsuffixed floating literal as fp32, so
  * `1.0/6.0` would round before the cast and quietly lose fp64.
- * @param[in] w [double] TODO
- * @return [std::string] TODO
+ * @param[in] w [double] Weight or abscissa value.
+ * @return [std::string] Literal with 17 significant digits and an `lf` suffix, always containing a decimal point or exponent.
  */
 std::string weightLiteral( double w ) {
     std::ostringstream os;
@@ -44,8 +44,8 @@ std::string weightLiteral( double w ) {
 
 /**
  * @brief The real type a complex or real element resolves to, for the weight cast.
- * @param[in] t [VectorType] TODO
- * @return [VectorType] TODO
+ * @param[in] t [VectorType] Complex or real element type.
+ * @return [VectorType] Float32 for Complex32, Float64 for Complex64, and @p t unchanged otherwise.
  */
 VectorType realOf( VectorType t ) {
     switch ( t ) {
@@ -57,9 +57,9 @@ VectorType realOf( VectorType t ) {
 
 /**
  * @brief Indents every line of @p text by @p spaces.
- * @param[in] text [const std::string&] TODO
- * @param[in] spaces [int] TODO
- * @return [std::string] TODO
+ * @param[in] text [const std::string&] Multi-line text; also valid for a single line.
+ * @param[in] spaces [int] Number of spaces prepended to every line.
+ * @return [std::string] Indented text, every line terminated by a newline.
  */
 std::string indentBlock( const std::string& text, int spaces ) {
     const std::string pad( std::size_t( spaces ), ' ' );
@@ -81,8 +81,8 @@ std::string indentBlock( const std::string& text, int spaces ) {
 
 /**
  * @brief Rewrites a state index expression into the tile-local frame.
- * @param[in] expr [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] expr [const std::string&] Index expression text.
+ * @return [std::string] Expression with `i`, `row_stride` and `stage_stride` replaced by their tile-local names.
  * @note Maps `i` to `phx_li`, `row_stride` to `phx_TW` and `stage_stride` to
  *       `phx_elems`, leaving comments, string literals and `.member` accesses untouched.
  */
@@ -139,9 +139,9 @@ std::string rewriteIndexTokens( const std::string& expr ) {
 
 /**
  * @brief Index of the `]` matching the `[` at @p open, or npos when unbalanced.
- * @param[in] s [const std::string&] TODO
- * @param[in] open [std::size_t] TODO
- * @return [std::size_t] TODO
+ * @param[in] s [const std::string&] Text containing the bracket.
+ * @param[in] open [std::size_t] Position of the opening `[` in @p s.
+ * @return [std::size_t] Position of the matching `]`, or npos when unbalanced.
  */
 std::size_t matchBracket( const std::string& s, std::size_t open ) {
     int depth = 0;
@@ -159,10 +159,10 @@ std::size_t matchBracket( const std::string& s, std::size_t open ) {
  * The `in` tile is the pre-stage working state — `cur_<c>` for stage 1 and `x_<c>`
  * otherwise — and the `out` tile is the stage's K tile. The index expression is
  * remapped into the tile-local frame.
- * @param[in] body [const std::string&] TODO
- * @param[in] stage [int] TODO
- * @param[in] components [const std::vector<std::string>&] TODO
- * @return [std::string] TODO
+ * @param[in] body [const std::string&] Physics body using `in_<c>[...]` and `out_<c>[...]`.
+ * @param[in] stage [int] 1-based RK stage number.
+ * @param[in] components [const std::vector<std::string>&] State component names.
+ * @return [std::string] Body with each accessor replaced by the stage's tile and its index remapped.
  */
 std::string rewriteStateAccessors( const std::string& body, int stage,
                                    const std::vector<std::string>& components ) {
@@ -230,10 +230,10 @@ std::string rewriteStateAccessors( const std::string& body, int stage,
 
 /**
  * @brief Rewrites the summation hook's accessors for the fused kernel.
- * @param[in] body [const std::string&] TODO
- * @param[in] target [const std::string&] TODO
- * @throws std::runtime_error TODO
- * @return [std::string] TODO
+ * @param[in] body [const std::string&] Hook body using `in(<name>)` and `out(<name>)` accessors.
+ * @param[in] target [const std::string&] Component the hook computes; the only legal `out(...)` target.
+ * @throws std::runtime_error When an index bracket is unbalanced or the hook writes `out(<name>)` of a different component.
+ * @return [std::string] Body with the accessors rewritten.
  * @note The target's own accessors bind to the groupshared result and current tiles at
  *       the tile-local index, while `in(<other>)` stays a global input read at the global
  *       padded index. Only statements assigning `out(<target>)` survive the slicer.
@@ -321,10 +321,10 @@ std::string rewriteFusedHook( const std::string& body, const std::string& target
 
 /**
  * @brief Builds the right-associative weighted sum of the K tiles.
- * @param[in] weights [const std::vector<double>&] TODO
- * @param[in] real_type [const std::string&] TODO
+ * @param[in] weights [const std::vector<double>&] Butcher weights, one per K tile.
+ * @param[in] real_type [const std::string&] Real type name used for the weight cast.
  * @param[in] component [const std::string&] Component whose K tiles the weights multiply.
- * @return [std::string] TODO
+ * @return [std::string] Slang expression summing the nonzero weights times their K tiles.
  * @note Zero weights are skipped; with no weight the result is the exact zero
  *       `k1_<component> - k1_<component>`.
  */
@@ -345,10 +345,10 @@ std::string weightedSum( const std::vector<double>& weights, const std::string& 
 
 /**
  * @brief `base + dt * sum`, conjugated when @p complex_dt is set.
- * @param[in] base [const std::string&] TODO
- * @param[in] sum [const std::string&] TODO
- * @param[in] complex_dt [bool] TODO
- * @return [std::string] TODO
+ * @param[in] base [const std::string&] Expression for the state the update starts from.
+ * @param[in] sum [const std::string&] Expression for the weighted K sum.
+ * @param[in] complex_dt [bool] When true the increment is applied as -i·dt through cmi_conjugate.
+ * @return [std::string] Slang expression for the updated value.
  */
 std::string dtUpdate( const std::string& base, const std::string& sum, bool complex_dt ) {
     if ( complex_dt ) return base + " + cmi_conjugate(dt * (" + sum + "))";
@@ -359,11 +359,11 @@ std::string dtUpdate( const std::string& base, const std::string& sum, bool comp
  * @brief A stage's region guard in tile-local and padded coordinates.
  * @param[in] lo [int] Smallest valid padded offset: the stage index, or index-1 for the
  *        one-ring-larger working region.
- * @param[in] tw [int] TODO
- * @param[in] th [int] TODO
- * @param[in] r0 [const char*] TODO
- * @param[in] c0 [const char*] TODO
- * @return [std::string] TODO
+ * @param[in] tw [int] Tile width including halo.
+ * @param[in] th [int] Tile height including halo.
+ * @param[in] r0 [const char*] Slang expression for the padded row of the tile origin.
+ * @param[in] c0 [const char*] Slang expression for the padded column of the tile origin.
+ * @return [std::string] Slang boolean expression true for threads inside the stage's valid region.
  */
 std::string regionGuard( int lo, int tw, int th, const char* r0, const char* c0 ) {
     const std::string L = std::to_string( lo );

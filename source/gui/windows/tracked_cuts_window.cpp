@@ -37,9 +37,9 @@ namespace {
 
 /**
  * @brief The recorded component deque a display selection reads.
- * @param[in] tc [const TrackedCut&] TODO
+ * @param[in] tc [const TrackedCut&] Cut whose display component is selected.
  * @param[in,out] do_abs2 [bool&] Set to whether |z|² is applied on top of that component.
- * @return [const std::deque<std::vector<float>>*] TODO
+ * @return [const std::deque<std::vector<float>>*] Recorded frame deque of the selected component; never null.
  */
 const std::deque<std::vector<float>>* srcFor( const TrackedCut& tc, bool& do_abs2 ) {
     do_abs2 = ( tc.display_comp == TrackedCut::DisplayComp::Abs2 );
@@ -55,16 +55,16 @@ const std::deque<std::vector<float>>* srcFor( const TrackedCut& tc, bool& do_abs
  * @brief The slice of the recorded history a heatmap window covers.
  */
 struct CutView {
-    int    n_frames = 0, frame_offset = 0, n_cols = 0; ///< TODO
-    const std::deque<std::vector<float>>* src = nullptr; ///< TODO
-    bool   do_abs2 = false; ///< TODO
+    int    n_frames = 0, frame_offset = 0, n_cols = 0; ///< Number of visible frames, index of the first visible frame, and number of positions per frame.
+    const std::deque<std::vector<float>>* src = nullptr; ///< Recorded frames the view reads; owned by the TrackedCut.
+    bool   do_abs2 = false; ///< Whether sampleAt() squares each value.
 };
 
 /**
  * @brief Resolves the visible frame range and component source for one cut.
- * @param[in] tc [const TrackedCut&] TODO
- * @param[in] hist_window [int] TODO
- * @return [CutView] TODO
+ * @param[in] tc [const TrackedCut&] Cut to view.
+ * @param[in] hist_window [int] Maximum number of newest frames to show.
+ * @return [CutView] View covering the newest `min( hist_window, recorded )` frames.
  */
 CutView cutView( const TrackedCut& tc, int hist_window ) {
     CutView v;
@@ -77,10 +77,10 @@ CutView cutView( const TrackedCut& tc, int hist_window ) {
 
 /**
  * @brief Value of cut @p v at frame @p r and spatial index @p c.
- * @param[in] v [const CutView&] TODO
- * @param[in] r [int] TODO
- * @param[in] c [int] TODO
- * @return [float] TODO
+ * @param[in] v [const CutView&] View to read.
+ * @param[in] r [int] Frame index within the view.
+ * @param[in] c [int] Position index along the cut; out-of-range positions read as 0.
+ * @return [float] Value, squared when the view applies |z|^2.
  */
 float sampleAt( const CutView& v, int r, int c ) {
     const auto& row = ( *v.src )[v.frame_offset + r];
@@ -90,8 +90,8 @@ float sampleAt( const CutView& v, int r, int c ) {
 
 /**
  * @brief Frame-major copy of the visible cut (rows = frames, cols = positions).
- * @param[in] v [const CutView&] TODO
- * @return [std::vector<float>] TODO
+ * @param[in] v [const CutView&] View to flatten.
+ * @return [std::vector<float>] Row-major buffer of `n_frames * n_cols` values.
  */
 std::vector<float> cutFlat( const CutView& v ) {
     std::vector<float> flat( (size_t)v.n_frames * (size_t)v.n_cols, 0.f );
@@ -103,9 +103,9 @@ std::vector<float> cutFlat( const CutView& v ) {
 
 /**
  * @brief Physical extent along the cut's spatial axis.
- * @param[in] ctx [const GuiContext&] TODO
- * @param[in] tc [const TrackedCut&] TODO
- * @return [double] TODO
+ * @param[in] ctx [const GuiContext&] GUI context supplying the system extents.
+ * @param[in] tc [const TrackedCut&] Cut whose slice axis selects the extent.
+ * @return [double] `L_y` for an axis-0 cut, `L_x` otherwise.
  */
 double cutLength( const GuiContext& ctx, const TrackedCut& tc ) {
     return (double)( tc.slice_axis == 0 ? ctx.system().p.L_y : ctx.system().p.L_x );
@@ -115,10 +115,10 @@ double cutLength( const GuiContext& ctx, const TrackedCut& tc ) {
  * @brief Displayed value of one complex FFT bin under the selected filter.
  * The log scale is sign-preserving so Re and Im, which can go negative, stay
  * readable.
- * @param[in] comp [TrackedCut::FftComponent] TODO
- * @param[in] log_scale [bool] TODO
- * @param[in] z [const std::complex<float>&] TODO
- * @return [float] TODO
+ * @param[in] comp [TrackedCut::FftComponent] Which part of the bin to display.
+ * @param[in] log_scale [bool] true to apply the sign-preserving log10( 1 + |v| ).
+ * @param[in] z [const std::complex<float>&] Spectrum bin.
+ * @return [float] Displayed value for the bin.
  */
 float fftFilterValue( TrackedCut::FftComponent comp, bool log_scale, const std::complex<float>& z ) {
     float v = 0.f;
@@ -135,12 +135,12 @@ float fftFilterValue( TrackedCut::FftComponent comp, bool log_scale, const std::
 
 /**
  * @brief Fills a display buffer from a cached complex spectrum under a filter.
- * @param[in] cmplx [const std::vector<std::complex<float>>&] TODO
- * @param[in] rows [int] TODO
- * @param[in] cols [int] TODO
- * @param[in] comp [TrackedCut::FftComponent] TODO
- * @param[in] log_scale [bool] TODO
- * @param[in,out] out [std::vector<float>&] TODO
+ * @param[in] cmplx [const std::vector<std::complex<float>>&] Row-major complex spectrum of `rows * cols` bins.
+ * @param[in] rows [int] Number of rows.
+ * @param[in] cols [int] Number of columns.
+ * @param[in] comp [TrackedCut::FftComponent] Which part of each bin to display.
+ * @param[in] log_scale [bool] true to apply the sign-preserving log scale.
+ * @param[in,out] out [std::vector<float>&] Receives `rows * cols` display values.
  */
 void buildFftDisplay( const std::vector<std::complex<float>>& cmplx,
                       int rows, int cols, TrackedCut::FftComponent comp, bool log_scale,
@@ -161,23 +161,23 @@ using HeatmapOverlays = std::function<void()>;
  * AutoFit, and a per-axis zoom or pan clears that axis' flag inside
  * breakFollowOnInteraction(), so the user can hold e.g. a frequency band while
  * time keeps scrolling. The caller supplies the ImGui ID scope.
- * @param[in] id [const char*] TODO
- * @param[in] xlab [const char*] TODO
- * @param[in] ylab [const char*] TODO
- * @param[in] data [const float*] TODO
- * @param[in] rows [int] TODO
- * @param[in] cols [int] TODO
- * @param[in] vmin [double] TODO
- * @param[in] vmax [double] TODO
- * @param[in] x0 [double] TODO
- * @param[in] x1 [double] TODO
- * @param[in] y0 [double] TODO
- * @param[in] y1 [double] TODO
- * @param[in] cmap [ImPlotColormap] TODO
- * @param[in] plot_h [float] TODO
- * @param[in] bar_w [float] TODO
+ * @param[in] id [const char*] ImPlot id of the plot.
+ * @param[in] xlab [const char*] X axis label.
+ * @param[in] ylab [const char*] Y axis label.
+ * @param[in] data [const float*] Row-major values, `rows * cols` floats.
+ * @param[in] rows [int] Number of rows.
+ * @param[in] cols [int] Number of columns.
+ * @param[in] vmin [double] Value mapped to the bottom of the colormap.
+ * @param[in] vmax [double] Value mapped to the top of the colormap.
+ * @param[in] x0 [double] Plot-space x of the left edge of the data.
+ * @param[in] x1 [double] Plot-space x of the right edge of the data.
+ * @param[in] y0 [double] Plot-space y of the bottom edge of the data.
+ * @param[in] y1 [double] Plot-space y of the top edge of the data.
+ * @param[in] cmap [ImPlotColormap] Colormap for the heatmap, scale bar and minimap.
+ * @param[in] plot_h [float] Plot height in pixels.
+ * @param[in] bar_w [float] Colormap scale bar width in pixels.
  * @param[in,out] follow [AxisFollow&] Per-axis follow state; held axes are pinned to the data window.
- * @param[in] show_minimap [bool] TODO
+ * @param[in] show_minimap [bool] true to draw the minimap over the plot.
  * @param[in] overlays [const HeatmapOverlays&] Optional hook drawn inside the plot after the heatmap.
  */
 void renderHeatmap( const char* id, const char* xlab, const char* ylab,

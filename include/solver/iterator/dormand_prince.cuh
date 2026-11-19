@@ -16,7 +16,7 @@ class DormandPrince45 : public Solver {
    public:
     /**
      * @brief Constructs the stepper; @p system carries the run's parameters.
-     * @param[in,out] system [SystemParameters&] TODO
+     * @param[in,out] system [SystemParameters&] Run parameter set; the Solver base keeps a reference to it.
      */
     DormandPrince45( SystemParameters& system );
 };
@@ -31,7 +31,7 @@ class DormandPrince85 : public Solver {
      * Each b_hat entry is written as a difference of the two published solution rows so that
      * errorRow() reproduces this scheme's error estimate exactly, without introducing rounding the
      * published coefficients do not have.
-     * @param[in,out] system [SystemParameters&] TODO
+     * @param[in,out] system [SystemParameters&] Run parameter set; the Solver base keeps a reference to it.
      */
     DormandPrince85( SystemParameters& system );
 };

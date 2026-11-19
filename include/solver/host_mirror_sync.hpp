@@ -23,7 +23,7 @@ class HostMirrorSync {
 
     /**
      * @brief Drop all cached generations and reset the display aggregate.
-     * @param[in] matrices [std::size_t] TODO
+     * @param[in] matrices [std::size_t] Number of chained matrices to track.
      */
     void reset( std::size_t matrices ) {
         synced_.assign( matrices, kNeverSynced );
@@ -31,7 +31,7 @@ class HostMirrorSync {
     }
 
     /**
-     * @brief TODO
+     * @brief Number of chained matrices tracked.
      * @return [std::size_t] the number of chained matrices tracked.
      */
     std::size_t size() const {
@@ -39,7 +39,7 @@ class HostMirrorSync {
     }
 
     /**
-     * @brief TODO
+     * @brief Whether the host mirror of a chained matrix is current.
      * @param[in] matrix [std::size_t] Index of the chained matrix.
      * @param[in] generation [std::uint64_t] The generation to test.
      * @return [bool] true when @p matrix's mirror already matches @p generation.
@@ -50,8 +50,8 @@ class HostMirrorSync {
 
     /**
      * @brief Record a device->host download at @p generation.
-     * @param[in] matrix [std::size_t] TODO
-     * @param[in] generation [std::uint64_t] TODO
+     * @param[in] matrix [std::size_t] Index of the chained matrix.
+     * @param[in] generation [std::uint64_t] Device generation counter the mirror now matches.
      */
     void markDownloaded( std::size_t matrix, std::uint64_t generation ) {
         if ( matrix < synced_.size() ) synced_[matrix] = generation;
@@ -59,8 +59,8 @@ class HostMirrorSync {
 
     /**
      * @brief Record a host->device upload (invalidate the display aggregate).
-     * @param[in] matrix [std::size_t] TODO
-     * @param[in] generation [std::uint64_t] TODO
+     * @param[in] matrix [std::size_t] Index of the chained matrix.
+     * @param[in] generation [std::uint64_t] Device generation counter the mirror now matches.
      */
     void markUploaded( std::size_t matrix, std::uint64_t generation ) {
         if ( matrix < synced_.size() ) synced_[matrix] = generation;
@@ -68,8 +68,8 @@ class HostMirrorSync {
     }
 
     /**
-     * @brief TODO
-     * @param[in] generation [std::uint64_t] TODO
+     * @brief Whether the display aggregate is current.
+     * @param[in] generation [std::uint64_t] The generation to test.
      * @return [bool] true when the display aggregate was summed at @p generation.
      */
     bool aggregateCurrent( std::uint64_t generation ) const {
@@ -78,7 +78,7 @@ class HostMirrorSync {
 
     /**
      * @brief Record the generation the display aggregate was summed at.
-     * @param[in] generation [std::uint64_t] TODO
+     * @param[in] generation [std::uint64_t] Device generation counter the mirror now matches.
      */
     void markAggregate( std::uint64_t generation ) {
         display_generation_ = generation;
@@ -86,7 +86,7 @@ class HostMirrorSync {
 
     /**
      * @brief Exchange this state with @p other.
-     * @param[in,out] other [HostMirrorSync&] TODO
+     * @param[in,out] other [HostMirrorSync&] State exchanged with this one.
      */
     void swap( HostMirrorSync& other ) noexcept {
         synced_.swap( other.synced_ );

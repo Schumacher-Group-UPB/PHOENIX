@@ -30,15 +30,15 @@ std::unordered_map<std::string, PHOENIX::ParamValue> g_param_edits; ///< Per-des
 
 /**
  * @brief Validation tint for an out-of-range edit, translucent so the field text stays readable.
- * @return [ImVec4] TODO
+ * @return [ImVec4] Danger colour at 55% alpha.
  */
 ImVec4 invalidColor() { return Theme::withAlpha( Theme::danger(), 0.55f ); }
 
 /**
  * @brief Whether @p v lies inside the descriptor's declared bounds.
- * @param[in] d [const PHOENIX::ParameterDescriptor&] TODO
- * @param[in] v [Type::real] TODO
- * @return [bool] TODO
+ * @param[in] d [const PHOENIX::ParameterDescriptor&] Parameter descriptor supplying the optional `min` and `max`.
+ * @param[in] v [Type::real] Value to test.
+ * @return [bool] true when `v` respects every bound the descriptor declares (both inclusive).
  */
 bool inRealRange( const PHOENIX::ParameterDescriptor& d, Type::real v ) {
     if ( d.min && v < *d.min ) return false;
@@ -48,8 +48,8 @@ bool inRealRange( const PHOENIX::ParameterDescriptor& d, Type::real v ) {
 
 /**
  * @brief Renders the descriptor's bounds for the invalid-edit tooltip.
- * @param[in] d [const PHOENIX::ParameterDescriptor&] TODO
- * @return [std::string] TODO
+ * @param[in] d [const PHOENIX::ParameterDescriptor&] Parameter descriptor supplying the optional `min` and `max`.
+ * @return [std::string] `[min, max]`, a lower bound with a leading `>=` sign, an upper bound with `<=`, or an empty string when unbounded.
  */
 std::string rangeString( const PHOENIX::ParameterDescriptor& d ) {
     if ( d.min && d.max ) {
@@ -66,8 +66,8 @@ std::string rangeString( const PHOENIX::ParameterDescriptor& d ) {
  * @brief Whether a parameter keeps a plain typed input instead of drag-or-edit.
  * Dragging is meaningless or dangerous for exact structural values, restart directives, enum-like
  * integers (rendered as combos anyway) and the RNG seed.
- * @param[in] d [const PHOENIX::ParameterDescriptor&] TODO
- * @return [bool] TODO
+ * @param[in] d [const PHOENIX::ParameterDescriptor&] Parameter descriptor to classify.
+ * @return [bool] true for structural, restart-requiring, choice-list and `--seed` parameters.
  */
 bool keepsPlainInput( const PHOENIX::ParameterDescriptor& d ) {
     if ( d.structural || d.requires_restart ) return true;
@@ -78,8 +78,8 @@ bool keepsPlainInput( const PHOENIX::ParameterDescriptor& d ) {
 
 /**
  * @brief Starting drag speed for a value: 1% of its leading digit per pixel.
- * @param[in] v [double] TODO
- * @return [float] TODO
+ * @param[in] v [double] Current parameter value.
+ * @return [float] Drag speed in value units per pixel; a floor of 1e-12 stands in for a zero value.
  */
 float magnitudeDragSpeed( double v ) {
     const double m = std::fabs( v ) > 1e-12 ? std::fabs( v ) : 1e-12;
@@ -90,9 +90,9 @@ float magnitudeDragSpeed( double v ) {
  * @brief Per-parameter starting drag speed, before the shared acceleration ramp.
  * Explicit descriptor step first, then a finite declared span, then the live value's order of
  * magnitude, so sub-unit parameters do not jump.
- * @param[in] d [const PHOENIX::ParameterDescriptor&] TODO
- * @param[in] v [double] TODO
- * @return [float] TODO
+ * @param[in] d [const PHOENIX::ParameterDescriptor&] Parameter descriptor supplying `step`, `min` and `max`.
+ * @param[in] v [double] Current parameter value.
+ * @return [float] Drag speed in value units per pixel.
  */
 float paramDragSpeed( const PHOENIX::ParameterDescriptor& d, double v ) {
     if ( d.step > 0 ) return (float)d.step;
@@ -105,8 +105,8 @@ float paramDragSpeed( const PHOENIX::ParameterDescriptor& d, double v ) {
 
 /**
  * @brief Splits a "v1 v2 ..." choices string into a cached C-string array.
- * @param[in] choices [const char*] TODO
- * @return [const std::vector<const char*>&] TODO
+ * @param[in] choices [const char*] Space-separated choice tokens, or null for none.
+ * @return [const std::vector<const char*>&] Pointers to the cached tokens; invalidated by the next call.
  */
 const std::vector<const char*>& choicesList( const char* choices ) {
     static std::unordered_map<std::string, std::vector<std::string>> storage;
@@ -224,10 +224,10 @@ namespace {
 
 /**
  * @brief Shared tinted-button body for accentButton() and dangerButton().
- * @param[in] label [const char*] TODO
- * @param[in] size [const ImVec2&] TODO
- * @param[in] base [ImVec4] TODO
- * @return [bool] TODO
+ * @param[in] label [const char*] Button label, including any `##id` suffix.
+ * @param[in] size [const ImVec2&] Button size in pixels; zero components auto-size.
+ * @param[in] base [ImVec4] Base colour; the hovered and active states scale its RGB.
+ * @return [bool] true when the button was clicked this frame.
  */
 bool tintedButton( const char* label, const ImVec2& size, ImVec4 base ) {
     ImGui::PushStyleColor( ImGuiCol_Button,        ImVec4( base.x, base.y, base.z, 0.85f ) );

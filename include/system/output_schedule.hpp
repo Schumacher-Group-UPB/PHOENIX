@@ -25,8 +25,8 @@ inline constexpr int kOutputChannelCount = static_cast<int>( OutputChannel::Coun
 
 /**
  * @brief Canonical lowercase CLI spelling of a channel.
- * @param[in] c [OutputChannel] TODO
- * @return [const char*] TODO
+ * @param[in] c [OutputChannel] Output channel to name.
+ * @return [const char*] Lowercase CLI spelling of the channel.
  */
 inline const char* outputChannelName( OutputChannel c ) {
     switch ( c ) {
@@ -43,7 +43,7 @@ inline const char* outputChannelName( OutputChannel c ) {
 
 /**
  * @brief Parse a channel token, accepting the canonical spelling plus a few aliases.
- * @param[in] s [const std::string&] TODO
+ * @param[in] s [const std::string&] Candidate channel token.
  * @param[in,out] out [OutputChannel&] Left untouched when @p s is not recognised.
  * @return [bool] false for an unrecognised token.
  */
@@ -59,8 +59,8 @@ inline bool parseOutputChannel( const std::string& s, OutputChannel& out ) {
 
 /**
  * @brief True when @p s is a recognized channel token.
- * @param[in] s [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] s [const std::string&] Candidate token.
+ * @return [bool] true when parseOutputChannel accepts the token.
  */
 inline bool isOutputChannelToken( const std::string& s ) {
     OutputChannel c;
@@ -79,8 +79,8 @@ struct OutputSchedule {
 
     /**
      * @brief The cadence a channel actually runs at (override or global).
-     * @param[in] c [OutputChannel] TODO
-     * @return [const Cadence&] TODO
+     * @param[in] c [OutputChannel] Channel to query.
+     * @return [const Cadence&] Override cadence when set, otherwise the global cadence.
      */
     const Cadence& effective( OutputChannel c ) const {
         const int i = static_cast<int>( c );
@@ -89,16 +89,16 @@ struct OutputSchedule {
     }
     /**
      * @brief Whether a channel has an explicit override.
-     * @param[in] c [OutputChannel] TODO
-     * @return [bool] TODO
+     * @param[in] c [OutputChannel] Channel to query.
+     * @return [bool] true when an explicit cadence was set for the channel.
      */
     bool isOverridden( OutputChannel c ) const {
         return overridden[static_cast<std::size_t>( static_cast<int>( c ) )];
     }
     /**
      * @brief Set a channel's explicit cadence.
-     * @param[in] c [OutputChannel] TODO
-     * @param[in] cad [const Cadence&] TODO
+     * @param[in] c [OutputChannel] Channel to override.
+     * @param[in] cad [const Cadence&] Cadence the channel runs at from now on.
      */
     void set( OutputChannel c, const Cadence& cad ) {
         const auto i = static_cast<std::size_t>( static_cast<int>( c ) );
@@ -107,7 +107,7 @@ struct OutputSchedule {
     }
     /**
      * @brief Drop a channel's override so it inherits the global cadence.
-     * @param[in] c [OutputChannel] TODO
+     * @param[in] c [OutputChannel] Channel whose override is removed.
      */
     void clear( OutputChannel c ) {
         overridden[static_cast<std::size_t>( static_cast<int>( c ) )] = false;

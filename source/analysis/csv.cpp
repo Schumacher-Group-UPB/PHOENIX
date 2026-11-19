@@ -16,8 +16,8 @@ namespace {
 /**
  * @brief Removes an ImGui "##id" suffix from a label.
  * Must stay byte-identical to Gui::stripImGuiId.
- * @param[in] s [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] s [const std::string&] Label that may carry an "##id" suffix.
+ * @return [std::string] The label up to the first "##", or the whole label when there is none.
  */
 std::string stripImGuiId( const std::string& s ) {
     const auto hash = s.find( "##" );
@@ -51,8 +51,8 @@ namespace {
 
 /**
  * @brief Quotes a field for CSV output when it contains a delimiter, quote or line break.
- * @param[in] s [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] s [const std::string&] Raw field text.
+ * @return [std::string] The field unchanged, or wrapped in double quotes with embedded quotes doubled.
  */
 std::string csvField( const std::string& s ) {
     const bool quote = s.find_first_of( ",\"\n\r" ) != std::string::npos;

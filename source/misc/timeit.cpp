@@ -9,14 +9,14 @@
 
 namespace {
 
-std::map<std::string, std::vector<double>> times; ///< TODO
-std::map<std::string, double>              times_total; ///< TODO
-size_t                                    times_bytes = 0; ///< TODO
-double                                    wall_elapsed_s = 0.0; ///< TODO
-double                                    preparation_s  = 0.0; ///< TODO
-double                                    wall_start_sim = 0.0; ///< TODO
-std::size_t                               wall_start_iter = 0; ///< TODO
-std::mutex                                times_mutex; ///< TODO
+std::map<std::string, std::vector<double>> times; ///< Per-kernel duration samples in seconds; guarded by times_mutex.
+std::map<std::string, double>              times_total; ///< Per-kernel running sum of durations in seconds; guarded by times_mutex.
+size_t                                    times_bytes = 0; ///< Bytes of sample data stored in `times`.
+double                                    wall_elapsed_s = 0.0; ///< Steady-state wall elapsed time in seconds.
+double                                    preparation_s  = 0.0; ///< One-time preparation cost in seconds.
+double                                    wall_start_sim = 0.0; ///< Simulation time at the start of the steady-state window.
+std::size_t                               wall_start_iter = 0; ///< Solver iteration count at the start of the steady-state window.
+std::mutex                                times_mutex; ///< Guards every store in this file.
 
 }
 

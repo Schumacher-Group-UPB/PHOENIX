@@ -27,21 +27,21 @@ constexpr float kCardPadX = 12.0f; ///< card inner horizontal padding
 constexpr float kCardPadY = 8.0f;  ///< card inner vertical padding
 
 /**
- * @brief ImGui colour id for a themed colour.
- * @param[in] c [const ImVec4&] TODO
- * @return [ImU32] TODO
+ * @brief Packed ImU32 colour for a themed colour.
+ * @param[in] c [const ImVec4&] Themed colour to convert.
+ * @return [ImU32] Packed colour for ImDrawList calls.
  */
 ImU32 col( const ImVec4& c ) { return ImGui::GetColorU32( c ); }
 
 /**
  * @brief Draw @p s horizontally centred in the box [x, x+w] at vertical centre y..y+h.
- * @param[in,out] dl [ImDrawList*] TODO
- * @param[in] x [float] TODO
- * @param[in] w [float] TODO
- * @param[in] y [float] TODO
- * @param[in] h [float] TODO
- * @param[in] c [const ImVec4&] TODO
- * @param[in] s [const char*] TODO
+ * @param[in,out] dl [ImDrawList*] Draw list the text is added to.
+ * @param[in] x [float] Left edge of the box in screen pixels.
+ * @param[in] w [float] Box width in pixels.
+ * @param[in] y [float] Top edge of the box in screen pixels.
+ * @param[in] h [float] Box height in pixels.
+ * @param[in] c [const ImVec4&] Text colour.
+ * @param[in] s [const char*] Null-terminated text to draw.
  */
 void centeredText( ImDrawList* dl, float x, float w, float y, float h, const ImVec4& c, const char* s ) {
     const ImVec2 ts = ImGui::CalcTextSize( s );
@@ -50,10 +50,10 @@ void centeredText( ImDrawList* dl, float x, float w, float y, float h, const ImV
 
 /**
  * @brief Greedy word wrap of @p text to @p max_w pixels, ellipsising the last of @p max_lines lines.
- * @param[in] text [const std::string&] TODO
- * @param[in] max_w [float] TODO
- * @param[in] max_lines [int] TODO
- * @return [std::vector<std::string>] TODO
+ * @param[in] text [const std::string&] Text to wrap; split on whitespace.
+ * @param[in] max_w [float] Maximum line width in pixels; non-positive yields no lines.
+ * @param[in] max_lines [int] Maximum number of lines; non-positive yields no lines.
+ * @return [std::vector<std::string>] The wrapped lines, at most `max_lines` of them.
  */
 std::vector<std::string> wrapText( const std::string& text, float max_w, int max_lines ) {
     std::vector<std::string> lines;
@@ -463,42 +463,42 @@ namespace {
  * its neighbours down.
  */
 struct ToolbarFlow {
-    bool  has_prev    = false; ///< TODO
-    float line_left   = 0.f; ///< TODO
-    float right_limit = 0.f; ///< TODO
-    float row_top     = 0.f; ///< TODO
-    float row_bottom  = 0.f; ///< TODO
-    float last_right  = 0.f; ///< TODO
-    float max_bottom  = 0.f; ///< TODO
+    bool  has_prev    = false; ///< Whether an item has already been placed in this row.
+    float line_left   = 0.f; ///< Screen x at which a wrapped row starts.
+    float right_limit = 0.f; ///< Screen x beyond which an item wraps to the next row.
+    float row_top     = 0.f; ///< Screen y of the current row's top edge.
+    float row_bottom  = 0.f; ///< Screen y of the lowest item in the current row.
+    float last_right  = 0.f; ///< Screen x of the right edge of the last item placed.
+    float max_bottom  = 0.f; ///< Screen y of the lowest item in any row so far.
 };
 
 /**
  * @brief The flow state of the toolbar row currently being built.
- * @return [ToolbarFlow&] TODO
+ * @return [ToolbarFlow&] Function-local static flow state shared by the toolbar helpers.
  */
 ToolbarFlow& toolbarFlow() { static ToolbarFlow s; return s; }
 
-ToolbarExpandMode s_bubble_mode     = ToolbarExpandMode::InlineOriginal; ///< TODO
-ImVec2            s_last_bubble_pos = ImVec2( 0.f, 0.f ); ///< TODO
+ToolbarExpandMode s_bubble_mode     = ToolbarExpandMode::InlineOriginal; ///< Expansion mode set by toolbarBubbleBarBegin() for the current row.
+ImVec2            s_last_bubble_pos = ImVec2( 0.f, 0.f ); ///< Screen position just below the last bubble drawn.
 
 /**
- * @brief TODO
+ * @brief Draw state of one open toolbar card.
  */
 struct ToolbarCardState {
-    ImDrawList* dl = nullptr; ///< TODO
-    ImGuiID     key = 0; ///< TODO
+    ImDrawList* dl = nullptr; ///< Window draw list whose channels are split for the card.
+    ImGuiID     key = 0; ///< Id under which the card's width is remembered.
     std::string close_id; ///< unique ImGui id for this card's close button
 };
 
 /**
  * @brief Stack of the cards currently being drawn, innermost last.
- * @return [std::vector<ToolbarCardState>&] TODO
+ * @return [std::vector<ToolbarCardState>&] Function-local static stack.
  */
 std::vector<ToolbarCardState>&      cardStack() { static std::vector<ToolbarCardState> s; return s; }
 
 /**
  * @brief Last measured card width per card key, so a card keeps its size across frames.
- * @return [std::unordered_map<ImGuiID, float>&] TODO
+ * @return [std::unordered_map<ImGuiID, float>&] Function-local static map.
  */
 std::unordered_map<ImGuiID, float>& cardWidths() { static std::unordered_map<ImGuiID, float> s; return s; }
 
@@ -506,19 +506,19 @@ std::unordered_map<ImGuiID, float>& cardWidths() { static std::unordered_map<ImG
  * @brief Last measured expanded-card height per window.
  * Keying by window keeps each toolbar self-consistent: with one shared value a tall card in one
  * window would raise every other window's bubble height.
- * @return [std::unordered_map<ImGuiID, float>&] TODO
+ * @return [std::unordered_map<ImGuiID, float>&] Function-local static map keyed by cardHeightKey().
  */
 std::unordered_map<ImGuiID, float>& cardHeights() { static std::unordered_map<ImGuiID, float> s; return s; }
 
 /**
  * @brief Stable map key for the current window; ImGui ids are already window-scoped.
- * @return [ImGuiID] TODO
+ * @return [ImGuiID] Id scoped to the current window.
  */
 ImGuiID cardHeightKey() { return ImGui::GetID( "##toolbar_cardheight" ); }
 
 /**
  * @brief Places the next item of width @p w, wrapping when it does not fit the current row.
- * @param[in] w [float] TODO
+ * @param[in] w [float] Width of the item about to be drawn, in pixels.
  */
 void flowPlace( float w ) {
     ToolbarFlow& f = toolbarFlow();
@@ -537,8 +537,8 @@ void flowPlace( float w ) {
 
 /**
  * @brief Records the extent of the item just drawn.
- * @param[in] right [float] TODO
- * @param[in] bottom [float] TODO
+ * @param[in] right [float] Screen x of the item's right edge.
+ * @param[in] bottom [float] Screen y of the item's bottom edge.
  */
 void flowCommit( float right, float bottom ) {
     ToolbarFlow& f = toolbarFlow();
@@ -580,7 +580,7 @@ void flowEnd() {
  * A collapsed bubble adopts its window's expanded-card height so the row never changes height when
  * a group opens. Until a card has been measured, the structural formula stands in: both pads, the
  * header line, the control row and the three inter-item spacings the layout inserts.
- * @return [float] TODO
+ * @return [float] Item height in pixels: the measured card height, or the structural estimate before one exists.
  */
 float toolbarItemHeight() {
     const auto it = cardHeights().find( cardHeightKey() );

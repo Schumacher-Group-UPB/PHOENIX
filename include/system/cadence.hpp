@@ -22,8 +22,8 @@ enum class CadenceUnit { Iterations, Picoseconds, Seconds };
 
 /**
  * @brief Canonical lowercase CLI spelling of a cadence unit ("it" | "ps" | "walltime").
- * @param[in] u [CadenceUnit] TODO
- * @return [const char*] TODO
+ * @param[in] u [CadenceUnit] Cadence unit to name.
+ * @return [const char*] Lowercase CLI spelling of the unit.
  */
 inline const char* cadenceUnitName( CadenceUnit u ) {
     switch ( u ) {
@@ -36,7 +36,7 @@ inline const char* cadenceUnitName( CadenceUnit u ) {
 
 /**
  * @brief Parse a canonical unit name ("it" | "ps" | "walltime"), plus a few long forms.
- * @param[in] s [const std::string&] TODO
+ * @param[in] s [const std::string&] Candidate unit token.
  * @param[in,out] out [CadenceUnit&] Left untouched when @p s is not recognised.
  * @return [bool] false for an unrecognised token.
  * @note The CLI cadence clause does its own richer parse, where `s`/`ms`/... mean
@@ -61,8 +61,8 @@ inline bool parseCadenceUnit( const std::string& s, CadenceUnit& out ) {
 
 /**
  * @brief True when @p s is a recognized cadence-unit token.
- * @param[in] s [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] s [const std::string&] Candidate token.
+ * @return [bool] true when parseCadenceUnit accepts the token.
  */
 inline bool isCadenceUnitToken( const std::string& s ) {
     CadenceUnit u;
@@ -85,8 +85,8 @@ struct Cadence {
 
 /**
  * @brief Human-readable cadence ("0.5walltime", "10ps", "1it"). Unit is glued to the number.
- * @param[in] c [const Cadence&] TODO
- * @return [std::string] TODO
+ * @param[in] c [const Cadence&] Cadence to format.
+ * @return [std::string] Magnitude immediately followed by the unit name.
  */
 inline std::string formatCadence( const Cadence& c ) {
     std::ostringstream os;

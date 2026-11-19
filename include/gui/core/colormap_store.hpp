@@ -47,44 +47,44 @@ class ColormapStore {
 
     /**
      * @brief Number of loaded palettes.
-     * @return [int] TODO
+     * @return [int] Count of entries in the store.
      */
     int          count() const { return (int)entries_.size(); }
 
     /**
      * @brief Access the entry at @p i (must be < count()).
-     * @param[in] i [int] TODO
-     * @return [const Entry&] TODO
+     * @param[in] i [int] Entry index, in [0, count()).
+     * @return [const Entry&] Entry at @p i.
      */
     const Entry& entry( int i ) const { return entries_[i]; }
 
     /**
      * @brief Returns the palette for an index, falling back to the auto palette when out of range.
-     * @param[in] colormap_idx [int] TODO
-     * @param[in] is_phase [bool] TODO
-     * @return [ColorPalette&] TODO
+     * @param[in] colormap_idx [int] Palette index; out-of-range values select the auto palette.
+     * @param[in] is_phase [bool] True for phase data, which selects the phase-specific auto palette.
+     * @return [ColorPalette&] Resolved palette; never null-equivalent.
      */
     ColorPalette& resolve( int colormap_idx, bool is_phase );
 
     /**
      * @brief ImPlot colormap id for heatmaps; auto maps to vik. Returns -1 before registration.
-     * @param[in] colormap_idx [int] TODO
-     * @return [int] TODO
+     * @param[in] colormap_idx [int] Palette index; auto (or out of range) maps to vik.
+     * @return [int] ImPlot colormap id, or -1 before registration.
      */
     int implotColormap( int colormap_idx ) const;
 
     /**
      * @brief Offsets a clamped palette index by the base ImPlot3D reported, resolving auto per phase.
-     * @param[in] colormap_idx [int] TODO
-     * @param[in] is_phase [bool] TODO
-     * @return [int] TODO
+     * @param[in] colormap_idx [int] Palette index; clamped into range before use.
+     * @param[in] is_phase [bool] True for phase data, which selects the phase-specific auto palette.
+     * @return [int] ImPlot3D colormap id (base id plus palette offset).
      */
     int implot3dColormap( int colormap_idx, bool is_phase ) const;
 
     /**
      * @brief "auto / vik / viko / ..." selector combo. Width must be set by caller.
-     * @param[in] id [const char*] TODO
-     * @param[in,out] colormap_idx [int&] TODO
+     * @param[in] id [const char*] ImGui widget id of the combo.
+     * @param[in,out] colormap_idx [int&] Selected palette index; updated on selection.
      * @return [bool] true when the selection changed.
      */
     bool combo( const char* id, int& colormap_idx ) const;

@@ -14,8 +14,8 @@ namespace {
 
 /**
  * @brief Whether an opcode is floating-point arithmetic.
- * @param[in] op [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] op [const std::string&] PTX opcode with its dotted type suffixes.
+ * @return [bool] true for floating-point arithmetic opcodes.
  * @note The type is in the suffix, which keeps `add.s32` (an address computation) out of fp_ops
  * while `add.f32` stays in.
  */

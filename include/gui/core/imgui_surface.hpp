@@ -41,11 +41,11 @@ struct ImGuiSurface {
      * CreateContext() only makes a plot context current when none is set, so the ImPlot and ImPlot3D
      * contexts are switched in explicitly before the colormaps are registered: otherwise a popout
      * created while the main contexts are current registers the palettes into the main context again.
-     * @param[in] width [unsigned] TODO
-     * @param[in] height [unsigned] TODO
-     * @param[in] title [const char*] TODO
+     * @param[in] width [unsigned] Window client width in pixels.
+     * @param[in] height [unsigned] Window client height in pixels.
+     * @param[in] title [const char*] Window title.
      * @param[in,out] colormaps [ColormapStore&] Store re-registered into this surface's plot contexts.
-     * @param[in] docking [bool] TODO
+     * @param[in] docking [bool] Enables ImGui docking and viewport flags on this surface.
      * @param[in] ini_filename [const char*] Ini file to persist to, or nullptr for popouts: a popout
      *        hosts one fullscreen window, so there is nothing to persist.
      * @param[in] vsync [bool] Enable vertical sync; otherwise a framerate limit.

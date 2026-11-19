@@ -36,14 +36,14 @@ namespace PHOENIX::Gui {
 
 namespace {
 
-const char* kSources[] = { "Matrix file", "Built envelope", "Snapshot", "Live state", "History frame" }; ///< TODO
-constexpr int kMaxPlotSamples = 4000; ///< TODO
+const char* kSources[] = { "Matrix file", "Built envelope", "Snapshot", "Live state", "History frame" }; ///< Labels of the reference-source choices, in `source_` index order.
+constexpr int kMaxPlotSamples = 4000; ///< Maximum number of trailing samples copied into a plot series.
 
 /**
  * @brief Copies the newest @p cap samples of @p src into @p out.
- * @param[in] src [const std::vector<double>&] TODO
- * @param[in] cap [int] TODO
- * @param[in,out] out [std::vector<double>&] TODO
+ * @param[in] src [const std::vector<double>&] Full series.
+ * @param[in] cap [int] Maximum number of samples to copy.
+ * @param[in,out] out [std::vector<double>&] Receives the trailing samples, replacing its contents.
  */
 void tailFloats( const std::vector<double>& src, int cap, std::vector<double>& out ) {
     const int n = (int)src.size();
@@ -53,8 +53,8 @@ void tailFloats( const std::vector<double>& src, int cap, std::vector<double>& o
 
 /**
  * @brief Unique state-component keys a snapshot holds (RAM or disk).
- * @param[in] s [const SnapshotManager::Snapshot&] TODO
- * @return [std::vector<std::string>] TODO
+ * @param[in] s [const SnapshotManager::Snapshot&] Snapshot whose in-memory and on-disk states are listed.
+ * @return [std::vector<std::string>] Sorted component keys present in either store.
  */
 std::vector<std::string> snapshotKeys( const SnapshotManager::Snapshot& s ) {
     std::set<std::string> keys;

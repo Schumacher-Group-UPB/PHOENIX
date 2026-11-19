@@ -17,36 +17,36 @@
 namespace PHOENIX::DSL {
 
 /**
- * @brief The selectable generic 2D Laplacian behind `hamilton_2d` / `derivative_stencil_2d`.
- * @param[in] name [const std::string&] TODO
- * @return [bool] TODO
+ * @brief True when @p name is a recognised Hamiltonian stencil selector spelling.
+ * @param[in] name [const std::string&] Selector spelling to test.
+ * @return [bool] True when @p name canonicalises to one of the Hamiltonian stencil selectors.
  */
 bool isHamiltonianStencilName( const std::string& name );
 
 /**
  * @brief Canonical selector spelling ("5cell" / "9cell" / "9cell4th"), or "" when invalid.
- * @param[in] name [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] name [const std::string&] Selector spelling; case-insensitive, with aliases such as "5", "5point", "9cell_4th".
+ * @return [std::string] "5cell", "9cell" or "9cell4th"; empty when @p name is not recognised.
  */
 std::string canonicalHamiltonianStencil( const std::string& name );
 
 /**
  * @brief The canonical Hamiltonian stencil selector names.
- * @return [const std::vector<std::string>&] TODO
+ * @return [const std::vector<std::string>&] Names "5cell", "9cell" and "9cell4th", in that order.
  */
 const std::vector<std::string>& hamiltonianStencilNames();
 
 /**
  * @brief True for a built-in stencil call name (generic or concrete).
- * @param[in] name [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] name [const std::string&] Identifier to test.
+ * @return [bool] True for a concrete stencil name, the generic `derivative_stencil_2d`, or any name starting with `hamilton_2d` or `hamiltonian_2d`.
  */
 bool isStencilFunction( const std::string& name );
 
 /**
  * @brief Neighbour radius of a concrete stencil name, or the largest radius of
  *        the selectable variants for a generic name. 0 when unknown.
- * @param[in] name [const std::string&] TODO
+ * @param[in] name [const std::string&] Stencil call name.
  * @return [int] The exact radius for a concrete name, 2 for a generic 2D name, 0 when unknown.
  * @note A generic name reports the largest variant's radius so a caller that only needs a
  *       conservative bound stays correct.
@@ -77,7 +77,7 @@ struct StencilExpansion {
  *                            the body is unaffected.
  * @throws std::runtime_error on a malformed call (wrong arity, non-identifier
  *         buffer argument, missing index) or an unknown selector.
- * @return [StencilExpansion] TODO
+ * @return [StencilExpansion] The rewritten body and the sorted built-in scalar names the expressions read.
  */
 StencilExpansion expandStencilCalls( const std::string& body,
                                      const std::string& hamiltonian_stencil = "5cell" );
@@ -93,10 +93,10 @@ StencilExpansion expandStencilCalls( const std::string& body,
  * The arity and argument checks are the same as the real expansion, so a malformed call
  * fails identically in both modes. The zero is written as `buf[idx] - buf[idx]`, a typed
  * complex zero needing no neighbour read and no precision-specific literal.
- * @param[in] body [const std::string&] TODO
+ * @param[in] body [const std::string&] Accessor-rewritten Slang body.
  * @param[in] hamiltonian_stencil [const std::string&] Selector for the generic 2D Laplacian calls.
  * @throws std::runtime_error on a malformed call or an unknown selector.
- * @return [std::string] TODO
+ * @return [std::string] Body with each stencil call replaced by `(buf[idx] - buf[idx])`.
  */
 std::string zeroStencilCalls( const std::string& body,
                               const std::string& hamiltonian_stencil = "5cell" );
@@ -109,9 +109,9 @@ std::string zeroStencilCalls( const std::string& body,
  * `.member` accesses are skipped. The SSFM `auto` block uses this to drop
  * hand-written neighbour reads, such as a cross-Hamiltonian written inline, the
  * same way it drops built-in stencil calls.
- * @param[in] body [const std::string&] TODO
+ * @param[in] body [const std::string&] Slang body.
  * @param[in] names [const std::vector<std::string>&] Buffers whose non-`i` reads are zeroed.
- * @return [std::string] TODO
+ * @return [std::string] Body with each non-centre read of the named buffers replaced by `(name[i] - name[i])`.
  * @note A `.member` access is never a buffer read, so the dot and the member name are
  *       copied verbatim and a member named like a buffer is left alone.
  */
@@ -119,8 +119,9 @@ std::string zeroNeighbourReads( const std::string& body, const std::vector<std::
 
 /**
  * @brief The largest halo radius among the stencil calls in @p body.
- * @param[in] body [const std::string&] TODO
- * @param[in] hamiltonian_stencil [const std::string&] TODO
+ * @param[in] body [const std::string&] Accessor-rewritten Slang body.
+ * @param[in] hamiltonian_stencil [const std::string&] Selector resolving the generic 2D Laplacian names; must be a valid selector.
+ * @throws std::runtime_error When @p hamiltonian_stencil is not a valid selector.
  * @return [int] 0 when the body contains no built-in stencil call.
  */
 int maxStencilRadius( const std::string& body,
@@ -128,8 +129,8 @@ int maxStencilRadius( const std::string& body,
 
 /**
  * @brief True when @p body references any built-in stencil call.
- * @param[in] body [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] body [const std::string&] Slang body.
+ * @return [bool] True when the body contains at least one call to a built-in stencil.
  */
 bool usesStencilFunction( const std::string& body );
 

@@ -43,8 +43,8 @@ enum class ExecutionMode { Sequential, Fused, Auto };
 
 /**
  * @brief Lowercase CLI/JSON spelling of an execution mode ("sequential" | "fused" | "auto").
- * @param[in] m [ExecutionMode] TODO
- * @return [const char*] TODO
+ * @param[in] m [ExecutionMode] Execution mode to name.
+ * @return [const char*] Lowercase mode name.
  */
 inline const char* executionModeName( ExecutionMode m ) {
     switch ( m ) {
@@ -66,8 +66,8 @@ enum class BatchMode { Off, Auto, Fixed };
 
 /**
  * @brief Lowercase CLI spelling of a batch mode ("off" | "auto" | "fixed").
- * @param[in] m [BatchMode] TODO
- * @return [const char*] TODO
+ * @param[in] m [BatchMode] Batch mode to name.
+ * @return [const char*] Lowercase mode name.
  */
 inline const char* batchModeName( BatchMode m ) {
     switch ( m ) {
@@ -81,9 +81,9 @@ inline const char* batchModeName( BatchMode m ) {
 /**
  * @brief Parse a `--solver` mode token / project-JSON value into @p out.
  * Returns false for an unrecognized token, leaving @p out untouched.
- * @param[in] s [const std::string&] TODO
- * @param[in,out] out [ExecutionMode&] TODO
- * @return [bool] TODO
+ * @param[in] s [const std::string&] Mode token such as "sequential", "fused" or "auto".
+ * @param[in,out] out [ExecutionMode&] Receives the mode on success; untouched otherwise.
+ * @return [bool] true when the token is a known mode.
  */
 inline bool parseExecutionMode( const std::string& s, ExecutionMode& out ) {
     if ( s == "sequential" || s == "seq" ) { out = ExecutionMode::Sequential; return true; }
@@ -98,10 +98,10 @@ inline bool parseExecutionMode( const std::string& s, ExecutionMode& out ) {
  * `filters` the optional `--help <topic>` keywords (empty means every section).
  */
 struct HelpOptions {
-    bool verbose = false; ///< TODO
-    bool markdown = false; ///< TODO
-    bool json = false; ///< TODO
-    std::vector<std::string> filters; ///< TODO
+    bool verbose = false; ///< True for long descriptions and examples.
+    bool markdown = false; ///< True to render the Markdown table.
+    bool json = false; ///< True to render JSON.
+    std::vector<std::string> filters; ///< Keywords selecting sections or entries; empty selects every section.
 };
 
 /**
@@ -186,7 +186,7 @@ class SystemParameters {
     std::string init_noise_type = "uniform"; ///< Distribution for `--initRandom`, applied to the initial state only. @note "uniform" (default, bit-identical to the historical draw), "gauss" or "perlin". Independent of `noise_type`, which controls the per-step stochastic term.
     Type::real init_noise_correlation_length = 1.0; ///< Correlation length for `--initRandom ... perlin` (base length unit).
 
-    Type::uint32 history_matrix_start_x = 0, history_matrix_start_y = 0, history_matrix_end_x = 0, history_matrix_end_y = 0; ///< TODO
+    Type::uint32 history_matrix_start_x = 0, history_matrix_start_y = 0, history_matrix_end_x = 0, history_matrix_end_y = 0; ///< Region of the history matrix written to disk, as a half-open column range [start_x, end_x) and row range [start_y, end_y); the GUI sets it to the full grid by default.
     Type::uint32 history_matrix_output_increment = 1;   ///< GUI single subsample (sets both axes).
     Type::uint32 history_matrix_output_increment_x = 1; ///< History x subsample (--output matrices downsample).
     Type::uint32 history_matrix_output_increment_y = 1; ///< History y subsample.
@@ -219,23 +219,23 @@ class SystemParameters {
      */
     using BenchmarkConfig = PHOENIX::BenchmarkConfig;
     /**
-     * @brief TODO
+     * @brief Settings of the `--cli` console policy.
      */
     using CliConfig       = PHOENIX::CliConfig;
     /**
-     * @brief TODO
+     * @brief Settings of the `--jit` kernel compilation options.
      */
     using JitConfig       = PHOENIX::JitConfig;
     /**
-     * @brief TODO
+     * @brief Settings of the `--autotune` launch-shape tuner.
      */
     using AutotuneConfig  = PHOENIX::AutotuneConfig;
     /**
-     * @brief TODO
+     * @brief Settings of the `--harness` batch execution mode.
      */
     using HarnessConfig   = PHOENIX::HarnessConfig;
     /**
-     * @brief TODO
+     * @brief Settings of the `--runs` sweep mode.
      */
     using RunsConfig      = PHOENIX::RunsConfig;
 
@@ -248,30 +248,30 @@ class SystemParameters {
     AutotuneConfig autotune; ///< --autotune — see AutotuneConfig in system/config/autotune_config.hpp.
 
     bool block_size_explicit = false; ///< True when the user passed `--solver ... blocksize` or `... subgrid` explicitly. @note The autotuner treats an explicit value as an override: that axis is not swept.
-    bool subgrids_explicit = false; ///< TODO
+    bool subgrids_explicit = false; ///< True when `--solver ... subgrid` fixed the subgrid layout, so the autotuner does not sweep it.
 
     Type::uint32 fused_tile_c = 0; ///< `--solver ... tile <c> <r>`: force the fused-RK interior tile. @note Freezes the tile axis, so the execution-mode tuner sweeps only this tile if it fits. 0/0 with the keyword absent.
-    Type::uint32 fused_tile_r = 0; ///< TODO
-    bool fused_tile_explicit = false; ///< TODO
+    Type::uint32 fused_tile_r = 0; ///< Fused-RK tile height in rows, set by `--solver ... tile <c> <r>`; 0 when absent.
+    bool fused_tile_explicit = false; ///< True when a fused-RK tile was given explicitly, which freezes the tile axis during tuning.
 
     HarnessConfig harness; ///< --harness — see HarnessConfig in system/config/harness_config.hpp.
 
     RunsConfig runs; ///< --runs — see RunsConfig in system/config/runs_config.hpp.
 
     std::vector<PHOENIX::Analysis::PointTrackSpec>  analysis_point_tracks; ///< Headless analysis tooling (--trackPoint / --trackCut / --matrixStats), populated by the CLI parser; empty when no analysis was asked for.
-    std::vector<PHOENIX::Analysis::CutTrackSpec>    analysis_cut_tracks; ///< TODO
-    std::vector<PHOENIX::Analysis::MatrixStatsSpec> analysis_matrix_stats; ///< TODO
+    std::vector<PHOENIX::Analysis::CutTrackSpec>    analysis_cut_tracks; ///< Cut tracks requested with `--trackCut`.
+    std::vector<PHOENIX::Analysis::MatrixStatsSpec> analysis_matrix_stats; ///< Matrix statistics requested with `--matrixStats`.
 
     std::vector<PHOENIX::Analysis::ObservableSpec>    analysis_observables; ///< Analysis: the document's `-- Observables --` plus the `--trackTopology` and `--trackMode` specs. @note Filled by init() and consumed by the AnalysisEngine through the session.
-    std::vector<PHOENIX::Analysis::TopologyTrackSpec> analysis_topology_tracks; ///< TODO
-    std::vector<PHOENIX::Analysis::ModeTrackSpec>     analysis_mode_tracks; ///< TODO
+    std::vector<PHOENIX::Analysis::TopologyTrackSpec> analysis_topology_tracks; ///< Topology tracks requested with `--trackTopology`.
+    std::vector<PHOENIX::Analysis::ModeTrackSpec>     analysis_mode_tracks; ///< Mode tracks requested with `--trackMode`.
 
     bool analysis_requested = false; ///< True when any headless analysis tooling was requested on the command line.
 
     /**
      * @brief True when runtime benchmarking is active for the current step: enabled, inside
      * the record window, within the step limit and below the cache cap.
-     * @return [bool] TODO
+     * @return [bool] true when benchmark recording applies to the current step.
      */
     bool benchmarkingActive() const {
         if ( !benchmark.enabled ) return false;
@@ -284,7 +284,7 @@ class SystemParameters {
 
     std::string    timeline_filepath;  ///< Change-recording timeline file (--timeline).
     Type::real     timeline_offset_override = 0; ///< CLI `--timeline ... offset` (survives file load).
-    bool           timeline_offset_override_set = false; ///< TODO
+    bool           timeline_offset_override_set = false; ///< True when `--timeline ... offset` was given, so the CLI offset overrides the one stored in the timeline file.
     ChangeTimeline timeline;           ///< Replay engine: events loaded from file.
 
     KernelParameters initial_kernel_parameters; ///< Snapshot of the kernel parameters as resolved at startup, restored by resetSimulationState() ("Reset to Initial").
@@ -301,7 +301,7 @@ class SystemParameters {
     bool derived_formulas_ready_ = false; ///< True once the argv constructor has evaluated the derived formulas for the first time. @note Before that the grid built-ins are not resolved, so setSystemValue() only stores the value; afterwards every set re-evaluates them.
 
     std::string system_name; ///< The selected system: the name (built-in) or path (external) passed to `--system`, and the token exactly as given.
-    std::string system_source; ///< TODO
+    std::string system_source; ///< Token selecting the active system as given to `--system`, a built-in name or a file path.
 
     std::map<std::string, int> guard_defines; ///< The evaluated guard map (`name -> 0|1`), filled once at startup by evaluateSystemGuards(). @note Drives matrix allocation, the baked kernel `#define`s and the summation-hook gating. The hot path reads the cached `use_*` booleans, never this map.
 
@@ -327,8 +327,8 @@ class SystemParameters {
      * default timestep, the guards and the envelope schedule, and validation last.
      * `--help` and the device-listing modes run those steps quietly, so their output
      * holds no log lines.
-     * @param[in] argc [int] TODO
-     * @param[in,out] argv [char**] TODO
+     * @param[in] argc [int] Number of command-line arguments.
+     * @param[in,out] argv [char**] Command-line arguments, including the program name at index 0.
      */
     SystemParameters( int argc, char** argv );
 
@@ -338,7 +338,7 @@ class SystemParameters {
     SystemParameters( const SystemParameters& ) = delete;
     /**
      * @brief Non-copyable: owns a reference member (p) plus non-copyable members.
-     * @return [SystemParameters&] TODO
+     * @return [SystemParameters&] Reference to this object; unavailable because the copy is deleted.
      */
     SystemParameters& operator=( const SystemParameters& ) = delete;
     /**
@@ -350,7 +350,7 @@ class SystemParameters {
      * @brief True when the scalar series (`scalar.txt`) is selected.
      * The stats channel's own off switch wins over the selection: otherwise
      * `--output stats never` would still flush the series at the end of the run.
-     * @return [bool] TODO
+     * @return [bool] true when the scalar series is written.
      * @note `scalar`, `max` and `all` imply the series; `not` is honoured, so
      * `all not scalar` is false.
      */
@@ -358,47 +358,47 @@ class SystemParameters {
 
     /**
      * @brief True when `--output never` was given: write no files at all.
-     * @return [bool] TODO
+     * @return [bool] true when no files are written.
      */
     bool outputDisabled() const { return output_disabled; }
 
     /**
      * @brief True when the start-up dump runs (not `--output initial never` / `--output never`).
-     * @return [bool] TODO
+     * @return [bool] true when the initial dump is enabled.
      */
     bool initialOutputEnabled() const {
         return !output_disabled && ( !output_plan.initial.configured || output_plan.initial.enabled );
     }
     /**
      * @brief True when the end-of-run dump runs (not `--output final never` / `--output never`).
-     * @return [bool] TODO
+     * @return [bool] true when the final dump is enabled.
      */
     bool finalOutputEnabled() const {
         return !output_disabled && ( !output_plan.final_rule.configured || output_plan.final_rule.enabled );
     }
     /**
      * @brief True when the periodic full-matrix series runs.
-     * @return [bool] TODO
+     * @return [bool] true when the interval series is enabled.
      */
     bool intervalOutputEnabled() const {
         return !output_disabled && output_plan.interval.configured && output_plan.interval.enabled;
     }
     /**
      * @brief True when history frames are written (`--output matrices` and not `never`).
-     * @return [bool] TODO
+     * @return [bool] true when history frames are enabled.
      */
     bool historyOutputEnabled() const { return !output_disabled && do_output_history_matrix; }
 
     /**
      * @brief True when the FFT filter is scheduled (`--fft` given).
-     * @return [bool] TODO
+     * @return [bool] true when an FFT cadence is enabled.
      * @note Drives the FFT scratch/mask output and the `use_fft` working-buffer allocation.
      */
     bool fftScheduled() const { return fft_cadence.enabled; }
 
     /**
      * @brief True when the periodic output cycle runs (`--output every`, on by default).
-     * @return [bool] TODO
+     * @return [bool] true when the global output cadence is enabled.
      */
     bool outputCadenceEnabled() const { return output_schedule.global.enabled; }
 
@@ -408,7 +408,7 @@ class SystemParameters {
      * Only the untouched 0.5 s wall-clock default is replaced, so an explicit
      * `--output ... every` always wins. Without it a fast run ends before the first
      * tick and a bare `--trackX` run writes empty CSVs.
-     * @param[in] ch [OutputChannel] TODO
+     * @param[in] ch [OutputChannel] Measurement channel that needs a simulation-time cadence.
      * @note A fast run can finish before the wall-clock default ticks, so a GUI-defined
      * analysis track would never sample. A no-op once the user set a global cadence or the
      * channel has an explicit override.
@@ -416,35 +416,35 @@ class SystemParameters {
     void ensureAnalysisChannel( OutputChannel ch );
     /**
      * @brief Effective cadence of an output/measurement channel.
-     * @param[in] c [OutputChannel] TODO
-     * @return [const Cadence&] TODO
+     * @param[in] c [OutputChannel] Output or measurement channel.
+     * @return [const Cadence&] Override cadence when set, otherwise the global cadence.
      */
     const Cadence& outputCadence( OutputChannel c ) const { return output_schedule.effective( c ); }
 
     /**
      * @brief Selection used by the start-up dump: the `initial` rule, else the global selection.
-     * @return [const std::vector<std::string>&] TODO
+     * @return [const std::vector<std::string>&] Output keys of the initial dump.
      */
     const std::vector<std::string>& initialOutputKeys() const {
         return output_plan.initial.hasKeys() ? output_plan.initial.keys : output_keys;
     }
     /**
      * @brief Selection used by the end-of-run dump: the `final` rule, else the global selection.
-     * @return [const std::vector<std::string>&] TODO
+     * @return [const std::vector<std::string>&] Output keys of the final dump.
      */
     const std::vector<std::string>& finalOutputKeys() const {
         return output_plan.final_rule.hasKeys() ? output_plan.final_rule.keys : output_keys;
     }
     /**
      * @brief Selection used by the periodic `interval` series.
-     * @return [const std::vector<std::string>&] TODO
+     * @return [const std::vector<std::string>&] Output keys of the interval series.
      */
     const std::vector<std::string>& intervalOutputKeys() const {
         return output_plan.interval.hasKeys() ? output_plan.interval.keys : output_keys;
     }
     /**
      * @brief Selection used by the history frames.
-     * @return [const std::vector<std::string>&] TODO
+     * @return [const std::vector<std::string>&] Output keys of the history frames.
      */
     const std::vector<std::string>& historyOutputKeys() const {
         return output_plan.matrices.hasKeys() ? output_plan.matrices.keys : output_keys;
@@ -452,7 +452,7 @@ class SystemParameters {
 
     /**
      * @brief True when at least one `& regen` matrix is active at the current values.
-     * @return [bool] TODO
+     * @return [bool] true when any regen matrix is active.
      * @note A field with a `scale` parameter is active while that parameter's live value is
      * non-zero; a field without one follows its `only_when` guard, or is always active when
      * it has none.
@@ -462,8 +462,8 @@ class SystemParameters {
     /**
      * @brief Amplitude scale of the `& regen` matrix @p matrix: the value of the parameter
      * its `scale` layer names, or 1.0 when it names none.
-     * @param[in] matrix [const std::string&] TODO
-     * @return [Type::real] TODO
+     * @param[in] matrix [const std::string&] Name of the `& regen` matrix.
+     * @return [Type::real] Amplitude scale applied to the regen noise.
      */
     Type::real regenScale( const std::string& matrix ) const;
 
@@ -484,7 +484,7 @@ class SystemParameters {
      * The halo size and the subgrid layout are excluded from the restore: they are
      * derived by `Solver::initialize()` after the snapshot is taken, so reverting
      * them to the snapshot's zero values would make every kernel read garbage.
-     * @param[in] ResetAll [int flags =] TODO
+     * @param[in] flags [int] Bitwise OR of ResetFlag values selecting what is restored; defaults to ResetAll.
      */
     void resetSimulationState( int flags = ResetAll );
 
@@ -493,8 +493,8 @@ class SystemParameters {
      * Both the namespaced `--envelope <key> ...` spelling and the internal
      * `--<key> ...` spelling used by timeline and snapshot runstrings are accepted.
      * An empty runstring clears the slot.
-     * @param[in] key [const std::string&] TODO
-     * @param[in] runstring [const std::string&] TODO
+     * @param[in] key [const std::string&] Envelope key, without dashes; the slot name.
+     * @param[in] runstring [const std::string&] Envelope runstring, in either the namespaced or the internal spelling; empty clears the slot.
      * @note A no-op when @p runstring is empty.
      */
     void rebuildEnvelope( const std::string& key, const std::string& runstring );
@@ -632,7 +632,7 @@ class SystemParameters {
      * layout would read the wrong buffer and show a 2x2 seam: it is forced to 1x1.
      * Fused and auto execution tile each subgrid internally, so they also default to
      * 1x1 and only warn when a layout was given explicitly.
-     * @throws std::runtime_error TODO
+     * @throws std::runtime_error when the resolved subgrid layout is invalid.
      */
     void calculateAuto();
     /**
@@ -649,7 +649,7 @@ class SystemParameters {
      * Throws rather than exiting: the GUI constructs SystemParameters to validate a
      * Launch runstring while windows are open. Each failure is printed and collected,
      * so the thrown message lists everything that is wrong at once.
-     * @throws std::runtime_error TODO
+     * @throws std::runtime_error when a combination of inputs is impossible; the message lists every problem found.
      * @note `--benchmark kernels` never integrates, so the dt/t_max relation is not
      *       checked in that mode. A `compute cached` slot on a moving envelope is
      *       rewritten to `device`, warning once per offending slot.
@@ -674,62 +674,41 @@ class SystemParameters {
     std::string toRunstring() const;
 
     /**
-     * @brief System parameter plumbing: select the document, fill the store with its declared
-     * defaults, apply the inline `<param> <value>` pairs, then evaluate every `FORMULA(...)` in
-     * declaration order.
+     * @brief Selects the active system document from the last `--system` token, defaulting to
+     * `gpscalar`, and fills the value store with its declared defaults.
      * The last `--system` in argv wins, so an explicit CLI block overrides the one
      * prepended from an imported project.
-     * @param[in] argc [int] TODO
-     * @param[in,out] argv [char**] TODO
-     * @throws std::runtime_error TODO
-     * @note The first formula evaluation runs after calculateAuto(), because a formula may use
-     * the grid built-ins; later ones run after every setSystemValue().
+     * @param[in] argc [int] Number of command-line arguments.
+     * @param[in,out] argv [char**] Command-line arguments scanned for `--system`.
+     * @throws std::runtime_error when `--system` has no value, or the system is unknown, unreadable or not a valid document.
+     * @note Inline `<param> <value>` pairs are applied afterwards by applySystemParameterValues().
      */
     void resolveActiveSystem( int argc, char** argv );
     /**
-     * @brief System parameter plumbing: select the document, fill the store with its declared
-     * defaults, apply the inline `<param> <value>` pairs, then evaluate every `FORMULA(...)` in
-     * declaration order.
-     * The last `--system` in argv wins, so an explicit CLI block overrides the one
-     * prepended from an imported project.
-     *
+     * @brief Applies the inline `<param> <value>` pairs of every `--system` block that names the
+     * active system.
      * A later block overrides an earlier one, so an explicit CLI block beats the
-     * block prepended from an imported project.
-     * @param[in] argc [int] TODO
-     * @param[in,out] argv [char**] TODO
-     * @throws std::runtime_error TODO
-     * @note The first formula evaluation runs after calculateAuto(), because a formula may use
-     * the grid built-ins; later ones run after every setSystemValue().
+     * block prepended from an imported project. Each value is parsed with its declared
+     * unit, validated against the declaration and stored through setSystemValue().
+     * @param[in] argc [int] Number of command-line arguments.
+     * @param[in,out] argv [char**] Command-line arguments scanned for `--system` blocks.
+     * @throws std::runtime_error when a parameter is unknown, derived, missing its value or fails validation.
+     * @note Before the first derived-formula evaluation the values are only stored; the
+     * evaluation runs after calculateAuto(), because a formula may use the grid built-ins.
      */
     void applySystemParameterValues( int argc, char** argv );
     /**
-     * @brief System parameter plumbing: select the document, fill the store with its declared
-     * defaults, apply the inline `<param> <value>` pairs, then evaluate every `FORMULA(...)` in
-     * declaration order.
-     * The last `--system` in argv wins, so an explicit CLI block overrides the one
-     * prepended from an imported project.
-     *
-     * A later block overrides an earlier one, so an explicit CLI block beats the
-     * block prepended from an imported project.
-     * @note The first formula evaluation runs after calculateAuto(), because a formula may use
-     * the grid built-ins; later ones run after every setSystemValue().
+     * @brief Stores the declared default of every non-derived parameter that has no value yet.
+     * @note Derived parameters are filled by evaluateDerivedFormulas().
      */
     void initializeSystemValues();
     /**
-     * @brief System parameter plumbing: select the document, fill the store with its declared
-     * defaults, apply the inline `<param> <value>` pairs, then evaluate every `FORMULA(...)` in
-     * declaration order.
-     * The last `--system` in argv wins, so an explicit CLI block overrides the one
-     * prepended from an imported project.
-     *
-     * A later block overrides an earlier one, so an explicit CLI block beats the
-     * block prepended from an imported project.
-     *
+     * @brief Evaluates every `FORMULA(...)` parameter in declaration order and stores the result.
      * Declaration order is enough: the parser guarantees a formula references only
      * built-ins and earlier parameters, so one pass resolves every value. A complex
      * result for a parameter declared real is an error.
-     * @throws std::runtime_error TODO
-     * @note The first formula evaluation runs after calculateAuto(), because a formula may use
+     * @throws std::runtime_error when a formula cannot be evaluated or yields a complex value for a real parameter.
+     * @note The first evaluation runs after calculateAuto(), because a formula may use
      * the grid built-ins; later ones run after every setSystemValue().
      */
     void evaluateDerivedFormulas();
@@ -740,9 +719,9 @@ class SystemParameters {
      *        std::runtime_error for an unknown identifier.
      * Built-ins (grid geometry, time, constants) are consulted first; the parser
      * rejects a declared parameter that would shadow one.
-     * @param[in] name [const std::string&] TODO
-     * @throws std::runtime_error TODO
-     * @return [ParamValue] TODO
+     * @param[in] name [const std::string&] Identifier to resolve.
+     * @throws std::runtime_error when no built-in scalar or system value has that name.
+     * @return [ParamValue] Current value of the identifier.
      */
     ParamValue resolveIdentifier( const std::string& name ) const;
     /**
@@ -768,8 +747,8 @@ class SystemParameters {
     /**
      * @brief Build the EnvelopeRegistry from the active document: one slot per `& envelope`
      * matrix, each owning an empty Envelope.
-     * @param[in] argc [int] TODO
-     * @param[in,out] argv [char**] TODO
+     * @param[in] argc [int] Number of command-line arguments.
+     * @param[in,out] argv [char**] Command-line arguments; the active document is read from the global system state.
      * @note Called early in init(), before parseEnvelopeSlots() and the `use_*` flags.
      */
     void buildEnvelopeRegistry( int argc, char** argv );
@@ -777,30 +756,30 @@ class SystemParameters {
      * @brief Parse every `--envelope <slot> <envelope arguments...>` block into its slot.
      * Slots are ordered by first appearance so the emitted runstring is
      * deterministic; a `NAME1+NAME2` spec gives every named slot the same block.
-     * @param[in] argc [int] TODO
-     * @param[in,out] argv [char**] TODO
-     * @throws std::runtime_error TODO
+     * @param[in] argc [int] Number of command-line arguments.
+     * @param[in,out] argv [char**] Command-line arguments scanned for `--envelope` blocks.
+     * @throws std::runtime_error when a block names an undeclared slot or an envelope argument is invalid.
      * @note Must run after buildEnvelopeRegistry() and before the `use_*` flags are derived
      * from the declared slots. Throws on an unknown slot name.
      */
     void parseEnvelopeSlots( int argc, char** argv );
     /**
      * @brief Mutable envelope slot by name (nullptr when unknown).
-     * @param[in] name [const std::string&] TODO
-     * @return [Envelope*] TODO
+     * @param[in] name [const std::string&] Envelope slot name.
+     * @return [Envelope*] Matching envelope, or nullptr when unknown.
      */
     Envelope* envelopeSlot( const std::string& name );
     /**
      * @brief Const envelope slot by name (nullptr when unknown).
-     * @param[in] name [const std::string&] TODO
-     * @return [const Envelope*] TODO
+     * @param[in] name [const std::string&] Envelope slot name.
+     * @return [const Envelope*] Matching envelope, or nullptr when unknown.
      */
     const Envelope* envelopeSlot( const std::string& name ) const;
 
     /**
      * @brief Guard result (0/1); 0 when the guard is not declared.
-     * @param[in] name [const std::string&] TODO
-     * @return [int] TODO
+     * @param[in] name [const std::string&] Guard name.
+     * @return [int] 1 when the guard holds, otherwise 0.
      */
     int guardValue( const std::string& name ) const {
         const auto it = guard_defines.find( name );
@@ -808,40 +787,34 @@ class SystemParameters {
     }
     /**
      * @brief Stored value of @p name, or a zero real when the store has none.
-     * @param[in] name [const std::string&] TODO
-     * @return [ParamValue] TODO
+     * @param[in] name [const std::string&] Parameter name.
+     * @return [ParamValue] Stored value, or a real zero.
      * @note Once the system is resolved, setSystemValue() re-evaluates the derived formulas, so
      * a live edit of a base parameter reaches every value derived from it.
      */
     ParamValue systemValue( const std::string& name ) const;
     /**
-     * @brief Stored value of @p name, or a zero real when the store has none.
+     * @brief Stores a value for @p name and re-evaluates the derived formulas.
      * Before the first evaluation the grid built-ins are unresolved, so the value is
      * stored without deriving anything. Afterwards the write is transactional: a
      * value whose derived formulas fail (a division by a new zero turning a real
      * formula complex, say) is rolled back to the previous base and derived values.
-     * @param[in] name [const std::string&] TODO
-     * @param[in] v [const ParamValue&] TODO
-     * @note Once the system is resolved, setSystemValue() re-evaluates the derived formulas, so
-     * a live edit of a base parameter reaches every value derived from it.
+     * @param[in] name [const std::string&] Parameter name.
+     * @param[in] v [const ParamValue&] Value to store; derived parameters are recomputed from it.
+     * @note A rejected value is reported through `print::error` and does not throw. A live edit
+     * of a base parameter reaches every value derived from it.
      */
     void setSystemValue( const std::string& name, const ParamValue& v );
     /**
-     * @brief Stored value of @p name, or a zero real when the store has none.
-     * Before the first evaluation the grid built-ins are unresolved, so the value is
-     * stored without deriving anything. Afterwards the write is transactional: a
-     * value whose derived formulas fail (a division by a new zero turning a real
-     * formula complex, say) is rolled back to the previous base and derived values.
-     * @param[in] name [const std::string&] TODO
-     * @return [bool] TODO
-     * @note Once the system is resolved, setSystemValue() re-evaluates the derived formulas, so
-     * a live edit of a base parameter reaches every value derived from it.
+     * @brief True when the store holds a value for @p name.
+     * @param[in] name [const std::string&] Parameter name.
+     * @return [bool] true when a value is stored.
      */
     bool hasSystemValue( const std::string& name ) const;
 
     /**
      * @brief `--system <name> <param> <value> ...` line for toRunstring().
-     * @return [std::string] TODO
+     * @return [std::string] `--system <name>` followed by every stored non-derived parameter as `<param> <value>`, terminated by a newline.
      */
     std::string toSystemRunstring() const;
 
@@ -850,31 +823,31 @@ class SystemParameters {
      *        section (plus the hardcoded SI table). Safe to call more than once.
      * A declaration is a base unit when `:` precedes `=` on the line; otherwise it
      * is a custom unit of the form `<name> = <factor> <unit-expr>`.
-     * @throws std::runtime_error TODO
+     * @throws std::runtime_error when a unit declaration is malformed or inconsistent.
      */
     void buildUnitSystem();
 
     /**
      * @brief The run's unit table (valid once buildUnitSystem() has run).
-     * @return [const Units::UnitSystem&] TODO
+     * @return [const Units::UnitSystem&] Unit table of the active system.
      */
     const Units::UnitSystem& units() const { return units_; }
 
     /**
      * @brief True once buildUnitSystem() has populated the table.
-     * @return [bool] TODO
+     * @return [bool] true when the table has been built.
      */
     bool unitsReady() const { return units_ready_; }
 
     /**
      * @brief Parse a CLI quantity of dimension @p dim in the active system's base unit,
      * logging any conversion.
-     * @param[in] text [const std::string&] TODO
-     * @param[in] dim [Units::Dim] TODO
-     * @param[in] label [const std::string&] TODO
+     * @param[in] text [const std::string&] CLI text with an optional unit suffix.
+     * @param[in] dim [Units::Dim] Dimension whose base unit the result is expressed in.
+     * @param[in] label [const std::string&] Argument name used in log and error messages.
      * @throws std::runtime_error on an unknown or mismatched unit, so trailing garbage is never
      * silently dropped.
-     * @return [Type::real] TODO
+     * @return [Type::real] Value in the base unit of @p dim.
      */
     Type::real parseQuantityArg( const std::string& text, Units::Dim dim, const std::string& label );
 
@@ -882,20 +855,20 @@ class SystemParameters {
      * @brief Parse a CLI quantity against a declared unit expression, logging any conversion.
      * An unparseable declared unit falls back to a number-only parse: a legacy
      * annotation must never reject an otherwise valid run.
-     * @param[in] text [const std::string&] TODO
-     * @param[in] expectedUnit [const std::string&] TODO
-     * @param[in] label [const std::string&] TODO
-     * @throws std::runtime_error TODO
-     * @return [Type::real] TODO
+     * @param[in] text [const std::string&] CLI text with an optional unit suffix.
+     * @param[in] expectedUnit [const std::string&] Declared unit expression the result is expressed in.
+     * @param[in] label [const std::string&] Argument name used in log and error messages.
+     * @throws std::runtime_error when the text is not a number or its unit is unknown or mismatched.
+     * @return [Type::real] Value in @p expectedUnit.
      */
     Type::real parseQuantityIn( const std::string& text, const std::string& expectedUnit,
                                 const std::string& label );
 
     /**
      * @brief Parse a `ParamValue` for a declared system parameter, honouring its `& unit`.
-     * @param[in] decl [const System::ParameterDecl&] TODO
-     * @param[in] text [const std::string&] TODO
-     * @return [ParamValue] TODO
+     * @param[in] decl [const System::ParameterDecl&] Declaration of the parameter.
+     * @param[in] text [const std::string&] CLI text with an optional unit suffix.
+     * @return [ParamValue] Value converted to the parameter's declared type and unit.
      */
     ParamValue parseSystemParameterValue( const System::ParameterDecl& decl, const std::string& text );
 
@@ -905,7 +878,7 @@ class SystemParameters {
      * adding a flag means adding one entry there. A filter that names a section (or
      * the active system itself) selects that whole section; any other filter selects
      * matching entries. Entries are deduplicated by key and kept in registry order.
-     * @param[in] options [const HelpOptions&] TODO
+     * @param[in] options [const HelpOptions&] What to print and in which format.
      */
     void printHelp( const HelpOptions& options );
     /**
@@ -915,8 +888,8 @@ class SystemParameters {
      * below ranks as info and is suppressed by it, and the closing rule is printed as
      * a result again so the block closes either way. The steady rate uses the steady
      * window only (first output step excluded, reported as preparation).
-     * @param[in] timeit_times [std::map<std::string, std::vector<double>>] TODO
-     * @param[in] timeit_times_total [std::map<std::string, double>] TODO
+     * @param[in] timeit_times [std::map<std::string, std::vector<double>>] Duration in seconds of every timed call, keyed by timer label.
+     * @param[in] timeit_times_total [std::map<std::string, double>] Accumulated time in seconds, keyed by timer label.
      */
     void printSummary( std::map<std::string, std::vector<double>> timeit_times, std::map<std::string, double> timeit_times_total );
     /**

@@ -17,13 +17,13 @@ namespace PHOENIX::Analysis {
 
 namespace {
 
-constexpr double kPi = 3.14159265358979323846264338327950288; ///< TODO
-constexpr double kTwoPi = 2.0 * kPi; ///< TODO
+constexpr double kPi = 3.14159265358979323846264338327950288; ///< Pi.
+constexpr double kTwoPi = 2.0 * kPi; ///< Two pi.
 
 /**
  * @brief Wrap a phase difference into (-pi, pi].
- * @param[in] a [double] TODO
- * @return [double] TODO
+ * @param[in] a [double] Phase difference in radians.
+ * @return [double] Equivalent difference in (-pi, pi].
  */
 inline double wrapPi( double a ) {
     const double r = std::fmod( a + kPi, kTwoPi );
@@ -34,9 +34,9 @@ inline double wrapPi( double a ) {
  * @brief Vortex candidate before transitive clustering.
  */
 struct Candidate {
-    double x = 0.0; ///< TODO
-    double y = 0.0; ///< TODO
-    double amp = 0.0; ///< TODO
+    double x = 0.0; ///< Candidate x position in physical coordinates.
+    double y = 0.0; ///< Candidate y position in physical coordinates.
+    double amp = 0.0; ///< Smallest corner amplitude of the loop that produced the candidate.
 };
 
 }

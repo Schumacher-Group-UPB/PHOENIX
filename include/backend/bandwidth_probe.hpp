@@ -22,9 +22,9 @@ class Dispatcher;
  * solver's matrices. The source is zeroed before timing because an untouched allocation may be
  * mapped lazily and skew the first reps. A probe failure is a warning, not a run-ending error:
  * the benchmark only loses its percentages.
- * @param[in,out] dispatcher [Dispatcher&] TODO
- * @param[in] precision [DSL::PrecisionCeiling] TODO
- * @param[in] block_size [std::uint32_t] TODO
+ * @param[in,out] dispatcher [Dispatcher&] Backend whose streaming-copy kernel is timed.
+ * @param[in] precision [DSL::PrecisionCeiling] Precision ceiling selecting the element type of the probe buffers.
+ * @param[in] block_size [std::uint32_t] Threads per block used for the probe launches.
  * @return [double] Achieved GB/s, or 0.0 when the allocations or the timed sample are unusable.
  * @note Costs a few tens of milliseconds, so call it only when the figure will be used.
  */

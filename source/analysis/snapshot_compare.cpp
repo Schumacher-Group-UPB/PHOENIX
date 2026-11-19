@@ -15,8 +15,8 @@ namespace {
 
 /**
  * @brief Plain modulus of a complex sample, from its squared modulus.
- * @param[in] z [const Type::complex&] TODO
- * @return [double] TODO
+ * @param[in] z [const Type::complex&] Complex sample.
+ * @return [double] |z|.
  */
 inline double modulus( const Type::complex& z ) {
     return std::sqrt( Math::abs2( z ) );

@@ -46,19 +46,19 @@ class OutputAnalysisWorker {
     OutputAnalysisWorker( const OutputAnalysisWorker& ) = delete;
     /**
      * @brief Non-copyable: owns a thread and its queue.
-     * @return [OutputAnalysisWorker&] TODO
+     * @return [OutputAnalysisWorker&] Reference to this worker (deleted).
      */
     OutputAnalysisWorker& operator=( const OutputAnalysisWorker& ) = delete;
 
     /**
      * @brief Installs the compute-and-commit callback; must be set before start().
-     * @param[in] handler [Handler] TODO
+     * @param[in] handler [Handler] Function invoked on the worker thread for each batch.
      */
     void setHandler( Handler handler );
 
     /**
      * @brief Spawns the worker thread, clamping the queue capacity to at least two.
-     * @param[in] capacity [std::size_t] TODO
+     * @param[in] capacity [std::size_t] Maximum number of queued batches; values below two are raised to two.
      */
     void start( std::size_t capacity = 64 );
 
@@ -69,7 +69,7 @@ class OutputAnalysisWorker {
      * both the count and the byte budgets admit the batch. That only happens when the
      * analysis cadence outruns the worker (an O(N^2) track on every iteration); the
      * note is logged once and `dropped()` carries the total.
-     * @param[in] batch [Analysis::AnalysisBatch&&] TODO
+     * @param[in] batch [Analysis::AnalysisBatch&&] Batch moved into the queue.
      * @return [bool] false when no worker is running or stopping. On a full queue the oldest pending
      * batch is coalesced so the solver thread never blocks; an empty batch is accepted and
      * ignored.
@@ -91,28 +91,28 @@ class OutputAnalysisWorker {
 
     /**
      * @brief Whether the worker thread is running.
-     * @return [bool] TODO
+     * @return [bool] true while the worker thread is alive.
      */
     bool running() const {
         return running_;
     }
     /**
      * @brief Batches submitted (empty ones excluded).
-     * @return [std::uint64_t] TODO
+     * @return [std::uint64_t] Total number of batches accepted by submit().
      */
     std::uint64_t submitted() const {
         return submitted_.load( std::memory_order_relaxed );
     }
     /**
      * @brief Batches handled (includes batches dropped at commit).
-     * @return [std::uint64_t] TODO
+     * @return [std::uint64_t] Total number of batches the handler has finished.
      */
     std::uint64_t completed() const {
         return completed_.load( std::memory_order_relaxed );
     }
     /**
      * @brief Batches coalesced because the queue was full.
-     * @return [std::uint64_t] TODO
+     * @return [std::uint64_t] Total number of batches dropped to keep the queue within its bounds.
      */
     std::uint64_t dropped() const {
         return dropped_.load( std::memory_order_relaxed );

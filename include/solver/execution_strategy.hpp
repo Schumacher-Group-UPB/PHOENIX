@@ -26,7 +26,7 @@ class Dispatcher;
 class ExecutionStrategy {
    public:
     /**
-     * @brief TODO
+     * @brief Destroys the strategy.
      */
     virtual ~ExecutionStrategy() = default;
 
@@ -48,7 +48,7 @@ class ExecutionStrategy {
 class GlobalIntermediateStrategy final : public ExecutionStrategy {
    public:
     /**
-     * @brief TODO
+     * @brief Binds the strategy to the dispatcher whose step verbs it calls.
      * @param[in,out] dispatcher [Dispatcher&] The backend dispatcher owning the step verbs.
      */
     explicit GlobalIntermediateStrategy( Dispatcher& dispatcher ) : dispatcher_( dispatcher ) {}
@@ -58,8 +58,8 @@ class GlobalIntermediateStrategy final : public ExecutionStrategy {
      * The dispatcher has already set current_subgrid_. The plan is dispatched once per subgrid while
      * the sequence records; on replay the recorded graph or command buffer runs and this is never
      * reached, so the virtual dispatch costs nothing per iteration.
-     * @param[in] plan [const StepPlan&] TODO
-     * @param[in] variable_time_step [bool] TODO
+     * @param[in] plan [const StepPlan&] Stage sequence to dispatch for the current subgrid.
+     * @param[in] variable_time_step [bool] `true` for the adaptive path with the embedded error estimate.
      */
     void executeStep( const StepPlan& plan, bool variable_time_step ) override;
 
@@ -90,8 +90,8 @@ class FusedTiledStrategy final : public ExecutionStrategy {
      * returns false without launching when no tile fits the shared-memory budget; it caches that
      * verdict on the dispatcher, so the probe and its note run at most once per run and a run never
      * mixes the two paths.
-     * @param[in] plan [const StepPlan&] TODO
-     * @param[in] variable_time_step [bool] TODO
+     * @param[in] plan [const StepPlan&] Stage sequence to dispatch for the current subgrid.
+     * @param[in] variable_time_step [bool] `true` for the adaptive path; an adaptive plan takes the sequential path.
      */
     void executeStep( const StepPlan& plan, bool variable_time_step ) override;
 
@@ -107,7 +107,7 @@ class FusedTiledStrategy final : public ExecutionStrategy {
  * sequential path itself when the scheme is adaptive or no tile fits.
  * @param[in] mode [ExecutionMode] The run's execution mode.
  * @param[in,out] dispatcher [Dispatcher&] The dispatcher the strategy executes against.
- * @throws std::invalid_argument TODO
+ * @throws std::invalid_argument When `mode` is not a known execution mode.
  * @return [std::unique_ptr<ExecutionStrategy>] The constructed strategy.
  */
 std::unique_ptr<ExecutionStrategy> makeExecutionStrategy( ExecutionMode mode, Dispatcher& dispatcher );

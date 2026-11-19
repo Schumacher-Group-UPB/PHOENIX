@@ -31,8 +31,8 @@ using PHOENIX::System::ParameterDecl;
 
 /**
  * @brief True for the config file's bare `" "` line-separator token.
- * @param[in] token [const char*] TODO
- * @return [bool] TODO
+ * @param[in] token [const char*] Command-line token; may be null.
+ * @return [bool] True when @p token is the single-space separator token.
  */
 bool isSeparator( const char* token ) {
     const std::string t( token ? token : "" );
@@ -41,8 +41,8 @@ bool isSeparator( const char* token ) {
 
 /**
  * @brief Parses a declared default into the store's value type.
- * @param[in] d [const ParameterDecl&] TODO
- * @return [ParamValue] TODO
+ * @param[in] d [const ParameterDecl&] Parameter declaration whose `type` and `default_text` are read.
+ * @return [ParamValue] Bool for a Bool type ("true", "1", "yes" or "on", case-insensitive), the text for a String type, otherwise a real parsed with strtod (0 when unparsable).
  */
 ParamValue parseDeclDefault( const ParameterDecl& d ) {
     switch ( d.type.kind ) {
@@ -59,16 +59,16 @@ ParamValue parseDeclDefault( const ParameterDecl& d ) {
 }
 
 /**
- * @brief TODO
- * @param[in] v [const ParamValue&] TODO
- * @return [std::string] TODO
+ * @brief Forward declaration of formatValue(), defined below.
+ * @param[in] v [const ParamValue&] Value to render.
+ * @return [std::string] Text form of @p v as spelled in a runstring.
  */
 std::string formatValue( const ParamValue& v );
 
 /**
  * @brief Checks a value against the declaration's range and allowed set.
- * @param[in] d [const ParameterDecl&] TODO
- * @param[in] v [const ParamValue&] TODO
+ * @param[in] d [const ParameterDecl&] Parameter declaration supplying the range and the allowed set.
+ * @param[in] v [const ParamValue&] Candidate value.
  * @return [std::string] An empty string when valid, else the message to report.
  */
 std::string validateDeclValue( const ParameterDecl& d, const ParamValue& v ) {
@@ -103,8 +103,8 @@ std::string validateDeclValue( const ParameterDecl& d, const ParamValue& v ) {
  * @brief Renders a value the way the runstring and error messages spell it.
  * A complex value is display-only: derived formulas produce them, but they are
  * never emitted to a runstring.
- * @param[in] v [const ParamValue&] TODO
- * @return [std::string] TODO
+ * @param[in] v [const ParamValue&] Value to render.
+ * @return [std::string] Text form of @p v.
  */
 std::string formatValue( const ParamValue& v ) {
     std::ostringstream ss;

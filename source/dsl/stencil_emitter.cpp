@@ -39,7 +39,7 @@ struct Group {
     int dj = 0;              ///< column offset (x), >= 0
     int nx = 0, dx = 1;      ///< x weight numerator / denominator
     int ny = 0, dy = 1;      ///< y weight numerator / denominator
-    Symmetry symmetry = Symmetry::Single; ///< TODO
+    Symmetry symmetry = Symmetry::Single; ///< Layout of the neighbour reads this group sums.
     const char* scalar = nullptr; ///< use this built-in scalar instead of the rational weight
 };
 
@@ -47,17 +47,17 @@ struct Group {
  * @brief One concrete built-in stencil.
  */
 struct Spec {
-    const char* name = ""; ///< TODO
+    const char* name = ""; ///< Full name, e.g. "derivative_stencil_2d_5cell".
     int radius = 1;          ///< max |offset| (halo rings the stencil consumes)
     int order = 2;           ///< formal order of accuracy
     bool mixed = false;      ///< 2D mixed derivative (special emitter)
     bool mixed_dydx = false; ///< mixed derivative grouping (y-then-x)
-    std::vector<Group> groups; ///< TODO
+    std::vector<Group> groups; ///< Coefficient groups of the stencil; empty for mixed derivatives.
 };
 
 /**
  * @brief The built-in stencil table.
- * @return [const std::vector<Spec>&] TODO
+ * @return [const std::vector<Spec>&] Table of every concrete built-in stencil.
  */
 const std::vector<Spec>& baseSpecs() {
     static const std::vector<Spec> specs = {
@@ -140,8 +140,8 @@ const std::vector<Spec>& baseSpecs() {
 
 /**
  * @brief Finds the built-in spec called @p name, or null.
- * @param[in] name [const std::string&] TODO
- * @return [const Spec*] TODO
+ * @param[in] name [const std::string&] Concrete stencil name.
+ * @return [const Spec*] Matching entry, or null when @p name is not a concrete built-in.
  */
 const Spec* findBase( const std::string& name ) {
     for ( const Spec& s : baseSpecs() )
@@ -151,9 +151,9 @@ const Spec* findBase( const std::string& name ) {
 
 /**
  * @brief Canonicalises a Hamiltonian selector.
- * @param[in] selector [const std::string&] TODO
- * @throws std::runtime_error TODO
- * @return [std::string] TODO
+ * @param[in] selector [const std::string&] Selector spelling to canonicalise.
+ * @throws std::runtime_error When @p selector is not a recognised Hamiltonian selector.
+ * @return [std::string] "5cell", "9cell" or "9cell4th".
  */
 std::string canonicalSelectorOrThrow( const std::string& selector ) {
     const std::string c = canonicalHamiltonianStencil( selector );
@@ -165,8 +165,8 @@ std::string canonicalSelectorOrThrow( const std::string& selector ) {
 
 /**
  * @brief The base-name suffix for a canonical @p selector.
- * @param[in] selector [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] selector [const std::string&] Canonical selector.
+ * @return [std::string] "_5cell", "_9cell" or "_9cell_4th".
  */
 std::string baseSuffix( const std::string& selector ) {
     if ( selector == "5cell" ) return "_5cell";
@@ -178,13 +178,13 @@ std::string baseSuffix( const std::string& selector ) {
  * @brief The spec a call name resolves to, plus whether it carries a prefactor.
  */
 struct Resolved {
-    const Spec* spec = nullptr; ///< TODO
-    bool hamiltonian = false; ///< TODO
+    const Spec* spec = nullptr; ///< Resolved stencil, or null when the name is not a built-in.
+    bool hamiltonian = false; ///< True when the call takes a trailing prefactor argument (`hamilton_2d*` names).
 };
 
 /**
  * @brief Resolves a call name to a base spec.
- * @param[in] name [const std::string&] TODO
+ * @param[in] name [const std::string&] Call name.
  * @param[in] selector [const std::string&] Runtime selection of the 2D Laplacian variant.
  * @return [Resolved] The spec and whether the call carries the Hamiltonian prefactor.
  * @note `hamilton_2d` and `hamiltonian_2d` are generic and expand through @p selector;
@@ -221,10 +221,10 @@ Resolved resolveSpec( const std::string& name, const std::string& selector ) {
 
 /**
  * @brief One coefficient term: `n/d * name`.
- * @param[in] n [int] TODO
- * @param[in] d [int] TODO
- * @param[in] name [const char*] TODO
- * @return [std::string] TODO
+ * @param[in] n [int] Numerator.
+ * @param[in] d [int] Denominator.
+ * @param[in] name [const char*] Name of the scalar the ratio multiplies.
+ * @return [std::string] Slang term, or an empty string when @p n is zero.
  */
 std::string rationalTerm( int n, int d, const char* name ) {
     if ( n == 0 ) return {};
@@ -241,9 +241,9 @@ std::string rationalTerm( int n, int d, const char* name ) {
 
 /**
  * @brief Weight expression for a group; adds the scalars it reads to @p scalars.
- * @param[in] g [const Group&] TODO
- * @param[in,out] scalars [std::set<std::string>&] TODO
- * @return [std::string] TODO
+ * @param[in] g [const Group&] Group whose weight is built.
+ * @param[in,out] scalars [std::set<std::string>&] Receives the names of the built-in scalars the expression reads.
+ * @return [std::string] Slang weight expression.
  */
 std::string weightExpr( const Group& g, std::set<std::string>& scalars ) {
     if ( g.scalar ) {
@@ -262,8 +262,8 @@ std::string weightExpr( const Group& g, std::set<std::string>& scalars ) {
 
 /**
  * @brief ` + <k> * row_stride` / ` - <k> * row_stride` / "" for k == 0.
- * @param[in] di [int] TODO
- * @return [std::string] TODO
+ * @param[in] di [int] Row offset in rows; the sign selects the operator.
+ * @return [std::string] Text to append to an index, empty when @p di is zero.
  */
 std::string rowOffset( int di ) {
     if ( di == 0 ) return {};
@@ -274,8 +274,8 @@ std::string rowOffset( int di ) {
 
 /**
  * @brief ` + <k>` / ` - <k>` / "" for k == 0.
- * @param[in] dj [int] TODO
- * @return [std::string] TODO
+ * @param[in] dj [int] Column offset.
+ * @return [std::string] Text to append to an index, empty when @p dj is zero.
  */
 std::string colOffset( int dj ) {
     if ( dj == 0 ) return {};
@@ -284,11 +284,11 @@ std::string colOffset( int dj ) {
 
 /**
  * @brief One indexed cell read: `buf[idx + row offset + column offset]`.
- * @param[in] buf [const std::string&] TODO
- * @param[in] idx [const std::string&] TODO
- * @param[in] di [int] TODO
- * @param[in] dj [int] TODO
- * @return [std::string] TODO
+ * @param[in] buf [const std::string&] Buffer name.
+ * @param[in] idx [const std::string&] Centre index expression.
+ * @param[in] di [int] Row offset.
+ * @param[in] dj [int] Column offset.
+ * @return [std::string] Slang read expression.
  */
 std::string cell( const std::string& buf, const std::string& idx, int di, int dj ) {
     return buf + "[" + idx + rowOffset( di ) + colOffset( dj ) + "]";
@@ -296,10 +296,10 @@ std::string cell( const std::string& buf, const std::string& idx, int di, int dj
 
 /**
  * @brief The neighbour expression a group multiplies by its weight.
- * @param[in] buf [const std::string&] TODO
- * @param[in] idx [const std::string&] TODO
- * @param[in] g [const Group&] TODO
- * @return [std::string] TODO
+ * @param[in] buf [const std::string&] Buffer name.
+ * @param[in] idx [const std::string&] Centre index expression.
+ * @param[in] g [const Group&] Group describing the neighbour pattern.
+ * @return [std::string] Slang expression, summing mirrored neighbours with cadd for paired and quad groups.
  */
 std::string neighbourExpr( const std::string& buf, const std::string& idx, const Group& g ) {
     switch ( g.symmetry ) {
@@ -318,11 +318,11 @@ std::string neighbourExpr( const std::string& buf, const std::string& idx, const
 
 /**
  * @brief The 2D Laplacian expression for a concrete spec.
- * @param[in] spec [const Spec&] TODO
- * @param[in] buf [const std::string&] TODO
- * @param[in] idx [const std::string&] TODO
- * @param[in,out] scalars [std::set<std::string>&] TODO
- * @return [std::string] TODO
+ * @param[in] spec [const Spec&] Concrete Laplacian stencil.
+ * @param[in] buf [const std::string&] Buffer name.
+ * @param[in] idx [const std::string&] Centre index expression.
+ * @param[in,out] scalars [std::set<std::string>&] Receives the built-in scalars the expression reads.
+ * @return [std::string] Slang expression summing every group's weighted neighbours.
  */
 std::string laplacianExpr( const Spec& spec, const std::string& buf, const std::string& idx,
                            std::set<std::string>& scalars ) {
@@ -337,11 +337,11 @@ std::string laplacianExpr( const Spec& spec, const std::string& buf, const std::
 
 /**
  * @brief The mixed-derivative expression; adds dx/dy to @p scalars.
- * @param[in] spec [const Spec&] TODO
- * @param[in] buf [const std::string&] TODO
- * @param[in] idx [const std::string&] TODO
- * @param[in,out] scalars [std::set<std::string>&] TODO
- * @return [std::string] TODO
+ * @param[in] spec [const Spec&] Mixed-derivative stencil; mixed_dydx selects the sign pattern.
+ * @param[in] buf [const std::string&] Buffer name.
+ * @param[in] idx [const std::string&] Centre index expression.
+ * @param[in,out] scalars [std::set<std::string>&] Receives "dx" and "dy".
+ * @return [std::string] Slang expression for the four-corner difference divided by 4·dx·dy.
  */
 std::string mixedExpr( const Spec& spec, const std::string& buf, const std::string& idx,
                        std::set<std::string>& scalars ) {
@@ -361,8 +361,8 @@ std::string mixedExpr( const Spec& spec, const std::string& buf, const std::stri
 
 /**
  * @brief Splits a call's argument list on top-level commas.
- * @param[in] inside [const std::string&] TODO
- * @return [std::vector<std::string>] TODO
+ * @param[in] inside [const std::string&] Text between a call's parentheses.
+ * @return [std::vector<std::string>] Trimmed arguments; commas inside parentheses, brackets, braces or quotes do not split, and a trailing empty argument is dropped.
  */
 std::vector<std::string> splitArguments( const std::string& inside ) {
     std::vector<std::string> out;
@@ -398,12 +398,12 @@ std::vector<std::string> splitArguments( const std::string& inside ) {
 template <typename F>
 /**
  * @brief Walks @p body, calling @p onCall for every built-in stencil call.
- * @tparam F TODO
- * @param[in] body [const std::string&] TODO
- * @param[in] selector [const std::string&] TODO
+ * @tparam F Callback type invoked per call.
+ * @param[in] body [const std::string&] Body to scan.
+ * @param[in] selector [const std::string&] Selector resolving the generic 2D Laplacian names.
  * @param[in] onCall [F&&] Receives the call name, its resolved spec and its trimmed arguments,
  *        and returns the replacement expression; empty leaves the call untouched.
- * @return [std::string] TODO
+ * @return [std::string] Body with each call replaced by the non-empty callback result.
  * @note Comments, string and char literals and `.member` accesses are skipped, the same
  *       rule rewriteKernelAccessors() follows.
  */
@@ -475,11 +475,11 @@ std::string scanBody( const std::string& body, const std::string& selector, F&& 
 
 /**
  * @brief Requires exactly @p want arguments.
- * @param[in] name [const std::string&] TODO
- * @param[in] args [const std::vector<std::string>&] TODO
- * @param[in] want [std::size_t] TODO
+ * @param[in] name [const std::string&] Call name used in the error message.
+ * @param[in] args [const std::vector<std::string>&] Parsed call arguments.
+ * @param[in] want [std::size_t] Required argument count.
  * @param[in] signature [const char*] The expected call shape, quoted in the error.
- * @throws std::runtime_error TODO
+ * @throws std::runtime_error When the argument count differs from @p want.
  */
 void requireArity( const std::string& name, const std::vector<std::string>& args, std::size_t want,
                    const char* signature ) {
@@ -490,9 +490,9 @@ void requireArity( const std::string& name, const std::vector<std::string>& args
 
 /**
  * @brief Requires a buffer name followed by a non-empty index argument.
- * @param[in] name [const std::string&] TODO
- * @param[in] args [const std::vector<std::string>&] TODO
- * @throws std::runtime_error TODO
+ * @param[in] name [const std::string&] Call name used in the error message.
+ * @param[in] args [const std::vector<std::string>&] Parsed call arguments.
+ * @throws std::runtime_error When the first argument is not an identifier or the index argument is missing or empty.
  */
 void requireBufferAndIndex( const std::string& name, const std::vector<std::string>& args ) {
     if ( args.empty() || !Str::isIdentifier( args[0] ) )

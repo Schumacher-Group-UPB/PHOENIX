@@ -28,7 +28,7 @@ namespace {
 constexpr sf::Color kGuestBackground( 13, 13, 20 ); ///< The main window's clear colour, reused so a capture sits on the same background rather than on stale texture data.
 
 constexpr unsigned kCanvasW = 2200; ///< Fixed offscreen canvas size. ImGui clamps every window to the display size, so a window can never exceed the canvas and the crop in captureWindow() always succeeds; the window is pinned to (0,0) so the empty margin falls away.
-constexpr unsigned kCanvasH = 1600; ///< TODO
+constexpr unsigned kCanvasH = 1600; ///< Fixed offscreen canvas height in pixels; see kCanvasW.
 
 }
 

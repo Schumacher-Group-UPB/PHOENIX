@@ -18,8 +18,8 @@ namespace {
 
 /**
  * @brief Rank of @p c on the same scale as the precision ranks.
- * @param[in] c [PrecisionCeiling] TODO
- * @return [int] TODO
+ * @param[in] c [PrecisionCeiling] Precision ceiling.
+ * @return [int] 0 for FP16, 1 for FP32, 2 for FP64.
  */
 int ceilingRank( PrecisionCeiling c ) {
     switch ( c ) {
@@ -32,8 +32,8 @@ int ceilingRank( PrecisionCeiling c ) {
 
 /**
  * @brief True for the two integer types, which the fp ceiling never vetoes.
- * @param[in] t [VectorType] TODO
- * @return [bool] TODO
+ * @param[in] t [VectorType] Catalog type.
+ * @return [bool] True for Int32 and Int64.
  */
 bool isInt( VectorType t ) { return t == VectorType::Int32 || t == VectorType::Int64; }
 
@@ -42,9 +42,9 @@ bool isInt( VectorType t ) { return t == VectorType::Int32 || t == VectorType::I
  * The scanner skips comments, string literals and `.`-member accesses, so only whole
  * identifiers outside those contexts are replaced; a baked scalar is left as written
  * because its name resolves through a `#define`.
- * @param[in] body [const std::string&] TODO
- * @param[in] scalars [const std::unordered_map<std::string, Binding>&] TODO
- * @return [std::string] TODO
+ * @param[in] body [const std::string&] Kernel body text.
+ * @param[in] scalars [const std::unordered_map<std::string, Binding>&] Scalar bindings keyed by declared name.
+ * @return [std::string] Body with unbaked scalar names replaced by their arguments accesses.
  */
 std::string rewriteBody( const std::string& body,
                          const std::unordered_map<std::string, Binding>& scalars ) {
@@ -138,8 +138,8 @@ namespace {
 
 /**
  * @brief True when @p s is one numeric literal: sign, digits, optional exponent and suffix.
- * @param[in] s [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] s [const std::string&] Candidate literal text.
+ * @return [bool] True when @p s is a decimal or hexadecimal literal with an optional exponent and f, h or lf suffix.
  */
 bool isNumberLiteral( const std::string& s ) {
     if ( s.empty() ) return false;

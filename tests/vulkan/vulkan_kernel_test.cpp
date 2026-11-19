@@ -32,13 +32,21 @@ namespace {
 
 int failures = 0;
 
-/** @brief Records one check and counts a failure. */
+/**
+ * @brief Records one check and counts a failure.
+ * @param[in] condition [bool] Expectation result; false is counted as a failure.
+ * @param[in] what [const std::string&] Description of the expectation or call, reported on failure.
+ */
 void check( bool condition, const std::string& what ) {
     std::cout << ( condition ? "  PASS  " : "  FAIL  " ) << what << std::endl;
     if ( !condition ) failures++;
 }
 
-/** @brief Strips the quotes a compile definition carries. */
+/**
+ * @brief Strips the quotes a compile definition carries.
+ * @param[in] s [std::string] String possibly wrapped in quotes.
+  * @return [std::string] @p s without its surrounding quotes.
+ */
 std::string unquote( std::string s ) {
     if ( s.size() >= 2 && s.front() == '"' && s.back() == '"' ) s = s.substr( 1, s.size() - 2 );
     return s;
@@ -46,8 +54,8 @@ std::string unquote( std::string s ) {
 
 /**
  * @brief Builds a quiet toolchain rooted at the test scratch directory.
- * @par Implementation
  * The prelude is baked into the emitted source, so @c prelude_dir stays unset.
+  * @return [PHOENIX::DSL::JitToolchain] The populated toolchain.
  */
 PHOENIX::DSL::JitToolchain makeToolchain() {
     PHOENIX::DSL::JitToolchain t;
@@ -79,7 +87,13 @@ struct DeviceVector {
     std::size_t count = 0;
 };
 
-/** @brief Builds the KernelArgList the launch path consumes, resolving bindings by name. */
+/**
+ * @brief Builds the KernelArgList the launch path consumes, resolving bindings by name.
+ * @param[in] meta [const PHOENIX::DSL::DslKernel&] Emitted kernel whose bindings are resolved.
+ * @param[in] matrices [const std::map<std::string, PHOENIX::DSL::SlangBuffer>&] Matrix buffers by binding name.
+ * @param[in] vectors [const std::map<PHOENIX::DSL::VectorType, PHOENIX::DSL::SlangBuffer>&] Argument-vector buffers by element type.
+  * @return [PHOENIX::DSL::KernelArgList] The launch argument list.
+ */
 PHOENIX::DSL::KernelArgList makeArgs( const PHOENIX::DSL::DslKernel& meta,
                                       const std::map<std::string, PHOENIX::DSL::SlangBuffer>& matrices,
                                       const std::map<PHOENIX::DSL::VectorType, PHOENIX::DSL::SlangBuffer>& vectors ) {
@@ -101,7 +115,10 @@ PHOENIX::DSL::KernelArgList makeArgs( const PHOENIX::DSL::DslKernel& meta,
 
 }
 
-/** @brief Runs a scalar and a pointer-array kernel from DSL source to dispatch. */
+/**
+ * @brief Runs a scalar and a pointer-array kernel from DSL source to dispatch.
+ * @return [int] 0 when every check passed, 1 otherwise.
+ */
 int main() {
     if ( PHOENIX::VK::selectDevice() < 0 ) {
         std::cout << "no Vulkan device available — nothing to test" << std::endl;

@@ -15,8 +15,8 @@ namespace {
 
 /**
  * @brief Slang parameter spelling for a structured-buffer matrix binding.
- * @param[in] m [const Binding&] TODO
- * @return [std::string] TODO
+ * @param[in] m [const Binding&] Matrix binding.
+ * @return [std::string] `[RW]StructuredBuffer<T> name`.
  */
 std::string bufferParam( const Binding& m ) {
     return std::string( m.readwrite ? "RWStructuredBuffer<" : "StructuredBuffer<" )
@@ -25,8 +25,8 @@ std::string bufferParam( const Binding& m ) {
 
 /**
  * @brief Slang type of a structured-buffer matrix binding.
- * @param[in] m [const Binding&] TODO
- * @return [std::string] TODO
+ * @param[in] m [const Binding&] Matrix binding.
+ * @return [std::string] `[RW]StructuredBuffer<T>`.
  */
 std::string bufferParamSlangType( const Binding& m ) {
     return std::string( m.readwrite ? "RWStructuredBuffer<" : "StructuredBuffer<" )
@@ -35,8 +35,8 @@ std::string bufferParamSlangType( const Binding& m ) {
 
 /**
  * @brief Slang parameter spelling for a per-subgrid pointer array.
- * @param[in] m [const Binding&] TODO
- * @return [std::string] TODO
+ * @param[in] m [const Binding&] Pointer-array binding.
+ * @return [std::string] `Ptr<Ptr<T>> name`.
  * @note Always readwrite, because the halo kernels write through it.
  */
 std::string pointerArrayParam( const Binding& m ) {
@@ -45,8 +45,8 @@ std::string pointerArrayParam( const Binding& m ) {
 
 /**
  * @brief Slang type of a per-subgrid pointer array.
- * @param[in] m [const Binding&] TODO
- * @return [std::string] TODO
+ * @param[in] m [const Binding&] Pointer-array binding.
+ * @return [std::string] `Ptr<Ptr<T>>`.
  */
 std::string pointerArraySlangType( const Binding& m ) {
     return std::string( "Ptr<Ptr<" ) + slangElementType( m.selected ) + ">>";
@@ -121,9 +121,9 @@ const char* kFusedPrologue = R"SLANG(
 
 /**
  * @brief Selects the prologue for @p kind and @p elements_per_thread.
- * @param[in] kind [SkeletonKind] TODO
- * @param[in] elements_per_thread [int] TODO
- * @return [const char*] TODO
+ * @param[in] kind [SkeletonKind] Addressing prologue shape.
+ * @param[in] elements_per_thread [int] Elements per thread; above 1 selects the vectorized prologue for Subgrid kernels.
+ * @return [const char*] Prologue text for @p kind.
  */
 const char* prologueFor( SkeletonKind kind, int elements_per_thread ) {
     if ( kind == SkeletonKind::Fused ) return kFusedPrologue;

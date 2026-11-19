@@ -24,9 +24,9 @@ namespace PHOENIX {
  * DeviceMatrix buffers are allocated at.
  *
  * Complex family: Complex64 under FP64, else Complex32. Real family: Float64 / Float32 / Float16.
- * @param[in] complex_family [bool] TODO
- * @param[in] ceiling [DSL::PrecisionCeiling] TODO
- * @return [DSL::VectorType] TODO
+ * @param[in] complex_family [bool] `true` for the complex family, `false` for the real family.
+ * @param[in] ceiling [DSL::PrecisionCeiling] Runtime device-precision ceiling.
+ * @return [DSL::VectorType] Complex64 or Complex32 for the complex family; Float64, Float32 or Float16 for the real family.
  */
 inline DSL::VectorType deviceElemFor( bool complex_family, DSL::PrecisionCeiling ceiling ) {
     if ( complex_family )
@@ -66,9 +66,9 @@ struct MatrixContainer {
         TaggedDeviceBuffer* fft_mask = nullptr; ///< filter mask buffer (null when no mask)
 
         DeviceMatrix<Type::complex>* current = nullptr; ///< Current/buffer/k-stage storage and the initial-condition host vector.
-        DeviceMatrix<Type::complex>* buffer = nullptr; ///< TODO
-        DeviceMatrix<Type::complex>* kstage = nullptr; ///< TODO
-        Type::host_vector<Type::complex>* initial = nullptr; ///< TODO
+        DeviceMatrix<Type::complex>* buffer = nullptr; ///< Stage buffer matrix used as the scratch state of the integrator.
+        DeviceMatrix<Type::complex>* kstage = nullptr; ///< Matrix holding the K stages of the scheme.
+        Type::host_vector<Type::complex>* initial = nullptr; ///< Host vector holding the component's initial condition.
 
         /**
          * @brief The matrix for the requested buffer role.
@@ -93,14 +93,14 @@ struct MatrixContainer {
      * @brief One regen noise field: its per-subgrid grid matrix and full-grid staging.
      */
     struct RegenField {
-        std::string name; ///< TODO
-        DeviceMatrix<Type::complex>* grid = nullptr; ///< TODO
-        DeviceMatrix<Type::complex>* full = nullptr; ///< TODO
+        std::string name; ///< Declared matrix name of the noise field.
+        DeviceMatrix<Type::complex>* grid = nullptr; ///< Per-subgrid matrix the noise is generated into.
+        DeviceMatrix<Type::complex>* full = nullptr; ///< Full-grid staging matrix the noise is generated into before it is scattered.
     };
 
     std::vector<StateComponent> state_components_; ///< The ordered declared state components. Empty until constructAll() runs.
     /**
-     * @brief TODO
+     * @brief Ordered declared state components.
      * @return [const std::vector<StateComponent>&] the ordered declared state components.
      */
     const std::vector<StateComponent>& components() const { return state_components_; }
@@ -127,12 +127,12 @@ struct MatrixContainer {
     }
 
     /**
-     * @brief TODO
+     * @brief The active system's matrix registry.
      * @return [const PHOENIX::System::MatrixRegistry&] the active system's matrix registry.
      */
     const PHOENIX::System::MatrixRegistry& registry() const { return registry_; }
     /**
-     * @brief TODO
+     * @brief Indices of the declared `state` matrices, in order.
      * @return [std::vector<int>] ordered indices of the declared `state` matrices.
      */
     std::vector<int> stateComponents() const { return registry_.stateComponents(); }
@@ -196,8 +196,8 @@ struct MatrixContainer {
     }
 
     /**
-     * @brief TODO
-     * @param[in] raw [const std::string&] TODO
+     * @brief Looks up a declared slot by name or output name.
+     * @param[in] raw [const std::string&] Slot name or on-disk output name.
      * @return [const PHOENIX::System::MatrixSlot*] the declared slot whose name or output name is `raw`, or nullptr.
      */
     const PHOENIX::System::MatrixSlot* slotByName( const std::string& raw ) const {
@@ -208,13 +208,13 @@ struct MatrixContainer {
     }
 
     /**
-     * @brief TODO
+     * @brief Active regen noise fields.
      * @return [const std::vector<RegenField>&] every active regen noise field, for the solver's regenerate path.
      */
     const std::vector<RegenField>& regenFields() const { return regen_fields_; }
     /**
-     * @brief TODO
-     * @param[in] name [const std::string&] TODO
+     * @brief Looks up an active regen field by name.
+     * @param[in] name [const std::string&] Declared name of the regen field.
      * @return [const RegenField*] the active regen field named `name`, or nullptr when inactive/absent.
      */
     const RegenField* regenField( const std::string& name ) const {
@@ -223,7 +223,7 @@ struct MatrixContainer {
         return nullptr;
     }
     /**
-     * @brief TODO
+     * @brief Active envelope bindings for the launch path.
      * @return [const std::vector<EnvelopeBinding>&] the active envelope bindings (hot launch path).
      */
     const std::vector<EnvelopeBinding>& envelopeBindings() const { return envelope_bindings_; }
@@ -239,7 +239,7 @@ struct MatrixContainer {
     MatrixContainer( const MatrixContainer& ) = delete;
     /**
      * @brief Non-copyable: owns device allocations.
-     * @return [MatrixContainer&] TODO
+     * @return [MatrixContainer&] `*this`; deleted.
      */
     MatrixContainer& operator=( const MatrixContainer& ) = delete;
     /**
@@ -248,7 +248,7 @@ struct MatrixContainer {
     MatrixContainer( MatrixContainer&& ) = default;
     /**
      * @brief Move-only: transfers ownership of the device allocations.
-     * @return [MatrixContainer&] TODO
+     * @return [MatrixContainer&] `*this`.
      */
     MatrixContainer& operator=( MatrixContainer&& ) = default;
     /**
@@ -392,9 +392,9 @@ struct MatrixContainer {
     int N_c_ = 0, N_r_ = 0, subgrids_columns_ = 1, subgrids_rows_ = 1, halo_size_ = 0, k_max_ = 1; ///< Geometry, cached for on-demand allocation.
     bool use_fft_ = false; ///< True when FFT buffers are allocated this run.
     DSL::VectorType complex_elem_ = DSL::VectorType::Complex32; ///< Cached device element types / persistence.
-    DSL::VectorType real_elem_ = DSL::VectorType::Float32; ///< TODO
-    BufferPersistence display_ = BufferPersistence::PersistentDevice; ///< TODO
-    BufferPersistence compute_ = BufferPersistence::PersistentDevice; ///< TODO
+    DSL::VectorType real_elem_ = DSL::VectorType::Float32; ///< Cached device element type of the real family.
+    BufferPersistence display_ = BufferPersistence::PersistentDevice; ///< Persistence of full-grid display matrices.
+    BufferPersistence compute_ = BufferPersistence::PersistentDevice; ///< Persistence of compute (per-subgrid) matrices.
 
     std::map<std::string, PHOENIX::DeviceMatrix<Type::complex>> complex_mats_; ///< Named grid storage (complex family). Keyed by declared name.
     std::map<std::string, PHOENIX::DeviceMatrix<Type::real>> real_mats_; ///< Named grid storage (real family). Keyed by declared name.
@@ -407,33 +407,33 @@ struct MatrixContainer {
     PHOENIX::DeviceMatrix<Type::real> rk_error; ///< Adaptive-step error estimate (solver-internal scratch).
 
     TaggedDeviceBuffer halo_map; ///< The halo map handed to the DSL kernel as a binding. @note It must be allocated by the active backend; `halo_map_host` keeps the host copy, whose size the host side needs.
-    std::vector<int> halo_map_host; ///< TODO
+    std::vector<int> halo_map_host; ///< Host copy of the halo map; its size is what the host side needs.
 
     PHOENIX::System::MatrixRegistry registry_; ///< Description of what the active system owns, built in constructAll().
 
     /**
      * @brief Construct a complex grid matrix at the cached geometry.
-     * @param[in,out] m [PHOENIX::DeviceMatrix<Type::complex>&] TODO
-     * @param[in] name [const std::string&] TODO
-     * @param[in] groups [Type::uint32] TODO
-     * @param[in] p [BufferPersistence] TODO
+     * @param[in,out] m [PHOENIX::DeviceMatrix<Type::complex>&] Matrix to construct.
+     * @param[in] name [const std::string&] Declared matrix name.
+     * @param[in] groups [Type::uint32] Number of chained groups (envelope groups) allocated in the matrix.
+     * @param[in] p [BufferPersistence] Buffer persistence of the allocation.
      */
     void constructComplexAt( PHOENIX::DeviceMatrix<Type::complex>& m, const std::string& name, Type::uint32 groups, BufferPersistence p ) {
         m.construct( *dispatcher_, N_r_, N_c_, subgrids_columns_, subgrids_rows_, halo_size_, complex_elem_, name, groups, p );
     }
     /**
      * @brief Construct a real grid matrix at the cached geometry.
-     * @param[in,out] m [PHOENIX::DeviceMatrix<Type::real>&] TODO
-     * @param[in] name [const std::string&] TODO
-     * @param[in] groups [Type::uint32] TODO
-     * @param[in] p [BufferPersistence] TODO
+     * @param[in,out] m [PHOENIX::DeviceMatrix<Type::real>&] Matrix to construct.
+     * @param[in] name [const std::string&] Declared matrix name.
+     * @param[in] groups [Type::uint32] Number of chained groups (envelope groups) allocated in the matrix.
+     * @param[in] p [BufferPersistence] Buffer persistence of the allocation.
      */
     void constructRealAt( PHOENIX::DeviceMatrix<Type::real>& m, const std::string& name, Type::uint32 groups, BufferPersistence p ) {
         m.construct( *dispatcher_, N_r_, N_c_, subgrids_columns_, subgrids_rows_, halo_size_, real_elem_, name, groups, p );
     }
     /**
      * @brief Construct a full-grid (1x1, halo-0) display matrix.
-     * @param[in] name [const std::string&] TODO
+     * @param[in] name [const std::string&] Declared matrix name; replaces any existing complex matrix of that name.
      */
     void constructDisplayComplex( const std::string& name ) {
         auto& m = complex_mats_[name];
@@ -442,7 +442,7 @@ struct MatrixContainer {
     }
     /**
      * @brief Construct a full-grid (1x1, halo-0) display matrix.
-     * @param[in] name [const std::string&] TODO
+     * @param[in] name [const std::string&] Declared matrix name; replaces any existing real matrix of that name.
      */
     void constructDisplayReal( const std::string& name ) {
         auto& m = real_mats_[name];
@@ -452,11 +452,11 @@ struct MatrixContainer {
 
     /**
      * @brief Append a state component for `name` after its storage exists.
-     * @param[in] name [const std::string&] TODO
-     * @param[in,out] cur [PHOENIX::DeviceMatrix<Type::complex>&] TODO
-     * @param[in,out] buf [PHOENIX::DeviceMatrix<Type::complex>&] TODO
-     * @param[in,out] k [PHOENIX::DeviceMatrix<Type::complex>&] TODO
-     * @param[in,out] init [PHOENIX::Type::host_vector<Type::complex>&] TODO
+     * @param[in] name [const std::string&] Declared state component name.
+     * @param[in,out] cur [PHOENIX::DeviceMatrix<Type::complex>&] Current-state matrix of the component.
+     * @param[in,out] buf [PHOENIX::DeviceMatrix<Type::complex>&] Stage buffer matrix of the component.
+     * @param[in,out] k [PHOENIX::DeviceMatrix<Type::complex>&] K-stage matrix of the component.
+     * @param[in,out] init [PHOENIX::Type::host_vector<Type::complex>&] Host vector holding the component's initial condition.
      */
     void addComponent( const std::string& name, PHOENIX::DeviceMatrix<Type::complex>& cur,
                        PHOENIX::DeviceMatrix<Type::complex>& buf, PHOENIX::DeviceMatrix<Type::complex>& k,
@@ -551,8 +551,8 @@ struct MatrixContainer {
 
     /**
      * @brief Allocate `slot` if missing, or if a grid matrix's group count differs; no-op otherwise.
-     * @param[in] slot [const PHOENIX::System::MatrixSlot&] TODO
-     * @param[in] groups [int] TODO
+     * @param[in] slot [const PHOENIX::System::MatrixSlot&] Declared slot to allocate.
+     * @param[in] groups [int] Required number of chained groups.
      * @return [bool] true when new storage was allocated.
      */
     bool ensureSlot( const PHOENIX::System::MatrixSlot& slot, int groups ) {

@@ -52,7 +52,7 @@ struct FusedOptions {
     PrecisionCeiling ceiling = PrecisionCeiling::FP64; ///< run precision ceiling
 
     std::vector<VectorType> complex_types = { VectorType::Complex64, VectorType::Complex32 }; ///< Type unions for the state tiles and the real scalars.
-    std::vector<VectorType> real_types = { VectorType::Float64, VectorType::Float32 }; ///< TODO
+    std::vector<VectorType> real_types = { VectorType::Float64, VectorType::Float32 }; ///< Type union for the real scalars (highest first).
 
     long long max_shared_bytes = 48 * 1024; ///< Static `groupshared` budget; `FusedGeometry::fits` reports against it.
 };
@@ -96,8 +96,8 @@ struct FusedSpec {
  * `halo >= stages * stencil_radius` or the first stage already reads outside the loaded
  * tile. The write region is the tile interior — the intersection of all K stages, and
  * never smaller than the tile's own halo.
- * @param[in] opts [const FusedOptions&] TODO
- * @throws std::runtime_error TODO
+ * @param[in] opts [const FusedOptions&] Physics body, step plan, components, tile geometry and flags.
+ * @throws std::runtime_error When the options are inconsistent or the plan cannot be inlined.
  * @return [FusedSpec] The generated source and the geometry the caller bakes into the
  *         `EmitConfig` (`kind = Fused`, the `fused_*` fields and `geometry`).
  */

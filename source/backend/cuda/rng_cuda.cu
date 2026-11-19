@@ -19,10 +19,10 @@ namespace {
 
 /**
  * @brief Seeds one element of the cuRAND state array.
- * @param[in] i [int] TODO
- * @param[in] seed [Type::uint32] TODO
- * @param[in,out] state [curandState*] TODO
- * @param[in] N [const Type::uint32] TODO
+ * @param[in] i [int] Ignored on entry; overwritten with the global thread index.
+ * @param[in] seed [Type::uint32] Seed shared by every element.
+ * @param[in,out] state [curandState*] Device array of N states to initialise.
+ * @param[in] N [const Type::uint32] Number of states.
  */
 PHOENIX_GLOBAL void initialize_random_number_generator( int i, Type::uint32 seed, curandState* state, const Type::uint32 N ) {
     i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -33,13 +33,13 @@ PHOENIX_GLOBAL void initialize_random_number_generator( int i, Type::uint32 seed
 template <typename C>
 /**
  * @brief Fills @p buffer with gaussian noise from the cuRAND state.
- * @tparam C TODO
- * @param[in] i [int] TODO
- * @param[in,out] state [curandState*] TODO
- * @param[in,out] buffer [C*] TODO
- * @param[in] N [const Type::uint32] TODO
- * @param[in] real_amp [const Type::real] TODO
- * @param[in] imag_amp [const Type::real] TODO
+ * @tparam C Device complex element type of the buffer.
+ * @param[in] i [int] Ignored on entry; overwritten with the global thread index.
+ * @param[in,out] state [curandState*] Device array of N states, one per element.
+ * @param[in,out] buffer [C*] Device field to fill.
+ * @param[in] N [const Type::uint32] Number of elements.
+ * @param[in] real_amp [const Type::real] Real-part amplitude.
+ * @param[in] imag_amp [const Type::real] Imaginary-part amplitude.
  * @note Templated on the device complex type: a native engine must offer every type its buffers can
  * carry, so Complex32 resolves to thrust::complex<float> and Complex64 to thrust::complex<double>.
  */
@@ -53,13 +53,13 @@ PHOENIX_GLOBAL void curand_fill_gaussian( int i, curandState* state, C* buffer, 
 template <typename C>
 /**
  * @brief Fills @p buffer with uniform noise in [-1, 1) scaled by the amplitudes.
- * @tparam C TODO
- * @param[in] i [int] TODO
- * @param[in,out] state [curandState*] TODO
- * @param[in,out] buffer [C*] TODO
- * @param[in] N [const Type::uint32] TODO
- * @param[in] real_amp [const Type::real] TODO
- * @param[in] imag_amp [const Type::real] TODO
+ * @tparam C Device complex element type of the buffer.
+ * @param[in] i [int] Ignored on entry; overwritten with the global thread index.
+ * @param[in,out] state [curandState*] Device array of N states, one per element.
+ * @param[in,out] buffer [C*] Device field to fill.
+ * @param[in] N [const Type::uint32] Number of elements.
+ * @param[in] real_amp [const Type::real] Real-part amplitude.
+ * @param[in] imag_amp [const Type::real] Imaginary-part amplitude.
  */
 PHOENIX_GLOBAL void curand_fill_uniform( int i, curandState* state, C* buffer, const Type::uint32 N, const Type::real real_amp, const Type::real imag_amp ) {
     i = blockIdx.x * blockDim.x + threadIdx.x;

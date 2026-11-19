@@ -45,15 +45,15 @@ class BenchmarkWindow {
      * advertise BackendCapabilities::supports_live_instrumentation gets an explanation
      * instead of the tabs. The ImGui id stays "Benchmarking##bench" because users'
      * imgui.ini dock layouts reference it.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void render( GuiContext& ctx );
 
     /**
      * @brief The window's tabs (label + body). Single source for rendering and
      *        for the screenshot candidate list.
-     * @param[in,out] ctx [GuiContext&] TODO
-     * @return [std::vector<TabPage>] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     * @return [std::vector<TabPage>] Tab pages in display order.
      */
     std::vector<TabPage> tabs( GuiContext& ctx );
 
@@ -67,7 +67,7 @@ class BenchmarkWindow {
      * re-aggregated later because aggregateKernels() reads the globals, not the copy.
      * An empty store leaves valid false, which keeps the ordinary "no timing data yet"
      * message instead of an empty frozen view.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the solver and parameters.
      * @note TimeIt and KernelCostStore are process-global, and
      * SimulationSession::initializeSolver() clears both, so a relaunch wipes them.
      * Called by GuiApp::onSessionStopped().
@@ -76,7 +76,7 @@ class BenchmarkWindow {
 
     /**
      * @brief True once a stopped run's timings have been copied in.
-     * @return [bool] TODO
+     * @return [bool] True when captureStoppedTimings() has run for the stopped run.
      * @note The window listing needs this: without it the window would be dropped from
      * the table exactly when its data was preserved.
      */
@@ -97,7 +97,7 @@ class BenchmarkWindow {
         size_t                                     iterations = 0;   ///< sys.iteration at capture
         int                                        warmup = 0;       ///< warmup the stats used
     };
-    StoppedTimings stopped_; ///< TODO
+    StoppedTimings stopped_; ///< Timings and kernel statistics copied from the process-global stores when the run stopped.
 
     /**
      * @brief Draws the live-sampling controls, the kernel table and the detail plots.
@@ -112,7 +112,7 @@ class BenchmarkWindow {
      * probed once here. The frozen aggregate is reported with the warmup configured at
      * stop, and kernels with no counted float work are left off the roofline because
      * they would sit at zero on a log-log plot.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderRuntimeTab( GuiContext& ctx );
     /**
@@ -123,7 +123,7 @@ class BenchmarkWindow {
      * recording plans, submitting batches, tearing them down — so the pause covers the
      * whole call. The wall clock used to sanity-check the totals follows the same
      * frozen-copy rule as the live tab, since TimeIt is global.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderIsolatedTab( GuiContext& ctx );
 
@@ -132,7 +132,7 @@ class BenchmarkWindow {
      * (BackendCapabilities::supports_live_instrumentation).
      * The lookup goes through the registry, which keeps the deliberately narrow
      * Dispatcher seam untouched.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the active backend.
      * @return [bool] The capability flag; an unknown backend name falls back to true so a
      *         misconfigured name never wrongly disables the window.
      * @note Vulkan does not, so there the live-sampling tab is disabled behind an

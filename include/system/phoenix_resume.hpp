@@ -18,9 +18,9 @@ class SimulationSession;
 
 /**
  * @brief Loads @p directive's project file and applies it to @p session.
- * @param[in,out] session [SimulationSession&] TODO
- * @param[in] directive [const ProjectDirective&] TODO
- * @param[in,out] err [std::string&] TODO
+ * @param[in,out] session [SimulationSession&] Session that receives the restored configuration, clock, RNG position and matrices.
+ * @param[in] directive [const ProjectDirective&] Import directive naming the file, replay flag and excluded members.
+ * @param[in,out] err [std::string&] Receives the failure message.
  * @param[in,out] log [std::vector<std::string>*] When non-null, receives human-readable status lines instead of writing to
  * std::cout.
  * @return [bool] false, with @p err set, on any failure; a resume never half-applies.
@@ -36,11 +36,11 @@ bool applyLoadedProject( SimulationSession& session, const ProjectDirective& dir
  * that differs from this run's is interpolated into the current grid, which is a
  * physical-equivalence restore, not a bit-exact one. A saved RNG engine that
  * differs from the run's is reported and the stream left alone.
- * @param[in,out] session [SimulationSession&] TODO
- * @param[in,out] project [PhoenixLoadData&] TODO
- * @param[in] directive [const ProjectDirective&] TODO
- * @param[in,out] err [std::string&] TODO
- * @param[in,out] log [std::vector<std::string>*] TODO
+ * @param[in,out] session [SimulationSession&] Session that receives the restored state.
+ * @param[in,out] project [PhoenixLoadData&] Loaded project; its payload is converted in place on a grid mismatch.
+ * @param[in] directive [const ProjectDirective&] Import directive carrying the replay flag and excluded members.
+ * @param[in,out] err [std::string&] Receives the failure message.
+ * @param[in,out] log [std::vector<std::string>*] Optional sink for status lines.
  * @return [bool] false with @p err set on any failure; the session is then untouched.
  * @note Lets a caller restore layout, snapshots and timeline from one read and then reuse
  * the same state/matrix path the CLI takes. A grid mismatch converts the payload in place.
@@ -56,11 +56,11 @@ bool applyLoadedProjectData( SimulationSession& session, PhoenixLoadData& projec
  * reproduces the on-disk output set: every active, guard-allowed slot selected
  * by `--output`, plus FFT scratch when its filter is scheduled, skipping a
  * scratch that was never allocated. `err` is currently unused.
- * @param[in,out] session [SimulationSession&] TODO
- * @param[in] profile [PhoenixProfile] TODO
- * @param[in,out] data [PhoenixSaveData&] TODO
- * @param[in,out] err [std::string&] TODO
- * @return [bool] TODO
+ * @param[in,out] session [SimulationSession&] Session whose configuration, clock, RNG and matrices are captured.
+ * @param[in] profile [PhoenixProfile] Profile selecting which parts are gathered.
+ * @param[in,out] data [PhoenixSaveData&] Receives the gathered save data.
+ * @param[in,out] err [std::string&] Reserved for failure messages; currently unused.
+ * @return [bool] true when the data was gathered.
  * @note `ConfigOnly` yields no state or matrices; GUI-only members are attached by the
  * caller when the profile is `Full`.
  */
@@ -69,8 +69,8 @@ bool buildProjectSaveData( SimulationSession& session, PhoenixProfile profile, P
 
 /**
  * @brief Human-readable line diff between an imported project's config and the current one.
- * @param[in] project_runstring [const std::string&] TODO
- * @param[in] current_runstring [const std::string&] TODO
+ * @param[in] project_runstring [const std::string&] Runstring stored in the imported project.
+ * @param[in] current_runstring [const std::string&] Runstring of the current session.
  * @return [std::vector<std::string>] One `"key: current  (was project)"` line per differing parameter.
  */
 std::vector<std::string> buildProjectDiff( const std::string& project_runstring,

@@ -52,12 +52,12 @@ using Captured = KernelRuntime::CapturedLaunch;
  * large numbers. That is why the baseline is re-measured per row instead of once.
  */
 struct Evictor {
-    bool ready = false; ///< TODO
-    KernelRuntime::Key key; ///< TODO
-    KernelRuntime::MatrixBindings bindings; ///< TODO
-    LaunchShape shape; ///< TODO
-    std::unique_ptr<Buffer> in; ///< TODO
-    std::unique_ptr<Buffer> out; ///< TODO
+    bool ready = false; ///< True once the sweep buffers and kernel are set up.
+    KernelRuntime::Key key; ///< Kernel runtime key of the bandwidth-probe sweep kernel.
+    KernelRuntime::MatrixBindings bindings; ///< Buffer bindings (`in`, `out`) of the sweep kernel.
+    LaunchShape shape; ///< Launch shape of the sweep kernel.
+    std::unique_ptr<Buffer> in; ///< Device buffer the sweep reads.
+    std::unique_ptr<Buffer> out; ///< Device buffer the sweep writes.
 };
 
 constexpr int kColdBatch = 8; ///< Batch size for the cold measurements. @note The sweep-alone and the combined-pair timings share it so the two subtract like for like; a different batch would amortise the per-replay submit cost differently and leak that difference into the result.
@@ -66,7 +66,7 @@ constexpr int kColdBatch = 8; ///< Batch size for the cold measurements. @note T
  * @brief Bytes the eviction sweep must touch to displace L2.
  * The capacity query is CUDA's. A Vulkan run has no standard equivalent, so it takes the 64 MB
  * fallback, which is larger than any consumer L2.
- * @param[in] system [const SystemParameters&] TODO
+ * @param[in] system [const SystemParameters&] Run configuration, supplying the `flushmb` override.
  * @return [std::size_t] The `flushmb` override, twice the device's reported L2, or 64 MB.
  */
 std::size_t evictionBytes( const SystemParameters& system ) {
@@ -84,8 +84,8 @@ std::size_t evictionBytes( const SystemParameters& system ) {
 
 /**
  * @brief Builds the eviction sweep for the run's precision, or leaves it not-ready.
- * @param[in,out] solver [Solver&] TODO
- * @param[in] system [const SystemParameters&] TODO
+ * @param[in,out] solver [Solver&] Solver whose dispatcher allocates the sweep buffers and compiles the sweep kernel.
+ * @param[in] system [const SystemParameters&] Run configuration, supplying precision and block size.
  * @return [Evictor] A not-ready evictor when any step throws; the cold column is then disabled with a
  * warning instead of failing the mode.
  */
@@ -125,8 +125,8 @@ Evictor makeEvictor( Solver& solver, const SystemParameters& system ) {
 
 /**
  * @brief The `--benchmark kernels` warm-up, batch and rep counts.
- * @param[in] system [const SystemParameters&] TODO
- * @return [KernelTiming::Options] TODO
+ * @param[in] system [const SystemParameters&] Run configuration, supplying the benchmark warm-up, batch and rep counts.
+ * @return [KernelTiming::Options] Timing options with warmup, batch and reps filled from the configuration.
  */
 KernelTiming::Options timingOptions( const SystemParameters& system ) {
     KernelTiming::Options opts;
@@ -143,11 +143,11 @@ KernelTiming::Options timingOptions( const SystemParameters& system ) {
  * setup-time baseline let clock and thermal drift put ±100% scatter on kernels whose traffic is
  * identical; one extra measurement per row removes that term. A cold median below the sweep's
  * jitter is clamped to 0.01 us so the report never shows a negative time.
- * @param[in,out] disp [Dispatcher&] TODO
- * @param[in] system [const SystemParameters&] TODO
- * @param[in] ev [const Evictor&] TODO
+ * @param[in,out] disp [Dispatcher&] Dispatcher that times the batches.
+ * @param[in] system [const SystemParameters&] Run configuration, supplying the timing options and the cold-measurement switch.
+ * @param[in] ev [const Evictor&] Eviction sweep; cold timing is skipped when it is not ready.
  * @param[in] record [const std::function<void( StreamHandle )>&] The launch sequence to time; it is issued through the supplied stream handle.
- * @param[in,out] row [Row&] TODO
+ * @param[in,out] row [Row&] Row receiving the hot and cold samples.
  * @param[in,out] baseline_out [double*] Receives this row's eviction-sweep cost, whose spread across rows becomes
  * the cold column's noise floor.
  */
@@ -183,11 +183,11 @@ void measureOne( Dispatcher& disp, const SystemParameters& system, const Evictor
 
 /**
  * @brief Renders one report section.
- * @param[in] title [const std::string&] TODO
- * @param[in] rows [const std::vector<Row>&] TODO
- * @param[in] cold_on [bool] TODO
- * @param[in] peak_gbs [double] TODO
- * @return [std::string] TODO
+ * @param[in] title [const std::string&] Section heading.
+ * @param[in] rows [const std::vector<Row>&] Measured rows of the section.
+ * @param[in] cold_on [bool] `true` to print the cold columns.
+ * @param[in] peak_gbs [double] Measured peak bandwidth in GB/s; the percent-of-peak column is blank when it is not positive.
+ * @return [std::string] The formatted section table.
  * @note A cold median at or below its hot one is flagged in the row rather than left for the
  * reader to interpret: eviction cannot make a kernel faster, so it means the subtraction was
  * swamped by the sweep's jitter.
@@ -493,10 +493,10 @@ namespace {
 
 /**
  * @brief Appends every row to the cross-commit tracking CSV.
- * @param[in] out_dir [const std::string&] TODO
- * @param[in] run_id [const std::string&] TODO
- * @param[in] results [const Results&] TODO
- * @param[in] meta [const BenchmarkExport::Metadata&] TODO
+ * @param[in] out_dir [const std::string&] Output directory, ending in a path separator.
+ * @param[in] run_id [const std::string&] Run identifier written to the first column.
+ * @param[in] results [const Results&] Measured rows to append.
+ * @param[in] meta [const BenchmarkExport::Metadata&] Run metadata supplying timestamp, commit, precision, GPU, grid size and iterator.
  * @note Best-effort by design: losing the CSV must not lose the run.
  */
 void appendCsv( const std::string& out_dir, const std::string& run_id, const Results& results,

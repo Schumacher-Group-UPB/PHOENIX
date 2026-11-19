@@ -31,7 +31,7 @@ class HistoryMatrixWindow {
      * @brief Draws the container window and its two tabs.
      * The ImGui id stays "History Matrix##histmat" because users' imgui.ini dock
      * layouts reference it; renaming it would drop their saved docking.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void render( GuiContext& ctx );
 
@@ -40,8 +40,8 @@ class HistoryMatrixWindow {
      *        for the screenshot candidate list.
      * Opening Browse rescans the output directory, so frames recorded since the last
      * visit appear without pressing "Browse recorded frames" on the Record tab.
-     * @param[in,out] ctx [GuiContext&] TODO
-     * @return [std::vector<TabPage>] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     * @return [std::vector<TabPage>] Tab pages in display order.
      */
     std::vector<TabPage> tabs( GuiContext& ctx );
 
@@ -52,7 +52,7 @@ class HistoryMatrixWindow {
      * the next step picks the new region up; Setup-context edits skip both because
      * no run is in flight. The write cadence is not here: it is the `history` output
      * channel, edited in the Control window.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderRecordTab( GuiContext& ctx );
 

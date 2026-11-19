@@ -15,7 +15,7 @@ import re
 import sys
 from dataclasses import dataclass
 
-__all__ = ["Comment", "comments", "line_ending_style", "tokens", "strip_comments"]
+__all__ = ["Comment", "comments", "line_ending_style", "tokens", "strip_comments", "analyze"]
 
 
 @dataclass(frozen=True)
@@ -65,7 +65,7 @@ def _scan(text: str):
         text: Raw file contents.
 
     Yields:
-        ``("token", kind, value)`` or ``("comment", Comment)`` tuples.
+        ``("token", (kind, value, offset))`` or ``("comment", Comment)`` tuples.
     """
     text = _prepare(text)
     i = 0
@@ -116,7 +116,7 @@ def _scan(text: str):
                 if end != -1:
                     end += len(close)
                     value = text[i:end]
-                    yield "token", ("string", value)
+                    yield "token", ("string", value, i)
                     line += value.count("\n")
                     i = end
                     continue
@@ -134,7 +134,7 @@ def _scan(text: str):
                     break
                 j += 1
             value = text[i:j]
-            yield "token", ("string", value)
+            yield "token", ("string", value, i)
             line += value.count("\n")
             i = j
             continue
@@ -152,24 +152,24 @@ def _scan(text: str):
                     break
                 j += 1
             value = text[i:j]
-            yield "token", ("char", value)
+            yield "token", ("char", value, i)
             line += value.count("\n")
             i = j
             continue
 
         m = _IDENT.match(text, i)
         if m:
-            yield "token", ("id", m.group(0))
+            yield "token", ("id", m.group(0), i)
             i = m.end()
             continue
 
         m = _NUMBER.match(text, i)
         if m and m.group(0):
-            yield "token", ("number", m.group(0))
+            yield "token", ("number", m.group(0), i)
             i = m.end()
             continue
 
-        yield "token", ("punct", c)
+        yield "token", ("punct", c, i)
         i += 1
 
 
@@ -221,6 +221,35 @@ def strip_comments(text: str) -> str:
         cursor = comment.end
     out.append(text[cursor:])
     return "".join(out)
+
+
+def analyze(text: str) -> tuple[list[Comment], str]:
+    """Extracts the comments of *text* and a same-length code-only mask in one scan.
+
+    Args:
+        text: Raw file contents.
+
+    Returns:
+        ``(comments, masked)``. ``masked`` has the length and line structure of
+        *text*; every comment and the inside of every string or character
+        literal is replaced by spaces, so offsets and brace/paren structure can
+        be analysed without being fooled by literals.
+    """
+    found: list[Comment] = []
+    chars = list(_prepare(text))
+
+    def blank(begin: int, finish: int) -> None:
+        for index in range(begin, finish):
+            if chars[index] not in "\n\r":
+                chars[index] = " "
+
+    for kind, payload in _scan(text):
+        if kind == "comment":
+            found.append(payload)
+            blank(payload.start, payload.end)
+        elif payload[0] in ("string", "char"):
+            blank(payload[2] + 1, payload[2] + len(payload[1]) - 1)
+    return found, "".join(chars)
 
 
 def line_ending_style(text: str) -> str:

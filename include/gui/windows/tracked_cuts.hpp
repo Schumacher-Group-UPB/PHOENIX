@@ -114,8 +114,8 @@ class TrackedCutSeries {
      * session's shared measurement store (sampled on the `cuts` channel).
      * Registration needs the declared matrix name, so an out-of-range @p tc.matrix_idx
      * registers the cut with an empty matrix key rather than aborting the append.
-     * @param[in] tc [TrackedCut] TODO
-     * @param[in,out] ctx [GuiContext*] TODO
+     * @param[in] tc [TrackedCut] Cut to append.
+     * @param[in,out] ctx [GuiContext*] GUI context supplying the analysis engine and registries; nullptr skips store registration.
      * @param[in] engine_idx [int] Existing store index; a negative value makes the call create one.
      */
     void add( TrackedCut tc, GuiContext* ctx = nullptr, int engine_idx = -1 );
@@ -126,7 +126,7 @@ class TrackedCutSeries {
      * The store path copies only when `cutVersion` moved, so an unchanged store does
      * not re-copy the whole history every frame. The mirror path indexes row-major
      * (`row * N_c + col`) and gives up when the grid width changed under the cut.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the analysis engine and display lock.
      */
     void sample( GuiContext& ctx );
 
@@ -135,8 +135,8 @@ class TrackedCutSeries {
      * mutex.
      * The `max( 10, ... )` floor keeps a typed 0 from discarding every frame a cut
      * holds, since trimFront() drops everything above the cap.
-     * @param[in,out] ctx [GuiContext&] TODO
-     * @param[in] new_max [int] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the analysis engine and display lock.
+     * @param[in] new_max [int] New FIFO cap in samples.
      */
     void setMaxHist( GuiContext& ctx, int new_max );
 };

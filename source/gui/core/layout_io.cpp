@@ -44,23 +44,23 @@ constexpr std::pair<const char*, bool& (*)( WindowRegistry& )> kOpenWindows[] = 
     { "history_matrix",   []( WindowRegistry& w ) -> bool& { return w.history_matrix.open; } },
 }; ///< Maps the persisted window keys to the open flags they address. The one table drives save and load, so a key cannot be written without being read or vice versa. Each entry returns a reference because the flag lives in a nested window object, hence the captureless lambdas. A file that predates a key leaves that window at its default (open); `history_viewer` and `history_matrix` deliberately address the same merged window.
 
-constexpr int kViewModeCount  = 3; ///< Inclusive upper bounds for the enum-like fields read back from a file. The values come from untrusted .layout files and are cast back to enums, so they are clamped to these counts before the cast.
-constexpr int kDisplayModeCount = 5; ///< TODO
+constexpr int kViewModeCount  = 3; ///< Number of view modes accepted when reading a layout file. Values come from untrusted .layout files and are cast back to enums, so they are clamped to [0, count-1] before the cast.
+constexpr int kDisplayModeCount = 5; ///< Number of display modes accepted when reading a layout file; clamped like kViewModeCount.
 
 constexpr int kMinHistoryWindow = 10; ///< Lowest value a retained-history cap and a display window may take. Duplicated from plot_controls.cpp because that copy is private to its anonymous namespace. There is no upper bound on a cap beyond memory; a display window is additionally clamped to its own cap.
 
 #ifdef PHOENIX_VERSION
-constexpr const char* kPhoenixVersion = PHOENIX_VERSION; ///< TODO
+constexpr const char* kPhoenixVersion = PHOENIX_VERSION; ///< Version of this build, recorded in saved layouts.
 #else
-constexpr const char* kPhoenixVersion = "unknown"; ///< TODO
+constexpr const char* kPhoenixVersion = "unknown"; ///< Fallback version string when the build defines no PHOENIX_VERSION.
 #endif
 
 /**
  * @brief Strips the pre-dash suffix from a version string.
  * Comparing only the semantic prefix keeps development builds
  * (v0.0.0-development-<timestamp>) from warning against each other.
- * @param[in] v [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] v [const std::string&] Version string such as `v0.0.0-development-<timestamp>`.
+ * @return [std::string] The part of `v` before the first dash, or `v` itself when it has none.
  */
 std::string versionFamily( const std::string& v ) {
     const size_t dash = v.find( '-' );
@@ -73,8 +73,8 @@ std::string versionFamily( const std::string& v ) {
  * @brief Writes one panel's view state, keyed by its on-disk field names.
  * The JSON carries raw values only; every range and minimum check lives in
  * applyPanelLayoutState() so the two entry paths cannot diverge.
- * @param[in,out] j [nlohmann::json&] TODO
- * @param[in] s [const PanelLayoutState&] TODO
+ * @param[in,out] j [nlohmann::json&] JSON object that receives the panel state.
+ * @param[in] s [const PanelLayoutState&] Panel state to serialise.
  */
 void to_json( nlohmann::json& j, const PanelLayoutState& s ) {
     j = nlohmann::json::object();
@@ -108,8 +108,8 @@ void to_json( nlohmann::json& j, const PanelLayoutState& s ) {
 
 /**
  * @brief Reads one panel's view state, defaulting every missing key.
- * @param[in] j [const nlohmann::json&] TODO
- * @param[in,out] s [PanelLayoutState&] TODO
+ * @param[in] j [const nlohmann::json&] JSON object holding the panel state; missing keys fall back to defaults.
+ * @param[in,out] s [PanelLayoutState&] Receives the raw, unclamped values.
  */
 void from_json( const nlohmann::json& j, PanelLayoutState& s ) {
     s.matrix_label      = j.value( "matrix", std::string() );
@@ -142,8 +142,8 @@ void from_json( const nlohmann::json& j, PanelLayoutState& s ) {
 
 /**
  * @brief Writes the retained-buffer caps and display-window depths.
- * @param[in,out] j [nlohmann::json&] TODO
- * @param[in] h [const HistoryBufferState&] TODO
+ * @param[in,out] j [nlohmann::json&] JSON object that receives the history settings.
+ * @param[in] h [const HistoryBufferState&] History-buffer settings to serialise.
  */
 void to_json( nlohmann::json& j, const HistoryBufferState& h ) {
     j = nlohmann::json::object();
@@ -157,8 +157,8 @@ void to_json( nlohmann::json& j, const HistoryBufferState& h ) {
 
 /**
  * @brief Reads the history-buffer settings, leaving any missing key at the live default.
- * @param[in] j [const nlohmann::json&] TODO
- * @param[in,out] h [HistoryBufferState&] TODO
+ * @param[in] j [const nlohmann::json&] JSON object holding the history settings.
+ * @param[in,out] h [HistoryBufferState&] Settings updated in place; keys absent from `j` keep their current values.
  */
 void from_json( const nlohmann::json& j, HistoryBufferState& h ) {
     h.points_max_hist   = j.value( "points_max_hist", h.points_max_hist );
@@ -399,10 +399,10 @@ namespace {
  * @brief Runs the native save dialog for one filter and returns the chosen path.
  * libnfd's UTF-8 entry points exist only on Windows; elsewhere the native narrow
  * path type is used, hence the two branches per helper.
- * @param[in] filter_name [const char*] TODO
- * @param[in] ext [const char*] TODO
- * @param[in] default_dir [const std::string&] TODO
- * @param[in] default_name [const std::string&] TODO
+ * @param[in] filter_name [const char*] Label of the file-type filter shown in the dialog.
+ * @param[in] ext [const char*] Comma-separated extension list for the filter, without dots.
+ * @param[in] default_dir [const std::string&] Directory the dialog opens in; empty for the platform default.
+ * @param[in] default_name [const std::string&] File name pre-filled in the dialog; empty for none.
  * @return [std::string] The path, or an empty string when the dialog is cancelled.
  */
 std::string nfdSave( const char* filter_name, const char* ext, const std::string& default_dir,
@@ -427,9 +427,9 @@ std::string nfdSave( const char* filter_name, const char* ext, const std::string
 
 /**
  * @brief Runs the native open dialog for one filter and returns the chosen path.
- * @param[in] filter_name [const char*] TODO
- * @param[in] ext [const char*] TODO
- * @param[in] default_dir [const std::string&] TODO
+ * @param[in] filter_name [const char*] Label of the file-type filter shown in the dialog.
+ * @param[in] ext [const char*] Comma-separated extension list for the filter, without dots.
+ * @param[in] default_dir [const std::string&] Directory the dialog opens in; empty for the platform default.
  * @return [std::string] The path, or an empty string when the dialog is cancelled.
  */
 std::string nfdOpen( const char* filter_name, const char* ext, const std::string& default_dir ) {

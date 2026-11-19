@@ -30,16 +30,16 @@ namespace PHOENIX::Gui {
 
 /**
  * @brief Reports whether a structural entry is a bare flag; none are left, so this is always false.
- * @param[in] key [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] key [const std::string&] Structural key (CLI option name) to test.
+ * @return [bool] Always false.
  */
 bool isStructuralFlagKey( const std::string& key );
 
 /**
  * @brief Renders one staged key/value pair as a runstring line, or nothing when the value is empty.
- * @param[in] key [const std::string&] TODO
- * @param[in] value [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] key [const std::string&] Structural option key, written with its leading dashes.
+ * @param[in] value [const std::string&] Staged text for the option; an empty string suppresses the line.
+ * @return [std::string] The "key value" line, or an empty string when @p value is empty.
  */
 std::string structuralLine( const std::string& key, const std::string& value );
 
@@ -52,25 +52,25 @@ std::string structuralLine( const std::string& key, const std::string& value );
  * --L is the exception to using default_fn verbatim: the Setup edits the physical
  * size as whole micrometres, so the seed is "40 40" rather than the
  * human-readable form the descriptor prints.
- * @param[in] d [const ParameterDescriptor&] TODO
- * @param[in,out] sys [SystemParameters&] TODO
- * @return [std::string] TODO
+ * @param[in] d [const ParameterDescriptor&] Structural option descriptor whose staging seed is wanted.
+ * @param[in,out] sys [SystemParameters&] Live parameters the descriptor's default is read from.
+ * @return [std::string] Runstring-shaped initial text for the staging field.
  */
 std::string stagedStructuralSeed( const ParameterDescriptor& d, SystemParameters& sys );
 
 /**
  * @brief Seed a full staging map (cli_key -> text) from the live values.
- * @param[in,out] sys [SystemParameters&] TODO
- * @return [std::map<std::string, std::string>] TODO
+ * @param[in,out] sys [SystemParameters&] Live parameters the staging text is read from.
+ * @return [std::map<std::string, std::string>] Map from structural CLI key to its initial staging text.
  */
 std::map<std::string, std::string> seedStagedStructural( SystemParameters& sys );
 
 /**
  * @brief The current SystemParameters' runstring with its structural lines replaced by
  * `staged`. This is what a Launch runs and what the structural tab displays.
- * @param[in] sys [const SystemParameters&] TODO
- * @param[in] staged [const std::map<std::string, std::string>&] TODO
- * @return [std::string] TODO
+ * @param[in] sys [const SystemParameters&] Live parameters whose runstring forms the base.
+ * @param[in] staged [const std::map<std::string, std::string>&] Staged structural values, keyed by CLI key; they replace the base's structural lines.
+ * @return [std::string] The composed runstring.
  */
 std::string composeLaunchRunstring( const SystemParameters& sys,
                                     const std::map<std::string, std::string>& staged );
@@ -79,9 +79,9 @@ std::string composeLaunchRunstring( const SystemParameters& sys,
  * @brief Same as composeLaunchRunstring, but the base is an explicit runstring instead
  * of a live SystemParameters — used when an imported project's config is the base
  * (setup_.import_runstring) rather than the boot configuration.
- * @param[in] base [const std::string&] TODO
- * @param[in] staged [const std::map<std::string, std::string>&] TODO
- * @return [std::string] TODO
+ * @param[in] base [const std::string&] Base runstring text.
+ * @param[in] staged [const std::map<std::string, std::string>&] Staged structural values, keyed by CLI key; they replace the base's structural lines.
+ * @return [std::string] The composed runstring.
  */
 std::string composeLaunchRunstringFromBase( const std::string& base,
                                             const std::map<std::string, std::string>& staged );
@@ -100,10 +100,10 @@ std::string composeLaunchRunstringFromBase( const std::string& base,
  * the general settings are kept. `--output type`, `--output precision` and
  * `--output global` are run-wide rather than system-specific and stay. The
  * staged structural edits are re-applied last so a switch honours the window.
- * @param[in] sys [const SystemParameters&] TODO
+ * @param[in] sys [const SystemParameters&] Live parameters whose general settings are kept.
  * @param[in] system_override [const std::string&] A catalog selection token: a built-in name or a path.
- * @param[in] staged [const std::map<std::string, std::string>&] TODO
- * @return [std::string] TODO
+ * @param[in] staged [const std::map<std::string, std::string>&] Staged structural values, keyed by CLI key, re-applied last.
+ * @return [std::string] The runstring for the switched system.
  */
 std::string composeSystemSwitchRunstring( const SystemParameters& sys,
                                           const std::string& system_override,
@@ -115,8 +115,8 @@ std::string composeSystemSwitchRunstring( const SystemParameters& sys,
  * line so keyword blocks terminate).
  * Delegating to the shared tokenizer keeps Launch, config load and project import
  * identical, including the bare blank token that terminates each keyword block.
- * @param[in] runstring [const std::string&] TODO
- * @return [std::vector<std::string>] TODO
+ * @param[in] runstring [const std::string&] Runstring text to split.
+ * @return [std::vector<std::string>] Argv-style tokens, with one blank separator token per source line.
  */
 std::vector<std::string> tokenizeRunstring( const std::string& runstring );
 
@@ -150,13 +150,13 @@ struct SetupModel {
      * @brief Seed the staged map from the live values if not already seeded.
      * The staged system starts at the active one, so the picker only stages a switch
      * when the user chooses a different entry.
-     * @param[in,out] sys [SystemParameters&] TODO
+     * @param[in,out] sys [SystemParameters&] Live parameters the staged map is seeded from.
      */
     void seedFrom( SystemParameters& sys );
 
     /**
      * @brief Seed once, if not already seeded.
-     * @param[in,out] sys [SystemParameters&] TODO
+     * @param[in,out] sys [SystemParameters&] Live parameters the staged map is seeded from when not yet seeded.
      */
     void ensureSeeded( SystemParameters& sys ) {
         if ( !seeded ) seedFrom( sys );
@@ -171,9 +171,9 @@ struct SetupModel {
  * they win. The project's --path is dropped.
  * The project config is the base and the boot tokens are appended on a trailing
  * line so they win; the project's `--path` is dropped.
- * @param[in] project_runstring [const std::string&] TODO
- * @param[in] boot_tokens [const std::vector<std::string>&] TODO
- * @return [std::string] TODO
+ * @param[in] project_runstring [const std::string&] Runstring stored in the project's configuration; the base of the result.
+ * @param[in] boot_tokens [const std::vector<std::string>&] Command-line tokens of this process, directive-stripped; appended so they take precedence.
+ * @return [std::string] The composed runstring.
  */
 std::string composeImportedRunstring( const std::string& project_runstring,
                                       const std::vector<std::string>& boot_tokens );
@@ -194,7 +194,7 @@ struct LaunchCandidate {
 
     /**
      * @brief Whether the launch may proceed (a SystemParameters was built).
-     * @return [bool] TODO
+     * @return [bool] True when the candidate parameters were built.
      */
     bool ok() const {
         return system != nullptr;
@@ -208,8 +208,8 @@ struct LaunchCandidate {
  * program name, matching how the session's token constructor builds argv. The
  * subgrid divisibility checks only bite for an explicit `--solver subgrid`,
  * because calculateAuto() fills an unset count with a divisor already.
- * @param[in] runstring [const std::string&] TODO
- * @return [LaunchCandidate] TODO
+ * @param[in] runstring [const std::string&] Runstring text to parse.
+ * @return [LaunchCandidate] The candidate, with the built parameters or the rejection message.
  */
 LaunchCandidate prepareLaunch( const std::string& runstring );
 

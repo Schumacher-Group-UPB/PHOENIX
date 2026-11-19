@@ -39,10 +39,10 @@ namespace {
  * @brief Maps the dragged screen rectangle to grid indices and commits it as the history region.
  * The rectangle is clamped to the grid, fft_shift undone, and the end indices stored exclusive,
  * with the solver paused while the live parameters are written.
- * @param[in,out] ctx [GuiContext&] TODO
- * @param[in,out] p [MatrixPanel&] TODO
- * @param[in] img_cursor [ImVec2] TODO
- * @param[in] img_size [ImVec2] TODO
+ * @param[in,out] ctx [GuiContext&] GUI context; its solver is paused while the region is written.
+ * @param[in,out] p [MatrixPanel&] Panel whose region drag, zoom, pan and fft_shift are read; the pick mode is cleared.
+ * @param[in] img_cursor [ImVec2] Screen position of the image's top-left corner.
+ * @param[in] img_size [ImVec2] Screen size of the drawn image in pixels.
  * @note Committing a region does not start history output; the user enables it in the Parameters window.
  */
 void commitHistoryRegion( GuiContext& ctx, MatrixPanel& p, ImVec2 img_cursor, ImVec2 img_size ) {
@@ -82,14 +82,14 @@ void commitHistoryRegion( GuiContext& ctx, MatrixPanel& p, ImVec2 img_cursor, Im
  * A nested ImPlot reusing the minimap's cursor save/restore, placed in the corner away from
  * the highlighted line so the pick target is never covered. Component colours come from
  * standardComponents(), whose table order is 0 = |z|, 2 = Re, 3 = Im, 4 = arg.
- * @param[in,out] ctx [GuiContext&] TODO
- * @param[in] p [const MatrixPanel&] TODO
- * @param[in] img_cursor [ImVec2] TODO
- * @param[in] img_p1 [ImVec2] TODO
- * @param[in] img_size [ImVec2] TODO
- * @param[in] axis [int] TODO
- * @param[in] index [int] TODO
- * @param[in] line_pos [float] TODO
+ * @param[in,out] ctx [GuiContext&] GUI context supplying the sampled line.
+ * @param[in] p [const MatrixPanel&] Panel the line is sampled from.
+ * @param[in] img_cursor [ImVec2] Screen position of the image's top-left corner.
+ * @param[in] img_p1 [ImVec2] Screen position of the image's bottom-right corner.
+ * @param[in] img_size [ImVec2] Screen size of the drawn image in pixels.
+ * @param[in] axis [int] Line orientation; 0 places the inset beside a vertical line, otherwise above or below a horizontal one.
+ * @param[in] index [int] Grid index of the line along the other axis.
+ * @param[in] line_pos [float] Screen coordinate of the highlighted line along the axis perpendicular to it.
  */
 void drawLinePreviewInset( GuiContext& ctx, const MatrixPanel& p,
                            ImVec2 img_cursor, ImVec2 img_p1, ImVec2 img_size,

@@ -107,13 +107,13 @@ namespace {
 struct HostRng {
     std::uint64_t state; ///< Running splitmix64 state.
     /**
-     * @brief TODO
-     * @param[in] seed [std::uint64_t] TODO
+     * @brief Seeds the generator; the state starts at @p seed offset by the splitmix64 increment.
+     * @param[in] seed [std::uint64_t] Seed for the generator state.
      */
     explicit HostRng( std::uint64_t seed ) : state( seed + 0x9E3779B97F4A7C15ull ) {}
     /**
      * @brief Next splitmix64 output.
-     * @return [std::uint64_t] TODO
+     * @return [std::uint64_t] 64 uniformly distributed bits.
      */
     std::uint64_t next() {
         std::uint64_t z = ( state += 0x9E3779B97F4A7C15ull );
@@ -123,12 +123,12 @@ struct HostRng {
     }
     /**
      * @brief Uniform draw in [0, 1).
-     * @return [double] TODO
+     * @return [double] Value in [0, 1) with 53 bits of resolution.
      */
     double uniform01() { return (double)( next() >> 11 ) * ( 1.0 / 9007199254740992.0 ); }
     /**
      * @brief Standard normal draw via the Box-Muller transform.
-     * @return [double] TODO
+     * @return [double] Value with zero mean and unit variance.
      */
     double gaussian() {
         const double u1 = std::max( uniform01(), 1e-12 );
@@ -139,8 +139,8 @@ struct HostRng {
 
 /**
  * @brief Fills `dst` with one scalar parsed from `text`.
- * @param[in] dst [MatrixBufferView] TODO
- * @param[in] text [const std::string&] TODO
+ * @param[in] dst [MatrixBufferView] Host buffer to fill, complex or real according to its `complex` flag.
+ * @param[in] text [const std::string&] Decimal scalar text; an unparsable string reads as 0.
  */
 void fillDefault( MatrixBufferView dst, const std::string& text ) {
     const Type::real value = (Type::real)std::strtod( text.c_str(), nullptr );
@@ -153,7 +153,7 @@ void fillDefault( MatrixBufferView dst, const std::string& text ) {
 
 /**
  * @brief Zero-fills `dst`.
- * @param[in] dst [MatrixBufferView] TODO
+ * @param[in] dst [MatrixBufferView] Host buffer to fill, complex or real according to its `complex` flag.
  */
 void fillEmpty( MatrixBufferView dst ) {
     if ( dst.complex ) {
@@ -167,9 +167,9 @@ void fillEmpty( MatrixBufferView dst ) {
  * @brief Fills `dst` from the seeded host RNG.
  * The stream is keyed on the run seed mixed with the layer's source line, so two
  * `random` layers of one matrix never share a sequence.
- * @param[in] dst [MatrixBufferView] TODO
- * @param[in] layer [const InitLayer&] TODO
- * @param[in] ctx [const InitLayerContext&] TODO
+ * @param[in] dst [MatrixBufferView] Host buffer to fill, complex or real according to its `complex` flag.
+ * @param[in] layer [const InitLayer&] Init layer; its `arg` selects the distribution and its source line keys the RNG stream.
+ * @param[in] ctx [const InitLayerContext&] Run seed and random amplitude.
  */
 void fillRandom( MatrixBufferView dst, const InitLayer& layer, const InitLayerContext& ctx ) {
     const bool gaussian = ( layer.arg == "gaussian" || layer.arg == "gauss" );

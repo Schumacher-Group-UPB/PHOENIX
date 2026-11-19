@@ -48,7 +48,7 @@ class ProjectDialogs {
 
     /**
      * @brief Renders all outstanding modals (no-ops while closed).
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void render( GuiContext& ctx );
 
@@ -73,7 +73,7 @@ class ProjectDialogs {
      * @brief Draws the modal that writes the runstring to a plain text file.
      * The path is seeded from the workspace only while the buffer is empty, so a
      * reopen keeps whatever path was last used.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderSaveConfig( GuiContext& ctx );
     /**
@@ -81,7 +81,7 @@ class ProjectDialogs {
      * Save only stages a pending_save_project request; the frame loop performs it
      * after Render so captureLayout() sees the finished frame and the device-to-host
      * gather parks under a solver pause.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderSaveProject( GuiContext& ctx );
 };

@@ -35,7 +35,7 @@ struct Cost {
 
     /**
      * @brief Compulsory bytes moved by one call (read + write).
-     * @return [std::uint64_t] TODO
+     * @return [std::uint64_t] Sum of read_bytes and write_bytes; 0 when the cost is unknown.
      */
     std::uint64_t bytes() const {
         return read_bytes + write_bytes;
@@ -46,8 +46,8 @@ struct Cost {
  * @brief Records the cost of @p name, overwriting any previous entry.
  * Launches per step is measured by the timing drain, the only caller that sees a
  * whole step, so a re-record preserves the stored value instead of overwriting it.
- * @param[in] name [const std::string&] TODO
- * @param[in] cost [const Cost&] TODO
+ * @param[in] name [const std::string&] Kernel label, the same string used as the timing key.
+ * @param[in] cost [const Cost&] Cost to store; its launches_per_step field is ignored in favour of the stored value.
  * @note A kernel's cost is fixed for a configuration, so every launch reports the same value; a
  * re-record after a parameter change is what replaces it.
  */
@@ -55,14 +55,14 @@ void record( const std::string& name, const Cost& cost );
 
 /**
  * @brief Merges only the launches-per-step field, leaving the rest of the entry alone.
- * @param[in] name [const std::string&] TODO
- * @param[in] launches [std::uint32_t] TODO
+ * @param[in] name [const std::string&] Kernel label; an entry is created when absent.
+ * @param[in] launches [std::uint32_t] Calls of the kernel per solver step.
  */
 void recordLaunchesPerStep( const std::string& name, std::uint32_t launches );
 
 /**
  * @brief Copies the whole cost table under the store lock.
- * @return [std::map<std::string, Cost>] TODO
+ * @return [std::map<std::string, Cost>] Copy of every kernel's Cost, keyed by kernel label.
  */
 std::map<std::string, Cost> snapshot();
 

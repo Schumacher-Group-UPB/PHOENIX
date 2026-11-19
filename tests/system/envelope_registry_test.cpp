@@ -30,9 +30,10 @@ static int g_checks = 0;
 
 /**
  * @brief Builds an envelope with one spatial component of amplitude @p amp and a constant time profile.
- * @par Implementation
  * `calculate` reads the per-component cache, which the file-handler overload sizes in
  * prepareCache(); an in-memory test must size it itself.
+ * @param[in] amp [Type::real] Amplitude of the spatial component.
+  * @return [Envelope] The populated envelope.
  */
 static Envelope makeEnvelope( Type::real amp ) {
     Envelope e;
@@ -44,6 +45,7 @@ static Envelope makeEnvelope( Type::real amp ) {
 
 /**
  * @brief Describes a 5x5 local grid whose centre lands on an exact sample.
+  * @return [Envelope::Dimensions] The 5x5 grid dimensions.
  */
 static Envelope::Dimensions dim5() {
     return Envelope::Dimensions( 5, 5, 4.0, 4.0, 1.0, 1.0 );
@@ -226,6 +228,8 @@ static void testBothDifferent() {
 
 /**
  * @brief Splits a string into whitespace-separated tokens.
+ * @param[in] s [const std::string&] String to split.
+  * @return [std::vector<std::string>] The tokens in order of appearance.
  */
 static std::vector<std::string> tokensOf( const std::string& s ) {
     std::istringstream iss( s );
@@ -237,6 +241,9 @@ static std::vector<std::string> tokensOf( const std::string& s ) {
 
 /**
  * @brief Parses a runstring, rewriting the per-slot `--envelope <slot>` form into `--<slot>`.
+ * @param[in] slot [const std::string&] Envelope slot the runstring belongs to.
+ * @param[in] runstring [const std::string&] Runstring using the per-slot `--envelope <slot>` form.
+  * @return [Envelope] The envelope parsed from the rewritten runstring.
  */
 static Envelope reparse( const std::string& slot, const std::string& runstring ) {
     std::vector<std::string> body = tokensOf( runstring );
@@ -278,6 +285,7 @@ static void testRunstringRoundtrip() {
 
 /**
  * @brief Runs every envelope-registry case and returns non-zero on any failed check.
+  * @return [int] 0 when every check passed, 1 otherwise.
  */
 int main() {
     testPerMatrixSlots();

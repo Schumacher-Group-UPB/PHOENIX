@@ -40,23 +40,23 @@ namespace {
  * backend.
  */
 struct ConfigResult {
-    std::string label; ///< TODO
+    std::string label; ///< Summary label: grid, iterator and the multi / err-excl markers.
     std::string runstring;       ///< the spec line as written
     std::string resolved_config; ///< SystemParameters::toRunstring() after parsing
     std::string effective_argv;  ///< the full argv the harness ran, injections included
     size_t spec_index = 0;       ///< 0-based position of this config in the spec file
-    bool twin      = false; ///< TODO
-    bool reservoir = false; ///< TODO
-    BenchmarkExport::Metadata meta; ///< TODO
-    std::vector<BenchmarkExport::KernelStats> kernels; ///< TODO
+    bool twin      = false; ///< True when the system declares more than one state component.
+    bool reservoir = false; ///< True when a declared matrix is excluded from the error estimate.
+    BenchmarkExport::Metadata meta; ///< Run metadata of the instrumented pass, else of the clean pass.
+    std::vector<BenchmarkExport::KernelStats> kernels; ///< Per-kernel breakdown of the instrumented pass.
     int    steps          = 0; ///< recorded steps of the clean pass (<= reps)
 
     double wall_median_us = 0.0; ///< clean pass, per step
     double wall_mean_us   = 0.0; ///< clean pass, per step
 
     int    instr_steps     = 0; ///< recorded steps of the instrumented pass
-    double instr_median_us = 0.0; ///< TODO
-    double instr_mean_us   = 0.0; ///< TODO
+    double instr_median_us = 0.0; ///< Median wall time per step of the instrumented pass, in microseconds.
+    double instr_mean_us   = 0.0; ///< Mean wall time per step of the instrumented pass, in microseconds.
 
     /**
      * @brief The instrumentation's own cost as a percentage of the clean wall time.
@@ -70,8 +70,8 @@ struct ConfigResult {
 
 /**
  * @brief Splits a spec line into tokens with the shared quote- and comment-aware reader.
- * @param[in] line [const std::string&] TODO
- * @return [std::vector<std::string>] TODO
+ * @param[in] line [const std::string&] Spec line.
+ * @return [std::vector<std::string>] The line's tokens.
  * @note Sharing the reader with `--runs` and `--config` is what lets a spec line carry a path
  * with spaces.
  */
@@ -81,8 +81,8 @@ std::vector<std::string> tokenize( const std::string& line ) {
 
 /**
  * @brief Joins tokens with single spaces, for display and for the recorded runstring.
- * @param[in] toks [const std::vector<std::string>&] TODO
- * @return [std::string] TODO
+ * @param[in] toks [const std::vector<std::string>&] Tokens to join.
+ * @return [std::string] The tokens separated by single spaces.
  */
 std::string join( const std::vector<std::string>& toks ) {
     std::string out;
@@ -100,8 +100,8 @@ using KernelTiming::medianOf;
 
 /**
  * @brief Sums the per-kernel mean times of one breakdown.
- * @param[in] kernels [const std::vector<BenchmarkExport::KernelStats>&] TODO
- * @return [double] TODO
+ * @param[in] kernels [const std::vector<BenchmarkExport::KernelStats>&] Per-kernel statistics of one breakdown.
+ * @return [double] Sum of the kernels' mean times in microseconds.
  */
 double sumKernelMeans( const std::vector<BenchmarkExport::KernelStats>& kernels ) {
     double s = 0.0;
@@ -114,7 +114,7 @@ double sumKernelMeans( const std::vector<BenchmarkExport::KernelStats>& kernels 
  * The retry loop exists because the session's asynchronous writer may still hold the directory
  * when its FileHandler is destroyed. Only directories the harness created are removed; a
  * runstring that brought its own `--path` is never touched.
- * @param[in] work_path [const std::string&] TODO
+ * @param[in] work_path [const std::string&] Scratch directory to remove.
  */
 void cleanupWorkDir( const std::string& work_path ) {
     std::error_code ec;
@@ -131,17 +131,17 @@ void cleanupWorkDir( const std::string& work_path ) {
  * between their wall times is exactly the observer effect.
  */
 struct PassResult {
-    bool ok = false; ///< TODO
-    int    steps     = 0; ///< TODO
-    double median_us = 0.0; ///< TODO
-    double mean_us   = 0.0; ///< TODO
+    bool ok = false; ///< True when the run completed and produced timings.
+    int    steps     = 0; ///< Number of recorded steps.
+    double median_us = 0.0; ///< Median wall time per step in microseconds.
+    double mean_us   = 0.0; ///< Mean wall time per step in microseconds.
     std::vector<BenchmarkExport::KernelStats> kernels; ///< instrumented pass only
-    BenchmarkExport::Metadata meta; ///< TODO
-    std::string resolved_config; ///< TODO
-    std::string effective_argv; ///< TODO
-    std::string label; ///< TODO
-    bool twin      = false; ///< TODO
-    bool reservoir = false; ///< TODO
+    BenchmarkExport::Metadata meta; ///< Run metadata collected after the run.
+    std::string resolved_config; ///< SystemParameters::toRunstring() after parsing.
+    std::string effective_argv; ///< The full argv the pass ran, injections included.
+    std::string label; ///< Summary label: grid, iterator and the multi / err-excl markers.
+    bool twin      = false; ///< True when the system declares more than one state component.
+    bool reservoir = false; ///< True when a declared matrix is excluded from the error estimate.
 };
 
 /**
@@ -150,9 +150,9 @@ struct PassResult {
  * step count itself and the aggregation slices the warmup off the front. The output path is
  * redirected to the per-config scratch directory. `--config` is expanded here as well, so the
  * harness measures the configuration the line names.
- * @param[in] tokens [const std::vector<std::string>&] TODO
- * @param[in] cfg [const SystemParameters::HarnessConfig&] TODO
- * @param[in] work_path [const std::string&] TODO
+ * @param[in] tokens [const std::vector<std::string>&] Spec line tokens.
+ * @param[in] cfg [const SystemParameters::HarnessConfig&] Harness configuration (warm-up, reps and related limits).
+ * @param[in] work_path [const std::string&] Per-config scratch output directory.
  * @param[in] instrumented [bool] true to inject `--benchmark`, which is what fills the per-kernel rows.
  * @return [PassResult] The pass result; ok stays false when the run threw.
  */
@@ -244,13 +244,13 @@ PassResult runPass( const std::vector<std::string>& tokens, const SystemParamete
  * aggregation would discard more samples than exist and drop every kernel. measured_it_s is
  * derived here rather than taken from collectMetadata, whose generic figure divides by a
  * runtime sum this loop never records.
- * @param[in] tokens [const std::vector<std::string>&] TODO
- * @param[in] cfg [const SystemParameters::HarnessConfig&] TODO
- * @param[in] out_dir [const std::string&] TODO
- * @param[in] index [size_t] TODO
- * @param[in] run_id [const std::string&] TODO
- * @param[in] work_path [const std::string&] TODO
- * @param[in,out] out [std::vector<ConfigResult>&] TODO
+ * @param[in] tokens [const std::vector<std::string>&] Spec line tokens.
+ * @param[in] cfg [const SystemParameters::HarnessConfig&] Harness configuration (warm-up, reps and related limits).
+ * @param[in] out_dir [const std::string&] Output directory of the harness run.
+ * @param[in] index [size_t] 0-based position of the config in the spec file.
+ * @param[in] run_id [const std::string&] Run identifier of the harness run.
+ * @param[in] work_path [const std::string&] Per-config scratch output directory.
+ * @param[in,out] out [std::vector<ConfigResult>&] Receives the config's result when at least one pass succeeded.
  * @return [bool] false when neither pass succeeded; the harness then continues with the next config.
  */
 bool runOneConfig( const std::vector<std::string>& tokens, const SystemParameters::HarnessConfig& cfg,
@@ -298,7 +298,7 @@ bool runOneConfig( const std::vector<std::string>& tokens, const SystemParameter
 
 /**
  * @brief Prints the summary table, with `n/a` for a config whose breakdown is empty.
- * @param[in] results [const std::vector<ConfigResult>&] TODO
+ * @param[in] results [const std::vector<ConfigResult>&] Results to print.
  */
 void printTable( const std::vector<ConfigResult>& results ) {
     std::ostringstream out;
@@ -344,9 +344,9 @@ void printTable( const std::vector<ConfigResult>& results ) {
  * The schema version lives in the file name, so an existing v1 file keeps its old column set and
  * is never appended to with a different one. An empty per-kernel breakdown is written as an empty
  * cell: a blank means "not measured", while 0.000 would read as a real, impossible measurement.
- * @param[in] out_dir [const std::string&] TODO
- * @param[in] run_id [const std::string&] TODO
- * @param[in] results [const std::vector<ConfigResult>&] TODO
+ * @param[in] out_dir [const std::string&] Output directory, ending in a path separator.
+ * @param[in] run_id [const std::string&] Run identifier written to the first column.
+ * @param[in] results [const std::vector<ConfigResult>&] Results to write, one row each.
  */
 void appendSummaryCsv( const std::string& out_dir, const std::string& run_id,
                        const std::vector<ConfigResult>& results ) {
@@ -381,10 +381,10 @@ void appendSummaryCsv( const std::string& out_dir, const std::string& run_id,
 
 /**
  * @brief Writes the human-readable per-run report, one section per config.
- * @param[in] out_dir [const std::string&] TODO
- * @param[in] run_id [const std::string&] TODO
- * @param[in] cfg [const SystemParameters::HarnessConfig&] TODO
- * @param[in] results [const std::vector<ConfigResult>&] TODO
+ * @param[in] out_dir [const std::string&] Output directory, ending in a path separator.
+ * @param[in] run_id [const std::string&] Run identifier used in the report name and header.
+ * @param[in] cfg [const SystemParameters::HarnessConfig&] Harness configuration echoed in the report header.
+ * @param[in] results [const std::vector<ConfigResult>&] Results to report, one section each.
  * @note The report repeats the effective runstring and the resolved config so a number can be
  * reproduced without guessing at the defaults.
  */

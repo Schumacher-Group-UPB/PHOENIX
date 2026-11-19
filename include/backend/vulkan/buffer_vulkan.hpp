@@ -28,10 +28,10 @@ class BufferVulkan final : public BufferBase {
    public:
     /**
      * @brief Constructs the buffer; at least one persistence side must be set.
-     * @param[in,out] context [VK::Context&] TODO
-     * @param[in] bytes [size_t] TODO
-     * @param[in] flags [BufferPersistence] TODO
-     * @param[in] name [const std::string&] TODO
+     * @param[in,out] context [VK::Context&] Context that owns the device and allocator; must outlive the buffer.
+     * @param[in] bytes [size_t] Size of the buffer in bytes.
+     * @param[in] flags [BufferPersistence] Which sides (host, device) keep their contents across syncs.
+     * @param[in] name [const std::string&] Label used in diagnostics.
      */
     BufferVulkan( VK::Context& context, size_t bytes, BufferPersistence flags, const std::string& name );
     /**
@@ -48,19 +48,19 @@ class BufferVulkan final : public BufferBase {
     BufferVulkan( const BufferVulkan& ) = delete;
     /**
      * @brief Non-copyable: owns a device allocation.
-     * @return [BufferVulkan&] TODO
+     * @return [BufferVulkan&] Never returns; the operator is deleted.
      */
     BufferVulkan& operator=( const BufferVulkan& ) = delete;
 
     /**
      * @brief Always nullptr: a VkBuffer is a handle, not a host-dereferenceable pointer.
-     * @return [void*] TODO
+     * @return [void*] nullptr.
      */
     void* devicePtr() override { return nullptr; }
 
     /**
      * @brief The allocation's device address, allocating the device side on demand.
-     * @return [DeviceAddress] TODO
+     * @return [DeviceAddress] Buffer device address.
      * @note The address is published to VK::AllocationRegistry, the only way back from an address
      * to the VkBuffer handle.
      */
@@ -72,9 +72,9 @@ class BufferVulkan final : public BufferBase {
      * cheap enough for the per-step parameter uploads but carries no synchronisation: the
      * caller must not overlap it with GPU work on the same range. Unmapped allocations
      * stage through one buffer and a blocking one-time submit.
-     * @param[in] offset [size_t] TODO
-     * @param[in] bytes [size_t] TODO
-     * @param[in] src [const void*] TODO
+     * @param[in] offset [size_t] Byte offset into the device side.
+     * @param[in] bytes [size_t] Number of bytes to copy.
+     * @param[in] src [const void*] Host source holding at least @p bytes.
      */
     void copyIn( size_t offset, size_t bytes, const void* src ) override;
     /**
@@ -83,9 +83,9 @@ class BufferVulkan final : public BufferBase {
      * memory was requested host-visible but may be uncached, so the read is not fast. A
      * mapped read does not retire GPU work the way the staged submit does, so the caller
      * must have already retired whatever produced the data.
-     * @param[in] offset [size_t] TODO
-     * @param[in] bytes [size_t] TODO
-     * @param[in,out] dst [void*] TODO
+     * @param[in] offset [size_t] Byte offset into the device side.
+     * @param[in] bytes [size_t] Number of bytes to copy.
+     * @param[in,out] dst [void*] Host destination for at least @p bytes.
      */
     void copyOut( size_t offset, size_t bytes, void* dst ) override;
     /**
@@ -103,20 +103,20 @@ class BufferVulkan final : public BufferBase {
 
     /**
      * @brief The allocation's VkBuffer handle; null until the device side is allocated.
-     * @return [vk::Buffer] TODO
+     * @return [vk::Buffer] Buffer handle, or a null handle.
      */
     vk::Buffer handle() const { return device_; }
 
     /**
      * @brief True when the allocation is host-visible and permanently mapped.
-     * @return [bool] TODO
+     * @return [bool] true when a persistent host mapping exists.
      */
     bool hostMapped() const { return mapped_ != nullptr; }
 
    protected:
     /**
      * @brief Whether the device side is allocated; reports only and never allocates.
-     * @return [bool] TODO
+     * @return [bool] true once the device side exists.
      */
     bool deviceAllocated() const override { return static_cast<bool>( device_ ); }
 

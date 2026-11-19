@@ -25,8 +25,8 @@ class AutotunerVulkan final : public Autotuner {
    public:
     /**
      * @brief Constructs the autotuner from @p solver and the device limit in @p context.
-     * @param[in,out] solver [Solver&] TODO
-     * @param[in,out] context [VK::Context&] TODO
+     * @param[in,out] solver [Solver&] Solver whose settings are tuned; must outlive the autotuner.
+     * @param[in,out] context [VK::Context&] Context whose cached device limits bound the sweep; must outlive the autotuner.
      */
     AutotunerVulkan( Solver& solver, VK::Context& context ) : Autotuner( solver ), context_( context ) {}
 
@@ -36,13 +36,13 @@ class AutotunerVulkan final : public Autotuner {
      * Reads the limit cached at device enumeration instead of re-querying, so the cap
      * cannot name a different device than the run uses. A zero probe result falls back
      * to 1024, the floor every Vulkan 1.1 implementation guarantees.
-     * @return [Type::uint32] TODO
+     * @return [Type::uint32] Device limit on invocations per workgroup.
      */
     Type::uint32 maxThreadsPerBlock() const override;
 
     /**
      * @brief The tuning cache key tag for Vulkan.
-     * @return [const char*] TODO
+     * @return [const char*] The string "spirv".
      * @note The tag keeps a CUDA result from being served to a Vulkan run, which would silently
      * apply the wrong block size.
      */

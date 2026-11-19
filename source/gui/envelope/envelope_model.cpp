@@ -13,14 +13,14 @@
 namespace PHOENIX::Gui {
 
 const char* const kShapeNames[9] = { "gauss", "sech", "lorentz", "disk", "parabola",
-                                    "sinc", "exp", "lattice", "cross" }; ///< TODO
+                                    "sinc", "exp", "lattice", "cross" }; ///< Spatial shape names, in Envelope::Shape order.
 const char* const kBehaviorNames[14] = {
     "add", "subtract", "multiply", "divide", "replace", "max", "min", "average",
     "add+complex", "add+adaptive", "multiply+complex", "conjugate", "real", "imag"
 }; ///< Combine operators plus the editor-friendly combinations of them. The editor selects one entry, so the combinations the CLI spells as separate flags (add + complex, add + adaptive, multiply + complex) need their own entries here.
-const char* const kTemporalNames[4]     = { "constant", "gauss", "iexp", "cos" }; ///< TODO
-const char* const kMoveNames[5]         = { "none", "linear", "orbit", "oscillate", "rotate" }; ///< TODO
-const char* const kComputeModeNames[3]  = { "auto", "cached", "device" }; ///< TODO
+const char* const kTemporalNames[4]     = { "constant", "gauss", "iexp", "cos" }; ///< Temporal type names, in the editor's type-index order.
+const char* const kMoveNames[5]         = { "none", "linear", "orbit", "oscillate", "rotate" }; ///< Move type names, in Envelope::Move order.
+const char* const kComputeModeNames[3]  = { "auto", "cached", "device" }; ///< Compute mode names, in the editor's compute-mode index order.
 
 int moveArity( int move_idx ) {
     switch ( move_idx ) {

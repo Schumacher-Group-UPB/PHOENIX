@@ -35,7 +35,7 @@ class HistoryViewerWindow {
      * outstanding, and the neighbours in the scroll direction are prefetched so
      * stepping is instant after the first couple of frames. A failed read stays
      * requested so a broken file is not re-read every frame.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderBody( GuiContext& ctx );
 
@@ -52,14 +52,14 @@ class HistoryViewerWindow {
      * The panel is a result panel and never bound to the live registry, so it goes
      * through the same 2D/1D/3D body as a Matrix View window; result_dirty makes
      * that body re-blit and resize its image to the frame's grid.
-     * @param[in] f [const HistoryFrame&] TODO
-     * @param[in] data [const std::vector<Type::complex>&] TODO
+     * @param[in] f [const HistoryFrame&] Frame whose data is shown; identifies the matrix key and time.
+     * @param[in] data [const std::vector<Type::complex>&] Complex values of the frame, Nc*Nr elements.
      */
     void setFrame( const HistoryFrame& f, const std::vector<Type::complex>& data );
 
     /**
      * @brief Save the currently displayed frame to PNG (from the embedded panel's 2D image).
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the output paths.
      */
     void exportPng( GuiContext& ctx );
 
@@ -68,12 +68,12 @@ class HistoryViewerWindow {
      * Parks the solver and drains the async write queue first: a file still being
      * written cannot be removed on Windows and the delete would silently fail. The
      * matrix cache is dropped so a re-recorded file at the same path is not stale.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the history folder.
      */
     void deleteFrame( GuiContext& ctx );
     /**
      * @brief Deletes every `.txt`, `.npy` and `.ash` file in the history folder.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the history folder.
      */
     void deleteAll( GuiContext& ctx );
 

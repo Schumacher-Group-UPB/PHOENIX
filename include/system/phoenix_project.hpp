@@ -84,7 +84,7 @@ struct PhoenixManifest {
     std::vector<int>          saved_N;            ///< Grid the file was saved at.
 
     std::string               system_name, system_hash; ///< The declared system this project was saved with. @note The raw text lives in the `system.definition` member; name and hash are in the manifest so a load can resolve it without extracting the text.
-    bool                      has_system_definition = false; ///< TODO
+    bool                      has_system_definition = false; ///< True when the archive embeds a system definition member.
 };
 
 /**
@@ -96,23 +96,23 @@ struct PhoenixSaveData {
     std::string runstring; ///< config.runstring (the tested round-trip fixed point).
 
     std::string   version, git_commit, hostname, backend, device, precision; ///< Provenance / manifest metadata.
-    std::string   iterator, rng_engine; ///< TODO
+    std::string   iterator, rng_engine; ///< Iterator name and RNG engine name in use.
     std::string   execution_mode; ///< Execution strategy ("sequential" | "fused"); provenance only, the runstring is authoritative.
-    std::uint32_t rng_seed = 0, rng_step = 0; ///< TODO
-    std::vector<int> N, subgrids; ///< TODO
-    std::vector<double> L; ///< TODO
-    std::vector<std::string> boundary; ///< TODO
+    std::uint32_t rng_seed = 0, rng_step = 0; ///< RNG seed and the RNG step position.
+    std::vector<int> N, subgrids; ///< Grid size per axis and subgrid split per axis.
+    std::vector<double> L; ///< Physical system size per axis.
+    std::vector<std::string> boundary; ///< Boundary specification per axis, as accepted by `--boundary`.
 
     std::string matrix_format = "npy"; ///< Matrix container for the archive ("npy" | "ash" | "txt"); empty defaults to `npy` for a caller that does not care.
 
     bool          has_state = false; ///< state.json (present only when resuming; already-in-progress runs only).
-    double        t = 0.0, dt = 0.0; ///< TODO
-    std::uint64_t iteration = 0; ///< TODO
+    double        t = 0.0, dt = 0.0; ///< Simulation time and current timestep at save.
+    std::uint64_t iteration = 0; ///< Iteration count at save.
 
     std::vector<PhoenixMatrix> matrices; ///< Matrices written under matrices/.
 
     std::string layout_ini, panels_json, timeline_json, provenance_json; ///< Optional embedded members for the full profile. @note A caller leaves these empty and lets save() synthesise provenance when absent.
-    std::vector<PhoenixSnapshot> snapshots; ///< TODO
+    std::vector<PhoenixSnapshot> snapshots; ///< Snapshots embedded in the archive.
 
     std::string system_name, system_definition, system_hash; ///< The whole system-definition text embedded for exact reproduction, written for every profile. @note `system_name` is the `--system` token and `system_hash` its FNV-1a digest; populated by buildProjectSaveData().
 };
@@ -144,19 +144,19 @@ class PhoenixProject {
    public:
     /**
      * @brief Writes the members selected by the profile into a zip archive.
-     * @param[in] path [const std::string&] TODO
-     * @param[in] in [const PhoenixSaveData&] TODO
-     * @param[in,out] err [std::string&] TODO
+     * @param[in] path [const std::string&] Destination archive path.
+     * @param[in] in [const PhoenixSaveData&] Data to write; the profile selects which members are included.
+     * @param[in,out] err [std::string&] Receives the failure message.
      * @return [bool] false with @p err set on any failure; the file is only left behind on success.
      */
     static bool save( const std::string& path, const PhoenixSaveData& in, std::string& err );
 
     /**
      * @brief Open @p path and populate @p out with every member that is present.
-     * @param[in] path [const std::string&] TODO
-     * @param[in,out] out [PhoenixLoadData&] TODO
-     * @param[in,out] err [std::string&] TODO
-     * @return [bool] TODO
+     * @param[in] path [const std::string&] Archive path to read.
+     * @param[in,out] out [PhoenixLoadData&] Receives the loaded members.
+     * @param[in,out] err [std::string&] Receives the failure message.
+     * @return [bool] true when the archive was read; @p out.ok is then set.
      * @note Never partially applies: on any error `out.ok` stays false and @p err is set.
      */
     static bool load( const std::string& path, PhoenixLoadData& out, std::string& err );
@@ -164,20 +164,20 @@ class PhoenixProject {
     /**
      * @brief Read only the config.runstring member, so the CLI can rebuild parameter
      * precedence without pulling in the matrices.
-     * @param[in] path [const std::string&] TODO
-     * @param[in,out] runstring [std::string&] TODO
-     * @param[in,out] err [std::string&] TODO
-     * @return [bool] TODO
+     * @param[in] path [const std::string&] Archive path to read.
+     * @param[in,out] runstring [std::string&] Receives the stored runstring.
+     * @param[in,out] err [std::string&] Receives the failure message.
+     * @return [bool] true when the runstring member was read.
      */
     static bool readConfigRunstring( const std::string& path, std::string& runstring, std::string& err );
 
     /**
      * @brief Read and parse only manifest.json, so a caller can describe a project before
      * loading it.
-     * @param[in] path [const std::string&] TODO
-     * @param[in,out] manifest [PhoenixManifest&] TODO
-     * @param[in,out] err [std::string&] TODO
-     * @return [bool] TODO
+     * @param[in] path [const std::string&] Archive path to read.
+     * @param[in,out] manifest [PhoenixManifest&] Receives the parsed manifest.
+     * @param[in,out] err [std::string&] Receives the failure message.
+     * @return [bool] true when the manifest was read and parsed.
      */
     static bool readManifest( const std::string& path, PhoenixManifest& manifest, std::string& err );
 
@@ -185,10 +185,10 @@ class PhoenixProject {
      * @brief Read only the embedded system definition, without pulling in matrices or state.
      * A malformed manifest is not an error here: load() reports it, and the caller
      * falls back to resolving `--system` by name or file.
-     * @param[in] path [const std::string&] TODO
-     * @param[in,out] name [std::string&] TODO
-     * @param[in,out] text [std::string&] TODO
-     * @param[in,out] err [std::string&] TODO
+     * @param[in] path [const std::string&] Archive path to read.
+     * @param[in,out] name [std::string&] Receives the declared system name.
+     * @param[in,out] text [std::string&] Receives the embedded system definition text.
+     * @param[in,out] err [std::string&] Receives the failure message.
      * @return [bool] true with an empty @p text when the file has none, so the caller can fall back
      * to resolving `--system` normally.
      */
@@ -197,8 +197,8 @@ class PhoenixProject {
 
     /**
      * @brief FNV-1a hex digest of a system-definition text, as recorded in the manifest.
-     * @param[in] text [const std::string&] TODO
-     * @return [std::string] TODO
+     * @param[in] text [const std::string&] System-definition text to hash.
+     * @return [std::string] Lowercase hexadecimal FNV-1a digest.
      */
     static std::string hashSystem( const std::string& text );
 
@@ -208,11 +208,11 @@ class PhoenixProject {
      * This is convert-on-mismatch only: the host side is always fp64, so a precision
      * change needs no data repack, and the resize is physical-equivalence, not
      * bit-exact.
-     * @param[in,out] out [PhoenixLoadData&] TODO
+     * @param[in,out] out [PhoenixLoadData&] Loaded project whose matrices are converted in place.
      * @param[in] want_precision [const std::string&] Informational only: the host side is always fp64 and the device
      * type is converted at upload, so no data repack is needed.
-     * @param[in] want_N [const std::vector<int>&] TODO
-     * @param[in,out] err [std::string&] TODO
+     * @param[in] want_N [const std::vector<int>&] Grid size per axis the matrices are interpolated to.
+     * @param[in,out] err [std::string&] Receives the failure message.
      * @return [bool] false with a message when any matrix has an unexpected shape.
      * @note Not bit-exact; physical equivalence only.
      */

@@ -25,8 +25,8 @@ enum class SlangTarget { Cuda, SpirV };
 
 /**
  * @brief The target's identity in the disk-cache tag and error messages ("cuda" / "spirv").
- * @param[in] target [SlangTarget] TODO
- * @return [const char*] TODO
+ * @param[in] target [SlangTarget] Slang target.
+ * @return [const char*] "spirv" for SpirV, "cuda" otherwise.
  */
 const char* slangTargetName( SlangTarget target );
 
@@ -50,11 +50,11 @@ struct SlangOutput {
  * no `-I` is passed and no prelude directory ships. `-line-directive-mode none` keeps
  * the CUDA output free of `#line` references to the scratch file. The scratch file is
  * named after the entry point, so each compile thread must own its `work_dir`.
- * @param[in] kernel [const DslKernel&] TODO
- * @param[in] tool [const JitToolchain&] TODO
- * @param[in] target [SlangTarget] TODO
+ * @param[in] kernel [const DslKernel&] Emitted kernel; its source is written to `<work_dir>/<entry_name>.slang`.
+ * @param[in] tool [const JitToolchain&] Toolchain providing slangc, the scratch directory and the quiet flag.
+ * @param[in] target [SlangTarget] Which module to produce.
  * @param[in] want_reflection [bool] When true, also request and return -reflection-json.
- * @throws std::runtime_error TODO
+ * @throws std::runtime_error When slangc is not configured, the scratch file cannot be written, or slangc fails or produces no output.
  * @return [SlangOutput] The compiler output.
  * @note The toolchain's `work_dir` must be this thread's own scratch directory:
  * the input file is named after the kernel entry name, which two baked variants

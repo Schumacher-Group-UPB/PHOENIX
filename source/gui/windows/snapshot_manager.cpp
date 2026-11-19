@@ -33,9 +33,9 @@ namespace {
  * field (keyed by CLI key) plus the declared non-derived system parameters,
  * keyed by declaration name — the form older snapshots already used. Derived
  * values are recomputed from the base values, so they are not stored.
- * @param[in] params [const SystemParameters::KernelParameters&] TODO
- * @param[in] system_values [const std::map<std::string, ParamValue>&] TODO
- * @return [std::string] TODO
+ * @param[in] params [const SystemParameters::KernelParameters&] Kernel parameters captured with the snapshot.
+ * @param[in] system_values [const std::map<std::string, ParamValue>&] Declared system parameter values keyed by declaration name.
+ * @return [std::string] Compact JSON object text.
  */
 std::string kernelParamsToJson( const SystemParameters::KernelParameters& params,
                                 const std::map<std::string, ParamValue>& system_values ) {
@@ -56,9 +56,9 @@ std::string kernelParamsToJson( const SystemParameters::KernelParameters& params
  * @brief Restores kernel parameters and system values from a snapshot's JSON.
  * Only keys the active system declares are adopted, so a snapshot taken under
  * another system loads without inventing parameters.
- * @param[in,out] params [SystemParameters::KernelParameters&] TODO
- * @param[in,out] system_values [std::map<std::string, ParamValue>&] TODO
- * @param[in] json [const std::string&] TODO
+ * @param[in,out] params [SystemParameters::KernelParameters&] Kernel parameters updated from keys present in the JSON.
+ * @param[in,out] system_values [std::map<std::string, ParamValue>&] System values updated for declared, non-derived names present in the JSON.
+ * @param[in] json [const std::string&] JSON object text; empty, unparsable or non-object input changes nothing.
  */
 void applyKernelParamsFromJson( SystemParameters::KernelParameters& params,
                                 std::map<std::string, ParamValue>& system_values, const std::string& json ) {
@@ -82,8 +82,8 @@ void applyKernelParamsFromJson( SystemParameters::KernelParameters& params,
 
 /**
  * @brief The declared, non-derived system parameters of the active system.
- * @param[in] sys [const SystemParameters&] TODO
- * @return [std::map<std::string, ParamValue>] TODO
+ * @param[in] sys [const SystemParameters&] System parameters to read the current values from.
+ * @return [std::map<std::string, ParamValue>] Values keyed by declaration name; names the system has no value for are omitted.
  */
 std::map<std::string, ParamValue> captureSystemValues( const SystemParameters& sys ) {
     std::map<std::string, ParamValue> out;
@@ -96,11 +96,11 @@ std::map<std::string, ParamValue> captureSystemValues( const SystemParameters& s
 
 /**
  * @brief Adopts one matrix component of a live snapshot; an empty vector means absent.
- * @param[in,out] ph [PhoenixSnapshot&] TODO
- * @param[in] name [const std::string&] TODO
- * @param[in] v [const Type::host_vector<Type::complex>&] TODO
- * @param[in] N_c [Type::uint32] TODO
- * @param[in] N_r [Type::uint32] TODO
+ * @param[in,out] ph [PhoenixSnapshot&] Snapshot that receives the matrix.
+ * @param[in] name [const std::string&] Matrix name.
+ * @param[in] v [const Type::host_vector<Type::complex>&] Complex component data; an empty vector adds nothing.
+ * @param[in] N_c [Type::uint32] Grid width in cells.
+ * @param[in] N_r [Type::uint32] Grid height in cells.
  */
 void addSnapshotMatrix( PhoenixSnapshot& ph, const std::string& name,
                         const Type::host_vector<Type::complex>& v, Type::uint32 N_c,
@@ -147,9 +147,9 @@ namespace {
 
 /**
  * @brief File stem for one snapshot component, derived from label and component.
- * @param[in] label [const std::string&] TODO
- * @param[in] component [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] label [const std::string&] Snapshot label; characters other than letters and digits become underscores.
+ * @param[in] component [const std::string&] State-component name appended to the stem.
+ * @return [std::string] Stem of the form `snap_<label>_<component>`, without directory or extension.
  */
 std::string snapshotStem( const std::string& label, const std::string& component ) {
     std::string stem;
@@ -161,11 +161,11 @@ std::string snapshotStem( const std::string& label, const std::string& component
  * @brief Writes one complex matrix in the PHOENIX txt format.
  * The header and the real-then-imaginary row layout match
  * FileHandler::outputMatrixToFile, so loadMatrixFromFile round-trips the file.
- * @param[in] path [const std::string&] TODO
- * @param[in] data [const Type::host_vector<Type::complex>&] TODO
- * @param[in] N_c [Type::uint32] TODO
- * @param[in] N_r [Type::uint32] TODO
- * @param[in] t [double] TODO
+ * @param[in] path [const std::string&] Destination file; failure to open it is reported through print::error and nothing is written.
+ * @param[in] data [const Type::host_vector<Type::complex>&] Matrix values.
+ * @param[in] N_c [Type::uint32] Grid width in cells.
+ * @param[in] N_r [Type::uint32] Grid height in cells.
+ * @param[in] t [double] Simulation time in picoseconds written to the header.
  */
 void writeSnapshotFile( const std::string& path, const Type::host_vector<Type::complex>& data,
                         Type::uint32 N_c, Type::uint32 N_r, double t ) {
@@ -189,13 +189,13 @@ void writeSnapshotFile( const std::string& path, const Type::host_vector<Type::c
  * @brief Writes every non-empty state component to its own file on a detached thread.
  * The vectors are copied before the thread starts, so the GUI thread never
  * blocks on disk I/O. The returned path map is keyed exactly like the state map.
- * @param[in] dir [const std::string&] TODO
- * @param[in] label [const std::string&] TODO
- * @param[in] data [std::map<std::string, Type::host_vector<Type::complex>>] TODO
- * @param[in] N_c [Type::uint32] TODO
- * @param[in] N_r [Type::uint32] TODO
- * @param[in] t [double] TODO
- * @return [std::map<std::string, std::string>] TODO
+ * @param[in] dir [const std::string&] Output directory.
+ * @param[in] label [const std::string&] Snapshot label used for the file stems.
+ * @param[in] data [std::map<std::string, Type::host_vector<Type::complex>>] State components keyed by name, taken by value so the thread owns its copy.
+ * @param[in] N_c [Type::uint32] Grid width in cells.
+ * @param[in] N_r [Type::uint32] Grid height in cells.
+ * @param[in] t [double] Simulation time in picoseconds written to each header.
+ * @return [std::map<std::string, std::string>] File path per non-empty component, keyed like `data`.
  */
 std::map<std::string, std::string> saveSnapshotAsync(
         const std::string& dir, const std::string& label,
@@ -217,7 +217,7 @@ std::map<std::string, std::string> saveSnapshotAsync(
 
 /**
  * @brief Deletes the snapshot's files, if it has any.
- * @param[in] s [const SnapshotManager::Snapshot&] TODO
+ * @param[in] s [const SnapshotManager::Snapshot&] Snapshot whose `state_paths` files are removed.
  */
 void removeSnapshotFiles( const SnapshotManager::Snapshot& s ) {
     for ( const auto& [name, path] : s.state_paths )

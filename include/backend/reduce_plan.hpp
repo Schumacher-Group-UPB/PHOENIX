@@ -31,8 +31,8 @@ enum class Kind { Norm, Abs, Sum, Extrema, Stats };
 
 /**
  * @brief Number of pass-1 blocks for @p count elements at the fixed reduce block size.
- * @param[in] count [Type::uint32] TODO
- * @return [Type::uint32] TODO
+ * @param[in] count [Type::uint32] Number of elements to reduce.
+ * @return [Type::uint32] Block count, at least 1.
  */
 inline Type::uint32 blockCount( Type::uint32 count ) {
     return ( count + kBlockSize - 1 ) / kBlockSize;
@@ -40,8 +40,8 @@ inline Type::uint32 blockCount( Type::uint32 count ) {
 
 /**
  * @brief Element family (Complex or Real) of a device element type.
- * @param[in] t [DSL::VectorType] TODO
- * @return [KernelRuntime::Elem] TODO
+ * @param[in] t [DSL::VectorType] Device element type.
+ * @return [KernelRuntime::Elem] Complex or Real family.
  * @note Type-based, not size-based: 8 bytes is both Complex32 and Float64, which would
  * silently select the wrong reduce or halo kernel.
  */
@@ -53,8 +53,8 @@ inline KernelRuntime::Elem elemFamily( DSL::VectorType t ) {
 
 /**
  * @brief The real type a reduction of @p elem accumulates in.
- * @param[in] elem [DSL::VectorType] TODO
- * @return [DSL::VectorType] TODO
+ * @param[in] elem [DSL::VectorType] Device element type of the reduced data.
+ * @return [DSL::VectorType] Real accumulation type.
  * @note Complex types collapse to their real counterpart, reals are themselves; the plan
  * and the readback decode share this one mapping.
  */
@@ -68,10 +68,10 @@ inline DSL::VectorType realOf( DSL::VectorType elem ) {
 
 /**
  * @brief Decodes one device real, already copied into host bytes, as a double.
- * @param[in] bytes [const void*] TODO
- * @param[in] elem [DSL::VectorType] TODO
- * @throws std::runtime_error TODO
- * @return [double] TODO
+ * @param[in] bytes [const void*] Host bytes holding one device real.
+ * @param[in] elem [DSL::VectorType] Real type (Float16, Float32 or Float64) describing the layout of @p bytes.
+ * @throws std::runtime_error when @p elem is not a real device type.
+ * @return [double] The decoded value.
  * @note The single place that knows the device real layout. fp16 goes through
  * PHOENIX::halfToFloat, so subnormals match the matrix precision path.
  */
@@ -116,15 +116,15 @@ struct Plan {
  * its interior row and spans more than one row. The stats finish key keeps the field family
  * so its `$P` partial type matches pass 1's; the extrema finish is element-type agnostic;
  * `|x|^2` partials are always real while a plain sum keeps the element's own family.
- * @param[in] elem [DSL::VectorType] TODO
- * @param[in] count [Type::uint32] TODO
- * @param[in] kind [Kind] TODO
+ * @param[in] elem [DSL::VectorType] Device element type of the reduced data.
+ * @param[in] count [Type::uint32] Number of elements to reduce.
+ * @param[in] kind [Kind] Reduction kind.
  * @param[in] cols [Type::uint32] A 2-D interior packed inside a wider padded row
  * (`row_stride > cols`); 0/0 keeps the contiguous path.
  * @param[in] row_stride [Type::uint32] A 2-D interior packed inside a wider padded row
  * (`row_stride > cols`); 0/0 keeps the contiguous path.
- * @param[in] map [KernelRuntime::ReduceMap] TODO
- * @return [Plan] TODO
+ * @param[in] map [KernelRuntime::ReduceMap] Element mapping applied before reducing.
+ * @return [Plan] The launch plan.
  */
 inline Plan makePlan( DSL::VectorType elem, Type::uint32 count, Kind kind,
                       Type::uint32 cols = 0, Type::uint32 row_stride = 0,
@@ -190,8 +190,8 @@ inline Plan makePlan( DSL::VectorType elem, Type::uint32 count, Kind kind,
 /**
  * @brief Scratch bytes the partials need, sized for the widest kind so one buffer serves
  * every kind.
- * @param[in] count [Type::uint32] TODO
- * @return [size_t] TODO
+ * @param[in] count [Type::uint32] Number of elements to reduce.
+ * @return [size_t] Scratch size in bytes.
  */
 inline size_t scratchBytes( Type::uint32 count ) {
     return size_t( blockCount( count ) ) * kStatsChannelCount * sizeof( double );

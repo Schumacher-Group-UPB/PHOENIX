@@ -34,7 +34,7 @@ class TimelineRecorder {
 
     /**
      * @brief Construct a recorder already bound to @p tl.
-     * @param[in,out] tl [ChangeTimeline&] TODO
+     * @param[in,out] tl [ChangeTimeline&] Timeline to write events to; must outlive the recorder.
      */
     explicit TimelineRecorder( ChangeTimeline& tl ) : timeline( &tl ) {}
 
@@ -44,13 +44,13 @@ class TimelineRecorder {
 
     /**
      * @brief Bind the timeline to write to.
-     * @param[in,out] tl [ChangeTimeline&] TODO
+     * @param[in,out] tl [ChangeTimeline&] Timeline to write events to; must outlive the recorder.
      */
     void attach( ChangeTimeline& tl ) { timeline = &tl; }
 
     /**
      * @brief Whether a timeline has been attached.
-     * @return [bool] TODO
+     * @return [bool] True when a timeline is attached.
      */
     bool attached() const { return timeline != nullptr; }
 
@@ -66,7 +66,6 @@ class TimelineRecorder {
     /**
      * @brief Non-copyable: aliasing one recorder's state would silently split the
      * recording flag from the timeline it writes to.
-     * @return [TimelineRecorder&] TODO
      */
     TimelineRecorder& operator=( const TimelineRecorder& ) = delete;
     /**
@@ -77,7 +76,6 @@ class TimelineRecorder {
     /**
      * @brief Non-copyable: aliasing one recorder's state would silently split the
      * recording flag from the timeline it writes to.
-     * @return [TimelineRecorder&] TODO
      */
     TimelineRecorder& operator=( TimelineRecorder&& ) = delete;
     /**
@@ -99,9 +97,9 @@ class TimelineRecorder {
      * Live-recorded events were already applied to the running system, so they are
      * marked applied immediately: replay skips them and the Done column shows a
      * tick. resetReplay() clears the flag so a Reset re-applies them.
-     * @param[in] cat [EventCategory] TODO
-     * @param[in] key [const std::string&] TODO
-     * @param[in] value [const std::string&] TODO
+     * @param[in] cat [EventCategory] Event category.
+     * @param[in] key [const std::string&] Name of the changed item.
+     * @param[in] value [const std::string&] Textual new value.
      * @param[in] iter [uint64_t] Simulation iteration at which the change was made.
      * @param[in] t [Type::real] Simulation time at which the change was made.
      * @param[in] seed [uint64_t] RNG seed for stochastic events, 0 when unused.
@@ -121,11 +119,11 @@ class TimelineRecorder {
      * while the gesture is held overwrite that event in place, so a slider dragged
      * across hundreds of frames leaves exactly one entry. Call endGesture() when
      * the widget is released or the field committed.
-     * @param[in] cat [EventCategory] TODO
-     * @param[in] key [const std::string&] TODO
-     * @param[in] value [const std::string&] TODO
-     * @param[in] iter [uint64_t] TODO
-     * @param[in] t [Type::real] TODO
+     * @param[in] cat [EventCategory] Event category.
+     * @param[in] key [const std::string&] Name of the changed item; identifies the gesture being coalesced.
+     * @param[in] value [const std::string&] Textual current value of the edit.
+     * @param[in] iter [uint64_t] Solver iteration at the time of the edit.
+     * @param[in] t [Type::real] Simulation time at the edit.
      */
     void beginOrContinueGesture( EventCategory cat, const std::string& key, const std::string& value,
                                  uint64_t iter, Type::real t ) {
@@ -146,7 +144,7 @@ class TimelineRecorder {
 
     /**
      * @brief End an in-progress gesture for @p key (no-op when it does not match).
-     * @param[in] key [const std::string&] TODO
+     * @param[in] key [const std::string&] Key of the gesture to end.
      */
     void endGesture( const std::string& key ) {
         if ( gesture_active_ && gesture_key_ == key ) gesture_active_ = false;
@@ -157,7 +155,7 @@ class TimelineRecorder {
     void endAnyGesture() { gesture_active_ = false; }
     /**
      * @brief True while a continuous edit gesture is being coalesced.
-     * @return [bool] TODO
+     * @return [bool] True while a gesture is open.
      */
     bool gestureActive() const { return gesture_active_; }
 };

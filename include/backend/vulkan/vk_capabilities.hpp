@@ -66,11 +66,11 @@ int selectDevice( const std::string& hint = {} );
 
 /**
  * @brief Resolves an explicit index first, then the name hint.
- * @param[in] index_hint [int] Wins when it names a usable, bufferDeviceAddress-capable device; otherwise
- * @param[in] name_hint [const std::string&] TODO
- * @return [int] Enumeration index, or -1 when nothing qualifies.
- * @p name_hint decides, then the preference ranking. A stale index picks the best device rather
+ * Otherwise @p name_hint decides, then the preference ranking. A stale index picks the best device rather
  * than aborting.
+ * @param[in] index_hint [int] Wins when it names a usable, bufferDeviceAddress-capable device; negative for none.
+ * @param[in] name_hint [const std::string&] Substring matched case-insensitively against device names; empty for none.
+ * @return [int] Enumeration index, or -1 when nothing qualifies.
  * @note An index is only honoured when that device could actually run:
  *       `bufferDeviceAddress` is required, otherwise a confusing failure during device
  *       creation would replace the clear best-available fallback.
@@ -79,7 +79,7 @@ int selectDevice( int index_hint, const std::string& name_hint );
 
 /**
  * @brief Why double precision is unavailable for @p hint, or empty.
- * @param[in] hint [const std::string&] TODO
+ * @param[in] hint [const std::string&] Name hint, or empty.
  * @return [std::string] An empty string when an fp64 run is fine, otherwise the reason to print before aborting.
  */
 std::string refuseFp64Message( const std::string& hint = {} );
@@ -89,8 +89,8 @@ std::string refuseFp64Message( const std::string& hint = {} );
  * The device is resolved exactly as the run resolves it, index included: checking the
  * preferred device while the run uses `--gpu 1` would let an fp64 request through on a
  * device that cannot execute it, turning a startup refusal into an obscure failure.
- * @param[in] index_hint [int] TODO
- * @param[in] name_hint [const std::string&] TODO
+ * @param[in] index_hint [int] Enumeration index; negative for none.
+ * @param[in] name_hint [const std::string&] Name hint, or empty.
  * @return [std::string] As above; startup uses this overload so the device the refusal inspects is the device
  * the run will create.
  */

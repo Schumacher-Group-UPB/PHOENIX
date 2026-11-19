@@ -39,8 +39,8 @@ namespace {
  * A relaunch always goes through here rather than re-initialising an existing
  * instance, because SystemParameters::init() is only a partial reset. `argv[0]`
  * is a placeholder program name.
- * @param[in] tokens [const std::vector<std::string>&] TODO
- * @return [std::unique_ptr<SystemParameters>] TODO
+ * @param[in] tokens [const std::vector<std::string>&] Runstring tokens without the program name.
+ * @return [std::unique_ptr<SystemParameters>] Owning parameter set parsed from `tokens`.
  */
 std::unique_ptr<SystemParameters> makeSystem( const std::vector<std::string>& tokens ) {
     std::vector<std::string> args;
@@ -66,16 +66,16 @@ std::unique_ptr<SystemParameters> makeSystem( const std::vector<std::string>& to
 class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
    public:
     /**
-     * @brief TODO
-     * @param[in,out] solver [PHOENIX::Solver&] TODO
+     * @brief Binds the source to a solver's matrix registry and device matrices.
+     * @param[in,out] solver [PHOENIX::Solver&] Solver whose matrices are read; must outlive the source.
      */
     explicit SolverMatrixSource( PHOENIX::Solver& solver ) : solver_( solver ) {}
 
     /**
      * @brief Fills `out` from the matrix's aggregated host mirror.
-     * @param[in] name [const std::string&] TODO
-     * @param[in,out] out [PHOENIX::Analysis::MatrixSlice&] TODO
-     * @return [bool] TODO
+     * @param[in] name [const std::string&] Declared or on-disk output name of the matrix.
+     * @param[in,out] out [PHOENIX::Analysis::MatrixSlice&] Receives the host pointers, element count and grid dimensions.
+     * @return [bool] true when the name resolves to a non-empty matrix; false otherwise.
      */
     bool resolve( const std::string& name, PHOENIX::Analysis::MatrixSlice& out ) const override {
         MatrixContainer::SlotHandle h = solver_.matrix.handleForOutput( name );
@@ -86,22 +86,22 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
     }
 
     /**
-     * @brief TODO
-     * @return [double] TODO
+     * @brief Physical grid extent along x.
+     * @return [double] Extent along x in the system's length unit (`L_x`).
      */
     double physLenX() const override { return (double)solver_.system.p.L_x; }
     /**
-     * @brief TODO
-     * @return [double] TODO
+     * @brief Physical grid extent along y.
+     * @return [double] Extent along y in the system's length unit (`L_y`).
      */
     double physLenY() const override { return (double)solver_.system.p.L_y; }
 
     /**
      * @brief Device-side min/max and mean of one matrix.
      * Uses the reduce maps, so the stats channel never needs a full host mirror.
-     * @param[in] name [const std::string&] TODO
-     * @param[in,out] out [PHOENIX::Analysis::MatrixStatsFrame&] TODO
-     * @return [bool] TODO
+     * @param[in] name [const std::string&] Declared or on-disk output name of the matrix.
+     * @param[in,out] out [PHOENIX::Analysis::MatrixStatsFrame&] Receives max |.|^2, max |.|, real and imaginary min/max and mean |.|.
+     * @return [bool] true when `out` was filled; false when the name is unknown or the matrix is empty.
      */
     bool stats( const std::string& name, PHOENIX::Analysis::MatrixStatsFrame& out ) const override {
         if ( auto* c = pickComplex( name ) ) return fillStats( *c, out );
@@ -111,8 +111,8 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
 
     /**
      * @brief True when `name` resolves to a matrix that can be reduced.
-     * @param[in] name [const std::string&] TODO
-     * @return [bool] TODO
+     * @param[in] name [const std::string&] Declared or on-disk output name of the matrix.
+     * @return [bool] true when the name resolves to a complex or real matrix.
      */
     bool supportsStats( const std::string& name ) const override {
         return pickComplex( name ) != nullptr || pickReal( name ) != nullptr;
@@ -120,12 +120,12 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
 
     /**
      * @brief Reads one element for a point track, without downloading the matrix.
-     * @param[in] name [const std::string&] TODO
-     * @param[in] col [int] TODO
-     * @param[in] row [int] TODO
-     * @param[in,out] is_complex [bool&] TODO
-     * @param[in,out] out [PHOENIX::Analysis::ScalarComponents&] TODO
-     * @return [bool] TODO
+     * @param[in] name [const std::string&] Declared or on-disk output name of the matrix.
+     * @param[in] col [int] Column index (x); negative values are rejected.
+     * @param[in] row [int] Row index (y); negative values are rejected.
+     * @param[in,out] is_complex [bool&] Set to whether the matrix is complex.
+     * @param[in,out] out [PHOENIX::Analysis::ScalarComponents&] Receives the abs, re, im and arg components of the element.
+     * @return [bool] true on success; false for a negative index, unknown name or failed extraction.
      */
     bool samplePoint( const std::string& name, int col, int row,
                       bool& is_complex, PHOENIX::Analysis::ScalarComponents& out ) const override {
@@ -149,15 +149,15 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
 
     /**
      * @brief Reads one line for a cut track, as one gather plus a compact download.
-     * @param[in] name [const std::string&] TODO
-     * @param[in] axis [int] TODO
-     * @param[in] index [int] TODO
-     * @param[in,out] is_complex [bool&] TODO
-     * @param[in,out] abs_f [std::vector<float>&] TODO
-     * @param[in,out] re_f [std::vector<float>&] TODO
-     * @param[in,out] im_f [std::vector<float>&] TODO
-     * @param[in,out] arg_f [std::vector<float>&] TODO
-     * @return [bool] TODO
+     * @param[in] name [const std::string&] Declared or on-disk output name of the matrix.
+     * @param[in] axis [int] Line orientation passed to the matrix's line extractor.
+     * @param[in] index [int] Index of the line along the other axis; negative values are rejected.
+     * @param[in,out] is_complex [bool&] Set to whether the matrix is complex.
+     * @param[in,out] abs_f [std::vector<float>&] Receives the per-element magnitude, resized to the line length.
+     * @param[in,out] re_f [std::vector<float>&] Receives the per-element real part, resized to the line length.
+     * @param[in,out] im_f [std::vector<float>&] Receives the per-element imaginary part, resized to the line length.
+     * @param[in,out] arg_f [std::vector<float>&] Receives the per-element phase, resized to the line length.
+     * @return [bool] true on success; false for a negative index, unknown name or empty line.
      */
     bool sampleCut( const std::string& name, int axis, int index, int,
                     bool& is_complex, std::vector<float>& abs_f, std::vector<float>& re_f,
@@ -188,11 +188,11 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
 
     /**
      * @brief Reads many points of one matrix in a single gather and readback.
-     * @param[in] name [const std::string&] TODO
-     * @param[in] coords [const std::vector<std::pair<int, int>>&] TODO
-     * @param[in,out] is_complex [bool&] TODO
-     * @param[in,out] out [std::vector<PHOENIX::Analysis::ScalarComponents>&] TODO
-     * @return [bool] TODO
+     * @param[in] name [const std::string&] Declared or on-disk output name of the matrix.
+     * @param[in] coords [const std::vector<std::pair<int, int>>&] Points as (column, row) pairs; any negative coordinate rejects the whole batch.
+     * @param[in,out] is_complex [bool&] Set to whether the matrix is complex on success.
+     * @param[in,out] out [std::vector<PHOENIX::Analysis::ScalarComponents>&] Receives one component set per coordinate, in input order.
+     * @return [bool] true on success; false for a negative coordinate, unknown name or failed readback.
      */
     bool samplePointsBatch( const std::string& name,
                             const std::vector<std::pair<int, int>>& coords,
@@ -225,11 +225,11 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
 
     /**
      * @brief Reads many lines of one matrix in a single gather and readback.
-     * @param[in] name [const std::string&] TODO
-     * @param[in] slices [const std::vector<std::pair<int, int>>&] TODO
-     * @param[in,out] is_complex [bool&] TODO
-     * @param[in,out] out [std::vector<PHOENIX::Analysis::CutSamples>&] TODO
-     * @return [bool] TODO
+     * @param[in] name [const std::string&] Declared or on-disk output name of the matrix.
+     * @param[in] slices [const std::vector<std::pair<int, int>>&] Lines as (axis, index) pairs passed to the matrix's line extractor.
+     * @param[in,out] is_complex [bool&] Set to whether the matrix is complex on success.
+     * @param[in,out] out [std::vector<PHOENIX::Analysis::CutSamples>&] Receives one four-channel line per slice, in input order.
+     * @return [bool] true on success; false for an unknown name or failed readback.
      */
     bool sampleCutsBatch( const std::string& name,
                           const std::vector<std::pair<int, int>>& slices,
@@ -257,9 +257,9 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
    private:
     /**
      * @brief Decomposes one line frame into the four scalar channels.
-     * @tparam U TODO
-     * @param[in] frame [const Type::host_vector<U>&] TODO
-     * @param[in,out] out [PHOENIX::Analysis::CutSamples&] TODO
+     * @tparam U Element type of the frame (`Type::complex` or `Type::real`).
+     * @param[in] frame [const Type::host_vector<U>&] Line of matrix elements.
+     * @param[in,out] out [PHOENIX::Analysis::CutSamples&] Receives the abs, re, im and arg channels, resized to the frame length.
      */
     template <typename U>
     static void packCut( const Type::host_vector<U>& frame, PHOENIX::Analysis::CutSamples& out ) {
@@ -280,10 +280,10 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
      * The host analysis path needs the mirror retained and current.
      * syncDisplayAggregate() downloads at most once per generation and keeps the
      * mirror; a multi-group envelope matrix is summed instead.
-     * @tparam T TODO
-     * @param[in] dm [const PHOENIX::DeviceMatrix<T>&] TODO
-     * @param[in,out] out [PHOENIX::Analysis::MatrixSlice&] TODO
-     * @return [bool] TODO
+     * @tparam T Matrix element type (`Type::complex` or `Type::real`).
+     * @param[in] dm [const PHOENIX::DeviceMatrix<T>&] Device matrix whose display aggregate is read.
+     * @param[in,out] out [PHOENIX::Analysis::MatrixSlice&] Receives the host data pointer, element count and grid dimensions.
+     * @return [bool] true when the matrix is non-empty and has display data; false otherwise.
      */
     template <typename T>
     bool fill( const PHOENIX::DeviceMatrix<T>& dm, PHOENIX::Analysis::MatrixSlice& out ) const {
@@ -303,8 +303,8 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
 
     /**
      * @brief The complex storage of `raw`, or nullptr when it is real or unknown.
-     * @param[in] raw [const std::string&] TODO
-     * @return [PHOENIX::DeviceMatrix<Type::complex>*] TODO
+     * @param[in] raw [const std::string&] Declared or on-disk output name.
+     * @return [PHOENIX::DeviceMatrix<Type::complex>*] Complex device matrix, or nullptr.
      */
     PHOENIX::DeviceMatrix<Type::complex>* pickComplex( const std::string& raw ) const {
         return solver_.matrix.handleForOutput( raw ).complex_mat;
@@ -312,8 +312,8 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
 
     /**
      * @brief The real storage of `raw`, or nullptr when it is complex or unknown.
-     * @param[in] raw [const std::string&] TODO
-     * @return [PHOENIX::DeviceMatrix<Type::real>*] TODO
+     * @param[in] raw [const std::string&] Declared or on-disk output name.
+     * @return [PHOENIX::DeviceMatrix<Type::real>*] Real device matrix, or nullptr.
      */
     PHOENIX::DeviceMatrix<Type::real>* pickReal( const std::string& raw ) const {
         return solver_.matrix.handleForOutput( raw ).real_mat;
@@ -323,10 +323,10 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
      * @brief Fills a stats frame from one matrix.
      * A backend without the fused stats family keeps the four separate
      * reductions and logs the fallback once, so a run is never silently slow.
-     * @tparam T TODO
-     * @param[in,out] dm [PHOENIX::DeviceMatrix<T>&] TODO
-     * @param[in,out] out [PHOENIX::Analysis::MatrixStatsFrame&] TODO
-     * @return [bool] TODO
+     * @tparam T Matrix element type (`Type::complex` or `Type::real`).
+     * @param[in,out] dm [PHOENIX::DeviceMatrix<T>&] Device matrix to reduce.
+     * @param[in,out] out [PHOENIX::Analysis::MatrixStatsFrame&] Receives the reduction results and `valid`.
+     * @return [bool] true when the matrix is non-empty; false otherwise.
      */
     template <typename T>
     static bool fillStats( PHOENIX::DeviceMatrix<T>& dm, PHOENIX::Analysis::MatrixStatsFrame& out ) {
@@ -360,12 +360,12 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
         return true;
     }
 
-    PHOENIX::Solver& solver_; ///< TODO
+    PHOENIX::Solver& solver_; ///< Solver whose matrices are read.
 };
 
 }
 
-bool SimulationSession::output_auto_suffix_ = false; ///< TODO
+bool SimulationSession::output_auto_suffix_ = false; ///< Process-wide flag behind setOutputAutoSuffix(); read by initializeSolver().
 
 void SimulationSession::setOutputAutoSuffix( bool enabled ) {
     output_auto_suffix_ = enabled;

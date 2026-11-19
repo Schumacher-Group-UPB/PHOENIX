@@ -29,13 +29,13 @@
 
 #ifndef PHOENIX_VERSION
 /**
- * @brief TODO
+ * @brief Fallback version string when the build does not define it.
  */
 #define PHOENIX_VERSION "unknown"
 #endif
 #ifndef GIT_COMMIT
 /**
- * @brief TODO
+ * @brief Fallback commit hash when the build does not define it.
  */
 #define GIT_COMMIT "unknown"
 #endif
@@ -49,7 +49,7 @@ namespace {
  * The file handler resolves these keys with findInArgvLast, so the `--path` the batch appends
  * would otherwise lose to one written on the line. Removing them keeps a line valid on its own,
  * and keeps the recorded argv independent of where the line was first used.
- * @param[in] toks [const std::vector<std::string>&] TODO
+ * @param[in] toks [const std::vector<std::string>&] Whitespace-split tokens of one spec line.
  * @return [std::vector<std::string>] The tokens without those pairs.
  */
 std::vector<std::string> stripPath( const std::vector<std::string>& toks ) {
@@ -67,7 +67,7 @@ std::vector<std::string> stripPath( const std::vector<std::string>& toks ) {
 
 /**
  * @brief Prepares a spec line for an interactive GUI launch.
- * @param[in] toks [const std::vector<std::string>&] TODO
+ * @param[in] toks [const std::vector<std::string>&] Whitespace-split tokens of one spec line.
  * @return [std::vector<std::string>] The line with the headless switches removed and `-start` present.
  * @note The batch keyword, not the line, decides whether a window opens: `-headless`,
  * `-norender` and `-nosfml` all set SystemParameters::disableRender and the GUI would silently
@@ -88,8 +88,8 @@ std::vector<std::string> guiTokens( const std::vector<std::string>& toks ) {
 
 /**
  * @brief Zero-pads a run index to three digits for the directory name.
- * @param[in] n [int] TODO
- * @return [std::string] TODO
+ * @param[in] n [int] Run index.
+ * @return [std::string] Index padded with leading zeros to at least three digits.
  */
 std::string zeroPad( int n ) {
     std::ostringstream os;
@@ -99,7 +99,7 @@ std::string zeroPad( int n ) {
 
 /**
  * @brief Current UTC time as an ISO-8601 `YYYY-MM-DDTHH:MM:SSZ` string.
- * @return [std::string] TODO
+ * @return [std::string] Current UTC time.
  */
 std::string nowIso() {
     const auto now = std::chrono::system_clock::now();
@@ -120,8 +120,8 @@ std::string nowIso() {
  * The manifest is a convenience for consumers that read the batch index, and it is refreshed
  * after every run so a crash keeps the finished entries. The rename keeps a reader from seeing a
  * half-written document, and no write failure is allowed to fail the batch.
- * @param[in] path [const std::string&] TODO
- * @param[in] doc [const nlohmann::json&] TODO
+ * @param[in] path [const std::string&] Destination file of the manifest.
+ * @param[in] doc [const nlohmann::json&] Manifest document to write.
  */
 void writeBatchManifest( const std::string& path, const nlohmann::json& doc ) {
     try {

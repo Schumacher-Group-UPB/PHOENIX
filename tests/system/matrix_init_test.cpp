@@ -30,6 +30,7 @@ static int g_checks = 0;
 
 /**
  * @brief Returns the scratch directory the file-backed cases write into.
+  * @return [std::filesystem::path] Path of the scratch directory.
  */
 static std::filesystem::path testDir() {
     const auto dir = std::filesystem::temp_directory_path() / "phoenix_matrix_init_test";
@@ -116,6 +117,7 @@ static void testRandomDeterministic() {
 
 /**
  * @brief Writes the ASCII matrix format the solver emits.
+ * @param[in] p [const std::filesystem::path&] File to write.
  */
 static void writeText( const std::filesystem::path& p ) {
     std::ofstream out( p );
@@ -205,6 +207,7 @@ static void testFileLayerResamples() {
 
 /**
  * @brief Runs every initialization case and returns non-zero on any failed check.
+  * @return [int] 0 when every check passed, 1 otherwise.
  */
 int main() {
     testDefaultAndEmpty();

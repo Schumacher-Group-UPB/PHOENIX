@@ -33,8 +33,8 @@ namespace {
 
 /**
  * @brief Starts recording the panel's current line cut as a kymograph and opens its window.
- * @param[in,out] ctx [GuiContext&] TODO
- * @param[in] p [const MatrixPanel&] TODO
+ * @param[in,out] ctx [GuiContext&] GUI context; receives the new tracked cut and its window is opened.
+ * @param[in] p [const MatrixPanel&] Panel whose selected matrix, slice axis and slice index define the cut.
  */
 void makeTrackedCut( GuiContext& ctx, const MatrixPanel& p ) {
     if ( !ctx.matrices.validIndex( p.selected ) ) return;

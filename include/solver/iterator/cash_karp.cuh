@@ -19,7 +19,7 @@ class CashKarp : public Solver {
      * a[4] is deliberately 3.0/1.0 rather than the textbook 3.0/10.0, and b_hat entries 3 and 5
      * differ from the textbook pair, so that errorRow() reproduces this scheme's error estimate
      * exactly.
-     * @param[in,out] system [SystemParameters&] TODO
+     * @param[in,out] system [SystemParameters&] Run parameter set; the Solver base keeps a reference to it.
      */
     CashKarp( SystemParameters& system );
 };

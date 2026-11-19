@@ -24,8 +24,8 @@ namespace detail {
 
 /**
  * @brief Throws a std::runtime_error with the given message.
- * @param[in] what [const std::string&] TODO
- * @throws std::runtime_error TODO
+ * @param[in] what [const std::string&] Error message.
+ * @throws std::runtime_error always.
  */
 [[noreturn]] inline void fail( const std::string& what ) {
     throw std::runtime_error( what );
@@ -33,8 +33,8 @@ namespace detail {
 
 /**
  * @brief Throws when an NVRTC call did not succeed.
- * @param[in] r [nvrtcResult] TODO
- * @param[in] what [const std::string&] TODO
+ * @param[in] r [nvrtcResult] NVRTC result code; NVRTC_SUCCESS is a no-op.
+ * @param[in] what [const std::string&] Description of the failed operation, included in the message.
  */
 inline void check( nvrtcResult r, const std::string& what ) {
     if ( r != NVRTC_SUCCESS )
@@ -43,8 +43,8 @@ inline void check( nvrtcResult r, const std::string& what ) {
 
 /**
  * @brief Throws when a CUDA driver call did not succeed.
- * @param[in] r [CUresult] TODO
- * @param[in] what [const std::string&] TODO
+ * @param[in] r [CUresult] CUDA driver result code; CUDA_SUCCESS is a no-op.
+ * @param[in] what [const std::string&] Description of the failed operation, included in the message.
  */
 inline void check( CUresult r, const std::string& what ) {
     if ( r == CUDA_SUCCESS ) return;
@@ -62,9 +62,9 @@ class NvrtcProgram {
    public:
     /**
      * @brief Compiles @p source with @p options, which go verbatim to nvrtcCompileProgram.
-     * @param[in] source [std::string] TODO
-     * @param[in] name [std::string] TODO
-     * @param[in] options [std::vector<std::string>] TODO
+     * @param[in] source [std::string] Source text to compile.
+     * @param[in] name [std::string] Program name used in NVRTC diagnostics.
+     * @param[in] options [std::vector<std::string>] Options passed verbatim to nvrtcCompileProgram.
      * @throws std::runtime_error carrying the NVRTC compile log on failure.
      */
     NvrtcProgram( std::string source, std::string name, std::vector<std::string> options )
@@ -87,12 +87,12 @@ class NvrtcProgram {
     NvrtcProgram( const NvrtcProgram& ) = delete;
     /**
      * @brief Non-copyable: owns the nvrtcProgram handle.
-     * @return [NvrtcProgram&] TODO
+     * @return [NvrtcProgram&] Never returns; the operator is deleted.
      */
     NvrtcProgram& operator=( const NvrtcProgram& ) = delete;
     /**
      * @brief Move-constructs, transferring ownership of the program handle.
-     * @param[in] other [NvrtcProgram&&] TODO
+     * @param[in] other [NvrtcProgram&&] Program whose handle is taken; left empty.
      */
     NvrtcProgram( NvrtcProgram&& other ) noexcept : program_( other.program_ ), source_( std::move( other.source_ ) ),
         name_( std::move( other.name_ ) ), options_( std::move( other.options_ ) ), ptx_( std::move( other.ptx_ ) ),
@@ -101,8 +101,8 @@ class NvrtcProgram {
     }
     /**
      * @brief Move-assigns, transferring ownership of the program handle.
-     * @param[in] other [NvrtcProgram&&] TODO
-     * @return [NvrtcProgram&] TODO
+     * @param[in] other [NvrtcProgram&&] Program whose handle is taken; left empty.
+     * @return [NvrtcProgram&] This object.
      */
     NvrtcProgram& operator=( NvrtcProgram&& other ) noexcept {
         if ( this != &other ) {
@@ -121,17 +121,17 @@ class NvrtcProgram {
 
     /**
      * @brief The PTX produced by the compile.
-     * @return [const std::string&] TODO
+     * @return [const std::string&] PTX text.
      */
     const std::string& ptx() const { return ptx_; }
     /**
      * @brief The cubin produced alongside the PTX; empty for a virtual architecture.
-     * @return [const std::string&] TODO
+     * @return [const std::string&] Cubin bytes.
      */
     const std::string& cubin() const { return cubin_; }
     /**
      * @brief The NVRTC compile log (empty on success).
-     * @return [const std::string&] TODO
+     * @return [const std::string&] Log text.
      */
     const std::string& log() const { return log_; }
 
@@ -186,7 +186,7 @@ class CudaModule {
    public:
     /**
      * @brief Loads a module from @p ptx.
-     * @param[in] ptx [const std::string&] TODO
+     * @param[in] ptx [const std::string&] PTX text to load with cuModuleLoadData.
      */
     explicit CudaModule( const std::string& ptx ) {
         detail::check( cuModuleLoadData( &module_, ptx.c_str() ), "cuModuleLoadData" );
@@ -204,18 +204,18 @@ class CudaModule {
     CudaModule( const CudaModule& ) = delete;
     /**
      * @brief Non-copyable: owns the CUmodule handle.
-     * @return [CudaModule&] TODO
+     * @return [CudaModule&] Never returns; the operator is deleted.
      */
     CudaModule& operator=( const CudaModule& ) = delete;
     /**
      * @brief Move-constructs, transferring ownership of the module handle.
-     * @param[in] other [CudaModule&&] TODO
+     * @param[in] other [CudaModule&&] Module whose handle is taken; left empty.
      */
     CudaModule( CudaModule&& other ) noexcept : module_( other.module_ ) { other.module_ = nullptr; }
     /**
      * @brief Move-assigns, transferring ownership of the module handle.
-     * @param[in] other [CudaModule&&] TODO
-     * @return [CudaModule&] TODO
+     * @param[in] other [CudaModule&&] Module whose handle is taken; left empty.
+     * @return [CudaModule&] This object.
      */
     CudaModule& operator=( CudaModule&& other ) noexcept {
         if ( this != &other ) {
@@ -228,8 +228,8 @@ class CudaModule {
 
     /**
      * @brief Resolves a kernel entry point by name.
-     * @param[in] name [const char*] TODO
-     * @return [CUfunction] TODO
+     * @param[in] name [const char*] Entry-point name as emitted in the PTX.
+     * @return [CUfunction] Function handle, valid while the module lives.
      */
     CUfunction kernel( const char* name ) const {
         CUfunction fn = nullptr;
@@ -239,13 +239,13 @@ class CudaModule {
 
     /**
      * @brief Launches a resolved kernel.
-     * @param[in] fn [CUfunction] TODO
-     * @param[in] grid [dim3] TODO
-     * @param[in] block [dim3] TODO
-     * @param[in,out] args [void**] One void* per kernel parameter, pointing at the by-value scalar or at the buffer
+     * @param[in] fn [CUfunction] Resolved entry function.
+     * @param[in] grid [dim3] Grid dimensions in blocks.
+     * @param[in] block [dim3] Block dimensions in threads.
+     * @param[in] args [void**] One void* per kernel parameter, pointing at the by-value scalar or at the buffer
      * pointer, including Slang's 16-byte StructuredBuffer layout.
-     * @param[in] stream [CUstream] TODO
-     * @param[in] shared [size_t] TODO
+     * @param[in] stream [CUstream] CUDA stream; nullptr is the default stream.
+     * @param[in] shared [size_t] Dynamic shared memory in bytes.
      */
     void launch( CUfunction fn, dim3 grid, dim3 block, void** args, CUstream stream = nullptr, size_t shared = 0 ) const {
         detail::check( cuLaunchKernel( fn, grid.x, grid.y, grid.z, block.x, block.y, block.z, shared, stream, args, nullptr ),

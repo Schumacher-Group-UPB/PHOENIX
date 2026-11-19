@@ -66,13 +66,13 @@ class ChangeTimeline {
 
     /**
      * @brief Append an event to the list.
-     * @param[in] cat [EventCategory] TODO
-     * @param[in] key [const std::string&] TODO
-     * @param[in] value [const std::string&] TODO
-     * @param[in] iter [std::uint64_t] TODO
-     * @param[in] t [Type::real] TODO
-     * @param[in] seed [std::uint64_t] TODO
-     * @param[in] applied [bool] TODO
+     * @param[in] cat [EventCategory] Category of the change.
+     * @param[in] key [const std::string&] Parameter CLI key or envelope target name.
+     * @param[in] value [const std::string&] New value as text.
+     * @param[in] iter [std::uint64_t] Iteration at which the change fires.
+     * @param[in] t [Type::real] Simulation time at which the change fires.
+     * @param[in] seed [std::uint64_t] RNG seed active at the event; 0 when none.
+     * @param[in] applied [bool] Initial value of the applied flag.
      */
     void record( EventCategory cat, const std::string& key, const std::string& value,
                  std::uint64_t iter, Type::real t, std::uint64_t seed = 0, bool applied = false ) {
@@ -81,20 +81,20 @@ class ChangeTimeline {
 
     /**
      * @brief Write the timeline to `path`. Returns false on failure.
-     * @param[in] path [const std::string&] TODO
-     * @return [bool] TODO
+     * @param[in] path [const std::string&] Destination file path.
+     * @return [bool] true when the file was written.
      */
     bool saveToFile( const std::string& path ) const;
     /**
      * @brief Read a timeline from `path`. Returns false on failure.
-     * @param[in] path [const std::string&] TODO
-     * @return [bool] TODO
+     * @param[in] path [const std::string&] Source file path.
+     * @return [bool] true when the file was read and parsed.
      */
     bool loadFromFile( const std::string& path );
 
     /**
      * @brief Serialise the whole timeline (metadata + events) to one JSON string.
-     * @return [std::string] TODO
+     * @return [std::string] JSON document with metadata and events.
      * @note The same schema saveToFile() writes; it is also the timeline.json member of a
      * .phoenix project.
      */
@@ -102,7 +102,7 @@ class ChangeTimeline {
 
     /**
      * @brief Parses an in-memory JSON timeline and replaces the event list.
-     * @param[in] json [const std::string&] TODO
+     * @param[in] json [const std::string&] JSON text of a timeline document.
      * @return [bool] false when @p json is not a valid timeline document.
      */
     bool loadFromString( const std::string& json );
@@ -127,12 +127,12 @@ class ChangeTimeline {
 
     /**
      * @brief Index of the currently-cursored event.
-     * @return [size_t] TODO
+     * @return [size_t] Cursor position; equals eventCount() when exhausted.
      */
     size_t nextEventIndex() const { return cursor_; }
     /**
      * @brief Total number of events.
-     * @return [size_t] TODO
+     * @return [size_t] Number of recorded events.
      */
     size_t eventCount()    const { return events.size(); }
     /**
@@ -142,7 +142,7 @@ class ChangeTimeline {
 
     /**
      * @brief Copy of the next event, or nullopt when exhausted.
-     * @return [std::optional<TimelineEvent>] TODO
+     * @return [std::optional<TimelineEvent>] Copy of the event at the cursor, or std::nullopt when the cursor is past the end.
      */
     std::optional<TimelineEvent> peek() const {
         if ( cursor_ < events.size() ) return events[cursor_];
@@ -164,16 +164,16 @@ class ChangeTimeline {
  * @brief Dispatches one event to its parameter, envelope or no-op path.
  * Snapshot and manual-edit events have no scalar replay action: the snapshot
  * manager applies them, so reaching here is never an error.
- * @param[in,out] sys [SystemParameters&] TODO
- * @param[in] e [const TimelineEvent&] TODO
+ * @param[in,out] sys [SystemParameters&] System whose parameter or envelope the event modifies.
+ * @param[in] e [const TimelineEvent&] Event to dispatch.
  */
 void applyTimelineEvent( SystemParameters& sys, const TimelineEvent& e );
 
 /**
  * @brief Apply a single scalar parameter change by CLI key.
- * @param[in,out] sys [SystemParameters&] TODO
- * @param[in] key [const std::string&] TODO
- * @param[in] value [const std::string&] TODO
+ * @param[in,out] sys [SystemParameters&] System whose parameter is modified.
+ * @param[in] key [const std::string&] CLI key of a runtime-updatable parameter.
+ * @param[in] value [const std::string&] New value as text, parsed by the parameter's setter.
  * @return [bool] true on success, false if the key is not a registered scalar.
  */
 bool applyParameterChange( SystemParameters& sys, const std::string& key, const std::string& value );

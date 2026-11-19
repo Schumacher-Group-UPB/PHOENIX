@@ -32,7 +32,7 @@ class SnapshotsWindow {
      * instead of racing the run. Restoring can grow an envelope slot or rebuild
      * device storage, so the matrix and envelope registries are rebuilt afterwards
      * to drop their now-dangling pointers.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      * @note The rename modal must be begun in this window's scope, so its popup id
      * matches the one the Rename button opens.
      */
@@ -45,7 +45,7 @@ class SnapshotsWindow {
 
     /**
      * @brief Draws the restore-scope dropdown and reports whether the selection changed.
-     * @param[in] id [const char*] TODO
+     * @param[in] id [const char*] ImGui id of the combo.
      * @param[in] for_reset [bool] selects context-appropriate tooltips (Reset to Initial vs
      * Restore Selected).
      * @return [bool] true when the user changed the selection.

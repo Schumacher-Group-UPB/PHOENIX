@@ -26,16 +26,16 @@ enum class EnvLayerFilter {
 
 /**
  * @brief The real type name the helper computes in for an element type.
- * @param[in] elem [VectorType] TODO
- * @return [std::string] TODO
+ * @param[in] elem [VectorType] Element type of the envelope slot.
+ * @return [std::string] "double" for 64-bit element types and unrecognised ones, "float" otherwise.
  */
 std::string envelopeRealType( VectorType elem );
 
 /**
  * @brief Emits the file-scope `phx_env_<slot>()` helper for one envelope slot.
  * @param[in] slot [const EnvSlotSpec&] The slot's layers and terms, already collapsed by finalizeLayers.
- * @param[in] geo [const EnvGeometry&] TODO
- * @param[in] elem [VectorType] TODO
+ * @param[in] geo [const EnvGeometry&] Envelope grid geometry baked into the helper as literals.
+ * @param[in] elem [VectorType] Element type of the slot; selects the real type the helper computes in.
  * @param[in] with_cache [bool] When true the helper takes the cached matrix as a
  *        `StructuredBuffer` parameter and returns `cache[idx]` for cached layers.
  * @param[in] filter [EnvLayerFilter] Which layers to emit; the device fill kernel asks for CachedOnly.
@@ -47,10 +47,10 @@ std::string emitEnvelopeFunction( const EnvSlotSpec& slot, const EnvGeometry& ge
 
 /**
  * @brief The helper call for one slot read, optionally passing the slot as the cache.
- * @param[in] slot [const std::string&] TODO
+ * @param[in] slot [const std::string&] Slot name; the helper is named `phx_env_<slot>`.
  * @param[in] index_expr [const std::string&] The original linear index expression (`i + k*stage_stride`).
  * @param[in] with_cache [bool] Appends the matrix argument, for hybrid slots.
- * @return [std::string] TODO
+ * @return [std::string] Call expression text.
  */
 std::string envelopeCallExpression( const std::string& slot, const std::string& index_expr,
                                     bool with_cache = false );
@@ -67,7 +67,7 @@ std::string envelopeCallExpression( const std::string& slot, const std::string& 
  * them.
  * @param[in,out] src [DslSource&] The DSL source to rewrite in place.
  * @param[in] cfg [const EmitConfig&] Carries env_slots, env_geometry and the ceiling.
- * @throws std::runtime_error TODO
+ * @throws std::runtime_error When a fully-inline slot is still referenced other than as `<slot>[...]`.
  * @return [std::string] The concatenated helper definitions, empty when there are no slots;
  *         the caller feeds them through `EmitConfig::env_prelude`.
  */

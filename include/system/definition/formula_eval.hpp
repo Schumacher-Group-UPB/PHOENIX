@@ -38,8 +38,8 @@ using FormulaResolver = std::function<FormulaValue( const std::string& )>;
 
 /**
  * @brief True when `v` holds the complex alternative.
- * @param[in] v [const FormulaValue&] TODO
- * @return [bool] TODO
+ * @param[in] v [const FormulaValue&] Value to test.
+ * @return [bool] true when the value is complex.
  */
 inline bool isComplex( const FormulaValue& v ) {
     return std::holds_alternative<std::complex<double>>( v );
@@ -49,10 +49,10 @@ namespace detail {
 
 /**
  * @brief Apply a named arithmetic function to `args` (real arguments only).
- * @param[in] fn [const std::string&] TODO
- * @param[in] args [const std::vector<double>&] TODO
- * @throws std::runtime_error TODO
- * @return [double] TODO
+ * @param[in] fn [const std::string&] Function name, one of sqrt, exp, log, sin, cos, tan, abs, floor, ceil, pow, min, max, pi.
+ * @param[in] args [const std::vector<double>&] Call arguments; the count must match the function's arity.
+ * @throws std::runtime_error when the function is unknown or the argument count is wrong.
+ * @return [double] Function result.
  */
 inline double evalFormulaCall( const std::string& fn, const std::vector<double>& args ) {
     const auto need = [&]( std::size_t n ) {
@@ -80,11 +80,11 @@ inline double evalFormulaCall( const std::string& fn, const std::vector<double>&
  * Real (op) real stays double arithmetic. With one complex operand, `+ - *` and a division
  * by a real act component-wise; complex (op) complex and real / complex use
  * `std::complex<double>`. `^` is real-only.
- * @param[in] op [const std::string&] TODO
- * @param[in] a [const FormulaValue&] TODO
- * @param[in] b [const FormulaValue&] TODO
- * @throws std::runtime_error TODO
- * @return [FormulaValue] TODO
+ * @param[in] op [const std::string&] Operator, one of `+ - * / ^`.
+ * @param[in] a [const FormulaValue&] Left operand.
+ * @param[in] b [const FormulaValue&] Right operand.
+ * @throws std::runtime_error when the operator is unsupported, or `^` is given a complex operand.
+ * @return [FormulaValue] Result of the operation; complex when either operand is.
  */
 inline FormulaValue evalFormulaBinary( const std::string& op, const FormulaValue& a, const FormulaValue& b ) {
     using C = std::complex<double>;
@@ -126,10 +126,10 @@ inline FormulaValue evalFormulaBinary( const std::string& op, const FormulaValue
 
 /**
  * @brief Recursively evaluate one AST node.
- * @param[in] e [const ExprAst&] TODO
- * @param[in] resolve [const FormulaResolver&] TODO
- * @throws std::runtime_error TODO
- * @return [FormulaValue] TODO
+ * @param[in] e [const ExprAst&] Node to evaluate.
+ * @param[in] resolve [const FormulaResolver&] Resolves identifier nodes to values.
+ * @throws std::runtime_error on a malformed node, an unsupported operator, a function error, a complex function argument, or a presence test.
+ * @return [FormulaValue] Value of the node; complex when any operand is.
  */
 inline FormulaValue evalFormulaNode( const ExprAst& e, const FormulaResolver& resolve ) {
     switch ( e.kind ) {
@@ -176,7 +176,7 @@ inline FormulaValue evalFormulaNode( const ExprAst& e, const FormulaResolver& re
 }
 /**
  * @brief Evaluate a derived formula.
- * @param[in] expr [const ExprAst&] TODO
+ * @param[in] expr [const ExprAst&] Formula expression to evaluate.
  * @param[in] resolve [const FormulaResolver&] Maps an identifier to its value; an unknown identifier is the resolver's
  * responsibility to reject.
  * @return [FormulaValue] A real value while every operand is real, else a complex value.
@@ -188,8 +188,8 @@ inline FormulaValue evaluateFormula( const ExprAst& expr, const FormulaResolver&
 /**
  * @brief Visit every identifier a formula references (function names excluded), in
  * evaluation order.
- * @param[in] e [const ExprAst&] TODO
- * @param[in] fn [const std::function<void( const ExprAst& )>&] TODO
+ * @param[in] e [const ExprAst&] Root of the formula expression.
+ * @param[in] fn [const std::function<void( const ExprAst& )>&] Called with each identifier node.
  */
 inline void forEachFormulaIdentifier( const ExprAst& e, const std::function<void( const ExprAst& )>& fn ) {
     if ( e.kind == ExprAst::Kind::Identifier ) fn( e );

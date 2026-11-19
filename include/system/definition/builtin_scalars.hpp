@@ -42,18 +42,14 @@ struct BuiltinScalar {
 
     bool kernel; ///< True when the scalar catalog declares it for kernel bodies. @note False for the formula and guard-only names, whose identifiers kernel bodies may reuse for their own locals.
 
-    /**
-     * @brief Current value; nullptr for `w`, which the emitter bakes per RK stage.
-     * @return [ParamValue ( *] TODO
-     */
-    ParamValue ( *get )( const SystemParameters& );
+    ParamValue ( *get )( const SystemParameters& ); ///< Reads the current value from a parameter set; nullptr for `w`, which the emitter bakes per RK stage.
 };
 
 /**
  * @brief Builds the built-in table once, in catalog order.
  * The table is static but the getters take a `SystemParameters` argument, so a
  * value is read from the current parameters at call time rather than captured.
- * @return [const std::vector<BuiltinScalar>&] TODO
+ * @return [const std::vector<BuiltinScalar>&] Table of built-in scalars.
  */
 const std::vector<BuiltinScalar>& builtinScalars();
 
@@ -61,15 +57,15 @@ const std::vector<BuiltinScalar>& builtinScalars();
  * @brief Looks up a built-in by name, or nullptr when it is not a built-in.
  * The index is hashed because scalarValue() calls this on every plan sync; a
  * linear scan over the table would run on that same hot path.
- * @param[in] name [const std::string&] TODO
- * @return [const BuiltinScalar*] TODO
+ * @param[in] name [const std::string&] Name of the scalar to find.
+ * @return [const BuiltinScalar*] Matching entry, or nullptr.
  */
 const BuiltinScalar* findBuiltinScalar( const std::string& name );
 
 /**
  * @brief True when `name` names a built-in scalar.
- * @param[in] name [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] name [const std::string&] Scalar name to test.
+ * @return [bool] true when the name is a built-in.
  */
 inline bool isBuiltinScalar( const std::string& name ) {
     return findBuiltinScalar( name ) != nullptr;

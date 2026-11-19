@@ -18,7 +18,11 @@ namespace {
 
 int failures = 0;
 
-/** @brief Records one check and counts a failure. */
+/**
+ * @brief Records one check and counts a failure.
+ * @param[in] condition [bool] Expectation result; false is counted as a failure.
+ * @param[in] what [const std::string&] Description of the expectation or call, reported on failure.
+ */
 void check( bool condition, const std::string& what ) {
     std::cout << ( condition ? "  PASS  " : "  FAIL  " ) << what << std::endl;
     if ( !condition ) failures++;
@@ -26,7 +30,6 @@ void check( bool condition, const std::string& what ) {
 
 /**
  * @brief Checks the reflection-to-binding mapping against two decoded SPIR-V shapes.
- * @par Implementation
  * The JSON strings are fixtures trimmed from slangc's real output, so the check needs
  * neither a device nor slangc and fails loudly if the mapping drifts.
  */
@@ -102,7 +105,12 @@ void checkKernelLayout() {
 
 }
 
-/** @brief Probes the devices, creates a context and round-trips a buffer. */
+/**
+ * @brief Probes the devices, creates a context and round-trips a buffer.
+ * @param[in] argc [int] Number of command-line tokens, including the program name.
+ * @param[in,out] argv [char**] Command-line tokens; argv[0] is the program name.
+  * @return [int] 0 when every check passed, 1 otherwise.
+ */
 int main( int argc, char** argv ) {
     const std::string hint = ( argc > 1 ) ? argv[1] : std::string{};
 

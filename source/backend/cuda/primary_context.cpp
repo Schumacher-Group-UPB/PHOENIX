@@ -22,7 +22,7 @@ namespace {
 
 /**
  * @brief Guards the retained-handle cache; two threads may race the first retain.
- * @return [std::mutex&] TODO
+ * @return [std::mutex&] Mutex guarding cache().
  */
 std::mutex& cacheMutex() {
     static std::mutex m;
@@ -31,7 +31,7 @@ std::mutex& cacheMutex() {
 
 /**
  * @brief Device index to retained primary context; one entry per device actually used.
- * @return [std::map<int, CUcontext>&] TODO
+ * @return [std::map<int, CUcontext>&] Retained context per device index.
  */
 std::map<int, CUcontext>& cache() {
     static std::map<int, CUcontext> handles;
@@ -40,7 +40,7 @@ std::map<int, CUcontext>& cache() {
 
 /**
  * @brief Initialises the driver once, and only when it actually loaded.
- * @return [bool] TODO
+ * @return [bool] true when the driver is loaded and initialised.
  * @note runtimeAvailable() is checked first because the CUDA DLLs are delay-loaded: calling
  * cuInit on a machine without a driver would fault on the missing import.
  */

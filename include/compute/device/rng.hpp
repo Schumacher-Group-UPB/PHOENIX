@@ -28,8 +28,8 @@ enum class NoiseType {
 
 /**
  * @brief Maps the CLI/GUI keyword ("random" | "gauss" | "perlin") to the enum.
- * @param[in] s [const std::string&] TODO
- * @return [NoiseType] TODO
+ * @param[in] s [const std::string&] Keyword: `"random"`, `"perlin"`, or anything else for Gaussian.
+ * @return [NoiseType] `Random` for "random", `Correlated` for "perlin", otherwise `Gaussian`.
  */
 inline NoiseType noiseTypeFromString( const std::string& s ) {
     if ( s == "random" ) return NoiseType::Random;
@@ -63,19 +63,19 @@ class RNG {
 
     /**
      * @brief Restarts the noise stream from @p seed, applied on the next generateNoise.
-     * @param[in] seed [Type::uint32] TODO
+     * @param[in] seed [Type::uint32] Philox key for the restarted stream.
      */
     virtual void reseed( Type::uint32 seed ) = 0;
 
     /**
      * @brief Fills @p buffer with @p count complex noise values and advances the stream counter.
-     * @param[in,out] buffer [void*] TODO
-     * @param[in] count [Type::uint32] TODO
+     * @param[in,out] buffer [void*] Device buffer of `count` complex values, accumulated into.
+     * @param[in] count [Type::uint32] Number of complex values to generate.
      * @param[in] elem [DSL::VectorType] The device element type, Complex32 or Complex64; exactly
      * DSL::vectorTypeSize(elem) bytes are written per value.
-     * @param[in] real_amp [Type::real] TODO
-     * @param[in] imag_amp [Type::real] TODO
-     * @param[in] req [const NoiseRequest&] TODO
+     * @param[in] real_amp [Type::real] Amplitude of the real channel.
+     * @param[in] imag_amp [Type::real] Amplitude of the imaginary channel.
+     * @param[in] req [const NoiseRequest&] Distribution and, for Correlated, buffer geometry and correlation parameters.
      * @note Each channel gets the distribution scaled by its amplitude. Non-blocking, and runs on
      * the default stream.
      */
@@ -92,7 +92,7 @@ class RNG {
     virtual std::uint64_t deviceStep() const { return 0; }
     /**
      * @brief Restores a stream position saved by deviceStep().
-     * @param[in] step [std::uint64_t] TODO
+     * @param[in] step [std::uint64_t] Stream position previously returned by deviceStep().
      */
     virtual void setDeviceStep( std::uint64_t step ) { ( void )step; }
 };

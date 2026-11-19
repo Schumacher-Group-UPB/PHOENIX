@@ -44,7 +44,7 @@ struct KernelLayout {
 
     /**
      * @brief Whether the kernel has a push-constant range.
-     * @return [bool] TODO
+     * @return [bool] true when the push-constant size is non-zero.
      */
     bool hasPushConstants() const {
         return push_constant_size > 0;
@@ -55,10 +55,10 @@ struct KernelLayout {
  * @brief Parses slangc's `-reflection-json` output for a single compute entry point.
  * Bindings are sorted by (set, binding) before the duplicate check, so a repeated
  * pair is reported rather than silently overwritten at bind time.
- * @param[in] reflection_json [const std::string&] TODO
+ * @param[in] reflection_json [const std::string&] slangc reflection JSON text.
  * @throws std::runtime_error when the JSON is malformed or describes a binding kind this mapping
  * does not cover; failing loudly beats a pipeline that silently binds nothing.
- * @return [KernelLayout] TODO
+ * @return [KernelLayout] Bindings and push-constant range of the entry point.
  * @note Binding numbers come from the reflection, never from DslKernel::params order.
  */
 KernelLayout parseKernelLayout( const std::string& reflection_json );

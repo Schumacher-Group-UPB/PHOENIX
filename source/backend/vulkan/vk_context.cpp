@@ -46,8 +46,8 @@ bool initLoader() {
 
 /**
  * @brief Formats a packed Vulkan version as `major.minor.patch`.
- * @param[in] v [uint32_t] TODO
- * @return [std::string] TODO
+ * @param[in] v [uint32_t] Packed version from VK_MAKE_API_VERSION or the device properties.
+ * @return [std::string] Version text.
  */
 std::string versionString( uint32_t v ) {
     return std::to_string( VK_API_VERSION_MAJOR( v ) ) + "." + std::to_string( VK_API_VERSION_MINOR( v ) ) + "." + std::to_string( VK_API_VERSION_PATCH( v ) );
@@ -55,8 +55,8 @@ std::string versionString( uint32_t v ) {
 
 /**
  * @brief Ranking used to pick the best device.
- * @param[in] type [vk::PhysicalDeviceType] TODO
- * @return [int] TODO
+ * @param[in] type [vk::PhysicalDeviceType] Physical device type.
+ * @return [int] Rank, higher is preferred: discrete 4, integrated 3, virtual 2, CPU 1, other 0.
  * @note A software rasterizer reports `eCpu` and is kept in the list because it runs
  *       correctness cases, but it ranks below every real device.
  */
@@ -72,8 +72,8 @@ int preferenceFor( vk::PhysicalDeviceType type ) {
 
 /**
  * @brief Human-readable name of a physical device type.
- * @param[in] type [vk::PhysicalDeviceType] TODO
- * @return [const char*] TODO
+ * @param[in] type [vk::PhysicalDeviceType] Physical device type.
+ * @return [const char*] Static type name.
  */
 const char* typeName( vk::PhysicalDeviceType type ) {
     switch ( type ) {
@@ -87,9 +87,9 @@ const char* typeName( vk::PhysicalDeviceType type ) {
 
 /**
  * @brief Case-insensitive substring test; an empty @p needle always matches.
- * @param[in] haystack [const std::string&] TODO
- * @param[in] needle [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] haystack [const std::string&] Text searched.
+ * @param[in] needle [const std::string&] Substring to find, matched ignoring case.
+ * @return [bool] true when @p needle occurs in @p haystack.
  */
 bool containsInsensitive( const std::string& haystack, const std::string& needle ) {
     if ( needle.empty() ) return true;
@@ -101,9 +101,9 @@ bool containsInsensitive( const std::string& haystack, const std::string& needle
  * Feature chains beyond Vulkan 1.0 are queried only when the device advertises the
  * matching core version: asking a 1.1 driver for `VkPhysicalDeviceVulkan12Features` is
  * undefined behaviour, not a graceful "all false".
- * @param[in] device [const vk::raii::PhysicalDevice&] TODO
+ * @param[in] device [const vk::raii::PhysicalDevice&] Physical device to probe.
  * @param[in] index [unsigned int] Position of @p device in the enumeration, recorded for later selection.
- * @return [DeviceInfo] TODO
+ * @return [DeviceInfo] Name, limits and feature flags of the device.
  */
 DeviceInfo probe( const vk::raii::PhysicalDevice& device, unsigned int index ) {
     DeviceInfo caps;
@@ -134,9 +134,9 @@ DeviceInfo probe( const vk::raii::PhysicalDevice& device, unsigned int index ) {
 
 /**
  * @brief Filters @p wanted down to the extensions the loader actually offers.
- * @param[in] wanted [const std::vector<const char*>&] TODO
+ * @param[in] wanted [const std::vector<const char*>&] Extension names the caller would like.
  * @param[in] have [const std::vector<vk::ExtensionProperties>&] Extensions reported by the loader.
- * @return [std::vector<const char*>] TODO
+ * @return [std::vector<const char*>] The subset of @p wanted that @p have contains.
  * @note Everything optional goes through here, so a machine without the validation
  *       layer still runs.
  */
@@ -153,9 +153,9 @@ std::vector<const char*> availableFrom( const std::vector<const char*>& wanted, 
 
 /**
  * @brief True when @p name appears in @p have.
- * @param[in] name [const char*] TODO
- * @param[in] have [const std::vector<vk::LayerProperties>&] TODO
- * @return [bool] TODO
+ * @param[in] name [const char*] Layer name.
+ * @param[in] have [const std::vector<vk::LayerProperties>&] Layers reported by the loader.
+ * @return [bool] true when the layer is available.
  */
 bool layerAvailable( const char* name, const std::vector<vk::LayerProperties>& have ) {
     for ( const auto& l : have )
@@ -166,8 +166,8 @@ bool layerAvailable( const char* name, const std::vector<vk::LayerProperties>& h
 #ifndef NDEBUG
 /**
  * @brief Routes validation messages into the debug print stream.
- * @param[in] data [const vk::DebugUtilsMessengerCallbackDataEXT*] TODO
- * @return [VkBool32] TODO
+ * @param[in] data [const vk::DebugUtilsMessengerCallbackDataEXT*] Message payload; may be null.
+ * @return [VkBool32] VK_FALSE, so the triggering call is not aborted.
  */
 VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback( vk::DebugUtilsMessageSeverityFlagBitsEXT, vk::DebugUtilsMessageTypeFlagsEXT,
                                               const vk::DebugUtilsMessengerCallbackDataEXT* data, void* ) {
@@ -178,7 +178,7 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback( vk::DebugUtilsMessageSeverityFlagB
 
 /**
  * @brief Application identity handed to every instance this backend creates.
- * @return [vk::ApplicationInfo] TODO
+ * @return [vk::ApplicationInfo] Application and engine identity, requesting Vulkan 1.3.
  */
 vk::ApplicationInfo applicationInfo() {
     return vk::ApplicationInfo{
@@ -256,9 +256,9 @@ namespace {
 
 /**
  * @brief Resolves the device the run will use, before any Context object exists.
- * @param[in] create_info [const ContextCreateInfo&] TODO
- * @throws std::runtime_error TODO
- * @return [DeviceInfo] TODO
+ * @param[in] create_info [const ContextCreateInfo&] Device selection hints.
+ * @throws std::runtime_error when no Vulkan device exists or none supports bufferDeviceAddress.
+ * @return [DeviceInfo] Capabilities of the selected device.
  * @note Shares selectDevice with the refusal and report paths, so the message and the
  *       run can never name different devices.
  */

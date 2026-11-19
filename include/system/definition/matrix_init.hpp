@@ -31,7 +31,7 @@ struct MatrixBufferView {
 
     /**
      * @brief True when the view points at a non-empty buffer of the right family.
-     * @return [bool] TODO
+     * @return [bool] true when the view is usable.
      */
     bool valid() const { return count > 0 && ( complex ? cptr != nullptr : rptr != nullptr ); }
 };
@@ -51,8 +51,8 @@ struct MatrixFileData {
  * @brief Reads a matrix file into the shared flat payload.
  * An unknown extension is rejected here, before the reader runs, because
  * readMatrixFile() would otherwise fall back to the text format.
- * @param[in] path [const std::string&] TODO
- * @param[in,out] out [MatrixFileData&] TODO
+ * @param[in] path [const std::string&] Matrix file path; the extension selects the reader.
+ * @param[in,out] out [MatrixFileData&] Receives the loaded payload.
  * @param[in,out] error [std::string&] Set on failure.
  * @return [bool] false on failure.
  * @note Supports `.npy`, `.ash` and `.txt` (the `# SIZE <cols> <rows>` text form).
@@ -61,8 +61,8 @@ bool loadMatrixFile( const std::string& path, MatrixFileData& out, std::string& 
 
 /**
  * @brief Resamples `src` onto `dst`, copying verbatim when the shapes already match.
- * @param[in] src [const MatrixFileData&] TODO
- * @param[in] dst [MatrixBufferView] TODO
+ * @param[in] src [const MatrixFileData&] Source matrix payload.
+ * @param[in] dst [MatrixBufferView] Destination buffer; the source is converted into its element family.
  * @param[in] dst_cols [std::size_t] @p dst.count must equal `dst_rows*dst_cols`; a same-shape source is
  * copied verbatim and a 1xN / Nx1 / 1x1 source broadcasts.
  */
@@ -77,7 +77,7 @@ struct InitLayerContext {
     Type::real L_x = 0.0, L_y = 0.0, dx = 0.0, dy = 0.0; ///< System size and spacing.
 
     int group = 0; ///< Which group of a multi-group matrix is being initialized (envelope slots with a group count evaluate one group at a time).
-    int group_count = 1; ///< TODO
+    int group_count = 1; ///< Total number of groups of the matrix being initialized.
 
     std::function<bool( const std::string& slot, MatrixBufferView dst, std::string& error )> envelope; ///< Evaluate the named envelope slot into `dst`. Provided by the caller so the evaluator does not depend on SystemParameters/Envelope.
 
@@ -89,9 +89,9 @@ struct InitLayerContext {
 
 /**
  * @brief Apply @p layers in order to @p dst.
- * @param[in] layers [const std::vector<InitLayer>&] TODO
- * @param[in] dst [MatrixBufferView] TODO
- * @param[in] ctx [const InitLayerContext&] TODO
+ * @param[in] layers [const std::vector<InitLayer>&] Layers applied in declaration order.
+ * @param[in] dst [MatrixBufferView] Destination buffer receiving the values.
+ * @param[in] ctx [const InitLayerContext&] Grid geometry, group selection, RNG seed and the envelope and copy callbacks.
  * @param[in,out] error [std::string&] Set on the first failure; earlier layers stay applied and the caller is
  * expected to abort the run.
  * @return [bool] false on the first failed layer.

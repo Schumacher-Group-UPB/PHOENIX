@@ -19,9 +19,20 @@ namespace {
 
 /**
  * @brief One scalar subgrid cell of the GPE reference step.
- * @par Implementation
  * The K1 stage runs with @c ch = 0, so the thread-to-padded-index mapping is the
  * subgrid-index form with no current halo.
+ * @param[in] N_c [unsigned] Interior subgrid columns.
+ * @param[in] N_r [unsigned] Interior subgrid rows.
+ * @param[in] halo [unsigned] Halo rings per side.
+ * @param[in] in [const thrust::complex<float>* __restrict__] Padded input state.
+ * @param[out] out [thrust::complex<float>* __restrict__] Padded output state.
+ * @param[in] m_eff_scaled [float] Effective-mass scale factor.
+ * @param[in] m2_over_dx2_p_dy2 [float] On-site Laplacian coefficient.
+ * @param[in] one_over_dy2 [float] 1 / dy^2.
+ * @param[in] one_over_dx2 [float] 1 / dx^2.
+ * @param[in] one_over_h_bar_s [float] 1 / h_bar_s.
+ * @param[in] g_c [float] Nonlinear coupling.
+ * @param[in] gamma_c [float] Decay rate.
  */
 __global__ void spike_ref_scalar( int, unsigned N_c, unsigned N_r, unsigned halo,
                                   const thrust::complex<float>* __restrict__ in,
@@ -51,7 +62,13 @@ __global__ void spike_ref_scalar( int, unsigned N_c, unsigned N_r, unsigned halo
 
 }
 
-/** @brief Launches the reference kernel over the interior cells of @p cfg. */
+/**
+ * @brief Launches the reference kernel over the interior cells of @p cfg.
+ * @param[in] cfg [const AotConfig&] Geometry and physical constants.
+ * @param[in] in [const void*] Device pointer to the padded input.
+ * @param[out] out [void*] Device pointer to the padded output.
+ * @param[in,out] stream [void*] CUDA stream to launch on.
+ */
 void launchAotReference( const AotConfig& cfg, const void* in, void* out, void* stream ) {
     const dim3 block( 256, 1, 1 );
     const dim3 grid( ( cfg.N_c * cfg.N_r + int( block.x ) - 1 ) / int( block.x ), 1, 1 );

@@ -45,7 +45,7 @@ class SnapshotCompareWindow {
      * The plot area is captured before the canvases are laid out, because
      * GetContentRegionAvail shrinks as widgets consume space and would starve a
      * later column.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void render( GuiContext& ctx );
 
@@ -56,8 +56,8 @@ class SnapshotCompareWindow {
      * The right side defaults to the live state when a solver exists, otherwise it
      * stays empty so the user has to pick on purpose. An empty field name means the
      * first declared state component.
-     * @param[in,out] ctx [GuiContext&] TODO
-     * @param[in] snapshot_index [int] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the solver and snapshot manager.
+     * @param[in] snapshot_index [int] Snapshot-list index placed on the left side.
      */
     void openCompareSnapshot( GuiContext& ctx, int snapshot_index );
 
@@ -90,7 +90,7 @@ class SnapshotCompareWindow {
     /**
      * @brief Build the field list from the active system document's declared `state`
      * matrices, keyed by declared name so any component count works.
-     * @return [std::vector<FieldEntry>] TODO
+     * @return [std::vector<FieldEntry>] Declared state components, each with its display label.
      */
     std::vector<FieldEntry> buildFieldEntries() const;
 
@@ -98,13 +98,13 @@ class SnapshotCompareWindow {
      * @brief Resolve one side's host field data, grid and human label.
      * A Live side is probed under a solver pause (a no-op when none drove it), so the
      * download is one consistent state rather than a torn mid-iteration copy.
-     * @param[in,out] ctx [GuiContext&] TODO
-     * @param[in] s [const Side&] TODO
-     * @param[in] field [const std::string&] TODO
-     * @param[in,out] out [Type::host_vector<Type::complex>&] TODO
-     * @param[in,out] N_c [std::size_t&] TODO
-     * @param[in,out] N_r [std::size_t&] TODO
-     * @param[in,out] label [std::string&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the solver and snapshot manager.
+     * @param[in] s [const Side&] Side whose source is resolved.
+     * @param[in] field [const std::string&] Declared state-component name to fetch; empty selects the first component.
+     * @param[in,out] out [Type::host_vector<Type::complex>&] Receives the field values, row-major.
+     * @param[in,out] N_c [std::size_t&] Receives the grid width in cells.
+     * @param[in,out] N_r [std::size_t&] Receives the grid height in cells.
+     * @param[in,out] label [std::string&] Receives the human-readable name of the source.
      * @return [bool] false when the side has no data: no solver for a Live side, an empty
      *         stored snapshot, or a field that source does not carry.
      */
@@ -122,7 +122,7 @@ class SnapshotCompareWindow {
      * values. The energy metric is a Gross-Pitaevskii functional, so it is only
      * computed when the active system declares h_bar_s, m_eff and g_c; those are the
      * scaled values the kernels integrate with, deliberately not the SI `h_bar`.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the solver and snapshot manager.
      */
     void rebuild( GuiContext& ctx );
 
@@ -139,12 +139,12 @@ class SnapshotCompareWindow {
      * A grid larger than kMaxDim_ on either axis keeps its aspect ratio and is capped
      * there, so three canvases never hold full-resolution vertex grids; the metrics
      * keep using the full field.
-     * @param[in] full [const Type::host_vector<Type::complex>&] TODO
-     * @param[in] N_c [std::size_t] TODO
-     * @param[in] N_r [std::size_t] TODO
+     * @param[in] full [const Type::host_vector<Type::complex>&] Full-resolution field, row-major.
+     * @param[in] N_c [std::size_t] Field width in cells.
+     * @param[in] N_r [std::size_t] Field height in cells.
      * @param[in,out] ds_c [int&] Receives the display width.
      * @param[in,out] ds_r [int&] Receives the display height.
-     * @return [Type::host_vector<Type::complex>] TODO
+     * @return [Type::host_vector<Type::complex>] The field resampled to the display grid.
      * @note Nearest-neighbour sampling; metrics always use the FULL field.
      */
     Type::host_vector<Type::complex> makeDisplayField( const Type::host_vector<Type::complex>& full,
@@ -155,14 +155,14 @@ class SnapshotCompareWindow {
      * @brief Draws one field canvas with the shared overlays and pick readout.
      * The item is forced to at least one pixel wide because ImGui asserts on a
      * zero-size item and a squeezed pane can report an available width of zero.
-     * @param[in,out] ctx [GuiContext&] TODO
-     * @param[in,out] img [PixelImage&] TODO
-     * @param[in] avail [ImVec2] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the colormaps and tracked series.
+     * @param[in,out] img [PixelImage&] Image the field is colorized into.
+     * @param[in] avail [ImVec2] Region available to the canvas, in pixels.
      * @param[in] interactive [bool] Whether this canvas drives the shared zoom/pan state.
-     * @param[in] data [const Type::host_vector<Type::complex>&] TODO
-     * @param[in] vmin [double] TODO
-     * @param[in] vmax [double] TODO
-     * @param[in] mode [DisplayMode] TODO
+     * @param[in] data [const Type::host_vector<Type::complex>&] Display-grid field values, row-major.
+     * @param[in] vmin [double] Lower colormap bound.
+     * @param[in] vmax [double] Upper colormap bound.
+     * @param[in] mode [DisplayMode] Component of the complex values that is shown.
      */
     void renderFieldCanvas( GuiContext& ctx, PixelImage& img, ImVec2 avail, bool interactive,
                             const Type::host_vector<Type::complex>& data,
@@ -170,9 +170,9 @@ class SnapshotCompareWindow {
 
     /**
      * @brief Side source selector + view controls. Returns true on change.
-     * @param[in,out] ctx [GuiContext&] TODO
-     * @param[in] id [const char*] TODO
-     * @param[in,out] side [Side&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the snapshot list and solver.
+     * @param[in] id [const char*] ImGui id prefix of the combos.
+     * @param[in,out] side [Side&] Side whose source and index are edited.
      * @return [bool] true when the selection changed.
      */
     bool renderSourceCombo( GuiContext& ctx, const char* id, Side& side );
@@ -203,7 +203,7 @@ class SnapshotCompareWindow {
     bool normalize_     = false; ///< normalize the difference field
 
     Type::host_vector<Type::complex> a_data_, b_data_; ///< Resolved A/B field data (full grid, for metrics) and their capped display versions (for rendering).
-    Type::host_vector<Type::complex> a_disp_, b_disp_, delta_disp_; ///< TODO
+    Type::host_vector<Type::complex> a_disp_, b_disp_, delta_disp_; ///< Capped display versions of the A and B fields and of their difference.
     int   a_dw_ = 0, a_dh_ = 0, b_dw_ = 0, b_dh_ = 0, delta_dw_ = 0, delta_dh_ = 0; ///< display grid sizes
     std::size_t a_N_ = 0, a_Nr_ = 0, b_N_ = 0, b_Nr_ = 0; ///< full grid sizes
     std::string a_label_, b_label_;                        ///< side labels

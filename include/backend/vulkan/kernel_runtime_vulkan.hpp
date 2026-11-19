@@ -33,9 +33,9 @@ class KernelRuntimeVulkan final : public KernelRuntime {
      * @brief Constructs the runtime for @p solver in @p context.
      * The base constructor cannot call probeToolchain(), so the compile workers are
      * started here instead, at the same second-phase point as the CUDA runtime.
-     * @param[in,out] solver [Solver&] TODO
-     * @param[in,out] dispatcher [Dispatcher&] TODO
-     * @param[in,out] context [VK::Context&] TODO
+     * @param[in,out] solver [Solver&] Solver the runtime serves.
+     * @param[in,out] dispatcher [Dispatcher&] Dispatcher that owns the plan; must outlive the runtime.
+     * @param[in,out] context [VK::Context&] Context the pipelines are created in; must outlive the runtime.
      */
     KernelRuntimeVulkan( Solver& solver, Dispatcher& dispatcher, VK::Context& context );
     /**
@@ -50,12 +50,12 @@ class KernelRuntimeVulkan final : public KernelRuntime {
      * because it is part of the disk-cache key: a module built for one device's feature
      * set must not be served to another. The disassembler is resolved once here, on the
      * solver thread, so a missing tool is reported once rather than per compile worker.
-     * @param[in,out] tool [DSL::JitToolchain&] TODO
+     * @param[in,out] tool [DSL::JitToolchain&] Toolchain description whose Vulkan fields are filled.
      */
     void probeToolchain( DSL::JitToolchain& tool ) override;
     /**
      * @brief Vulkan emits SPIR-V, so DSL bodies get PHOENIX_TARGET_VULKAN 1.
-     * @return [DSL::DslTarget] TODO
+     * @return [DSL::DslTarget] DslTarget::Vulkan.
      */
     DSL::DslTarget target() const override {
         return DSL::DslTarget::Vulkan;
@@ -68,10 +68,10 @@ class KernelRuntimeVulkan final : public KernelRuntime {
      * The asm dump is skipped on a cache hit and when spirv-dis is missing, and its
      * command carries a `call` prefix so cmd.exe does not split a quoted
      * `C:\Program Files\...` path at its first space.
-     * @param[in] meta [const DSL::DslKernel&] TODO
-     * @param[in] tool [const DSL::JitToolchain&] TODO
-     * @param[in] want_asm [bool] TODO
-     * @return [CompileOutcome] TODO
+     * @param[in] meta [const DSL::DslKernel&] Emitted kernel: source, entry name and metadata.
+     * @param[in] tool [const DSL::JitToolchain&] Toolchain identity and options.
+     * @param[in] want_asm [bool] Also produce the disassembled SPIR-V artifact.
+     * @return [CompileOutcome] Pipeline program and its artefacts.
      * @note There is no bindWorkerThread override: Vulkan has no per-thread current context, so
      * the base class's no-op is correct rather than merely unimplemented.
      */

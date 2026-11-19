@@ -20,13 +20,13 @@ namespace {
  * Pads to the next power of two and keeps the one-sided raw bins; a null window
  * pointer selects Hann. Returns empty output for fewer than two samples or a
  * non-positive spacing.
- * @param[in] re_s [const float*] TODO
- * @param[in] im_s [const float*] TODO
- * @param[in] n [int] TODO
- * @param[in] mean_dt_ps [float] TODO
- * @param[in] custom_win [const float*] TODO
- * @param[in,out] out_freq [std::vector<float>&] TODO
- * @param[in,out] out_bins [std::vector<std::complex<float>>&] TODO
+ * @param[in] re_s [const float*] Real parts of the samples; null yields empty output.
+ * @param[in] im_s [const float*] Imaginary parts, or null for real input.
+ * @param[in] n [int] Number of samples.
+ * @param[in] mean_dt_ps [float] Mean sample spacing (ps).
+ * @param[in] custom_win [const float*] Per-sample window of length @p n, or null for Hann.
+ * @param[out] out_freq [std::vector<float>&] Receives the N/2+1 bin frequencies (1/ps); cleared first.
+ * @param[out] out_bins [std::vector<std::complex<float>>&] Receives the N/2+1 unnormalised complex bins; cleared first.
  */
 void windowedFft( const float* re_s, const float* im_s, int n, float mean_dt_ps,
                   const float* custom_win,
@@ -58,9 +58,9 @@ void windowedFft( const float* re_s, const float* im_s, int n, float mean_dt_ps,
 
 /**
  * @brief Scales bin moduli by the sample count.
- * @param[in] bins [const std::vector<std::complex<float>>&] TODO
- * @param[in] n [int] TODO
- * @return [std::vector<float>] TODO
+ * @param[in] bins [const std::vector<std::complex<float>>&] One-sided complex bins.
+ * @param[in] n [int] Sample count of the original signal.
+ * @return [std::vector<float>] |bin|/@p n for every bin.
  */
 std::vector<float> magnitudes( const std::vector<std::complex<float>>& bins, int n ) {
     std::vector<float> out( bins.size() );

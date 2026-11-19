@@ -27,12 +27,20 @@ static int g_checks = 0;
         }                                                               \
     } while ( 0 )
 
-/** @brief True when @p hay contains @p needle. */
+/**
+ * @brief True when @p hay contains @p needle.
+ * @param[in] hay [const std::string&] Text to search.
+ * @param[in] needle [const std::string&] Substring to look for.
+  * @return [bool] True when @p hay contains @p needle.
+ */
 static bool has( const std::string& hay, const std::string& needle ) {
     return hay.find( needle ) != std::string::npos;
 }
 
-/** @brief One gaussian layer with ring, charge and momentum terms. */
+/**
+ * @brief One gaussian layer with ring, charge and momentum terms.
+ * @return [EnvSlotSpec] The populated slot specification.
+ */
 static EnvSlotSpec makeSpec() {
     EnvSlotSpec s;
     s.slot = "pump";
@@ -61,7 +69,10 @@ static EnvSlotSpec makeSpec() {
     return s;
 }
 
-/** @brief Geometry whose stage stride matches the padded 40x40 subgrid. */
+/**
+ * @brief Geometry whose stage stride matches the padded 40x40 subgrid.
+ * @return [EnvGeometry] The populated geometry.
+ */
 static EnvGeometry makeGeo() {
     EnvGeometry g;
     g.L_x = 20;
@@ -76,7 +87,10 @@ static EnvGeometry makeGeo() {
     return g;
 }
 
-/** @brief Source with one envelope input, one amplitude input and a rewritable body. */
+/**
+ * @brief Source with one envelope input, one amplitude input and a rewritable body.
+ * @return [DslSource] The populated source.
+ */
 static DslSource makeSource() {
     DslSource src;
     src.inputs.push_back( { "pump", { VectorType::Float64, VectorType::Float32 }, false } );
@@ -224,7 +238,6 @@ static void testHybrid() {
 
 /**
  * @brief Checks the term-combining rules of the behaviour chain.
- * @par Implementation
  * The first term seeds the accumulator directly: combining with the unseeded
  * @c v made the multiply and adaptive behaviours silent no-ops.
  */
@@ -258,7 +271,10 @@ static void testBehaviourChain() {
     CHECK( has( fn, "v = cadd(v, ct);" ), "a bare adaptive+complex term combines as add" );
 }
 
-/** @brief Runs every unit and returns non-zero on any failure. */
+/**
+ * @brief Runs every unit and returns non-zero on any failure.
+ * @return [int] 0 when every check passed, 1 otherwise.
+ */
 int main() {
     std::setvbuf( stdout, nullptr, _IONBF, 0 );
     try {

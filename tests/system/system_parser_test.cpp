@@ -27,6 +27,9 @@ static int g_checks = 0;
 
 /**
  * @brief Reports whether any collected diagnostic mentions @p needle.
+ * @param[in] r [const SystemParseResult&] Parse result to search.
+ * @param[in] needle [const std::string&] Substring to look for.
+  * @return [bool] True when any diagnostic message contains @p needle.
  */
 static bool hasMessage( const SystemParseResult& r, const std::string& needle ) {
     for ( const Diagnostic& d : r.diagnostics )
@@ -429,6 +432,9 @@ static void testFileNaming() {
 
 /**
  * @brief Pins that a malformed source fails and names @p needle in its diagnostics.
+ * @param[in] label [const char*] Name of the case, reported on failure.
+ * @param[in] src [const std::string&] Malformed system source.
+ * @param[in] needle [const std::string&] Substring the diagnostics must contain.
  */
 static void expectError( const char* label, const std::string& src, const std::string& needle ) {
     const SystemParseResult r = parseSystemSource( src, "bad.system" );
@@ -881,6 +887,7 @@ static void testRemovedForms() {
 
 /**
  * @brief Runs every parser case and returns non-zero on any failed check.
+  * @return [int] 0 when every check passed, 1 otherwise.
  */
 int main() {
     testMinimal();

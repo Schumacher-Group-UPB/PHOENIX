@@ -91,31 +91,31 @@ class MatrixRegistry {
     /**
      * @brief Build the ordered slot list from `doc` + `opts`. Idempotent: rebuilding
      * clears the previous state.
-     * @param[in] doc [const SystemDocument&] TODO
-     * @param[in] opts [const MatrixBuildOptions&] TODO
+     * @param[in] doc [const SystemDocument&] System document declaring the matrices.
+     * @param[in] opts [const MatrixBuildOptions&] Grid size, precision ceiling, envelope group counts and evaluated guards.
      */
     void build( const SystemDocument& doc, const MatrixBuildOptions& opts );
 
     /**
      * @brief The ordered slots.
-     * @return [const std::vector<MatrixSlot>&] TODO
+     * @return [const std::vector<MatrixSlot>&] Slots in declaration order.
      */
     const std::vector<MatrixSlot>& slots() const { return slots_; }
     /**
      * @brief True when no slots were built.
-     * @return [bool] TODO
+     * @return [bool] true when the registry has no slots.
      */
     bool empty() const { return slots_.empty(); }
     /**
      * @brief Number of slots.
-     * @return [std::size_t] TODO
+     * @return [std::size_t] Slot count.
      */
     std::size_t size() const { return slots_.size(); }
 
     /**
      * @brief Index of the slot named `name`, or -1.
-     * @param[in] name [const std::string&] TODO
-     * @return [int] TODO
+     * @param[in] name [const std::string&] Matrix name.
+     * @return [int] Slot index, or -1 when no slot has that name.
      */
     int find( const std::string& name ) const {
         const auto it = index_.find( name );
@@ -123,15 +123,15 @@ class MatrixRegistry {
     }
     /**
      * @brief True when a slot named `name` exists.
-     * @param[in] name [const std::string&] TODO
-     * @return [bool] TODO
+     * @param[in] name [const std::string&] Matrix name.
+     * @return [bool] true when the slot exists.
      */
     bool contains( const std::string& name ) const { return find( name ) >= 0; }
 
     /**
      * @brief The slot named `name`, or nullptr.
-     * @param[in] name [const std::string&] TODO
-     * @return [const MatrixSlot*] TODO
+     * @param[in] name [const std::string&] Matrix name.
+     * @return [const MatrixSlot*] Matching slot, or nullptr.
      */
     const MatrixSlot* slot( const std::string& name ) const {
         const int i = find( name );
@@ -139,22 +139,22 @@ class MatrixRegistry {
     }
     /**
      * @brief The slot at `index`.
-     * @param[in] index [std::size_t] TODO
-     * @return [const MatrixSlot&] TODO
+     * @param[in] index [std::size_t] Zero-based slot index; must be below size().
+     * @return [const MatrixSlot&] Slot at that index.
      */
     const MatrixSlot& slot( std::size_t index ) const { return slots_[index]; }
 
     /**
      * @brief Ordered indices of the `state` matrices (the components the solver
      * integrates).
-     * @return [std::vector<int>] TODO
+     * @return [std::vector<int>] Slot indices of the state matrices in declaration order.
      */
     std::vector<int> stateComponents() const;
     /**
      * @brief The ordered state component indices whose `group` tag equals `group`
      * (empty when no state slot carries that tag).
-     * @param[in] group [const std::string&] TODO
-     * @return [std::vector<int>] TODO
+     * @param[in] group [const std::string&] Group tag to match.
+     * @return [std::vector<int>] Slot indices of the matching state matrices in declaration order.
      */
     std::vector<int> stateComponentsInGroup( const std::string& group ) const;
 
@@ -165,9 +165,9 @@ class MatrixRegistry {
      * its boolean expression and never by a hard-coded guard name. A guard the
      * caller did not evaluate (the registry unit test) leaves the slot active rather
      * than silently dropping it.
-     * @param[in] slot [const MatrixSlot&] TODO
-     * @param[in] opts [const MatrixBuildOptions&] TODO
-     * @return [bool] TODO
+     * @param[in] slot [const MatrixSlot&] Slot whose `only_when` gate is evaluated.
+     * @param[in] opts [const MatrixBuildOptions&] Guard map supplying the gate's boolean value.
+     * @return [bool] true when the slot is to be allocated.
      */
     static bool evaluateGate( const MatrixSlot& slot, const MatrixBuildOptions& opts );
 
@@ -189,15 +189,15 @@ struct OutputToken {
 /**
  * @brief Split the raw `--output` key list into tokens (whitespace and/or comma
  * separated) and resolve the `not` prefix.
- * @param[in] keys [const std::vector<std::string>&] TODO
- * @return [std::vector<OutputToken>] TODO
+ * @param[in] keys [const std::vector<std::string>&] Raw `--output` keys.
+ * @return [std::vector<OutputToken>] Tokens in order, with the `not` prefix resolved into `exclude`.
  */
 std::vector<OutputToken> parseOutputTokens( const std::vector<std::string>& keys );
 
 /**
  * @brief True when `pattern` contains a glob metacharacter (`*` or `?`).
- * @param[in] pattern [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] pattern [const std::string&] Candidate pattern.
+ * @return [bool] true when the pattern contains `*` or `?`.
  */
 bool isGlobPattern( const std::string& pattern );
 
@@ -208,41 +208,41 @@ bool isGlobPattern( const std::string& pattern );
  * so `fft*` reaches the synthesized `psi_fft`. The shared CLIO::globMatch stays
  * anchored because `--help` and the benchmark filters depend on that; the
  * segment rule is an output-selection rule only.
- * @param[in] slot [const MatrixSlot&] TODO
- * @param[in] pattern [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] slot [const MatrixSlot&] Slot whose names are matched.
+ * @param[in] pattern [const std::string&] Literal name or glob.
+ * @return [bool] true when the pattern matches the slot's name or output name.
  */
 bool outputPatternMatches( const MatrixSlot& slot, const std::string& pattern );
 
 /**
  * @brief True when `key` is a reserved `--output` keyword rather than a matrix name.
- * @param[in] key [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] key [const std::string&] Candidate key.
+ * @return [bool] true when the key is a reserved keyword.
  */
 bool isOutputKeyword( const std::string& key );
 
 /**
  * @brief True when a pseudo output (`scalar`, and the `all`/`max` aliases that imply it)
  * is selected by @p keys, honouring `not` and `never`.
- * @param[in] keys [const std::vector<std::string>&] TODO
- * @param[in] aliases [std::initializer_list<const char*>] TODO
- * @return [bool] TODO
+ * @param[in] keys [const std::vector<std::string>&] Raw `--output` keys, evaluated left to right.
+ * @param[in] aliases [std::initializer_list<const char*>] Pseudo-output keywords that count as selecting it.
+ * @return [bool] true when the final matching token selects the pseudo output.
  * @note These keywords select no matrix, so the slot predicates cannot answer for them;
  * this is the same left-to-right evaluation over a token identity instead.
  */
 bool selectionSelects( const std::vector<std::string>& keys, std::initializer_list<const char*> aliases );
 /**
  * @brief True when @p slot is selected by @p keys for per-step runtime output.
- * @param[in] slot [const MatrixSlot&] TODO
- * @param[in] keys [const std::vector<std::string>&] TODO
- * @return [bool] TODO
+ * @param[in] slot [const MatrixSlot&] Slot to test.
+ * @param[in] keys [const std::vector<std::string>&] Raw `--output` keys.
+ * @return [bool] true when the slot is selected for per-step output.
  */
 bool selectedForRuntimeOutput( const MatrixSlot& slot, const std::vector<std::string>& keys );
 /**
  * @brief True when @p slot is selected by @p keys for the startup initial dump.
- * @param[in] slot [const MatrixSlot&] TODO
- * @param[in] keys [const std::vector<std::string>&] TODO
- * @return [bool] TODO
+ * @param[in] slot [const MatrixSlot&] Slot to test.
+ * @param[in] keys [const std::vector<std::string>&] Raw `--output` keys.
+ * @return [bool] true when the slot is selected for the initial dump.
  */
 bool selectedForInitialOutput( const MatrixSlot& slot, const std::vector<std::string>& keys );
 

@@ -22,13 +22,13 @@
 
 #ifndef PHOENIX_VERSION
 /**
- * @brief TODO
+ * @brief Build version string; defaults to "unknown" when not supplied by the build.
  */
 #define PHOENIX_VERSION "unknown"
 #endif
 #ifndef GIT_COMMIT
 /**
- * @brief TODO
+ * @brief Git commit hash of the build; defaults to "unknown" when not supplied by the build.
  */
 #define GIT_COMMIT "unknown"
 #endif
@@ -39,7 +39,7 @@ namespace {
 
 /**
  * @brief Current UTC time as an ISO-8601 `YYYY-MM-DDTHH:MM:SSZ` string.
- * @return [std::string] TODO
+ * @return [std::string] Current UTC time with second resolution, e.g. "2026-11-10T14:03:00Z".
  */
 std::string nowIso() {
     const auto now = std::chrono::system_clock::now();

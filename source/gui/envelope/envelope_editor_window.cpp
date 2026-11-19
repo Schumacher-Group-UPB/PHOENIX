@@ -34,10 +34,10 @@ namespace {
  * @brief Centre offset a component's movement produces at time @p t.
  * Mirrors Envelope::evaluateEnvelopeMove() and evaluateCustomMove(), which the
  * trajectory plot must match without needing a solver.
- * @param[in] c [const SpatialComponentEdit&] TODO
- * @param[in] t [Type::real] TODO
- * @param[in,out] ox [Type::real&] TODO
- * @param[in,out] oy [Type::real&] TODO
+ * @param[in] c [const SpatialComponentEdit&] Component whose move type and parameters are evaluated.
+ * @param[in] t [Type::real] Time at which the movement is evaluated.
+ * @param[in,out] ox [Type::real&] Receives the x offset of the component centre.
+ * @param[in,out] oy [Type::real&] Receives the y offset of the component centre.
  */
 void moveOffsetAt( const SpatialComponentEdit& c, Type::real t, Type::real& ox, Type::real& oy ) {
     if ( c.move_idx == 5 ) {
@@ -55,8 +55,8 @@ void moveOffsetAt( const SpatialComponentEdit& c, Type::real t, Type::real& ox, 
  * @brief Draws the widgets that edit one noise layer's parameters.
  * Called only for a noise-layer component, so the fixed widget ids below are
  * unambiguous within the panel; markDirty fires on any edit.
- * @param[in,out] ns [NoiseState&] TODO
- * @param[in] markDirty [const std::function<void()>&] TODO
+ * @param[in,out] ns [NoiseState&] Noise layer state edited in place.
+ * @param[in] markDirty [const std::function<void()>&] Invoked whenever a widget changes a value.
  */
 void renderNoiseParams( NoiseState& ns, const std::function<void()>& markDirty ) {
     static const char* noise_type_names[] = { "Uniform", "Gaussian", "Correlated" };
@@ -88,7 +88,7 @@ void renderNoiseParams( NoiseState& ns, const std::function<void()>& markDirty )
  * @brief Opens the two-column table every component-editor section uses.
  * A fixed 90 px label column and a stretched field column; rows are emitted with
  * the tableFloatRow / tableIntRow / tableRadioRow helpers from plot_controls.hpp.
- * @param[in] id [const char*] TODO
+ * @param[in] id [const char*] ImGui table id; must be unique within the window.
  * @return [bool] false when the table cannot begin.
  */
 bool beginComponentTable( const char* id ) {
@@ -100,8 +100,8 @@ bool beginComponentTable( const char* id ) {
 
 /**
  * @brief Draws the chain toggle that follows a linkable field's label.
- * @param[in] label [const char*] TODO
- * @param[in,out] link [bool&] TODO
+ * @param[in] label [const char*] Toggle label; must end in a unique `##id` suffix.
+ * @param[in,out] link [bool&] Link state, flipped when the toggle is clicked.
  * @p label must carry a unique "##id" suffix: table cells share one id stack per
  * column, so per-row uniqueness is required for the toggle to be clickable.
  */
@@ -112,11 +112,11 @@ void linkToggle( const char* label, bool& link ) {
 
 /**
  * @brief Emits a label, its chain toggle and the value field on one table row.
- * @param[in] label [const char*] TODO
- * @param[in] id [const char*] TODO
- * @param[in] link_id [const char*] TODO
- * @param[in,out] link [bool&] TODO
- * @param[in,out] v [float&] TODO
+ * @param[in] label [const char*] Row label shown in the first column.
+ * @param[in] id [const char*] ImGui id of the value field.
+ * @param[in] link_id [const char*] Label of the chain toggle; must end in a unique `##id` suffix.
+ * @param[in,out] link [bool&] Link state shown and toggled by the chain toggle.
+ * @param[in,out] v [float&] Field value, edited in place.
  * @return [bool] Whether the value changed; this helper never copies to the partner field.
  */
 bool tableFloatRowLinked( const char* label, const char* id, const char* link_id,
@@ -134,9 +134,9 @@ bool tableFloatRowLinked( const char* label, const char* id, const char* link_id
 /**
  * @brief Draws one type-flag checkbox, wrapping to a new line when it would not fit.
  * @param[in,out] first [bool&] Set to false after the first flag of the row; the first one never wraps.
- * @param[in] label [const char*] TODO
- * @param[in,out] flag [bool&] TODO
- * @return [bool] TODO
+ * @param[in] label [const char*] Checkbox label.
+ * @param[in,out] flag [bool&] Flag toggled by the checkbox.
+ * @return [bool] true when the checkbox was toggled this frame.
  */
 bool flagCheckbox( bool& first, const char* label, bool& flag ) {
     if ( !first ) {

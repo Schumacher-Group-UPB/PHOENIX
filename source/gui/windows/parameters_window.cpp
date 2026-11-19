@@ -35,14 +35,14 @@ namespace {
 
 /**
  * @brief Frame tint marking a staged (not-yet-applied) parameter value.
- * @return [ImVec4] TODO
+ * @return [ImVec4] Warning colour at 35% alpha.
  */
 ImVec4 stagedColor() { return Theme::withAlpha( Theme::warning(), 0.35f ); }
 
 /**
  * @brief Whether a key is edited by the History Matrix window instead.
- * @param[in] cli_key [const char*] TODO
- * @return [bool] TODO
+ * @param[in] cli_key [const char*] CLI key of a parameter; may be null.
+ * @return [bool] true for the `--history*` matrix-region keys.
  */
 bool isHistoryKey( const char* cli_key ) {
     static const char* kKeys[] = {
@@ -58,8 +58,8 @@ bool isHistoryKey( const char* cli_key ) {
 
 /**
  * @brief Whether a key is half of a cadence pair owned by the Control window's picker.
- * @param[in] cli_key [const char*] TODO
- * @return [bool] TODO
+ * @param[in] cli_key [const char*] CLI key of a parameter; may be null.
+ * @return [bool] true for the output and FFT cadence value and unit keys.
  */
 bool isCadenceKey( const char* cli_key ) {
     static const char* kKeys[] = {
@@ -220,9 +220,9 @@ void ParametersWindow::applyPending( GuiContext& ctx ) {
 namespace {
 /**
  * @brief Unit a parameter is expressed in: the active base unit, or the declared one.
- * @param[in] d [const ParameterDescriptor&] TODO
- * @param[in] sys [const SystemParameters&] TODO
- * @return [std::string] TODO
+ * @param[in] d [const ParameterDescriptor&] Parameter descriptor with an optional dimension index and unit string.
+ * @param[in] sys [const SystemParameters&] System parameters supplying the active unit system.
+ * @return [std::string] Base unit name for a dimensioned parameter when units are ready, otherwise the declared unit; empty when neither exists.
  */
 std::string unitLabelFor( const ParameterDescriptor& d, const SystemParameters& sys ) {
     if ( d.unit_dim >= 0 && sys.unitsReady() )

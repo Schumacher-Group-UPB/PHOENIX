@@ -29,8 +29,8 @@ namespace {
 
 /**
  * @brief Human-readable name of an event category, as shown in the table.
- * @param[in] cat [EventCategory] TODO
- * @return [const char*] TODO
+ * @param[in] cat [EventCategory] Event category.
+ * @return [const char*] Static label; "Parameter" for categories without their own.
  */
 const char* categoryLabel( EventCategory cat ) {
     switch ( cat ) {
@@ -45,9 +45,9 @@ const char* categoryLabel( EventCategory cat ) {
  * @brief Unit an event's value is expressed in, from the registry descriptor for
  *        its key (the system's base unit for a dimension, else the declared
  *        `& unit`). Empty when the key has no unit.
- * @param[in] sys [const PHOENIX::SystemParameters&] TODO
- * @param[in] key [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] sys [const PHOENIX::SystemParameters&] System parameters supplying the active unit system.
+ * @param[in] key [const std::string&] CLI key of the parameter an event changed.
+ * @return [std::string] Unit name, or an empty string when the key is unknown or has no unit.
  */
 std::string unitSuffixFor( const PHOENIX::SystemParameters& sys, const std::string& key ) {
     for ( const auto& d : PHOENIX::ParameterRegistry::all() ) {
@@ -62,8 +62,8 @@ std::string unitSuffixFor( const PHOENIX::SystemParameters& sys, const std::stri
 
 /**
  * @brief Vertical lane (row) each category is drawn in, top to bottom.
- * @param[in] cat [EventCategory] TODO
- * @return [int] TODO
+ * @param[in] cat [EventCategory] Event category.
+ * @return [int] Lane index, 0 for parameter events up to 3 for manual edits.
  */
 int categoryLane( EventCategory cat ) {
     switch ( cat ) {
@@ -76,8 +76,8 @@ int categoryLane( EventCategory cat ) {
 
 /**
  * @brief Theme colour per category (also used by the strip's manual legend).
- * @param[in] cat [EventCategory] TODO
- * @return [ImVec4] TODO
+ * @param[in] cat [EventCategory] Event category.
+ * @return [ImVec4] Theme colour of the category.
  */
 ImVec4 categoryColor( EventCategory cat ) {
     switch ( cat ) {

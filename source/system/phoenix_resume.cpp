@@ -30,8 +30,8 @@ namespace {
  * scratch and an unmatched matrix (an input envelope, an auxiliary) is
  * regenerated from the runstring. `setFromHost` is a no-op on a matrix that was
  * never constructed, so the feature flags alone decide gating.
- * @param[in,out] solver [Solver&] TODO
- * @param[in] m [const PhoenixMatrix&] TODO
+ * @param[in,out] solver [Solver&] Solver whose matching state matrix receives the saved values.
+ * @param[in] m [const PhoenixMatrix&] Saved matrix: name, complexity and host values.
  */
 void restoreStateMatrix( Solver& solver, const PhoenixMatrix& m ) {
     auto& mc = solver.matrix;
@@ -47,9 +47,9 @@ void restoreStateMatrix( Solver& solver, const PhoenixMatrix& m ) {
 
 /**
  * @brief True when any saved matrix does not fit the run's grid.
- * @param[in] project [const PhoenixLoadData&] TODO
- * @param[in] system [const SystemParameters&] TODO
- * @return [bool] TODO
+ * @param[in] project [const PhoenixLoadData&] Loaded project holding the saved matrices.
+ * @param[in] system [const SystemParameters&] Run configuration supplying the grid size N_r x N_c.
+ * @return [bool] True when any saved matrix has a row or column count different from the run's grid.
  */
 bool hasMismatchedGrid( const PhoenixLoadData& project, const SystemParameters& system ) {
     const std::size_t want_nr = system.p.N_r;
@@ -63,8 +63,8 @@ bool hasMismatchedGrid( const PhoenixLoadData& project, const SystemParameters& 
  * @brief Re-parses a project's embedded system text as a load-time guard.
  * The active system was already selected from this text, so this only turns a
  * corrupt embed into a clear error instead of a downstream allocation surprise.
- * @param[in] project [const PhoenixLoadData&] TODO
- * @param[in,out] err [std::string&] TODO
+ * @param[in] project [const PhoenixLoadData&] Loaded project whose `system_definition` text is parsed; an empty text is accepted.
+ * @param[in,out] err [std::string&] Receives the formatted diagnostics when the definition is invalid.
  * @return [bool] false with @p err set to the formatted diagnostics when it is invalid.
  */
 bool validateEmbeddedSystem( const PhoenixLoadData& project, std::string& err ) {

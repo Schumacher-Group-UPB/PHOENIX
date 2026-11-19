@@ -156,8 +156,8 @@ bool PHOENIX::CLIO::globMatch( const std::string& pattern, const std::string& te
 namespace {
 /**
  * @brief True when @p s is a negative quantity ("-4", "-4.0ps", "-.5e2mum^2").
- * @param[in] s [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] s [const std::string&] Text to test.
+ * @return [bool] True when @p s starts with '-' and strtod consumes a number followed only by letters, digits or '^'.
  */
 bool isSignedNumber( const std::string& s ) {
     if ( s.size() < 2 || s[0] != '-' ) return false;
@@ -186,9 +186,9 @@ int PHOENIX::CLIO::keywordBlockEnd( int argc, char** argv, int begin ) {
 namespace {
 /**
  * @brief Joins a keyword to its log prefix.
- * @param[in] prefix [const std::string&] TODO
- * @param[in] keyword [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] prefix [const std::string&] Log prefix; may be empty.
+ * @param[in] keyword [const std::string&] Keyword name.
+ * @return [std::string] @p keyword alone when @p prefix is empty, otherwise "prefix.keyword".
  */
 std::string keywordLogName( const std::string& prefix, const std::string& keyword ) {
     return prefix.empty() ? keyword : prefix + "." + keyword;

@@ -45,7 +45,7 @@ class DeveloperWindow {
      * @brief Draws the tab bar of the developer window.
      * The ImGui id stays "Developer##dev" because users' imgui.ini dock layouts
      * reference it.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void render( GuiContext& ctx );
 
@@ -53,8 +53,8 @@ class DeveloperWindow {
      * @brief The window's tabs (label + body), in display order. The single source of
      * truth: render() draws them via tabBar(), and buildWindowTable() reads the labels
      * from the same call, so every tab is automatically a screenshot candidate.
-     * @param[in,out] ctx [GuiContext&] TODO
-     * @return [std::vector<TabPage>] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     * @return [std::vector<TabPage>] Tab pages in display order.
      */
     std::vector<TabPage> tabs( GuiContext& ctx );
 
@@ -67,7 +67,7 @@ class DeveloperWindow {
      * badge instead of being offered as working controls. `verbose` is deliberately
      * not gated like the debug strings: a torn read only mislabels one compile's log
      * line, and pausing the solver would not park the compile workers anyway.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderJitTab( GuiContext& ctx );
     /**
@@ -77,7 +77,7 @@ class DeveloperWindow {
      * layout as well as the block size, and every matrix is already allocated against
      * the current layout, so applying one mid-run would be a re-allocation rather than
      * a plan re-record.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderAutotuneTab( GuiContext& ctx );
     /**
@@ -89,7 +89,7 @@ class DeveloperWindow {
      * dump or not dump; the two strings are a real tear, so they are gated on the
      * runtime's own compileQueueIdle() answer. Enabling dumping re-records the plan,
      * since the gate sits on the compile path.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderDebugTab( GuiContext& ctx );
     /**
@@ -100,7 +100,7 @@ class DeveloperWindow {
      * runstring is composed by substituting structural lines into the live runstring
      * rather than by editing a copy of SystemParameters, which keeps toRunstring() the
      * single serializer and leaves the live system untouched.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderStructuralTab( GuiContext& ctx );
     /**
@@ -108,7 +108,7 @@ class DeveloperWindow {
      * The read pool is GUI-side state the solver never touches, so these edits need no
      * solver pause. The thread count only takes effect while the pool is unspawned,
      * since it is fixed once the History viewer asks for its first frame.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderFileIoTab( GuiContext& ctx );
     /**
@@ -117,7 +117,7 @@ class DeveloperWindow {
      * happen at the frame boundary; the set of windows and tabs is the dispatch table,
      * not a list kept here, and closed windows are opened for the shot and closed
      * again afterwards.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderScreenshotTab( GuiContext& ctx );
 
@@ -131,7 +131,7 @@ class DeveloperWindow {
     int  new_block_size_     = 256;  ///< "add block size" spinner
 
     std::vector<char> runstring_buf_; ///< Structural tab: the staging map itself lives in the SetupModel owned by GuiApp and reached through GuiContext, so this tab and the Setup window edit the same values. @note Nothing staged is ever applied to the running solver; it only feeds the generated runstring. These members back the read-only InputTextMultiline.
-    std::string       runstring_cache_; ///< TODO
+    std::string       runstring_cache_; ///< Text last generated for the runstring buffer; the buffer is refilled only when the text changes.
 
     std::string screenshot_status_; ///< Screenshot tab: feedback from the last "Capture all" click.
 };

@@ -24,7 +24,7 @@ struct IteratorInfo {
 namespace IteratorInfoRegistry {
 
 /**
- * @brief TODO
+ * @brief Process-wide registry of iterator metadata, keyed by scheme name.
  * @return [std::map<std::string, IteratorInfo>&] the process-wide iterator metadata registry.
  */
 inline std::map<std::string, IteratorInfo>& registry() {

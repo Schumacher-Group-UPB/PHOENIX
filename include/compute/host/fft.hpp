@@ -33,13 +33,13 @@ class Plan {
     Plan() = default;
     /**
      * @brief Takes over `other`'s plan and leaves it empty.
-     * @param[in] other [Plan&&] TODO
+     * @param[in] other [Plan&&] Plan whose FFTW plan and function pointers are taken; left empty afterwards.
      */
     Plan( Plan&& other ) noexcept;
     /**
      * @brief Move-assign, destroying any plan this held.
-     * @param[in] other [Plan&&] TODO
-     * @return [Plan&] TODO
+     * @param[in] other [Plan&&] Plan whose FFTW plan and function pointers are taken; left empty afterwards.
+     * @return [Plan&] `*this`.
      */
     Plan& operator=( Plan&& other ) noexcept;
     /**
@@ -53,7 +53,7 @@ class Plan {
     Plan( const Plan& )            = delete;
     /**
      * @brief Deleted copy assignment.
-     * @return [Plan&] TODO
+     * @return [Plan&] `*this`.
      */
     Plan& operator=( const Plan& ) = delete;
 
@@ -61,9 +61,9 @@ class Plan {
 
     /**
      * @brief Run the plan on a fresh in/out pair (FFTW new-array execute).
-     * @tparam T TODO
-     * @param[in,out] in [std::complex<T>*] TODO
-     * @param[in,out] out [std::complex<T>*] TODO
+     * @tparam T Real scalar type of the complex samples (`float` or `double`).
+     * @param[in,out] in [std::complex<T>*] Complex buffer passed to the plan's new-array execute; must match the planned shape and alignment.
+     * @param[in,out] out [std::complex<T>*] Complex buffer passed to the plan's new-array execute; must match the planned shape and alignment.
      */
     template <typename T>
     void execute( std::complex<T>* in, std::complex<T>* out ) const {
@@ -72,49 +72,49 @@ class Plan {
 
     /**
      * @brief Create a 1D plan over @p n single-precision complex samples.
-     * @param[in] n [int] TODO
-     * @param[in,out] in [std::complex<float>*] TODO
-     * @param[in,out] out [std::complex<float>*] TODO
-     * @param[in] dir [Direction] TODO
-     * @return [Plan] TODO
+     * @param[in] n [int] Number of complex samples.
+     * @param[in,out] in [std::complex<float>*] Input buffer of `n` (or `n0*n1`) complex samples used to plan; overwritten when planned in-place.
+     * @param[in,out] out [std::complex<float>*] Output buffer of the same length; may equal `in` for an in-place transform.
+     * @param[in] dir [Direction] Transform direction.
+     * @return [Plan] Plan owning the FFTW handle.
      */
     static Plan create_1d( int n, std::complex<float>* in, std::complex<float>* out, Direction dir );
     /**
      * @brief Create a 1D plan over @p n double-precision complex samples.
-     * @param[in] n [int] TODO
-     * @param[in,out] in [std::complex<double>*] TODO
-     * @param[in,out] out [std::complex<double>*] TODO
-     * @param[in] dir [Direction] TODO
-     * @return [Plan] TODO
+     * @param[in] n [int] Number of complex samples.
+     * @param[in,out] in [std::complex<double>*] Input buffer of `n` (or `n0*n1`) complex samples used to plan; overwritten when planned in-place.
+     * @param[in,out] out [std::complex<double>*] Output buffer of the same length; may equal `in` for an in-place transform.
+     * @param[in] dir [Direction] Transform direction.
+     * @return [Plan] Plan owning the FFTW handle.
      */
     static Plan create_1d( int n, std::complex<double>* in, std::complex<double>* out, Direction dir );
     /**
      * @brief Create a 2D plan over an n0×n1 single-precision complex buffer.
-     * @param[in] n0 [int] TODO
-     * @param[in] n1 [int] TODO
-     * @param[in,out] in [std::complex<float>*] TODO
-     * @param[in,out] out [std::complex<float>*] TODO
-     * @param[in] dir [Direction] TODO
-     * @return [Plan] TODO
+     * @param[in] n0 [int] Extent of the slow (row) dimension.
+     * @param[in] n1 [int] Extent of the fast (column) dimension.
+     * @param[in,out] in [std::complex<float>*] Input buffer of `n` (or `n0*n1`) complex samples used to plan; overwritten when planned in-place.
+     * @param[in,out] out [std::complex<float>*] Output buffer of the same length; may equal `in` for an in-place transform.
+     * @param[in] dir [Direction] Transform direction.
+     * @return [Plan] Plan owning the FFTW handle.
      */
     static Plan create_2d( int n0, int n1, std::complex<float>* in, std::complex<float>* out, Direction dir );
     /**
      * @brief Create a 2D plan over an n0×n1 double-precision complex buffer.
-     * @param[in] n0 [int] TODO
-     * @param[in] n1 [int] TODO
-     * @param[in,out] in [std::complex<double>*] TODO
-     * @param[in,out] out [std::complex<double>*] TODO
-     * @param[in] dir [Direction] TODO
-     * @return [Plan] TODO
+     * @param[in] n0 [int] Extent of the slow (row) dimension.
+     * @param[in] n1 [int] Extent of the fast (column) dimension.
+     * @param[in,out] in [std::complex<double>*] Input buffer of `n` (or `n0*n1`) complex samples used to plan; overwritten when planned in-place.
+     * @param[in,out] out [std::complex<double>*] Output buffer of the same length; may equal `in` for an in-place transform.
+     * @param[in] dir [Direction] Transform direction.
+     * @return [Plan] Plan owning the FFTW handle.
      */
     static Plan create_2d( int n0, int n1, std::complex<double>* in, std::complex<double>* out, Direction dir );
 
    private:
     /**
      * @brief Adopt a raw FFTW plan plus its execute/destroy function pointers.
-     * @param[in,out] plan [void*] TODO
-     * @param[in,out] exec [void ( * )( void*, void*, void* )] TODO
-     * @param[in,out] destroy [void ( * )( void* )] TODO
+     * @param[in,out] plan [void*] Raw FFTW plan handle, ownership transferred.
+     * @param[in,out] exec [void ( * )( void*, void*, void* )] Function that runs the plan with new input and output arrays.
+     * @param[in,out] destroy [void ( * )( void* )] Function that destroys the plan.
      */
     Plan( void* plan, void ( *exec )( void*, void*, void* ), void ( *destroy )( void* ) ) noexcept;
 
@@ -125,18 +125,18 @@ class Plan {
 
 /**
  * @brief In-place 1D transform over @p n complex samples.
- * @param[in,out] data [std::complex<float>*] TODO
- * @param[in] n [int] TODO
- * @param[in] dir [Direction] TODO
+ * @param[in,out] data [std::complex<float>*] Buffer transformed in place.
+ * @param[in] n [int] Number of complex samples.
+ * @param[in] dir [Direction] Transform direction.
  * @note The plan is created on first use for a shape and direction and cached for the process
  * lifetime; the cache is thread-safe.
  */
 void transform_1d( std::complex<float>* data, int n, Direction dir );
 /**
  * @brief In-place 1D transform over @p n complex samples.
- * @param[in,out] data [std::complex<double>*] TODO
- * @param[in] n [int] TODO
- * @param[in] dir [Direction] TODO
+ * @param[in,out] data [std::complex<double>*] Buffer transformed in place.
+ * @param[in] n [int] Number of complex samples.
+ * @param[in] dir [Direction] Transform direction.
  * @note The plan is created on first use for a shape and direction and cached for the process
  * lifetime; the cache is thread-safe.
  */
@@ -144,20 +144,20 @@ void transform_1d( std::complex<double>* data, int n, Direction dir );
 
 /**
  * @brief 2D transform over an n0 x n1 row-major buffer; in == out is in-place.
- * @param[in,out] in [std::complex<float>*] TODO
- * @param[in,out] out [std::complex<float>*] TODO
- * @param[in] n0 [int] TODO
- * @param[in] n1 [int] TODO
- * @param[in] dir [Direction] TODO
+ * @param[in,out] in [std::complex<float>*] Input buffer of `n` (or `n0*n1`) complex samples used to plan; overwritten when planned in-place.
+ * @param[in,out] out [std::complex<float>*] Output buffer of the same length; may equal `in` for an in-place transform.
+ * @param[in] n0 [int] Extent of the slow (row) dimension.
+ * @param[in] n1 [int] Extent of the fast (column) dimension.
+ * @param[in] dir [Direction] Transform direction.
  */
 void transform_2d( std::complex<float>* in, std::complex<float>* out, int n0, int n1, Direction dir );
 /**
  * @brief 2D transform over an n0 x n1 row-major buffer; in == out is in-place.
- * @param[in,out] in [std::complex<double>*] TODO
- * @param[in,out] out [std::complex<double>*] TODO
- * @param[in] n0 [int] TODO
- * @param[in] n1 [int] TODO
- * @param[in] dir [Direction] TODO
+ * @param[in,out] in [std::complex<double>*] Input buffer of `n` (or `n0*n1`) complex samples used to plan; overwritten when planned in-place.
+ * @param[in,out] out [std::complex<double>*] Output buffer of the same length; may equal `in` for an in-place transform.
+ * @param[in] n0 [int] Extent of the slow (row) dimension.
+ * @param[in] n1 [int] Extent of the fast (column) dimension.
+ * @param[in] dir [Direction] Transform direction.
  */
 void transform_2d( std::complex<double>* in, std::complex<double>* out, int n0, int n1, Direction dir );
 

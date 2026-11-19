@@ -26,7 +26,7 @@ class GuiApp;
  * created and update() returns true immediately, so the solver runs headless.
  */
 /**
- * @brief TODO
+ * @brief Facade that owns the GUI application behind a pimpl and drives it from the solver loop.
  */
 class PhoenixGUI {
    public:
@@ -36,7 +36,7 @@ class PhoenixGUI {
      * Takes the session rather than the solver: the session always exists, while
      * its solver is optional. Everything the GUI needs unconditionally — the
      * parameter set — comes off the session.
-     * @param[in,out] session [SimulationSession&] TODO
+     * @param[in,out] session [SimulationSession&] Simulation session the GUI observes and controls; must outlive the facade.
      * @param[in] project [const ProjectDirective&] The parsed `--project` directive, so the GUI can seed the
      *        Setup "Export at end" option.
      * @param[in] boot_tokens [const std::vector<std::string>&] The original CLI tokens, used to replay CLI over project
@@ -56,7 +56,6 @@ class PhoenixGUI {
     PhoenixGUI( const PhoenixGUI& ) = delete;
     /**
      * @brief Non-copyable and non-movable: holds a session reference plus a pimpl.
-     * @return [PhoenixGUI&] TODO
      */
     PhoenixGUI& operator=( const PhoenixGUI& ) = delete;
     /**
@@ -65,7 +64,6 @@ class PhoenixGUI {
     PhoenixGUI( PhoenixGUI&& ) = delete;
     /**
      * @brief Non-copyable and non-movable: holds a session reference plus a pimpl.
-     * @return [PhoenixGUI&] TODO
      */
     PhoenixGUI& operator=( PhoenixGUI&& ) = delete;
 
@@ -92,7 +90,7 @@ class PhoenixGUI {
 
     /**
      * @brief Always false: there is no GUI-owned run to pause.
-     * @return [bool] TODO
+     * @return [bool] Always false.
      */
     bool is_paused() const;
 

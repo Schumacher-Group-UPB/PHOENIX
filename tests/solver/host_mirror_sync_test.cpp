@@ -138,6 +138,7 @@ static void testIndependentMatrices() {
 
 /**
  * @brief Runs every mirror-sync case and returns non-zero on any failed check.
+  * @return [int] 0 when every check passed, 1 otherwise.
  */
 int main() {
     testOneDownloadPerGeneration();

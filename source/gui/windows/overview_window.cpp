@@ -45,21 +45,21 @@ namespace {
  * the Capacity bubble / MatrixStatsEntry::kMaxHist).
  */
 struct WindowPreset {
-    const char* label; ///< TODO
-    int         samples; ///< TODO
+    const char* label; ///< Label shown in the combo.
+    int         samples; ///< Number of trailing samples to plot; 0 selects the full retained buffer.
 };
 
 constexpr WindowPreset kWindowPresets[] = {
     { "All", 0 },      { "8192", 8192 }, { "4096", 4096 }, { "2048", 2048 },
     { "1024", 1024 },  { "512", 512 },   { "256", 256 },   { "128", 128 },
-}; ///< TODO
-constexpr int kWindowPresetCount = IM_ARRAYSIZE( kWindowPresets ); ///< TODO
+}; ///< Window presets in combo order, from All down to 128 samples.
+constexpr int kWindowPresetCount = IM_ARRAYSIZE( kWindowPresets ); ///< Number of entries in kWindowPresets.
 
 /**
  * @brief Resolve a preset index to a concrete sample count for @p cap capacity.
- * @param[in] sel [int] TODO
- * @param[in] cap [int] TODO
- * @return [int] TODO
+ * @param[in] sel [int] Preset index; clamped to the table.
+ * @param[in] cap [int] Retained buffer capacity in samples; floored at 10.
+ * @return [int] Number of samples to plot, never more than the capacity.
  */
 int windowSamples( int sel, int cap ) {
     const int c = std::max( 10, cap );
@@ -69,10 +69,10 @@ int windowSamples( int sel, int cap ) {
 
 /**
  * @brief One-line "Window" combo; returns true when the selection changed.
- * @param[in] id [const char*] TODO
- * @param[in,out] sel [int&] TODO
- * @param[in] cap [int] TODO
- * @return [bool] TODO
+ * @param[in] id [const char*] ImGui combo id.
+ * @param[in,out] sel [int&] Selected preset index, updated on a pick.
+ * @param[in] cap [int] Retained buffer capacity; currently unused.
+ * @return [bool] true when the selection changed this frame.
  */
 bool windowCombo( const char* id, int& sel, int cap ) {
     bool changed = false;
@@ -97,8 +97,8 @@ bool windowCombo( const char* id, int& sel, int cap ) {
  * Without a floor the range of a series that sits at one value collapses to
  * ~1e-30 and ImPlot pins the curve to the frame edge, which reads as an empty
  * card. The minimum span is 20 % of the magnitude, so the line lands mid-card.
- * @param[in,out] lo [double&] TODO
- * @param[in,out] hi [double&] TODO
+ * @param[in,out] lo [double&] Series minimum; lowered by the padding.
+ * @param[in,out] hi [double&] Series maximum; raised by the padding.
  */
 void padValueRange( double& lo, double& hi ) {
     const double mag      = std::max( std::abs( lo ), std::abs( hi ) );
@@ -123,9 +123,9 @@ void padValueRange( double& lo, double& hi ) {
 
 /**
  * @brief Case-insensitive substring match for the tab filter boxes.
- * @param[in] filter [const char*] TODO
- * @param[in] label [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] filter [const char*] Filter text; null or empty matches everything.
+ * @param[in] label [const std::string&] Label tested against the filter.
+ * @return [bool] true when `label` contains `filter` ignoring case, or the filter is empty.
  */
 bool labelMatches( const char* filter, const std::string& label ) {
     if ( !filter || !*filter ) return true;
@@ -135,8 +135,8 @@ bool labelMatches( const char* filter, const std::string& label ) {
 /**
  * @brief Right-align @p text on the current line (or start a new line if there is
  * no room), optionally coloured. Used for the per-card readouts.
- * @param[in] text [const std::string&] TODO
- * @param[in] col [const ImVec4*] TODO
+ * @param[in] text [const std::string&] Text to draw.
+ * @param[in] col [const ImVec4*] Text colour, or null for the current style colour.
  */
 void rightAligned( const std::string& text, const ImVec4* col = nullptr ) {
     const float w = ImGui::CalcTextSize( text.c_str() ).x;
@@ -150,7 +150,7 @@ void rightAligned( const std::string& text, const ImVec4* col = nullptr ) {
 
 /**
  * @brief Thin coloured accent bar in front of a card title.
- * @param[in] col [const ImVec4&] TODO
+ * @param[in] col [const ImVec4&] Accent colour.
  */
 void cardAccent( const ImVec4& col ) {
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
@@ -167,8 +167,8 @@ void cardAccent( const ImVec4& col ) {
  * CompBits are bit flags (CompAbs == 1, CompRe == 4, ...) while the component
  * table is a dense array in that bit order, so indexing the table with a flag
  * would silently read past its end. Every lookup goes through this mapping.
- * @param[in] bit [unsigned] TODO
- * @return [int] TODO
+ * @param[in] bit [unsigned] CompBits flag.
+ * @return [int] Index into standardComponents(); 0 for an unknown flag.
  */
 int compIndex( unsigned bit ) {
     switch ( bit ) {

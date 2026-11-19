@@ -48,6 +48,9 @@ int g_checks   = 0;
 
 /**
  * @brief Runs the host-only unit checks, then the device round-trips on a CUDA build.
+ * @param[in] argc [int] Number of command-line tokens, including the program name.
+ * @param[in,out] argv [char**] Command-line tokens; argv[0] is the program name.
+  * @return [int] 0 when every check passed, 1 otherwise.
  */
 int main( int argc, char** argv ) {
     setvbuf( stdout, nullptr, _IONBF, 0 );

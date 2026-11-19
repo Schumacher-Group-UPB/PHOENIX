@@ -39,8 +39,8 @@ constexpr unsigned kTsMaskAll = CompAbs | CompAbs2 | CompRe | CompIm | CompArg; 
 
 /**
  * @brief Total footprint, in bytes, of every array a point stores.
- * @param[in] points [const std::vector<TrackedPoint>&] TODO
- * @return [std::size_t] TODO
+ * @param[in] points [const std::vector<TrackedPoint>&] Tracked points whose stored series are summed.
+ * @return [std::size_t] Size in bytes of the samples, peak tracks and scatter series of all points.
  */
 std::size_t trackedBytes( const std::vector<TrackedPoint>& points ) {
     std::size_t n = 0;
@@ -61,14 +61,14 @@ std::size_t trackedBytes( const std::vector<TrackedPoint>& points ) {
 }
 
 /**
- * @brief One-line Î”f, f_max and buffer-memory readout for the buffer row.
- * Î”t is the mean sample spacing of the first enabled point, Î”f = 1/(NÂ·Î”t) and
- * f_max = 1/(2Â·Î”t), i.e. the Nyquist frequency. Fewer than two samples or a
+ * @brief One-line Δf, f_max and buffer-memory readout for the buffer row.
+ * Δt is the mean sample spacing of the first enabled point, Δf = 1/(N·Δt) and
+ * f_max = 1/(2·Δt), i.e. the Nyquist frequency. Fewer than two samples or a
  * zero span is reported as no data.
- * @param[in] points [const std::vector<TrackedPoint>&] TODO
- * @param[in] hist_window [int] TODO
- * @param[in] cap [int] TODO
- * @return [std::string] TODO
+ * @param[in] points [const std::vector<TrackedPoint>&] Tracked points; the first enabled point with at least two samples sets the sample spacing.
+ * @param[in] hist_window [int] Maximum number of newest samples the frequency resolution is computed over.
+ * @param[in] cap [int] Retained buffer capacity per point, passed to the memory text.
+ * @return [std::string] The readout text, or "no data yet" when no point has a usable sample spacing.
  */
 std::string bufferReadout( const std::vector<TrackedPoint>& points, int hist_window, int cap ) {
     float mean_dt = 0.f;

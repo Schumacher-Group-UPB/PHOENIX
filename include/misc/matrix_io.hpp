@@ -34,8 +34,8 @@ enum class MatrixFormat { Txt, Npy, Ash };
 
 /**
  * @brief Format for a file extension without the dot (case-insensitive). Unknown -> Txt.
- * @param[in] ext [const std::string&] TODO
- * @return [MatrixFormat] TODO
+ * @param[in] ext [const std::string&] File extension without the dot, in any case.
+ * @return [MatrixFormat] The matching format; Txt for an unrecognised extension.
  */
 inline MatrixFormat formatFromExtension( const std::string& ext ) {
     const std::string e = Str::toLower( ext );
@@ -46,8 +46,8 @@ inline MatrixFormat formatFromExtension( const std::string& ext ) {
 
 /**
  * @brief Format implied by a path's extension. Unknown -> Txt.
- * @param[in] path [const std::string&] TODO
- * @return [MatrixFormat] TODO
+ * @param[in] path [const std::string&] File path; only the text after the last dot is examined.
+ * @return [MatrixFormat] The format implied by the extension; Txt when there is none or it is unknown.
  */
 inline MatrixFormat formatFromPath( const std::string& path ) {
     const std::size_t dot = path.find_last_of( '.' );
@@ -57,8 +57,8 @@ inline MatrixFormat formatFromPath( const std::string& path ) {
 
 /**
  * @brief Extension (without the dot) for a format.
- * @param[in] f [MatrixFormat] TODO
- * @return [const char*] TODO
+ * @param[in] f [MatrixFormat] Matrix format.
+ * @return [const char*] Lower-case extension: "npy", "ash" or "txt".
  */
 inline const char* extensionFor( MatrixFormat f ) {
     switch ( f ) {
@@ -71,8 +71,8 @@ inline const char* extensionFor( MatrixFormat f ) {
 
 /**
  * @brief Magic tail used by the binary containers ("NUMPY" / "PHOENIX").
- * @param[in] f [MatrixFormat] TODO
- * @return [const char*] TODO
+ * @param[in] f [MatrixFormat] Matrix format.
+ * @return [const char*] "PHOENIX" for Ash, otherwise "NUMPY".
  */
 inline const char* magicFor( MatrixFormat f ) {
     return f == MatrixFormat::Ash ? "PHOENIX" : "NUMPY";
@@ -80,8 +80,8 @@ inline const char* magicFor( MatrixFormat f ) {
 
 /**
  * @brief Parse a `--output type` token (short or long spelling).
- * @param[in] token [const std::string&] TODO
- * @param[in,out] out [MatrixFormat&] TODO
+ * @param[in] token [const std::string&] Token as given to `--output type`, in any case.
+ * @param[in,out] out [MatrixFormat&] Receives the parsed format on success; unchanged otherwise.
  * @return [bool] false for an unknown token; `mat`/`matlab` is intentionally rejected.
  */
 inline bool parseFormatToken( const std::string& token, MatrixFormat& out ) {
@@ -103,12 +103,12 @@ struct MatrixData {
 
     /**
      * @brief Number of stored elements.
-     * @return [std::size_t] TODO
+     * @return [std::size_t] rows * cols.
      */
     std::size_t elements() const { return rows * cols; }
     /**
      * @brief True when the matrix has no elements.
-     * @return [bool] TODO
+     * @return [bool] True when rows * cols is 0.
      */
     bool empty() const { return elements() == 0; }
 };
@@ -117,8 +117,8 @@ namespace detail {
 
 /**
  * @brief Significant digits for a text dump; -1 means full round-trip precision.
- * @param[in] precision [int] TODO
- * @return [int] TODO
+ * @param[in] precision [int] Requested precision; -1 selects full round-trip precision.
+ * @return [int] Significant digits to print.
  */
 inline int textDigits( int precision ) {
     return precision != -1 ? precision : std::numeric_limits<Type::real>::max_digits10;
@@ -126,9 +126,9 @@ inline int textDigits( int precision ) {
 
 /**
  * @brief Append one value in `%g` form plus the column separator, straight into @p out.
- * @param[in,out] out [std::vector<char>&] TODO
- * @param[in] value [Type::real] TODO
- * @param[in] precision [int] TODO
+ * @param[in,out] out [std::vector<char>&] Byte buffer the text is appended to.
+ * @param[in] value [Type::real] Value to format.
+ * @param[in] precision [int] Significant digits, or -1 for full round-trip precision.
  */
 inline void appendTextReal( std::vector<char>& out, Type::real value, int precision ) {
     char      buf[64];
@@ -139,10 +139,10 @@ inline void appendTextReal( std::vector<char>& out, Type::real value, int precis
 
 /**
  * @brief Append the `# SIZE <cols> <rows>[ <header_text>] :: PHOENIX_ MATRIX` line.
- * @param[in,out] out [std::vector<char>&] TODO
- * @param[in] cols [std::size_t] TODO
- * @param[in] rows [std::size_t] TODO
- * @param[in] header_text [const std::string&] TODO
+ * @param[in,out] out [std::vector<char>&] Byte buffer the line is appended to.
+ * @param[in] cols [std::size_t] Matrix column count.
+ * @param[in] rows [std::size_t] Matrix row count.
+ * @param[in] header_text [const std::string&] Optional geometry text inserted before the marker; empty for none.
  */
 inline void appendTextHeader( std::vector<char>& out, std::size_t cols, std::size_t rows,
                               const std::string& header_text ) {
@@ -153,8 +153,8 @@ inline void appendTextHeader( std::vector<char>& out, std::size_t cols, std::siz
 
 /**
  * @brief Bytes needed per value for the reserve() estimate (digits + sign + point + exponent + space).
- * @param[in] precision [int] TODO
- * @return [std::size_t] TODO
+ * @param[in] precision [int] Significant digits, or -1 for full round-trip precision.
+ * @return [std::size_t] Reserve estimate in bytes for one formatted value.
  */
 inline std::size_t textValueStride( int precision ) {
     return static_cast<std::size_t>( textDigits( precision ) + 8 );
@@ -165,13 +165,13 @@ inline std::size_t textValueStride( int precision ) {
 template <typename GetReal>
 /**
  * @brief Serialises a real matrix from a `get(i, j)` accessor, with no intermediate MatrixData.
- * @tparam GetReal TODO
- * @param[in] rows [std::size_t] TODO
- * @param[in] cols [std::size_t] TODO
- * @param[in] precision [int] TODO
- * @param[in] header_text [const std::string&] TODO
- * @param[in] get [GetReal] TODO
- * @return [std::vector<char>] TODO
+ * @tparam GetReal Callable returning the real value at (row, column).
+ * @param[in] rows [std::size_t] Number of rows.
+ * @param[in] cols [std::size_t] Number of columns.
+ * @param[in] precision [int] Significant digits per value, or -1 for full round-trip precision.
+ * @param[in] header_text [const std::string&] Optional geometry text appended to the header line; empty for none.
+ * @param[in] get [GetReal] Element accessor called as `get( i, j )` with row i and column j.
+ * @return [std::vector<char>] The text file bytes: header line, then one line per row.
  */
 inline std::vector<char> serializeTextMatrixReal( std::size_t rows, std::size_t cols, int precision,
                                                   const std::string& header_text, GetReal get ) {
@@ -189,13 +189,13 @@ template <typename GetComplex>
 /**
  * @brief Serialises a complex matrix from a `get(i, j)` accessor: a real block, then an imaginary
  * one.
- * @tparam GetComplex TODO
- * @param[in] rows [std::size_t] TODO
- * @param[in] cols [std::size_t] TODO
- * @param[in] precision [int] TODO
- * @param[in] header_text [const std::string&] TODO
- * @param[in] get [GetComplex] TODO
- * @return [std::vector<char>] TODO
+ * @tparam GetComplex Callable returning the complex value at (row, column) by value or const reference.
+ * @param[in] rows [std::size_t] Number of rows.
+ * @param[in] cols [std::size_t] Number of columns.
+ * @param[in] precision [int] Significant digits per value, or -1 for full round-trip precision.
+ * @param[in] header_text [const std::string&] Optional geometry text appended to the header line; empty for none.
+ * @param[in] get [GetComplex] Element accessor called as `get( i, j )` with row i and column j.
+ * @return [std::vector<char>] The text file bytes: header line, a real block, then an imaginary block.
  */
 inline std::vector<char> serializeTextMatrixComplex( std::size_t rows, std::size_t cols, int precision,
                                                      const std::string& header_text, GetComplex get ) {
@@ -217,10 +217,10 @@ inline std::vector<char> serializeTextMatrixComplex( std::size_t rows, std::size
 /**
  * @brief Serialises @p m as the PHOENIX text form: a `# SIZE <cols> <rows>` header, a real block
  * and, when complex, an imaginary block.
- * @param[in] m [const MatrixData&] TODO
+ * @param[in] m [const MatrixData&] Matrix to serialise; its `complex` flag selects the blocks written.
  * @param[in] precision [int] Significant digits, or -1 for full precision.
- * @param[in] header_text [const std::string&] TODO
- * @return [std::vector<char>] TODO
+ * @param[in] header_text [const std::string&] Optional geometry text appended to the header line; empty for none.
+ * @return [std::vector<char>] The text file bytes.
  */
 inline std::vector<char> serializeTextMatrix( const MatrixData& m, int precision, const std::string& header_text ) {
     if ( m.complex )
@@ -234,10 +234,10 @@ inline std::vector<char> serializeTextMatrix( const MatrixData& m, int precision
 
 /**
  * @brief Parses the text form; a headerless file is accepted as a single row.
- * @param[in] bytes [const std::vector<char>&] TODO
- * @param[in,out] out [MatrixData&] TODO
- * @param[in,out] error [std::string&] TODO
- * @return [bool] TODO
+ * @param[in] bytes [const std::vector<char>&] Text file contents.
+ * @param[in,out] out [MatrixData&] Receives the decoded matrix; reset on entry.
+ * @param[in,out] error [std::string&] Receives a failure description when the call returns false.
+ * @return [bool] True on success; false when the text is empty, has no values or is truncated.
  */
 inline bool parseTextMatrix( const std::vector<char>& bytes, MatrixData& out, std::string& error ) {
     out = MatrixData{};
@@ -292,11 +292,11 @@ inline bool parseTextMatrix( const std::vector<char>& bytes, MatrixData& out, st
 
 /**
  * @brief Serialise @p m in @p fmt. @p header_text is the optional txt geometry suffix.
- * @param[in] fmt [MatrixFormat] TODO
- * @param[in] m [const MatrixData&] TODO
- * @param[in] precision [int] TODO
- * @param[in] header_text [const std::string&] TODO
- * @return [std::vector<char>] TODO
+ * @param[in] fmt [MatrixFormat] Container format.
+ * @param[in] m [const MatrixData&] Matrix to serialise.
+ * @param[in] precision [int] Significant digits per value, or -1 for full round-trip precision.
+ * @param[in] header_text [const std::string&] Optional geometry text appended to the header line; empty for none.
+ * @return [std::vector<char>] The file bytes in @p fmt; empty for an unrecognised format.
  */
 inline std::vector<char> serializeMatrix( MatrixFormat fmt, const MatrixData& m, int precision,
                                           const std::string& header_text = {} ) {
@@ -312,11 +312,11 @@ inline std::vector<char> serializeMatrix( MatrixFormat fmt, const MatrixData& m,
 
 /**
  * @brief Parses @p bytes in @p fmt. Both binary magics are accepted.
- * @param[in] fmt [MatrixFormat] TODO
- * @param[in] bytes [const std::vector<char>&] TODO
- * @param[in,out] out [MatrixData&] TODO
- * @param[in,out] error [std::string&] TODO
- * @return [bool] TODO
+ * @param[in] fmt [MatrixFormat] Container format.
+ * @param[in] bytes [const std::vector<char>&] File contents.
+ * @param[in,out] out [MatrixData&] Receives the decoded matrix; reset on entry.
+ * @param[in,out] error [std::string&] Receives a failure description when the call returns false.
+ * @return [bool] True on success; false when parsing fails or the shape is empty.
  */
 inline bool parseMatrix( MatrixFormat fmt, const std::vector<char>& bytes, MatrixData& out, std::string& error ) {
     out = MatrixData{};
@@ -340,17 +340,17 @@ inline bool parseMatrix( MatrixFormat fmt, const std::vector<char>& bytes, Matri
  * @brief Shape/complexity of a matrix, decoded from the header only.
  */
 struct MatrixProbe {
-    bool        complex = false; ///< TODO
-    std::size_t rows = 0, cols = 0; ///< TODO
+    bool        complex = false; ///< True when the payload is complex.
+    std::size_t rows = 0, cols = 0; ///< Matrix shape, rows by columns.
 };
 
 /**
  * @brief Probes the shape and complexity of @p bytes without decoding the payload.
- * @param[in] fmt [MatrixFormat] TODO
- * @param[in] bytes [const std::vector<char>&] TODO
- * @param[in,out] out [MatrixProbe&] TODO
- * @param[in,out] error [std::string&] TODO
- * @return [bool] TODO
+ * @param[in] fmt [MatrixFormat] Container format.
+ * @param[in] bytes [const std::vector<char>&] File contents.
+ * @param[in,out] out [MatrixProbe&] Receives the probed shape and complexity; reset on entry.
+ * @param[in,out] error [std::string&] Receives a failure description when the call returns false.
+ * @return [bool] True on success; false when the header is missing, malformed or has an empty shape.
  * @note A txt matrix always reports complex=false: the flag is not needed to index a frame, and
  * loadFrame reconstructs a complex buffer regardless.
  */
@@ -386,10 +386,10 @@ inline bool probeMatrixBytes( MatrixFormat fmt, const std::vector<char>& bytes, 
 
 /**
  * @brief Read a whole file into memory (binary). Fails on a missing/empty file.
- * @param[in] path [const std::string&] TODO
- * @param[in,out] bytes [std::vector<char>&] TODO
- * @param[in,out] error [std::string&] TODO
- * @return [bool] TODO
+ * @param[in] path [const std::string&] Path of the file to read.
+ * @param[in,out] bytes [std::vector<char>&] Receives the file contents, resized to the file size.
+ * @param[in,out] error [std::string&] Receives a failure description when the call returns false.
+ * @return [bool] True when the whole file was read; false when it cannot be opened, is empty or the read fails.
  */
 inline bool readWholeFile( const std::string& path, std::vector<char>& bytes, std::string& error ) {
     std::ifstream in( path, std::ios::binary );
@@ -411,11 +411,11 @@ inline bool readWholeFile( const std::string& path, std::vector<char>& bytes, st
 
 /**
  * @brief Writes @p bytes to @p path.
- * @param[in] path [const std::string&] TODO
- * @param[in] fmt [MatrixFormat] TODO
- * @param[in] bytes [const std::vector<char>&] TODO
- * @param[in,out] error [std::string&] TODO
- * @return [bool] TODO
+ * @param[in] path [const std::string&] Path of the file to write; truncated if it exists.
+ * @param[in] fmt [MatrixFormat] Container format.
+ * @param[in] bytes [const std::vector<char>&] File contents.
+ * @param[in,out] error [std::string&] Receives a failure description when the call returns false.
+ * @return [bool] True when every byte was written; false when the file cannot be opened.
  * @note Binary formats open in binary mode: text mode on Windows would rewrite every 0x0A into
  * 0x0D 0x0A and corrupt the payload.
  */
@@ -433,10 +433,10 @@ inline bool writeWholeFile( const std::string& path, MatrixFormat fmt, const std
 
 /**
  * @brief Read and parse a matrix file, choosing the format from its extension.
- * @param[in] path [const std::string&] TODO
- * @param[in,out] out [MatrixData&] TODO
- * @param[in,out] error [std::string&] TODO
- * @return [bool] TODO
+ * @param[in] path [const std::string&] Path of the file; the extension selects the format.
+ * @param[in,out] out [MatrixData&] Receives the decoded matrix.
+ * @param[in,out] error [std::string&] Receives a failure description when the call returns false.
+ * @return [bool] True on success; false on a read or parse failure.
  */
 inline bool readMatrixFile( const std::string& path, MatrixData& out, std::string& error ) {
     std::vector<char> bytes;
@@ -446,10 +446,10 @@ inline bool readMatrixFile( const std::string& path, MatrixData& out, std::strin
 
 /**
  * @brief Probes a matrix file's shape and complexity without reading its payload.
- * @param[in] path [const std::string&] TODO
- * @param[in,out] out [MatrixProbe&] TODO
- * @param[in,out] error [std::string&] TODO
- * @return [bool] TODO
+ * @param[in] path [const std::string&] Path of the file; the extension selects the format.
+ * @param[in,out] out [MatrixProbe&] Receives the probed shape and complexity.
+ * @param[in,out] error [std::string&] Receives a failure description when the call returns false.
+ * @return [bool] True on success; false on a read or header failure.
  * @note Only a 64 KB prefix is read, which holds either header, so scanning a large history
  * directory never loads the matrices.
  */
@@ -473,13 +473,13 @@ inline bool probeMatrixFile( const std::string& path, MatrixProbe& out, std::str
 
 /**
  * @brief Serialise and write a matrix file in one call.
- * @param[in] path [const std::string&] TODO
- * @param[in] fmt [MatrixFormat] TODO
- * @param[in] m [const MatrixData&] TODO
- * @param[in] precision [int] TODO
- * @param[in] header_text [const std::string&] TODO
- * @param[in,out] error [std::string&] TODO
- * @return [bool] TODO
+ * @param[in] path [const std::string&] Path of the file to write; the extension is not consulted.
+ * @param[in] fmt [MatrixFormat] Container format.
+ * @param[in] m [const MatrixData&] Matrix to serialise.
+ * @param[in] precision [int] Significant digits per value, or -1 for full round-trip precision.
+ * @param[in] header_text [const std::string&] Optional geometry text appended to the header line; empty for none.
+ * @param[in,out] error [std::string&] Receives a failure description when the call returns false.
+ * @return [bool] True when serialising and writing succeeded.
  */
 inline bool writeMatrixFile( const std::string& path, MatrixFormat fmt, const MatrixData& m, int precision,
                              const std::string& header_text, std::string& error ) {

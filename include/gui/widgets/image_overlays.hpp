@@ -27,9 +27,9 @@ namespace PHOENIX::Gui {
  * Texels are uploaded with data row 0 first (row 0 = physical y = -L/2) and the quad
  * is drawn V-flipped, so on screen row 0 is the BOTTOM and +y points up. Every
  * overlay, hit test, region picker and readout must go through these two helpers.
- * @param[in] row [int] TODO
- * @param[in] height [int] TODO
- * @return [float] TODO
+ * @param[in] row [int] Data row index, 0 at the first texture row.
+ * @param[in] height [int] Number of data rows; non-positive returns 0.
+ * @return [float] Texture V coordinate of the row centre; row 0 maps to the bottom.
  */
 [[nodiscard]] inline float rowToScreenV( int row, int height ) {
     if ( height <= 0 ) return 0.f;
@@ -38,9 +38,9 @@ namespace PHOENIX::Gui {
 
 /**
  * @brief Screen V (0 = top of the image) -> data row, clamped to the grid.
- * @param[in] v [float] TODO
- * @param[in] height [int] TODO
- * @return [int] TODO
+ * @param[in] v [float] Screen V coordinate, 0 at the image top and 1 at the bottom.
+ * @param[in] height [int] Number of data rows; non-positive returns 0.
+ * @return [int] Data row index clamped to [0, height - 1].
  */
 [[nodiscard]] inline int screenVToRow( float v, int height ) {
     if ( height <= 0 ) return 0;
@@ -62,15 +62,15 @@ struct MinimapRect {
  * rectangle showing the currently visible region.
  * The thumbnail is V-flipped like the main image, so @p pan_v (a fraction from the top)
  * maps straight onto its y axis.
- * @param[in,out] dl [ImDrawList*] TODO
- * @param[in] tex_id [ImTextureID] TODO
- * @param[in] img_cursor [ImVec2] TODO
- * @param[in] img_p1 [ImVec2] TODO
- * @param[in] img_size [ImVec2] TODO
- * @param[in] zoom_scale [float] TODO
- * @param[in] pan_u [float] TODO
- * @param[in] pan_v [float] TODO
- * @return [MinimapRect] TODO
+ * @param[in,out] dl [ImDrawList*] Draw list the minimap is added to.
+ * @param[in] tex_id [ImTextureID] Texture of the full image.
+ * @param[in] img_cursor [ImVec2] Screen position of the image's top-left corner.
+ * @param[in] img_p1 [ImVec2] Screen position of the image's bottom-right corner.
+ * @param[in] img_size [ImVec2] Image size in pixels.
+ * @param[in] zoom_scale [float] Zoom factor, at least 1; the visible UV span is 1 / zoom_scale.
+ * @param[in] pan_u [float] Left edge of the visible region in texture U, in [0, 1 - 1 / zoom_scale].
+ * @param[in] pan_v [float] Top edge of the visible region in texture V, in [0, 1 - 1 / zoom_scale].
+ * @return [MinimapRect] Screen rectangle of the minimap.
  */
 inline MinimapRect drawMinimap( ImDrawList* dl, ImTextureID tex_id,
                                  ImVec2 img_cursor, ImVec2 img_p1, ImVec2 img_size,
@@ -104,23 +104,23 @@ inline MinimapRect drawMinimap( ImDrawList* dl, ImTextureID tex_id,
  * rect so callers can draw extra markers on top.
  * The minimap floats over the parent plot's corner, so the cursor is saved and restored
  * around it to leave the caller's layout untouched.
- * @param[in] plot_pos [const ImVec2&] TODO
- * @param[in] plot_size [const ImVec2&] TODO
- * @param[in] data [const float*] TODO
- * @param[in] rows [int] TODO
- * @param[in] cols [int] TODO
- * @param[in] vmin [double] TODO
- * @param[in] vmax [double] TODO
- * @param[in] cmap [ImPlotColormap] TODO
- * @param[in] extent_x0 [double] TODO
- * @param[in] extent_x1 [double] TODO
- * @param[in] extent_y0 [double] TODO
- * @param[in] extent_y1 [double] TODO
- * @param[in] vp_x0 [double] TODO
- * @param[in] vp_x1 [double] TODO
- * @param[in] vp_y0 [double] TODO
- * @param[in] vp_y1 [double] TODO
- * @return [MinimapRect] TODO
+ * @param[in] plot_pos [const ImVec2&] Screen position of the plot area.
+ * @param[in] plot_size [const ImVec2&] Size of the plot area in pixels.
+ * @param[in] data [const float*] Row-major heatmap values of rows x cols.
+ * @param[in] rows [int] Number of data rows.
+ * @param[in] cols [int] Number of data columns.
+ * @param[in] vmin [double] Lower colormap bound.
+ * @param[in] vmax [double] Upper colormap bound.
+ * @param[in] cmap [ImPlotColormap] ImPlot colormap used for the heatmap.
+ * @param[in] extent_x0 [double] Data-space left extent of the heatmap.
+ * @param[in] extent_x1 [double] Data-space right extent of the heatmap.
+ * @param[in] extent_y0 [double] Data-space bottom extent of the heatmap.
+ * @param[in] extent_y1 [double] Data-space top extent of the heatmap.
+ * @param[in] vp_x0 [double] Left edge of the main plot view in data space.
+ * @param[in] vp_x1 [double] Right edge of the main plot view in data space.
+ * @param[in] vp_y0 [double] Bottom edge of the main plot view in data space.
+ * @param[in] vp_y1 [double] Top edge of the main plot view in data space.
+ * @return [MinimapRect] Screen rectangle of the minimap.
  * @note The caller must establish a unique ID scope (ImGui::PushID per plot) so the
  * nested "##minimap" plot never collides with a sibling.
  */
@@ -161,13 +161,13 @@ inline MinimapRect drawPlotMinimap( const ImVec2& plot_pos, const ImVec2& plot_s
 /**
  * @brief Thin vertical colorbar on the right edge of the image, annotated with
  * the current min/max values.
- * @param[in,out] dl [ImDrawList*] TODO
- * @param[in,out] cp [ColorPalette&] TODO
- * @param[in] img_cursor [ImVec2] TODO
- * @param[in] img_p1 [ImVec2] TODO
- * @param[in] img_size [ImVec2] TODO
- * @param[in] vmin [double] TODO
- * @param[in] vmax [double] TODO
+ * @param[in,out] dl [ImDrawList*] Draw list the colorbar is added to.
+ * @param[in,out] cp [ColorPalette&] Palette sampled for the bar.
+ * @param[in] img_cursor [ImVec2] Screen position of the image's top-left corner.
+ * @param[in] img_p1 [ImVec2] Screen position of the image's bottom-right corner.
+ * @param[in] img_size [ImVec2] Image size in pixels.
+ * @param[in] vmin [double] Value at the bottom of the bar.
+ * @param[in] vmax [double] Value at the top of the bar.
  */
 inline void drawColorbar( ImDrawList* dl, ColorPalette& cp,
                            ImVec2 img_cursor, ImVec2 img_p1, ImVec2 img_size,
@@ -208,15 +208,15 @@ inline void drawColorbar( ImDrawList* dl, ColorPalette& cp,
 /**
  * @brief Physical coordinate tick marks along the bottom (x) and left (y) edges,
  * mapped through the current zoom/pan.
- * @param[in,out] dl [ImDrawList*] TODO
- * @param[in] img_cursor [ImVec2] TODO
- * @param[in] img_p1 [ImVec2] TODO
- * @param[in] img_size [ImVec2] TODO
- * @param[in] zoom_scale [float] TODO
- * @param[in] pan_u [float] TODO
- * @param[in] pan_v [float] TODO
- * @param[in] L_x [float] TODO
- * @param[in] L_y [float] TODO
+ * @param[in,out] dl [ImDrawList*] Draw list the ticks are added to.
+ * @param[in] img_cursor [ImVec2] Screen position of the image's top-left corner.
+ * @param[in] img_p1 [ImVec2] Screen position of the image's bottom-right corner.
+ * @param[in] img_size [ImVec2] Image size in pixels.
+ * @param[in] zoom_scale [float] Zoom factor, at least 1.
+ * @param[in] pan_u [float] Left edge of the visible region in texture U.
+ * @param[in] pan_v [float] Top edge of the visible region in texture V.
+ * @param[in] L_x [float] Physical width of the full image.
+ * @param[in] L_y [float] Physical height of the full image.
  */
 inline void drawAxisTicks( ImDrawList* dl,
                             ImVec2 img_cursor, ImVec2 img_p1, ImVec2 img_size,
@@ -258,15 +258,15 @@ inline void drawAxisTicks( ImDrawList* dl,
 /**
  * @brief Physical coordinate tick marks drawn OUTSIDE the image: X ticks below
  * the bottom edge, Y ticks to the left of the left edge, labels beyond the ticks.
- * @param[in,out] dl [ImDrawList*] TODO
- * @param[in] img_cursor [ImVec2] TODO
- * @param[in] img_p1 [ImVec2] TODO
- * @param[in] img_size [ImVec2] TODO
- * @param[in] zoom_scale [float] TODO
- * @param[in] pan_u [float] TODO
- * @param[in] pan_v [float] TODO
- * @param[in] L_x [float] TODO
- * @param[in] L_y [float] TODO
+ * @param[in,out] dl [ImDrawList*] Draw list the ticks are added to.
+ * @param[in] img_cursor [ImVec2] Screen position of the image's top-left corner.
+ * @param[in] img_p1 [ImVec2] Screen position of the image's bottom-right corner.
+ * @param[in] img_size [ImVec2] Image size in pixels.
+ * @param[in] zoom_scale [float] Zoom factor, at least 1.
+ * @param[in] pan_u [float] Left edge of the visible region in texture U.
+ * @param[in] pan_v [float] Top edge of the visible region in texture V.
+ * @param[in] L_x [float] Physical width of the full image.
+ * @param[in] L_y [float] Physical height of the full image.
  * @note Callers reserve the matching margins with computeLetterboxLayoutInset() so the
  * labels are not clipped.
  */

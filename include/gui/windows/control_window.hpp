@@ -26,7 +26,7 @@ class ControlWindow {
      * @brief Draws the run-control, progress, output and results cards.
      * The minimum window width keeps the two-column stat grid and the side-by-side
      * progress cards legible; below it they would crush.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void render( GuiContext& ctx );
 
@@ -42,7 +42,7 @@ class ControlWindow {
         double elapsed;    ///< wall time at the sample
         size_t iterations; ///< iteration count at the sample
     };
-    std::deque<RateSample> rate_history_; ///< TODO
+    std::deque<RateSample> rate_history_; ///< Rolling samples used for the ETA and ms-per-iteration readouts.
     static constexpr int kRateHistMax = 100; ///< capacity of rate_history_
 
     bool progress_open_ = true; ///< Open/closed state of the collapsible section cards.
@@ -66,14 +66,14 @@ class ControlWindow {
      * ring on the next state flip. Stop only raises a request: the teardown freezes
      * panels, detaches the registry and destroys the solver, none of which may happen
      * mid-frame while other windows still render against those objects.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderRunButtons( GuiContext& ctx );
     /**
      * @brief Draws the progress cards and the labelled rate grid.
      * ms/iteration and the ETA are taken from the first and last sample of the rolling
      * window, not from a per-frame difference.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderSimulationStats( GuiContext& ctx );
     /**
@@ -81,7 +81,7 @@ class ControlWindow {
      * Result panels keep the raw values of the run they froze so their display mode
      * stays switchable after the solver is gone. That trade is why this readout
      * exists: the cost stays visible, and the tooltip names the way to release it.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderRetainedMemory( GuiContext& ctx );
     /**
@@ -93,7 +93,7 @@ class ControlWindow {
      * the effective cadence and a drag starts from it; the solver reads effective(), so
      * that write is invisible. The manual save writes the shared device_data_full
      * staging buffer the solver thread also uses, hence the pause.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      * @param[in] save_clicked [bool] raised by the card's header action button ("Save matrices now").
      * @param[in] open [bool] False while the card body is collapsed; the save still runs.
      */

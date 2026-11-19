@@ -9,9 +9,9 @@
 
 namespace {
 
-std::map<std::string, PHOENIX::KernelCostStore::Cost> costs; ///< TODO
-double peak_bandwidth_gbs = 0.0; ///< TODO
-std::mutex costs_mutex; ///< TODO
+std::map<std::string, PHOENIX::KernelCostStore::Cost> costs; ///< Cost per kernel label; guarded by costs_mutex.
+double peak_bandwidth_gbs = 0.0; ///< Achievable device bandwidth in GB/s; 0 when not measured; guarded by costs_mutex.
+std::mutex costs_mutex; ///< Guards costs and peak_bandwidth_gbs.
 
 }
 

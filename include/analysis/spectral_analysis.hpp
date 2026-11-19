@@ -48,27 +48,27 @@ struct PointSpectrum {
 
     /**
      * @brief Whether any component magnitude series is cached.
-     * @return [bool] TODO
+     * @return [bool] True when no component spectrum is cached.
      */
     bool empty() const { return comps.empty(); }
     /**
      * @brief Frequency bin spacing (1/ps); 1 when unresolved.
-     * @return [float] TODO
+     * @return [float] Spacing between the first two primary bins, or 1 with fewer than two bins.
      */
     float df() const { return freq.size() >= 2 ? freq[1] - freq[0] : 1.f; }
     /**
      * @brief Magnitude series of the highest-priority cached component, or null.
-     * @return [const std::vector<float>*] TODO
+     * @return [const std::vector<float>*] Magnitude series of the first cached component, or null when the cache is empty.
      */
     const std::vector<float>* primaryMag() const;
 };
 
 /**
  * @brief Rebuilds the cached spectrum for the trailing window of @p s.
- * @param[in] s [const PointSeries&] TODO
- * @param[in] hist_window [int] TODO
- * @param[in] cfg [const SpectralConfig&] TODO
- * @param[in,out] out [PointSpectrum&] TODO
+ * @param[in] s [const PointSeries&] Recorded series to transform.
+ * @param[in] hist_window [int] Maximum number of trailing samples to transform.
+ * @param[in] cfg [const SpectralConfig&] Windowing settings; the window function is applied only when apply_smoothing is set.
+ * @param[out] out [PointSpectrum&] Receives the spectrum; left unchanged when the function returns false.
  * @return [bool] false below 2 usable samples or with no enabled component.
  * @note Fails when the trailing window has fewer than two samples or no component
  * produced bins.
@@ -108,9 +108,9 @@ struct PeakTracker {
      * @brief Advances tracks and scatter from @p spec at the series' last sample time.
      * Every track advances at most once per distinct sample time, so repeated updates
      * within one frame neither duplicate samples nor inflate the drop gap.
-     * @param[in] s [const PointSeries&] TODO
-     * @param[in] spec [const PointSpectrum&] TODO
-     * @param[in] cfg [const SpectralConfig&] TODO
+     * @param[in] s [const PointSeries&] Series whose last sample time stamps the update and whose max_hist caps the histories.
+     * @param[in] spec [const PointSpectrum&] Current spectrum of @p s; must hold at least one component.
+     * @param[in] cfg [const SpectralConfig&] Peak-detection, tracking and scatter settings.
      * @return [std::map<int, std::vector<std::pair<float, float>>>] Per track, the FFT of its frequency drift as (track id, (freq, mag)).
      */
     std::map<int, std::vector<std::pair<float, float>>> update(
@@ -122,15 +122,15 @@ struct PeakTracker {
     void clear();
     /**
      * @brief Trims every track and the scatter dump to @p cap samples.
-     * @param[in] cap [int] TODO
+     * @param[in] cap [int] Maximum number of samples kept per history, clamped to at least 10.
      */
     void trimTo( int cap );
 };
 
 /**
  * @brief Appends a new track seeded from @p peak.
- * @param[in,out] tr [PeakTracker&] TODO
- * @param[in] peak [const SpectralPeak&] TODO
+ * @param[in,out] tr [PeakTracker&] Tracker that receives the track.
+ * @param[in] peak [const SpectralPeak&] Peak whose frequency, amplitude, FWHM, Q and relative power seed the track.
  * @return [bool] false when the per-point track cap is already reached.
  * @note The seeded time sample is a placeholder for the caller to overwrite.
  */
@@ -140,11 +140,11 @@ bool addPeakTrack( PeakTracker& tr, const SpectralPeak& peak );
  * @brief Mean sample spacing of the first usable point, for the Δf / f_max readout.
  * Only the first point with at least two samples is consulted, so the readout does
  * not depend on which points happen to be enabled.
- * @param[in] points [const std::vector<PointSeries>&] TODO
- * @param[in] hist_window [int] TODO
- * @param[in,out] df [float*] TODO
- * @param[in,out] fmax [float*] TODO
- * @param[in,out] n_samples [int*] TODO
+ * @param[in] points [const std::vector<PointSeries>&] Tracked-point series; only the first with two or more samples is used.
+ * @param[in] hist_window [int] Maximum number of trailing samples the FFT uses.
+ * @param[out] df [float*] Receives the bin spacing 1/(N·Δt) in 1/ps, with N = min(@p hist_window, samples); must not be null.
+ * @param[out] fmax [float*] Receives the Nyquist frequency in 1/ps; must not be null.
+ * @param[out] n_samples [int*] Receives the sample count of the chosen point; may be null.
  * @return [bool] false when no point has at least 2 samples.
  * @note Δf = 1/(N·Δt) and f_max = 1/(2·Δt).
  */
@@ -161,9 +161,9 @@ struct CursorReadout {
 };
 /**
  * @brief Interpolated magnitude/phase readout at frequency @p f.
- * @param[in] spec [const PointSpectrum&] TODO
- * @param[in] f [float] TODO
- * @return [CursorReadout] TODO
+ * @param[in] spec [const PointSpectrum&] Spectrum holding the primary bins and frequency axis.
+ * @param[in] f [float] Cursor frequency (1/ps).
+ * @return [CursorReadout] Linearly interpolated magnitude (normalised by the window length) and phase in radians.
  * @note Out-of-range cursors and a malformed cache return an invalid readout.
  */
 CursorReadout cursorReadout( const PointSpectrum& spec, float f );
@@ -181,18 +181,18 @@ struct BandStats {
  * @brief Computes the band-power statistics of @p spec over [band_lo, band_hi].
  * The centroid weights by |F|², so it is recomputed over a second pass once the
  * total power is known.
- * @param[in] spec [const PointSpectrum&] TODO
- * @param[in] band_lo [float] TODO
- * @param[in] band_hi [float] TODO
- * @return [BandStats] TODO
+ * @param[in] spec [const PointSpectrum&] Spectrum holding the primary bins and frequency axis.
+ * @param[in] band_lo [float] Lower band edge (1/ps), inclusive.
+ * @param[in] band_hi [float] Upper band edge (1/ps), inclusive.
+ * @return [BandStats] Band power, total power, their ratio and the power-weighted centroid.
  */
 BandStats bandStats( const PointSpectrum& spec, float band_lo, float band_hi );
 
 /**
  * @brief Δf between the two strongest detected peaks, in 1/ps; 0 with fewer than two.
- * @param[in] spec [const PointSpectrum&] TODO
- * @param[in] cfg [const SpectralConfig&] TODO
- * @return [float] TODO
+ * @param[in] spec [const PointSpectrum&] Spectrum whose primary magnitude series is searched for peaks.
+ * @param[in] cfg [const SpectralConfig&] Peak-detection threshold and peak limit.
+ * @return [float] Frequency difference (1/ps) of the first two peaks returned by the peak search, or 0 with fewer than two.
  */
 float modeSpacing( const PointSpectrum& spec, const SpectralConfig& cfg );
 

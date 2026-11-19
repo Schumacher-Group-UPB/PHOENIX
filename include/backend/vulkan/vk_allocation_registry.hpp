@@ -33,7 +33,7 @@ class AllocationRegistry {
    public:
     /**
      * @brief One registry per process.
-     * @return [AllocationRegistry&] TODO
+     * @return [AllocationRegistry&] The process-wide registry.
      * @note Addresses are unique per device and PHOENIX creates a single context, so a per-context
      * registry would only add plumbing through interfaces that carry an address alone.
      */
@@ -41,14 +41,14 @@ class AllocationRegistry {
 
     /**
      * @brief Registers an allocation; a zero address or size is a no-op.
-     * @param[in] base [vk::DeviceAddress] TODO
-     * @param[in] bytes [vk::DeviceSize] TODO
-     * @param[in] buffer [vk::Buffer] TODO
+     * @param[in] base [vk::DeviceAddress] Device address of the allocation start.
+     * @param[in] bytes [vk::DeviceSize] Allocation size in bytes.
+     * @param[in] buffer [vk::Buffer] Buffer backing the allocation.
      */
     void add( vk::DeviceAddress base, vk::DeviceSize bytes, vk::Buffer buffer );
     /**
      * @brief Deregisters the allocation at @p base; a no-op when absent.
-     * @param[in] base [vk::DeviceAddress] TODO
+     * @param[in] base [vk::DeviceAddress] Device address of the allocation start.
      */
     void remove( vk::DeviceAddress base );
 
@@ -56,22 +56,22 @@ class AllocationRegistry {
      * @brief Resolves @p address to its allocation; false when none contains it.
      * @param[in] address [vk::DeviceAddress] Device address, which may point into the allocation.
      * @param[in,out] out [BufferSlice&] Receives the owning buffer, the byte offset and the bytes remaining.
-     * @return [bool] TODO
+     * @return [bool] true when an allocation contains @p address.
      */
     bool tryResolve( vk::DeviceAddress address, BufferSlice& out ) const;
 
     /**
      * @brief Resolves @p address or throws naming it and @p what.
-     * @param[in] address [vk::DeviceAddress] TODO
-     * @param[in] what [const char*] TODO
-     * @throws std::runtime_error TODO
-     * @return [BufferSlice] TODO
+     * @param[in] address [vk::DeviceAddress] Device address to resolve.
+     * @param[in] what [const char*] Description of the caller, included in the error.
+     * @throws std::runtime_error when no live allocation contains @p address.
+     * @return [BufferSlice] Owning buffer, byte offset and bytes remaining.
      */
     BufferSlice resolve( vk::DeviceAddress address, const char* what ) const;
 
     /**
      * @brief Live allocation count; for tests and diagnostics only.
-     * @return [std::size_t] TODO
+     * @return [std::size_t] Number of live allocations.
      */
     std::size_t size() const;
 

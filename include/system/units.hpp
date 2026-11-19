@@ -27,15 +27,15 @@ inline constexpr int kDimCount = 7; ///< Number of independent dimensions.
 
 /**
  * @brief Lower-case name of a dimension (`-- Units --` left-hand side).
- * @param[in] d [Dim] TODO
- * @return [const char*] TODO
+ * @param[in] d [Dim] Dimension to name.
+ * @return [const char*] Lower-case dimension name.
  */
 const char* dimensionName( Dim d );
 /**
  * @brief Resolve a dimension name (case-insensitive). False when unknown.
- * @param[in] name [const std::string&] TODO
- * @param[in,out] out [Dim&] TODO
- * @return [bool] TODO
+ * @param[in] name [const std::string&] Dimension name, compared case-insensitively.
+ * @param[in,out] out [Dim&] Receives the dimension on success; untouched otherwise.
+ * @return [bool] true when the name is a known dimension.
  */
 bool dimensionFromName( const std::string& name, Dim& out );
 
@@ -46,26 +46,26 @@ struct DimVec {
     std::array<int, kDimCount> e{}; ///< exponents, index by Dim
 
     /**
-     * @brief TODO
-     * @param[in] other [const DimVec&] TODO
-     * @return [bool] TODO
+     * @brief Compares dimension vectors for equality.
+     * @param[in] other [const DimVec&] Vector to compare with.
+     * @return [bool] true when all exponents are equal.
      */
     bool operator==( const DimVec& other ) const { return e == other.e; }
     /**
-     * @brief TODO
-     * @param[in] other [const DimVec&] TODO
-     * @return [bool] TODO
+     * @brief Compares dimension vectors for inequality.
+     * @param[in] other [const DimVec&] Vector to compare with.
+     * @return [bool] true when any exponent differs.
      */
     bool operator!=( const DimVec& other ) const { return !( *this == other ); }
 
     /**
      * @brief True when every exponent is zero.
-     * @return [bool] TODO
+     * @return [bool] true when all exponents are zero.
      */
     bool dimensionless() const;
     /**
      * @brief Formats the exponents as `length^2*time^-1`, or "1" when dimensionless.
-     * @return [std::string] TODO
+     * @return [std::string] Text of the form "length^2*time^-1", or "1".
      */
     std::string toString() const;
 };
@@ -81,16 +81,16 @@ struct UnitExpr {
     std::string text;       ///< The expression as written (or the unit name).
 
     /**
-     * @brief TODO
-     * @param[in] other [const UnitExpr&] TODO
-     * @return [bool] TODO
+     * @brief Compares two unit expressions by dimensions and SI factor, ignoring the text.
+     * @param[in] other [const UnitExpr&] Expression to compare with.
+     * @return [bool] true when dimensions and siFactor are equal.
      */
     bool operator==( const UnitExpr& other ) const {
         return dims == other.dims && siFactor == other.siFactor;
     }
     /**
      * @brief Human-readable form ("1" for dimensionless).
-     * @return [std::string] TODO
+     * @return [std::string] Written text, or the formatted dimensions when no text is stored.
      */
     std::string toString() const { return text.empty() ? dims.toString() : text; }
 };
@@ -125,7 +125,7 @@ class UnitSystem {
      * @brief Set the internal/base unit for a dimension.
      * @param[in] dimension [const std::string&] dimension name (length/time/...).
      * @param[in] unit [const std::string&] a recognised unit name of that dimension (e.g. "mum").
-     * @param[in,out] err [std::string&] TODO
+     * @param[in,out] err [std::string&] Receives the failure message.
      * @return [bool] false with @p err set when the dimension or unit is unknown, or the
      *         unit does not have exactly that dimension.
      */
@@ -133,10 +133,10 @@ class UnitSystem {
 
     /**
      * @brief Defines `name = factor * ref`, replacing an existing token of that name.
-     * @param[in] name [const std::string&] TODO
-     * @param[in] factor [double] TODO
+     * @param[in] name [const std::string&] Unit token being defined.
+     * @param[in] factor [double] Multiple of @p ref that equals one @p name.
      * @param[in] ref [const std::string&] an existing unit expression (e.g. "mum", "eV*mum^2").
-     * @param[in,out] err [std::string&] TODO
+     * @param[in,out] err [std::string&] Receives the failure message.
      * @return [bool] false with @p err set when @p name is empty or @p ref does not parse.
      */
     bool addCustomUnit( const std::string& name, double factor, const std::string& ref, std::string& err );
@@ -145,48 +145,48 @@ class UnitSystem {
      * @brief Parse a unit expression ("mum", "eV*mum^2", "ps^-1", "1/mum^2").
      * A single known token short-circuits the expression grammar, which is the
      * common case.
-     * @param[in] text [const std::string&] TODO
-     * @param[in,out] err [std::string&] TODO
+     * @param[in] text [const std::string&] Unit expression text.
+     * @param[in,out] err [std::string&] Receives the failure message.
      * @return [std::optional<UnitExpr>] nullopt + `err` set on an unknown token or malformed expression.
      */
     std::optional<UnitExpr> parse( const std::string& text, std::string& err ) const;
 
     /**
      * @brief The base (internal) unit expression for a dimension.
-     * @param[in] d [Dim] TODO
-     * @return [const UnitExpr&] TODO
+     * @param[in] d [Dim] Dimension to query.
+     * @return [const UnitExpr&] Base unit expression of the dimension.
      */
     const UnitExpr& baseExpr( Dim d ) const { return base_[(std::size_t)d]; }
     /**
      * @brief The base unit's name for a dimension (e.g. "mum").
-     * @param[in] d [Dim] TODO
-     * @return [const std::string&] TODO
+     * @param[in] d [Dim] Dimension to query.
+     * @return [const std::string&] Base unit name of the dimension.
      */
     const std::string& baseName( Dim d ) const { return base_[(std::size_t)d].text; }
 
     /**
      * @brief True when @p name is a standard or custom unit token.
-     * @param[in] name [const std::string&] TODO
-     * @return [bool] TODO
+     * @param[in] name [const std::string&] Unit token to look up.
+     * @return [bool] true when the token is known.
      */
     bool hasUnit( const std::string& name ) const;
     /**
      * @brief Look up a single unit token by name; false when unknown.
-     * @param[in] name [const std::string&] TODO
-     * @param[in,out] out [UnitExpr&] TODO
-     * @return [bool] TODO
+     * @param[in] name [const std::string&] Unit token to look up.
+     * @param[in,out] out [UnitExpr&] Receives the expression on success.
+     * @return [bool] true when the token is known.
      */
     bool unitExpr( const std::string& name, UnitExpr& out ) const { return lookup( name, out ); }
 
    private:
-    std::vector<std::pair<std::string, UnitExpr>> table_; ///< TODO
-    std::array<UnitExpr, (std::size_t)kDimCount>  base_; ///< TODO
+    std::vector<std::pair<std::string, UnitExpr>> table_; ///< Standard and custom unit tokens with their expressions.
+    std::array<UnitExpr, (std::size_t)kDimCount>  base_; ///< Base unit expression for each dimension, indexed by Dim.
 
     /**
      * @brief Resolve one name; a standard SI unit wins over a custom unit of the same name.
-     * @param[in] name [const std::string&] TODO
-     * @param[in,out] out [UnitExpr&] TODO
-     * @return [bool] TODO
+     * @param[in] name [const std::string&] Unit token to look up.
+     * @param[in,out] out [UnitExpr&] Receives the expression on success.
+     * @return [bool] true when the token is known.
      */
     bool lookup( const std::string& name, UnitExpr& out ) const;
 };
@@ -199,22 +199,22 @@ class UnitSystem {
  * ratio is multiplied in long double and snapped to the shortest decimal within
  * a few ulps, because a factor like 0.0254 has no exact binary form while the
  * physical value (one inch) is a clean decimal.
- * @param[in] us [const UnitSystem&] TODO
- * @param[in] text [const std::string&] TODO
- * @param[in] expected [const UnitExpr&] TODO
- * @param[in,out] out [double&] TODO
+ * @param[in] us [const UnitSystem&] Unit table used to resolve the suffix.
+ * @param[in] text [const std::string&] Number with an optional unit suffix.
+ * @param[in] expected [const UnitExpr&] Unit expression the result is expressed in.
+ * @param[in,out] out [double&] Receives the value in @p expected units.
  * @param[in,out] err [std::string&] Set on failure: a non-number, or an unknown or mismatched unit. Trailing
  * garbage is never silently dropped.
  * @param[in,out] conv [Conversion*] When non-null, records the conversion for logging.
- * @return [bool] TODO
+ * @return [bool] true when @p out holds the converted value.
  */
 bool parseQuantity( const UnitSystem& us, const std::string& text, const UnitExpr& expected,
                     double& out, std::string& err, Conversion* conv = nullptr );
 
 /**
  * @brief Compact number formatting for logs (trailing zeros trimmed).
- * @param[in] v [double] TODO
- * @return [std::string] TODO
+ * @param[in] v [double] Value to format.
+ * @return [std::string] Shortest readable decimal text of the value.
  */
 std::string formatNumber( double v );
 

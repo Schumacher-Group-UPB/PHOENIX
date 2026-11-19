@@ -43,7 +43,7 @@ class TaggedDeviceBuffer {
     TaggedDeviceBuffer( const TaggedDeviceBuffer& ) = delete;
     /**
      * @brief Non-copyable: owns a device allocation.
-     * @return [TaggedDeviceBuffer&] TODO
+     * @return [TaggedDeviceBuffer&] `*this`; deleted.
      */
     TaggedDeviceBuffer& operator=( const TaggedDeviceBuffer& ) = delete;
 
@@ -53,7 +53,7 @@ class TaggedDeviceBuffer {
     TaggedDeviceBuffer( TaggedDeviceBuffer&& ) noexcept = default;
     /**
      * @brief Move-only: transfers ownership of the device allocation.
-     * @return [TaggedDeviceBuffer&] TODO
+     * @return [TaggedDeviceBuffer&] `*this`.
      */
     TaggedDeviceBuffer& operator=( TaggedDeviceBuffer&& ) noexcept = default;
 
@@ -77,7 +77,7 @@ class TaggedDeviceBuffer {
     }
 
     /**
-     * @brief TODO
+     * @brief Device element type of the buffer.
      * @return [DSL::VectorType] the device element type.
      */
     DSL::VectorType elem() const {
@@ -86,7 +86,7 @@ class TaggedDeviceBuffer {
 
     /**
      * @brief Tag the device element type without allocating.
-     * @param[in] elem [DSL::VectorType] TODO
+     * @param[in] elem [DSL::VectorType] Device element type to record.
      * @note Needed for a declared temporal-envelope slot that is still empty: its `<slot>_amp`
      * bindings are emitted anyway, so the element size must match the run's complex ceiling or the
      * KernelArgList cross-check rejects the binding. A later ensure() allocates for real.
@@ -95,14 +95,14 @@ class TaggedDeviceBuffer {
         elem_ = elem;
     }
     /**
-     * @brief TODO
+     * @brief Number of elements the buffer holds.
      * @return [size_t] the number of elements.
      */
     size_t count() const {
         return count_;
     }
     /**
-     * @brief TODO
+     * @brief Size of one element in bytes.
      * @return [size_t] the device element size in bytes.
      */
     size_t elemSize() const {
@@ -122,22 +122,22 @@ class TaggedDeviceBuffer {
      *
      * Temporal-amplitude buffers are batch-sliced: the kernel block for batched
      * step `b` binds `devicePtr(b * group_count)`.
-     * @param[in] element_offset [size_t] TODO
-     * @return [void*] TODO
+     * @param[in] element_offset [size_t] Offset in elements from the start of the buffer.
+     * @return [void*] Device address of that element, or nullptr when unallocated.
      */
     void* devicePtr( size_t element_offset ) {
         if ( !buffer_ ) return nullptr;
         return reinterpret_cast<void*>( buffer_->deviceAddress() + element_offset * elemSize() );
     }
     /**
-     * @brief TODO
+     * @brief Host pointer of the backing buffer.
      * @return [void*] the host pointer of the backing buffer, or nullptr when unallocated.
      */
     void* hostPtr() {
         return buffer_ ? buffer_->hostPtr() : nullptr;
     }
     /**
-     * @brief TODO
+     * @brief Allocation size in bytes.
      * @return [size_t] the allocation size in bytes.
      */
     size_t sizeBytes() const {

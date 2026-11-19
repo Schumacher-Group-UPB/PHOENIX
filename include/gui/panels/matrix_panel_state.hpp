@@ -37,7 +37,6 @@ struct MatrixPanel {
     MatrixPanel( const MatrixPanel& ) = delete;
     /**
      * @brief Move-only (owns a PixelImage). Lives in std::vector, so move must stay.
-     * @return [MatrixPanel&] TODO
      */
     MatrixPanel& operator=( const MatrixPanel& ) = delete;
     /**
@@ -46,7 +45,7 @@ struct MatrixPanel {
     MatrixPanel( MatrixPanel&& ) noexcept = default;
     /**
      * @brief Move-only (owns a PixelImage). Lives in std::vector, so move must stay.
-     * @return [MatrixPanel&] TODO
+     * @return [MatrixPanel&] Reference to this panel.
      */
     MatrixPanel& operator=( MatrixPanel&& ) noexcept = default;
     /**
@@ -113,7 +112,7 @@ struct MatrixPanel {
         int  N_c = 0, N_r = 0;  ///< grid dimensions the cut was sampled on.
         /**
          * @brief Defaulted equality comparison.
-         * @return [bool] TODO
+         * @return [bool] True when both keys compare equal member-wise.
          */
         bool operator==( const LineCutKey& ) const = default;
     };
@@ -136,7 +135,7 @@ struct MatrixPanel {
         int  W = 0, H = 0;     ///< grid dimensions.
         /**
          * @brief Defaulted equality comparison.
-         * @return [bool] TODO
+         * @return [bool] True when both keys compare equal member-wise.
          */
         bool operator==( const Surface3DKey& ) const = default;
     };
@@ -163,7 +162,7 @@ struct MatrixPanel {
     double result_t = 0.0; ///< Simulation time when the panel was frozen; the Save-to-PNG filename stamps this for a result panel instead of the live sys.p.t.
 
     std::vector<Type::complex> result_complex; ///< Retained source data, copied out of the descriptor's host mirror at stop. Keeping only the rendered image would bake the display mode in; the raw values let a result panel keep switching |z|^2, |z|, Re, Im and Phase and its colormap. Exactly one of the two vectors is filled, since real-valued matrices (pump, potential) have no complex host mirror. The host side is always fp64 regardless of device precision.
-    std::vector<Type::real>    result_real; ///< TODO
+    std::vector<Type::real>    result_real; ///< Retained real-valued source data of a result panel, used when the matrix has no complex mirror.
     int         result_N_c = 0, result_N_r = 0; ///< grid the buffer was sampled on
     std::string result_label;                   ///< matrix label at capture time
     bool        result_is_complex = false;      ///< which of the two vectors is live
@@ -175,7 +174,7 @@ struct MatrixPanel {
 
     /**
      * @brief Host memory this panel holds hostage after a stop.
-     * @return [std::size_t] TODO
+     * @return [std::size_t] Size in bytes of the retained complex and real result buffers.
      */
     [[nodiscard]] std::size_t retainedBytes() const {
         return result_complex.size() * sizeof( Type::complex )

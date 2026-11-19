@@ -28,6 +28,7 @@ static int g_checks = 0;
 
 /**
  * @brief Returns the scratch directory the file-backed cases write into.
+  * @return [std::filesystem::path] Path of the scratch directory.
  */
 static std::filesystem::path testDir() {
     const auto dir = std::filesystem::temp_directory_path() / "phoenix_matrix_io_test";
@@ -37,9 +38,9 @@ static std::filesystem::path testDir() {
 
 /**
  * @brief Builds a 2x3 complex matrix whose payload bytes include the text-mode newline values.
- * @par Implementation
  * The chosen values put 0x0A and 0x0D in the little-endian IEEE payload, so a text-mode
  * write corrupts the file and the test notices.
+  * @return [MatrixData] The complex matrix.
  */
 static MatrixData makeComplex() {
     MatrixData m;
@@ -53,6 +54,7 @@ static MatrixData makeComplex() {
 
 /**
  * @brief Builds a 2x3 real matrix for the round-trip cases.
+  * @return [MatrixData] The real matrix.
  */
 static MatrixData makeReal() {
     MatrixData m;
@@ -65,6 +67,9 @@ static MatrixData makeReal() {
 
 /**
  * @brief Compares two complex vectors element-wise.
+ * @param[in] a [const std::vector<Type::complex>&] First vector.
+ * @param[in] b [const std::vector<Type::complex>&] Second vector.
+  * @return [bool] True when the sizes match and every element is equal.
  */
 static bool equalComplex( const std::vector<Type::complex>& a, const std::vector<Type::complex>& b ) {
     if ( a.size() != b.size() ) return false;
@@ -75,6 +80,9 @@ static bool equalComplex( const std::vector<Type::complex>& a, const std::vector
 
 /**
  * @brief Compares two real vectors element-wise.
+ * @param[in] a [const std::vector<Type::real>&] First vector.
+ * @param[in] b [const std::vector<Type::real>&] Second vector.
+  * @return [bool] True when the sizes match and every element is equal.
  */
 static bool equalReal( const std::vector<Type::real>& a, const std::vector<Type::real>& b ) {
     if ( a.size() != b.size() ) return false;
@@ -252,6 +260,7 @@ static void testPrecisionRoundTrip() {
 
 /**
  * @brief Runs every matrix I/O case and returns non-zero on any failed check.
+  * @return [int] 0 when every check passed, 1 otherwise.
  */
 int main() {
     testInMemory();

@@ -21,7 +21,7 @@ namespace PHOENIX::Output {
 
 /**
  * @brief '<' on little-endian hosts, '>' on big-endian ones.
- * @return [char] TODO
+ * @return [char] `<` on little-endian hosts, `>` on big-endian ones.
  */
 inline char endian_char() {
     int x = 1;
@@ -31,7 +31,7 @@ inline char endian_char() {
 template <typename T>
 /**
  * @brief NumPy dtype descriptor for a host type, e.g. "f8" or "c16".
- * @tparam T TODO
+ * @tparam T Host element type: a floating-point, integer or bool type, or Type::complex.
  * @return [std::string] "c16" for a complex type, "?" for an unknown one; the host is fp64, so complex files
  * are always c16.
  */
@@ -66,10 +66,10 @@ std::string type_char() {
 template <typename T>
 /**
  * @brief Builds a NumPy v1 header (magic plus padded dict) for @p shape.
- * @tparam T TODO
- * @param[in] shape [const std::vector<size_t>&] TODO
+ * @tparam T Element type that determines the `descr` entry.
+ * @param[in] shape [const std::vector<size_t>&] Array dimensions, slowest-varying first; a single entry is written with a trailing comma.
  * @param[in] name [const std::string&] The magic tail, "NUMPY" or "PHOENIX".
- * @return [std::vector<char>] TODO
+ * @return [std::vector<char>] The 0x93 magic, version 1.0 and the little-endian header length, followed by the dict text padded so the payload starts at a multiple of 16 bytes.
  */
 std::vector<char> create_binary_header( const std::vector<size_t>& shape, const std::string& name ) {
     std::string header = "{'descr': '";
@@ -104,9 +104,9 @@ std::vector<char> create_binary_header( const std::vector<size_t>& shape, const 
 
 /**
  * @brief Flattens complex values into a real buffer.
- * @param[in] complex_data [const std::vector<Type::complex>&] TODO
+ * @param[in] complex_data [const std::vector<Type::complex>&] Complex values to split into real and imaginary parts.
  * @param[in] interleaved [bool] true for [re, im, re, im, ...], false for all reals then all imags.
- * @return [std::vector<Type::real>] TODO
+ * @return [std::vector<Type::real>] 2 * N reals, ordered according to @p interleaved.
  */
 inline std::vector<Type::real> flatten_complex_data(const std::vector<Type::complex>& complex_data, bool interleaved = false) {
     std::vector<Type::real> flat_data(complex_data.size() * 2);
@@ -128,12 +128,12 @@ inline std::vector<Type::real> flatten_complex_data(const std::vector<Type::comp
 template <typename T>
 /**
  * @brief Writes a real or integer buffer as a NumPy `.npy` file.
- * @tparam T TODO
- * @param[in,out] fstream [std::ofstream&] TODO
+ * @tparam T Element type of the buffer.
+ * @param[in,out] fstream [std::ofstream&] Open binary output stream the header and payload are written to.
  * @param[in] dtype [const std::string&] The magic tail, "NUMPY" or "PHOENIX".
- * @param[in] data [const std::vector<T>&] TODO
- * @param[in] rows [size_t] TODO
- * @param[in] cols [size_t] TODO
+ * @param[in] data [const std::vector<T>&] Row-major elements; at least @p rows * @p cols entries.
+ * @param[in] rows [size_t] Number of rows.
+ * @param[in] cols [size_t] Number of columns.
  */
 void save_binary( std::ofstream& fstream, const std::string& dtype, const std::vector<T>& data, size_t rows, size_t cols ) {
     std::vector<size_t> shape = { rows, cols };
@@ -147,11 +147,11 @@ void save_binary( std::ofstream& fstream, const std::string& dtype, const std::v
 
 /**
  * @brief Writes a complex buffer as a NumPy `.npy` file.
- * @param[in,out] fstream [std::ofstream&] TODO
- * @param[in] dtype [const std::string&] TODO
- * @param[in] data [const std::vector<Type::complex>&] TODO
- * @param[in] rows [size_t] TODO
- * @param[in] cols [size_t] TODO
+ * @param[in,out] fstream [std::ofstream&] Open binary output stream the header and payload are written to.
+ * @param[in] dtype [const std::string&] Magic tail written after the 0x93 byte: "NUMPY" or "PHOENIX".
+ * @param[in] data [const std::vector<Type::complex>&] Row-major complex elements; at least @p rows * @p cols entries.
+ * @param[in] rows [size_t] Number of rows.
+ * @param[in] cols [size_t] Number of columns.
  * @param[in] interleaved [bool] true for interleaved real/imag pairs (NumPy '<c16'), false for all reals
  * followed by all imags.
  */
@@ -170,12 +170,12 @@ inline void save_binary( std::ofstream& fstream, const std::string& dtype, const
 template <typename T>
 /**
  * @brief Serialises a real or integer buffer to a full binary payload, header plus data.
- * @tparam T TODO
- * @param[in] data [const std::vector<T>&] TODO
- * @param[in] rows [size_t] TODO
- * @param[in] cols [size_t] TODO
+ * @tparam T Element type of the buffer.
+ * @param[in] data [const std::vector<T>&] Row-major elements; at least rows * cols entries.
+ * @param[in] rows [size_t] Number of rows.
+ * @param[in] cols [size_t] Number of columns.
  * @param[in] magic [const std::string&] The magic tail: "NUMPY" for `.npy`, "PHOENIX" for `.ash`.
- * @return [std::vector<char>] TODO
+ * @return [std::vector<char>] The header followed by the raw element bytes.
  */
 std::vector<char> serialize_binary( const std::vector<T>& data, size_t rows, size_t cols, const std::string& magic ) {
     const std::vector<size_t> shape = { rows, cols };
@@ -188,11 +188,11 @@ std::vector<char> serialize_binary( const std::vector<T>& data, size_t rows, siz
 /**
  * @brief Complex overload: interleaved real/imag pairs, the layout save_binary writes when
  * interleaved is true.
- * @param[in] data [const std::vector<Type::complex>&] TODO
- * @param[in] rows [size_t] TODO
- * @param[in] cols [size_t] TODO
- * @param[in] magic [const std::string&] TODO
- * @return [std::vector<char>] TODO
+ * @param[in] data [const std::vector<Type::complex>&] Row-major elements; at least rows * cols entries.
+ * @param[in] rows [size_t] Number of rows.
+ * @param[in] cols [size_t] Number of columns.
+ * @param[in] magic [const std::string&] Magic tail written after the 0x93 byte: "NUMPY" for `.npy`, "PHOENIX" for `.ash`.
+ * @return [std::vector<char>] The header followed by the interleaved real/imag doubles.
  */
 inline std::vector<char> serialize_binary( const std::vector<Type::complex>& data, size_t rows, size_t cols, const std::string& magic ) {
     const std::vector<size_t>     shape = { rows, cols };
@@ -206,12 +206,12 @@ inline std::vector<char> serialize_binary( const std::vector<Type::complex>& dat
 template <typename T>
 /**
  * @brief Serialises a contiguous buffer, header plus payload, with no intermediate copy.
- * @tparam T TODO
- * @param[in] data [const T*] TODO
- * @param[in] rows [size_t] TODO
- * @param[in] cols [size_t] TODO
- * @param[in] magic [const std::string&] TODO
- * @return [std::vector<char>] TODO
+ * @tparam T Element type of the buffer; a complex type is stored as interleaved real/imag pairs.
+ * @param[in] data [const T*] Row-major elements; at least @p rows * @p cols entries are read.
+ * @param[in] rows [size_t] Number of rows.
+ * @param[in] cols [size_t] Number of columns.
+ * @param[in] magic [const std::string&] Magic tail written after the 0x93 byte: "NUMPY" for `.npy`, "PHOENIX" for `.ash`.
+ * @return [std::vector<char>] The header followed by the raw element bytes.
  * @note A complex buffer is written as interleaved real/imag pairs, which is already the
  * in-memory layout, so no flattening is needed.
  */
@@ -227,11 +227,11 @@ template <typename T>
 /**
  * @brief Serialises a real or integer buffer to the full `.npy` payload, mirroring save_binary()
  * byte for byte.
- * @tparam T TODO
- * @param[in] data [const std::vector<T>&] TODO
- * @param[in] rows [size_t] TODO
- * @param[in] cols [size_t] TODO
- * @return [std::vector<char>] TODO
+ * @tparam T Element type of the buffer.
+ * @param[in] data [const std::vector<T>&] Row-major elements; at least rows * cols entries.
+ * @param[in] rows [size_t] Number of rows.
+ * @param[in] cols [size_t] Number of columns.
+ * @return [std::vector<char>] A `.npy` file image: header plus element bytes.
  */
 std::vector<char> serialize_npy( const std::vector<T>& data, size_t rows, size_t cols ) {
     return serialize_binary( data, rows, cols, "NUMPY" );
@@ -239,10 +239,10 @@ std::vector<char> serialize_npy( const std::vector<T>& data, size_t rows, size_t
 
 /**
  * @brief Complex overload: interleaved real/imag pairs, the layout of NumPy '<c16'.
- * @param[in] data [const std::vector<Type::complex>&] TODO
- * @param[in] rows [size_t] TODO
- * @param[in] cols [size_t] TODO
- * @return [std::vector<char>] TODO
+ * @param[in] data [const std::vector<Type::complex>&] Row-major elements; at least rows * cols entries.
+ * @param[in] rows [size_t] Number of rows.
+ * @param[in] cols [size_t] Number of columns.
+ * @return [std::vector<char>] A `.npy` file image: header plus interleaved real/imag doubles.
  */
 inline std::vector<char> serialize_npy( const std::vector<Type::complex>& data, size_t rows, size_t cols ) {
     return serialize_binary( data, rows, cols, "NUMPY" );
@@ -261,17 +261,17 @@ struct NumPyArray {
 
     /**
      * @brief Second-to-last dimension (N_r), or 0/1 for degenerate shapes.
-     * @return [size_t] TODO
+     * @return [size_t] Second-to-last dimension; 1 for a one-dimensional shape, 0 for an empty one.
      */
     size_t rows() const { return shape.size() >= 2 ? shape[shape.size() - 2] : ( shape.empty() ? 0 : 1 ); }
     /**
      * @brief Last dimension (N_c), or 0 when empty.
-     * @return [size_t] TODO
+     * @return [size_t] Column count, or 0 when the shape is empty.
      */
     size_t cols() const { return shape.empty() ? 0 : shape.back(); }
     /**
      * @brief Product of all dimensions.
-     * @return [size_t] TODO
+     * @return [size_t] Number of elements; 1 when the shape is empty.
      */
     size_t elements() const {
         size_t n = 1;
@@ -293,33 +293,33 @@ struct NpyHeaderInfo {
 
     /**
      * @brief Element-type character ('c','f','i','u','b'), or '?'.
-     * @return [char] TODO
+     * @return [char] Character after the byte-order mark in `descr`, or `?` when `descr` is shorter than two characters.
      */
     char elementType() const { return descr.size() < 2 ? '?' : descr[1]; }
     /**
      * @brief True for a complex payload.
-     * @return [bool] TODO
+     * @return [bool] True when elementType() is `c`.
      */
     bool isComplex() const { return elementType() == 'c'; }
     /**
      * @brief Second-to-last dimension (rows), or 0 for a degenerate shape.
-     * @return [size_t] TODO
+     * @return [size_t] Row count, or 0 when the shape has fewer than two dimensions.
      */
     size_t rows() const { return shape.size() >= 2 ? shape[shape.size() - 2] : 0; }
     /**
      * @brief Last dimension (columns), or 0 for an empty shape.
-     * @return [size_t] TODO
+     * @return [size_t] Column count, or 0 when the shape is empty.
      */
     size_t cols() const { return shape.empty() ? 0 : shape.back(); }
 };
 
 /**
  * @brief Parses only the header of a `.npy` or `.ash` byte range, leaving the payload untouched.
- * @param[in] bytes [const std::vector<char>&] TODO
- * @param[in,out] out [NpyHeaderInfo&] TODO
- * @param[in,out] error [std::string&] TODO
+ * @param[in] bytes [const std::vector<char>&] File contents; only the header region is read.
+ * @param[in,out] out [NpyHeaderInfo&] Receives the parsed header; reset on entry.
+ * @param[in,out] error [std::string&] Receives a failure description when the call returns false.
  * @param[in] accept_phoenix [bool] Also accepts the `.ash` magic, so a strict `.npy` read stays the default.
- * @return [bool] TODO
+ * @return [bool] True on success; false on a short payload, wrong magic, unsupported version or malformed dict.
  */
 inline bool parse_numpy_header( const std::vector<char>& bytes, NpyHeaderInfo& out, std::string& error,
                                 bool accept_phoenix = false ) {
@@ -434,9 +434,9 @@ inline bool parse_numpy_header( const std::vector<char>& bytes, NpyHeaderInfo& o
  * @brief Reads a NumPy `.npy` payload from an in-memory byte range.
  * An endianness descriptor of '=' or '|' is read as native order, and a non-digit itemsize tail is
  * rejected rather than passed to stoull, which would throw.
- * @param[in] bytes [const std::vector<char>&] TODO
- * @param[in,out] out [NumPyArray&] TODO
- * @param[in,out] error [std::string&] TODO
+ * @param[in] bytes [const std::vector<char>&] Complete file contents.
+ * @param[in,out] out [NumPyArray&] Receives the decoded array; reset on entry.
+ * @param[in,out] error [std::string&] Receives a failure description when the call returns false.
  * @param[in] accept_phoenix [bool] Also accepts the `.ash` container, the same header layout under the
  * 7-byte magic, so a strict `.npy` read stays the default.
  * @return [bool] false on any malformed input. Handles v1, v2 and v3 headers, either endianness, complex

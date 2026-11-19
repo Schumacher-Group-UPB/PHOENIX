@@ -32,18 +32,18 @@ namespace PHOENIX {
  */
 struct DispatcherVulkan::Impl {
     /**
-     * @brief TODO
-     * @param[in] create_info [const VK::ContextCreateInfo&] TODO
+     * @brief Creates the Vulkan context from @p create_info.
+     * @param[in] create_info [const VK::ContextCreateInfo&] Device selection hints and validation setting.
      */
     explicit Impl( const VK::ContextCreateInfo& create_info ) : context( create_info ) {}
 
-    VK::Context context; ///< TODO
+    VK::Context context; ///< Device, queue and allocator the dispatcher runs on.
 
-    vk::raii::CommandPool pool = nullptr; ///< TODO
-    vk::raii::CommandBuffer command = nullptr; ///< TODO
-    vk::raii::Fence fence = nullptr; ///< TODO
+    vk::raii::CommandPool pool = nullptr; ///< Pool the plan command buffer is allocated from.
+    vk::raii::CommandBuffer command = nullptr; ///< Primary command buffer holding the recorded plan.
+    vk::raii::Fence fence = nullptr; ///< Signalled when the last submitted plan has retired.
 
-    vk::raii::QueryPool timestamps = nullptr; ///< TODO
+    vk::raii::QueryPool timestamps = nullptr; ///< Timestamp query pool; null until ensureTimestampPool().
     double timestamp_period_ns = 0.0; ///< nanoseconds per tick; 0 disables timestamping
 
     /**
@@ -51,7 +51,7 @@ struct DispatcherVulkan::Impl {
      * A compute family with `timestampValidBits == 0` cannot write timestamps, so the
      * pool is left uncreated and the period stays 0 rather than yielding meaningless
      * results.
-     * @param[in] capacity [unsigned] TODO
+     * @param[in] capacity [unsigned] Number of query slots.
      */
     void ensureTimestampPool( unsigned capacity ) {
         if ( *timestamps ) return;
@@ -70,8 +70,8 @@ struct DispatcherVulkan::Impl {
                                                        .queryCount = capacity } );
     }
 
-    bool recorded = false; ///< TODO
-    bool recording = false; ///< TODO
+    bool recorded = false; ///< true once a plan has been recorded and is replayable.
+    bool recording = false; ///< true while the plan command buffer is being recorded.
 
     /**
      * @brief Creates the plan pool, command buffer and fence on first use.

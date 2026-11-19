@@ -26,7 +26,7 @@ class DispatcherVulkan final : public Dispatcher {
      * @brief Constructs the dispatcher for @p solver, which must outlive it.
      * `--gpu N` selects the Vulkan device too, not only the CUDA one; otherwise the picker
      * and the capability report would name a device the run then ignores.
-     * @param[in,out] solver [Solver&] TODO
+     * @param[in,out] solver [Solver&] Solver the dispatcher serves; must outlive it.
      */
     explicit DispatcherVulkan( Solver& solver );
     /**
@@ -47,22 +47,22 @@ class DispatcherVulkan final : public Dispatcher {
 
     /**
      * @brief Creates a buffer bound to this dispatcher's context.
-     * @param[in] bytes [size_t] TODO
-     * @param[in] flags [BufferPersistence] TODO
-     * @param[in] name [const std::string&] TODO
-     * @return [std::unique_ptr<Buffer>] TODO
+     * @param[in] bytes [size_t] Size of the allocation in bytes.
+     * @param[in] flags [BufferPersistence] Which sides (host, device) keep their contents across syncs.
+     * @param[in] name [const std::string&] Label used in diagnostics.
+     * @return [std::unique_ptr<Buffer>] A BufferVulkan owned by the caller.
      */
     std::unique_ptr<Buffer> getBuffer( size_t bytes, BufferPersistence flags, const std::string& name ) override;
     /**
      * @brief Creates the VkFFT backend at the run's device-precision ceiling.
-     * @return [std::unique_ptr<Compute::Device::FFT>] TODO
+     * @return [std::unique_ptr<Compute::Device::FFT>] A VkFFT-backed FFT owned by the caller.
      */
     std::unique_ptr<Compute::Device::FFT> getFFT() override;
     /**
      * @brief Creates the Vulkan autotuner, capped by the device's workgroup limit.
      * It needs the context because the block-size limit comes from the probed capabilities
      * and its timing has to submit on this queue.
-     * @return [std::unique_ptr<Autotuner>] TODO
+     * @return [std::unique_ptr<Autotuner>] An AutotunerVulkan owned by the caller.
      */
     std::unique_ptr<Autotuner> makeAutotuner() override;
 
@@ -83,26 +83,26 @@ class DispatcherVulkan final : public Dispatcher {
      * @brief Creates the Vulkan RNG backend of the device-RNG abstraction.
      * Philox is counter-based and expressed entirely in DSL kernels, so a given seed
      * produces the same stream as CUDA; cuRAND is CUDA native and has no counterpart here.
-     * @return [std::unique_ptr<Compute::Device::RNG>] TODO
+     * @return [std::unique_ptr<Compute::Device::RNG>] A Philox RNG owned by the caller.
      */
     std::unique_ptr<Compute::Device::RNG> getRNG() override;
 
     /**
      * @brief Gathers the per-subgrid buffers into one full grid.
-     * @param[in,out] full_grid [void*] TODO
-     * @param[in,out] subgrid_ptrs [void*] TODO
-     * @param[in] elem [DSL::VectorType] TODO
-     * @param[in] geometry [const HaloTransferGeometry&] TODO
-     * @param[in] stream [StreamHandle] TODO
+     * @param[in,out] full_grid [void*] Device address of the full-grid destination.
+     * @param[in,out] subgrid_ptrs [void*] Device array of per-subgrid base pointers.
+     * @param[in] elem [DSL::VectorType] Element type of the matrix.
+     * @param[in] geometry [const HaloTransferGeometry&] The matrix's own layout, which may differ from the solver's.
+     * @param[in] stream [StreamHandle] Command buffer the transfer is recorded into, or none for an eager transfer.
      */
     void haloToFullGrid( void* full_grid, void* subgrid_ptrs, DSL::VectorType elem, const HaloTransferGeometry& geometry, StreamHandle stream = nullptr ) override;
     /**
      * @brief Scatters a full grid back into the halo-padded subgrids.
-     * @param[in,out] full_grid [void*] TODO
-     * @param[in,out] subgrid_ptrs [void*] TODO
-     * @param[in] elem [DSL::VectorType] TODO
-     * @param[in] geometry [const HaloTransferGeometry&] TODO
-     * @param[in] stream [StreamHandle] TODO
+     * @param[in,out] full_grid [void*] Device address of the full-grid source.
+     * @param[in,out] subgrid_ptrs [void*] Device array of per-subgrid base pointers that receive the data.
+     * @param[in] elem [DSL::VectorType] Element type of the matrix.
+     * @param[in] geometry [const HaloTransferGeometry&] The matrix's own layout, which may differ from the solver's.
+     * @param[in] stream [StreamHandle] Command buffer the transfer is recorded into, or none for an eager transfer.
      */
     void fullGridToHalos( void* full_grid, void* subgrid_ptrs, DSL::VectorType elem, const HaloTransferGeometry& geometry, StreamHandle stream = nullptr ) override;
 
@@ -132,14 +132,14 @@ class DispatcherVulkan final : public Dispatcher {
     void teardownPlan() override;
     /**
      * @brief The plan's command buffer while a recording is in progress, else null.
-     * @return [StreamHandle] TODO
+     * @return [StreamHandle] Plan command buffer, or null outside a recording.
      * @note Outside a recording the kernel runtime must fall back to its own immediate
      *       submission; a stale command buffer handle would silently break that path.
      */
     StreamHandle planStream() override;
     /**
      * @brief True when a plan has been recorded and is replayable.
-     * @return [bool] TODO
+     * @return [bool] true when a recorded plan exists.
      */
     bool planRecorded() const override;
     /**
@@ -151,24 +151,24 @@ class DispatcherVulkan final : public Dispatcher {
 
     /**
      * @brief True when the compute queue can write timestamps.
-     * @return [bool] TODO
+     * @return [bool] true when the queue supports timestamps.
      */
     bool supportsTimestamps() const override;
     /**
      * @brief Timestamp slots available, or 0 when unsupported.
-     * @return [unsigned] TODO
+     * @return [unsigned] Slot count; 0 when unsupported.
      */
     unsigned timestampCapacity() const override;
     /**
      * @brief Writes timestamp query @p index into the recording command buffer.
-     * @param[in] index [unsigned] TODO
+     * @param[in] index [unsigned] Timestamp slot to write; below timestampCapacity().
      * @note `eAllCommands` makes the timestamp follow everything submitted so far, which
      *       brackets a kernel rather than only its dispatch call.
      */
     void recordTimestamp( unsigned index ) override;
     /**
      * @brief True while the plan command buffer is being recorded.
-     * @return [bool] TODO
+     * @return [bool] true during a recording.
      */
     bool planRecording() const override;
     /**
@@ -179,12 +179,13 @@ class DispatcherVulkan final : public Dispatcher {
     void resetTimestamps() override;
     /**
      * @brief Reads elapsed times for @p pair_count timestamp pairs starting at @p first.
-     * Queries are read without `eWait` because the caller has already synchronised: a
-     * `eNotReady` result means a query was never written, and that sample is dropped rather
-     * than blocking the solver thread. A pair whose end precedes its start is dropped too.
-     * @param[in] first [unsigned] TODO
-     * @param[in] pair_count [unsigned] TODO
-     * @param[in,out] out_us [std::vector<double>&] TODO
+     * Queries are read without `eWait` because the caller has already synchronised, so a
+     * query that was never written does not block the solver thread. @p out_us always ends with
+     * @p pair_count entries: a pair whose end precedes its start stays 0.0, and any non-success
+     * query read (including `eNotReady`) or missing timestamp support leaves every entry 0.0.
+     * @param[in] first [unsigned] First timestamp slot of the first pair.
+     * @param[in] pair_count [unsigned] Number of consecutive (start, stop) pairs to read.
+     * @param[out] out_us [std::vector<double>&] Resized to @p pair_count; elapsed microseconds per pair, 0.0 where unresolved.
      */
     void resolveTimestampPairs( unsigned first, unsigned pair_count, std::vector<double>& out_us ) override;
 

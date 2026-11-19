@@ -20,7 +20,7 @@ namespace PHOENIX::System {
 
 /**
  * @brief The grid geometry the generated envelope helpers decode into.
- * @param[in] sys [const SystemParameters&] TODO
+ * @param[in] sys [const SystemParameters&] Parameters supplying the grid size, spacing and extent.
  * @return [DSL::EnvGeometry] The full-grid geometry; the helpers take the subgrid origin at run time through
  * the `phx_env_origin` binding.
  */
@@ -33,10 +33,10 @@ DSL::EnvGeometry envelopeGeometry( const SystemParameters& sys );
  * matrix lives on the host). Per layer, `device` inlines everything while
  * `auto` inlines only the moving layers; the decision uses the resolved mode,
  * so a moving layer is never frozen at t=0.
- * @param[in] env [const Envelope&] TODO
- * @param[in] slot [const std::string&] TODO
- * @param[in] types [const std::vector<DSL::VectorType>&] TODO
- * @param[in] ceiling [DSL::PrecisionCeiling] TODO
+ * @param[in] env [const Envelope&] Finalized envelope to describe.
+ * @param[in] slot [const std::string&] Envelope slot name the spec is generated for.
+ * @param[in] types [const std::vector<DSL::VectorType>&] Vector types the helper is emitted for.
+ * @param[in] ceiling [DSL::PrecisionCeiling] Highest precision the helper may use.
  * @param[in,out] out [DSL::EnvSlotSpec&] Receives the spec on success.
  * @return [bool] false when the slot has no layers or uses a file-loaded term.
  */
@@ -46,7 +46,7 @@ bool envelopeComputeSpec( const Envelope& env, const std::string& slot,
 
 /**
  * @brief Collects the specs of every slot that still has an inlined layer.
- * @param[in] sys [const SystemParameters&] TODO
+ * @param[in] sys [const SystemParameters&] System whose envelope slots are scanned.
  * @param[in] forced [const std::map<std::string, std::vector<bool>>*] Optional per-slot, per-layer force-cached flags from the adaptive detector;
  * a set entry flips that layer from inline to cached, and a slot left with no inline layer
  * is dropped.

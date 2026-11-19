@@ -31,9 +31,9 @@ struct RenderWindow {
      * here, so the icon is applied in this one place. Popouts pass vsync=false: N
      * vsynced windows pumped in sequence on one thread would serialize into
      * N*16 ms per frame, so they use a framerate limit instead.
-     * @param[in] width [unsigned] TODO
-     * @param[in] height [unsigned] TODO
-     * @param[in] title [const char*] TODO
+     * @param[in] width [unsigned] Client width in pixels.
+     * @param[in] height [unsigned] Client height in pixels.
+     * @param[in] title [const char*] Window title.
      * @param[in] vsync [bool] Enable vertical sync; otherwise the window is capped at 60 fps.
      */
     void create( unsigned width, unsigned height, const char* title, bool vsync = true ) {

@@ -18,8 +18,8 @@ namespace PHOENIX::VK {
  * instruction, so a truncated or corrupt module yields zeros or a partial count
  * rather than a misread stream or an endless loop. Every `OpExtInst` counts as a
  * transcendental, so the cheap GLSL.std.450 calls overstate that bucket slightly.
- * @param[in] words [const std::uint32_t*] TODO
- * @param[in] word_count [std::size_t] TODO
+ * @param[in] words [const std::uint32_t*] SPIR-V module words.
+ * @param[in] word_count [std::size_t] Number of 32-bit words in @p words.
  * @return [KernelCostStore::Cost] The cost store, with the byte fields left zero since memory traffic is a per-launch
  * property of the bindings rather than of the code.
  * @note The counts are per thread and pre-optimiser: the driver still lowers this to the GPU's

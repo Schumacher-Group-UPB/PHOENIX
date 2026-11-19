@@ -46,18 +46,18 @@ class SimulationSession {
 
     /**
      * @brief Adopts caller-owned parameters; the caller keeps them alive.
-     * @param[in,out] external [SystemParameters&] TODO
+     * @param[in,out] external [SystemParameters&] Parameter set owned by the caller; must outlive the session.
      */
     explicit SimulationSession( SystemParameters& external );
     /**
      * @brief Parses `tokens` into an owned parameter set.
-     * @param[in] tokens [std::vector<std::string>] TODO
+     * @param[in] tokens [std::vector<std::string>] Runstring tokens, without the program name.
      */
     explicit SimulationSession( std::vector<std::string> tokens );
 
     /**
      * @brief Takes ownership of an already-parsed parameter set.
-     * @param[in] owned [std::unique_ptr<SystemParameters>] TODO
+     * @param[in] owned [std::unique_ptr<SystemParameters>] Parsed parameter set; the session takes ownership.
      * @note The GUI's launch validation has to construct one anyway, and parsing the same
      * runstring twice would re-print the startup banner and recreate the workspace directory.
      */
@@ -74,48 +74,48 @@ class SimulationSession {
     SimulationSession( const SimulationSession& ) = delete;
     /**
      * @brief Deleted copy assignment.
-     * @return [SimulationSession&] TODO
+     * @return [SimulationSession&] Reference to this session (deleted).
      */
     SimulationSession& operator=( const SimulationSession& ) = delete;
 
     /**
      * @brief The session's parameter set.
-     * @return [SystemParameters&] TODO
+     * @return [SystemParameters&] Parameter set the session runs with.
      */
     SystemParameters& system() {
         return system_;
     }
     /**
      * @brief The solver, or null before launch / after stop.
-     * @return [Solver*] TODO
+     * @return [Solver*] Solver pointer; nullptr when none exists.
      */
     Solver* solver() {
         return solver_.get();
     }
     /**
      * @brief Whether a solver currently exists.
-     * @return [bool] TODO
+     * @return [bool] true when a solver exists.
      */
     bool hasSolver() const {
         return solver_ != nullptr;
     }
     /**
      * @brief The session's current lifecycle state.
-     * @return [State] TODO
+     * @return [State] Current lifecycle state.
      */
     State state() const {
         return state_;
     }
     /**
      * @brief The error message recorded when the run failed.
-     * @return [const std::string&] TODO
+     * @return [const std::string&] Failure message; empty when the run has not failed.
      */
     const std::string& error() const {
         return error_;
     }
     /**
      * @brief The solver/GUI thread handshake state.
-     * @return [SolverThreadState&] TODO
+     * @return [SolverThreadState&] Handshake state shared by the solver thread and the GUI.
      */
     SolverThreadState& threadState() {
         return thread_state_;
@@ -127,7 +127,7 @@ class SimulationSession {
      * process-global instrumentation stores are cleared so a second run in the same
      * process does not report the first run's samples. A failed construction resets
      * the solver, so `false` always means there is no solver to use.
-     * @return [bool] TODO
+     * @return [bool] true when the solver and analysis engine were created; false on failure, with error() set.
      * @note The analysis transport and engine are always created, even with an empty
      *       spec set, because the GUI registers tracks at runtime and the shared store
      *       must be sample-ready from the first channel tick.
@@ -168,7 +168,7 @@ class SimulationSession {
     void stop();
     /**
      * @brief Non-blocking end-of-run poll for a GUI frame loop.
-     * @return [bool] TODO
+     * @return [bool] true once the solver thread has exited its loop.
      */
     bool threadFinished() const;
     /**
@@ -181,12 +181,12 @@ class SimulationSession {
 
     /**
      * @brief Makes finish() write a .phoenix project.
-     * @param[in] enabled [bool] TODO
+     * @param[in] enabled [bool] true to write the project at the end of the run.
      */
     void setSaveOnFinish( bool enabled );
     /**
      * @brief Whether finish() will write a .phoenix project.
-     * @return [bool] TODO
+     * @return [bool] true when a project will be written at the end of the run.
      */
     bool saveOnFinish() const;
 
@@ -199,13 +199,13 @@ class SimulationSession {
 
     /**
      * @brief Attaches GUI-only layout, snapshot and timeline members to a Full end-of-run save.
-     * @param[in,out] extras [std::function<void( PhoenixSaveData& )>] TODO
+     * @param[in,out] extras [std::function<void( PhoenixSaveData& )>] Callback invoked with the save data before a Full end-of-run save is written.
      */
     void setProjectExportExtras( std::function<void( PhoenixSaveData& )> extras );
 
     /**
      * @brief Enables or disables per-launch output suffixing for the process.
-     * @param[in] enabled [bool] TODO
+     * @param[in] enabled [bool] true to place each launch's output in its own run directory.
      * @note When enabled, initializeSolver() redirects output into <workspace>/run_NNN/ before the
      * solver exists. Process-wide and off by default, so --harness, scripts and headless runs keep
      * writing straight into --path; only the GUI run mode turns it on.
@@ -213,13 +213,13 @@ class SimulationSession {
     static void setOutputAutoSuffix( bool enabled );
     /**
      * @brief Whether per-launch output suffixing is enabled for the process.
-     * @return [bool] TODO
+     * @return [bool] true when per-launch output suffixing is enabled.
      */
     static bool outputAutoSuffix();
 
     /**
      * @brief The shared measurement store, or nullptr without a solver.
-     * @return [PHOENIX::Analysis::AnalysisEngine*] TODO
+     * @return [PHOENIX::Analysis::AnalysisEngine*] Engine pointer; nullptr when no solver exists.
      * @note The solver thread samples it at each channel cadence under the display mutex, so GUI
      * readers must hold that lock too.
      */
@@ -237,7 +237,7 @@ class SimulationSession {
      * one. Only a `ps exactly` cadence sets an exact boundary and shortens the final
      * step; otherwise the run may overshoot by up to one step. Wall-clock channels
      * are unpredictable, so they set no boundary and are checked per batch.
-     * @param[in] cuda_device [int] TODO
+     * @param[in] cuda_device [int] CUDA device ordinal the solver thread binds to.
      * @note A pause is honoured between steps, not only at the top of a pass: a pass
      *       can otherwise run for a whole output cadence, long enough for the GUI's
      *       pause handshake to time out and mutate matrices mid-iteration. A guard

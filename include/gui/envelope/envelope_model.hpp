@@ -25,15 +25,15 @@ extern const char* const kComputeModeNames[3];  ///< auto, cached, device
 
 /**
  * @brief Parameter arity of a movement kind index (0=none .. 4=rotate).
- * @param[in] move_idx [int] TODO
- * @return [int] TODO
+ * @param[in] move_idx [int] Movement kind index, 0 (none) to 4 (rotate).
+ * @return [int] Number of movement parameters the kind takes.
  */
 int moveArity( int move_idx );
 
 /**
  * @brief Composes the "+"-joined type string from a component's shape and flags.
- * @param[in] c [const SpatialComponentEdit&] TODO
- * @return [std::string] TODO
+ * @param[in] c [const SpatialComponentEdit&] Component whose shape index and modifier flags are combined.
+ * @return [std::string] Type string such as "gauss+ring".
  */
 std::string envTypeString( const SpatialComponentEdit& c );
 
@@ -46,9 +46,9 @@ std::string envTypeString( const SpatialComponentEdit& c );
  * Shared with the matrix write-back so the component-to-Envelope mapping cannot
  * drift between the editor and the apply path. An empty temporal list means a
  * constant layer; the layers themselves are summed on the host.
- * @param[in,out] env [Envelope&] TODO
- * @param[in] comp [const SpatialComponentEdit&] TODO
- * @param[in] temporals [const std::vector<TemporalComponentEdit>&] TODO
+ * @param[in,out] env [Envelope&] Envelope that receives the component.
+ * @param[in] comp [const SpatialComponentEdit&] Spatial component to append.
+ * @param[in] temporals [const std::vector<TemporalComponentEdit>&] Temporal components attached to @p comp.
  */
 void appendComponentToEnvelope( Envelope& env, const SpatialComponentEdit& comp,
                                 const std::vector<TemporalComponentEdit>& temporals );
@@ -60,8 +60,8 @@ void appendComponentToEnvelope( Envelope& env, const SpatialComponentEdit& comp,
  * and apply. finalizeLayers() is called silently: preview rebuilds are frequent
  * and must not print. The cache vector is resized to the layer count first so
  * calculate() never indexes past its end.
- * @param[in] p [const EnvelopeEditorPanel&] TODO
- * @return [Envelope] TODO
+ * @param[in] p [const EnvelopeEditorPanel&] Panel whose non-noise spatial components and temporals are used.
+ * @return [Envelope] The assembled envelope.
  */
 Envelope buildEnvelopeFromPanel( const EnvelopeEditorPanel& p );
 
@@ -73,8 +73,8 @@ Envelope buildEnvelopeFromPanel( const EnvelopeEditorPanel& p );
  * bitmask is mapped back to the editor's shape index, behaviour index and
  * alternate-space index. A layer with no temporal entries still gets one in the
  * editor so the UI always has a row to show.
- * @param[in,out] p [EnvelopeEditorPanel&] TODO
- * @param[in] desc [const EnvelopeDescriptor&] TODO
+ * @param[in,out] p [EnvelopeEditorPanel&] Panel whose components are replaced.
+ * @param[in] desc [const EnvelopeDescriptor&] Descriptor whose source envelope supplies the components.
  */
 void populatePanelFromEnvelope( EnvelopeEditorPanel& p, const EnvelopeDescriptor& desc );
 
@@ -85,8 +85,8 @@ void populatePanelFromEnvelope( EnvelopeEditorPanel& p, const EnvelopeDescriptor
  * A complex or real device target is copied through getHostVector(), which
  * downloads it; a real target is widened to complex with a zero imaginary part
  * and flagged so the preview knows it is showing reals.
- * @param[in,out] p [EnvelopeEditorPanel&] TODO
- * @param[in] desc [const EnvelopeDescriptor&] TODO
+ * @param[in,out] p [EnvelopeEditorPanel&] Panel receiving the snapshot.
+ * @param[in] desc [const EnvelopeDescriptor&] Descriptor of the target matrix to download.
  */
 void loadMatrixSnapshot( EnvelopeEditorPanel& p, const EnvelopeDescriptor& desc );
 
@@ -95,7 +95,7 @@ void loadMatrixSnapshot( EnvelopeEditorPanel& p, const EnvelopeDescriptor& desc 
  * An explicit seed wins and is remembered; otherwise the previous seed is reused
  * so the overlay does not change on every rebuild, and only the first rebuild
  * draws a fresh random seed.
- * @param[in,out] ns [NoiseState&] TODO
+ * @param[in,out] ns [NoiseState&] Noise state whose seed is resolved in place.
  */
 void resolveNoiseSeed( NoiseState& ns );
 
@@ -105,14 +105,14 @@ template <typename T>
  *
  * Only noise-layer components reach here; regular layers never carry noise.
  * Noise comes from the shared Philox host RNG (Compute::Host::RNG), the same
- * generator the solver uses on the device. * @tparam T TODO
-
- * @param[in] ns [const NoiseState&] TODO
- * @param[in,out] buf [T*] TODO
- * @param[in] W [size_t] TODO
- * @param[in] H [size_t] TODO
- * @param[in] dx [Type::real] TODO
- * @param[in] dy [Type::real] TODO
+ * generator the solver uses on the device.
+ * @tparam T Buffer element type, a complex or real scalar.
+ * @param[in] ns [const NoiseState&] Noise settings of the component.
+ * @param[in,out] buf [T*] Row-major buffer of W x H elements, modified in place.
+ * @param[in] W [size_t] Buffer width in cells.
+ * @param[in] H [size_t] Buffer height in cells.
+ * @param[in] dx [Type::real] Cell spacing along x.
+ * @param[in] dy [Type::real] Cell spacing along y.
  */
 inline void applyComponentNoise( const NoiseState& ns, T* buf, size_t W, size_t H,
                                  Type::real dx, Type::real dy ) {
@@ -132,14 +132,14 @@ template <typename T>
  * @brief Applies the noise-layer components of @p comps to a W×H buffer.
  *
  * A component is either a spatial envelope layer or a noise layer; only the noise
- * layers contribute. * @tparam T TODO
-
- * @param[in] comps [const std::vector<SpatialComponentEdit>&] TODO
- * @param[in,out] buf [T*] TODO
- * @param[in] W [size_t] TODO
- * @param[in] H [size_t] TODO
- * @param[in] dx [Type::real] TODO
- * @param[in] dy [Type::real] TODO
+ * layers contribute.
+ * @tparam T Buffer element type, a complex or real scalar.
+ * @param[in] comps [const std::vector<SpatialComponentEdit>&] Spatial components; only noise-layer entries are applied.
+ * @param[in,out] buf [T*] Row-major buffer of W x H elements, modified in place.
+ * @param[in] W [size_t] Buffer width in cells.
+ * @param[in] H [size_t] Buffer height in cells.
+ * @param[in] dx [Type::real] Cell spacing along x.
+ * @param[in] dy [Type::real] Cell spacing along y.
  */
 inline void applyAllNoise( const std::vector<SpatialComponentEdit>& comps,
                            T* buf, size_t W, size_t H, Type::real dx, Type::real dy ) {
@@ -151,8 +151,8 @@ inline void applyAllNoise( const std::vector<SpatialComponentEdit>& comps,
 
 /**
  * @brief Temporal type ↔ index helpers (0=constant, 1=gauss, 2=iexp, 3=cos).
- * @param[in] name [const std::string&] TODO
- * @return [int] TODO
+ * @param[in] name [const std::string&] Temporal type name, one of kTemporalNames.
+ * @return [int] Type index, or 0 (constant) when the name is unknown.
  */
 inline int temporalTypeFromString( const std::string& name ) {
     for ( int i = 0; i < 4; i++ )
@@ -162,8 +162,8 @@ inline int temporalTypeFromString( const std::string& name ) {
 
 /**
  * @brief Temporal index → type name (index clamped to the constant default).
- * @param[in] idx [int] TODO
- * @return [const char*] TODO
+ * @param[in] idx [int] Temporal type index; out-of-range values select 0.
+ * @return [const char*] Type name from kTemporalNames.
  */
 inline const char* temporalTypeToString( int idx ) {
     return ( idx >= 0 && idx < 4 ) ? kTemporalNames[idx] : kTemporalNames[0];

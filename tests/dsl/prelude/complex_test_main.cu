@@ -62,114 +62,204 @@ extern "C" __global__ void prelude_op_sqrt_f32(SlangBuffer a, SlangBuffer out);
 extern "C" __global__ void prelude_op_sqrt_f64(SlangBuffer a, SlangBuffer out);
 
 template <typename R>
-/// @brief Reference addition: @c a + b componentwise.
+/**
+ * @brief Reference addition: @c a + b componentwise.
+ * @param[in] a [const thrust::complex<R>*] First operand per element.
+ * @param[in] b [const thrust::complex<R>*] Second operand per element.
+ * @param[out] out [thrust::complex<R>*] Result per element.
+ */
 __global__ void ref_add(const thrust::complex<R>* a, const thrust::complex<R>* b, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = a[i] + b[i];
 }
 template <typename R>
-/// @brief Reference subtraction: @c a - b.
+/**
+ * @brief Reference subtraction: @c a - b.
+ * @param[in] a [const thrust::complex<R>*] First operand per element.
+ * @param[in] b [const thrust::complex<R>*] Second operand per element.
+ * @param[out] out [thrust::complex<R>*] Result per element.
+ */
 __global__ void ref_sub(const thrust::complex<R>* a, const thrust::complex<R>* b, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = a[i] - b[i];
 }
 template <typename R>
-/// @brief Reference multiplication: @c a * b.
+/**
+ * @brief Reference multiplication: @c a * b.
+ * @param[in] a [const thrust::complex<R>*] First operand per element.
+ * @param[in] b [const thrust::complex<R>*] Second operand per element.
+ * @param[out] out [thrust::complex<R>*] Result per element.
+ */
 __global__ void ref_mul(const thrust::complex<R>* a, const thrust::complex<R>* b, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = a[i] * b[i];
 }
 template <typename R>
-/// @brief Reference division: @c a / b.
+/**
+ * @brief Reference division: @c a / b.
+ * @param[in] a [const thrust::complex<R>*] First operand per element.
+ * @param[in] b [const thrust::complex<R>*] Second operand per element.
+ * @param[out] out [thrust::complex<R>*] Result per element.
+ */
 __global__ void ref_div(const thrust::complex<R>* a, const thrust::complex<R>* b, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = a[i] / b[i];
 }
 template <typename R>
-/// @brief Reference scaling by a real buffer: @c a * s.
+/**
+ * @brief Reference scaling by a real buffer: @c a * s.
+ * @param[in] a [const thrust::complex<R>*] Complex operand per element.
+ * @param[in] s [const R*] Real operand per element.
+ * @param[out] out [thrust::complex<R>*] Result per element.
+ */
 __global__ void ref_mul_scalar(const thrust::complex<R>* a, const R* s, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = a[i] * s[i];
 }
 template <typename R>
-/// @brief Reference division by a real buffer: @c a / s.
+/**
+ * @brief Reference division by a real buffer: @c a / s.
+ * @param[in] a [const thrust::complex<R>*] Complex operand per element.
+ * @param[in] s [const R*] Real operand per element.
+ * @param[out] out [thrust::complex<R>*] Result per element.
+ */
 __global__ void ref_div_scalar(const thrust::complex<R>* a, const R* s, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = a[i] / s[i];
 }
 template <typename R>
-/// @brief Reference complex plus real, added to the real part.
+/**
+ * @brief Reference complex plus real, added to the real part.
+ * @param[in] a [const thrust::complex<R>*] Complex operand per element.
+ * @param[in] s [const R*] Real operand per element.
+ * @param[out] out [thrust::complex<R>*] Result per element.
+ */
 __global__ void ref_add_real(const thrust::complex<R>* a, const R* s, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = a[i] + s[i];
 }
 template <typename R>
-/// @brief Reference real plus complex, in that operand order.
+/**
+ * @brief Reference real plus complex, in that operand order.
+ * @param[in] a [const thrust::complex<R>*] Complex operand per element.
+ * @param[in] s [const R*] Real operand per element.
+ * @param[out] out [thrust::complex<R>*] Result per element.
+ */
 __global__ void ref_add_real_l(const thrust::complex<R>* a, const R* s, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = s[i] + a[i];
 }
 template <typename R>
-/// @brief Reference complex minus real.
+/**
+ * @brief Reference complex minus real.
+ * @param[in] a [const thrust::complex<R>*] Complex operand per element.
+ * @param[in] s [const R*] Real operand per element.
+ * @param[out] out [thrust::complex<R>*] Result per element.
+ */
 __global__ void ref_sub_real(const thrust::complex<R>* a, const R* s, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = a[i] - s[i];
 }
 template <typename R>
-/// @brief Reference negation.
+/**
+ * @brief Reference negation.
+ * @param[in] a [const thrust::complex<R>*] Operand per element.
+ * @param[out] out [thrust::complex<R>*] Complex result per element.
+ */
 __global__ void ref_neg(const thrust::complex<R>* a, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = -a[i];
 }
 template <typename R>
-/// @brief Reference conjugate.
+/**
+ * @brief Reference conjugate.
+ * @param[in] a [const thrust::complex<R>*] Operand per element.
+ * @param[out] out [thrust::complex<R>*] Complex result per element.
+ */
 __global__ void ref_conj(const thrust::complex<R>* a, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = thrust::conj(a[i]);
 }
 template <typename R>
-/// @brief Reference multiply by -i: @c (im, -re).
+/**
+ * @brief Reference multiply by -i: @c (im, -re).
+ * @param[in] a [const thrust::complex<R>*] Operand per element.
+ * @param[out] out [thrust::complex<R>*] Complex result per element.
+ */
 __global__ void ref_mi_conjugate(const thrust::complex<R>* a, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = thrust::complex<R>(a[i].imag(), -a[i].real());
 }
 template <typename R>
-/// @brief Reference squared magnitude, written to a real buffer.
+/**
+ * @brief Reference squared magnitude, written to a real buffer.
+ * @param[in] a [const thrust::complex<R>*] Operand per element.
+ * @param[out] out [R*] Real result per element.
+ */
 __global__ void ref_abs2(const thrust::complex<R>* a, R* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = a[i].real() * a[i].real() + a[i].imag() * a[i].imag();
 }
 template <typename R>
-/// @brief Reference magnitude, written to a real buffer.
+/**
+ * @brief Reference magnitude, written to a real buffer.
+ * @param[in] a [const thrust::complex<R>*] Operand per element.
+ * @param[out] out [R*] Real result per element.
+ */
 __global__ void ref_abs(const thrust::complex<R>* a, R* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = thrust::abs(a[i]);
 }
 template <typename R>
-/// @brief Reference argument, written to a real buffer.
+/**
+ * @brief Reference argument, written to a real buffer.
+ * @param[in] a [const thrust::complex<R>*] Operand per element.
+ * @param[out] out [R*] Real result per element.
+ */
 __global__ void ref_arg(const thrust::complex<R>* a, R* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = thrust::arg(a[i]);
 }
 template <typename R>
-/// @brief Reference complex exponential.
+/**
+ * @brief Reference complex exponential.
+ * @param[in] a [const thrust::complex<R>*] Operand per element.
+ * @param[out] out [thrust::complex<R>*] Complex result per element.
+ */
 __global__ void ref_exp(const thrust::complex<R>* a, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = thrust::exp(a[i]);
 }
 template <typename R>
-/// @brief Reference complex square root.
+/**
+ * @brief Reference complex square root.
+ * @param[in] a [const thrust::complex<R>*] Operand per element.
+ * @param[out] out [thrust::complex<R>*] Complex result per element.
+ */
 __global__ void ref_sqrt(const thrust::complex<R>* a, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = thrust::sqrt(a[i]);
 }
 
-/// @brief Reinterprets a float's bits as an unsigned integer.
+/**
+ * @brief Reinterprets a float's bits as an unsigned integer.
+ * @param[in] f [float] Value to reinterpret.
+  * @return [uint32_t] The bit pattern of @p f.
+ */
 static uint32_t f2u(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
-/// @brief Reinterprets a double's bits as an unsigned integer.
+/**
+ * @brief Reinterprets a double's bits as an unsigned integer.
+ * @param[in] d [double] Value to reinterpret.
+  * @return [uint64_t] The bit pattern of @p d.
+ */
 static uint64_t d2u(double d) { uint64_t u; memcpy(&u, &d, 8); return u; }
 
-/// @brief ULP distance between two finite floats, ordered by sign-magnitude.
+/**
+ * @brief ULP distance between two finite floats, ordered by sign-magnitude.
+ * @param[in] x [float] First value.
+ * @param[in] y [float] Second value.
+  * @return [double] Distance in units in the last place; 0 for equal values and 1e9 when exactly one value is non-finite.
+ */
 static double ulp_dist_f32(float x, float y) {
     if (x == y) return 0.0;
     if (std::isnan(x) || std::isnan(y)) return (std::isnan(x) && std::isnan(y)) ? 0.0 : 1e9;
@@ -179,7 +269,12 @@ static double ulp_dist_f32(float x, float y) {
     if (uy & 0x80000000u) uy = -(int64_t)(uy & 0x7FFFFFFFu);
     return (double)std::abs(ux - uy);
 }
-/// @brief ULP distance between two finite doubles.
+/**
+ * @brief ULP distance between two finite doubles.
+ * @param[in] x [double] First value.
+ * @param[in] y [double] Second value.
+  * @return [double] Distance in units in the last place; 0 for equal values and 1e9 when exactly one value is non-finite.
+ */
 static double ulp_dist_f64(double x, double y) {
     if (x == y) return 0.0;
     if (std::isnan(x) || std::isnan(y)) return (std::isnan(x) && std::isnan(y)) ? 0.0 : 1e12;
@@ -246,7 +341,13 @@ static const Op kOps[] = {
 static const int kOpCount = int(sizeof(kOps) / sizeof(kOps[0]));
 
 template <typename R>
-/// @brief Fills edge cases and pseudo-random values, avoiding zero denominators.
+/**
+ * @brief Fills edge cases and pseudo-random values, avoiding zero denominators.
+ * @param[out] a [std::vector<thrust::complex<R>>&] Receives the first complex operand.
+ * @param[out] b [std::vector<thrust::complex<R>>&] Receives the second complex operand; never zero.
+ * @param[out] s [std::vector<R>&] Receives the real operand.
+ * @param[in] n [int] Number of elements.
+ */
 static void genInputs(std::vector<thrust::complex<R>>& a, std::vector<thrust::complex<R>>& b,
                       std::vector<R>& s, int n) {
     a.resize(n);
@@ -289,7 +390,13 @@ static void genInputs(std::vector<thrust::complex<R>>& a, std::vector<thrust::co
             b[i] = thrust::complex<R>(R(0.5), R(0.5));
 }
 
-/// @brief Launches @p fn with the given grid and block, without checking the error.
+/**
+ * @brief Launches @p fn with the given grid and block, without checking the error.
+ * @param[in] fn [const void*] Kernel function pointer.
+ * @param[in] grid [int] Number of blocks.
+ * @param[in] block [int] Threads per block.
+ * @param[in] args [void*[]] Kernel argument pointer array.
+ */
 static void launchKernel(const void* fn, int grid, int block, void* args[]) {
     cudaLaunchKernel(fn, grid, block, args, 0, nullptr);
 }
@@ -297,6 +404,9 @@ static void launchKernel(const void* fn, int grid, int block, void* args[]) {
 template <typename R>
 /**
  * @brief Runs one op on both paths and prints its agreement and timing.
+ * @param[in] op [const Op&] Op pairing the prelude kernel with its reference.
+ * @param[in] n [int] Number of elements.
+ * @param[in] reps [int] Timed repetitions.
  */
 static void runOp(const Op& op, int n, int reps) {
     using C = thrust::complex<R>;
@@ -429,6 +539,9 @@ static void runOp(const Op& op, int n, int reps) {
 
 /**
  * @brief Runs every op row and prints the agreement and timing tables.
+ * @param[in] argc [int] Number of command-line tokens, including the program name.
+ * @param[in,out] argv [char**] Command-line tokens; argv[0] is the program name.
+  * @return [int] Always 0; agreement is reported, not gated.
  * @note The element count is rounded up to the block size, because the kernels index
  * tid.x without a bounds check.
  */

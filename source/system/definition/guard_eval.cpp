@@ -17,21 +17,21 @@ namespace PHOENIX::System {
 namespace {
 
 /**
- * @brief TODO
- * @param[in] doc [const SystemDocument&] TODO
- * @param[in] e [const ExprAst&] TODO
- * @param[in] ctx [const GuardEvalContext&] TODO
- * @param[in] guard_lookup [const std::function<bool( const std::string&, int& )>&] TODO
- * @return [double] TODO
+ * @brief Forward declaration of evalNum(), defined below.
+ * @param[in] doc [const SystemDocument&] System document supplying matrix and envelope declarations.
+ * @param[in] e [const ExprAst&] Expression node to evaluate.
+ * @param[in] ctx [const GuardEvalContext&] Resolvers for parameters, matrix presence and envelope contents.
+ * @param[in] guard_lookup [const std::function<bool( const std::string&, int& )>&] Resolver for already-evaluated guards: writes the guard value and returns true when the name is a guard; may be empty.
+ * @return [double] Numeric value of @p e; booleans are 1 or 0.
  */
 double evalNum( const SystemDocument& doc, const ExprAst& e, const GuardEvalContext& ctx,
                 const std::function<bool( const std::string&, int& )>& guard_lookup );
 
 /**
  * @brief True when `name` is declared with `& envelope`.
- * @param[in] doc [const SystemDocument&] TODO
- * @param[in] name [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] doc [const SystemDocument&] System document supplying matrix and envelope declarations.
+ * @param[in] name [const std::string&] Identifier text.
+ * @return [bool] True when @p name is declared as an envelope matrix.
  */
 bool isEnvelopeSlot( const SystemDocument& doc, const std::string& name ) {
     return doc.isEnvelopeMatrix( name );
@@ -39,9 +39,9 @@ bool isEnvelopeSlot( const SystemDocument& doc, const std::string& name ) {
 
 /**
  * @brief True when `name` names a declared matrix.
- * @param[in] doc [const SystemDocument&] TODO
- * @param[in] name [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] doc [const SystemDocument&] System document supplying matrix and envelope declarations.
+ * @param[in] name [const std::string&] Identifier text.
+ * @return [bool] True when @p name is a declared matrix.
  */
 bool isMatrix( const SystemDocument& doc, const std::string& name ) {
     return doc.findMatrix( name ) >= 0;
@@ -49,9 +49,9 @@ bool isMatrix( const SystemDocument& doc, const std::string& name ) {
 
 /**
  * @brief Asks the context whether the matrix is active; absent resolver counts as false.
- * @param[in] ctx [const GuardEvalContext&] TODO
- * @param[in] name [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] ctx [const GuardEvalContext&] Resolvers for parameters, matrix presence and envelope contents.
+ * @param[in] name [const std::string&] Identifier text.
+ * @return [bool] True when the resolver exists and reports the matrix active.
  */
 bool matrixPresent( const GuardEvalContext& ctx, const std::string& name ) {
     return ctx.matrix_present && ctx.matrix_present( name );
@@ -59,9 +59,9 @@ bool matrixPresent( const GuardEvalContext& ctx, const std::string& name ) {
 
 /**
  * @brief Asks the context whether the envelope has components; absent resolver counts as false.
- * @param[in] ctx [const GuardEvalContext&] TODO
- * @param[in] name [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] ctx [const GuardEvalContext&] Resolvers for parameters, matrix presence and envelope contents.
+ * @param[in] name [const std::string&] Identifier text.
+ * @return [bool] True when the resolver exists and reports the envelope as having components.
  */
 bool envelopeNonempty( const GuardEvalContext& ctx, const std::string& name ) {
     return ctx.envelope_nonempty && ctx.envelope_nonempty( name );
@@ -69,10 +69,10 @@ bool envelopeNonempty( const GuardEvalContext& ctx, const std::string& name ) {
 
 /**
  * @brief Evaluates `x empty`, preferring the envelope view when the name is one.
- * @param[in] doc [const SystemDocument&] TODO
- * @param[in] ctx [const GuardEvalContext&] TODO
- * @param[in] name [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] doc [const SystemDocument&] System document supplying matrix and envelope declarations.
+ * @param[in] ctx [const GuardEvalContext&] Resolvers for parameters, matrix presence and envelope contents.
+ * @param[in] name [const std::string&] Identifier text.
+ * @return [bool] True when the named matrix or envelope is absent or empty; true for an unknown name.
  */
 bool isEmpty( const SystemDocument& doc, const GuardEvalContext& ctx, const std::string& name ) {
     if ( isEnvelopeSlot( doc, name ) ) return !envelopeNonempty( ctx, name );
@@ -84,11 +84,11 @@ bool isEmpty( const SystemDocument& doc, const GuardEvalContext& ctx, const std:
  * @brief Evaluates a bare identifier as a presence test.
  * Probes matrix, then envelope slot, then parameter, then already-evaluated
  * guard; the first resolver that knows the name decides.
- * @param[in] doc [const SystemDocument&] TODO
- * @param[in] ctx [const GuardEvalContext&] TODO
- * @param[in] guard_lookup [const std::function<bool( const std::string&, int& )>&] TODO
- * @param[in] name [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] doc [const SystemDocument&] System document supplying matrix and envelope declarations.
+ * @param[in] ctx [const GuardEvalContext&] Resolvers for parameters, matrix presence and envelope contents.
+ * @param[in] guard_lookup [const std::function<bool( const std::string&, int& )>&] Resolver for already-evaluated guards: writes the guard value and returns true when the name is a guard; may be empty.
+ * @param[in] name [const std::string&] Identifier text.
+ * @return [bool] True when the name resolves to a present matrix, a non-empty envelope, a non-zero parameter or a non-zero guard; false for any other name.
  */
 bool isPresent( const SystemDocument& doc, const GuardEvalContext& ctx,
                 const std::function<bool( const std::string&, int& )>& guard_lookup,
@@ -106,11 +106,11 @@ bool isPresent( const SystemDocument& doc, const GuardEvalContext& ctx,
  * @brief Evaluates an identifier used in numeric position.
  * Unlike the presence test, parameters and guards are probed before the matrix
  * and envelope namespaces, so a declared parameter shadows a same-named matrix.
- * @param[in] doc [const SystemDocument&] TODO
- * @param[in] ctx [const GuardEvalContext&] TODO
- * @param[in] guard_lookup [const std::function<bool( const std::string&, int& )>&] TODO
- * @param[in] name [const std::string&] TODO
- * @return [double] TODO
+ * @param[in] doc [const SystemDocument&] System document supplying matrix and envelope declarations.
+ * @param[in] ctx [const GuardEvalContext&] Resolvers for parameters, matrix presence and envelope contents.
+ * @param[in] guard_lookup [const std::function<bool( const std::string&, int& )>&] Resolver for already-evaluated guards: writes the guard value and returns true when the name is a guard; may be empty.
+ * @param[in] name [const std::string&] Identifier text.
+ * @return [double] Numeric value of the identifier.
  */
 double evalIdentifier( const SystemDocument& doc, const GuardEvalContext& ctx,
                        const std::function<bool( const std::string&, int& )>& guard_lookup,
@@ -128,11 +128,11 @@ double evalIdentifier( const SystemDocument& doc, const GuardEvalContext& ctx,
  * @brief Recursively evaluates one expression node to a double.
  * Booleans are 1/0 throughout. `and` / `or` are not short-circuited: there are no
  * side effects, and a single evaluation path keeps every node kind uniform.
- * @param[in] doc [const SystemDocument&] TODO
- * @param[in] e [const ExprAst&] TODO
- * @param[in] ctx [const GuardEvalContext&] TODO
- * @param[in] guard_lookup [const std::function<bool( const std::string&, int& )>&] TODO
- * @return [double] TODO
+ * @param[in] doc [const SystemDocument&] System document supplying matrix and envelope declarations.
+ * @param[in] e [const ExprAst&] Expression node to evaluate.
+ * @param[in] ctx [const GuardEvalContext&] Resolvers for parameters, matrix presence and envelope contents.
+ * @param[in] guard_lookup [const std::function<bool( const std::string&, int& )>&] Resolver for already-evaluated guards: writes the guard value and returns true when the name is a guard; may be empty.
+ * @return [double] Numeric value of @p e; booleans are 1 or 0.
  */
 double evalNum( const SystemDocument& doc, const ExprAst& e, const GuardEvalContext& ctx,
                 const std::function<bool( const std::string&, int& )>& guard_lookup ) {

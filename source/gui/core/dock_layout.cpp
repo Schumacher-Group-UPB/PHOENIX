@@ -20,7 +20,7 @@ namespace {
  * that gives that window a first-run home, which also covers an imgui.ini saved
  * before it existed. The tree is destroyed first, so the caller must discard any
  * node id it held.
- * @return [ImGuiID] TODO
+ * @return [ImGuiID] Id of the dock node (right of the left column) that panels dock into.
  */
 ImGuiID createDefaultDockspace() {
     ImGuiViewport* vp = ImGui::GetMainViewport();
@@ -75,11 +75,11 @@ void DockLayout::renderDockspaceHost( const char* first_panel_title ) {
 namespace {
 /**
  * @brief Splits @p node in half, alternating axes, until one title is left per leaf.
- * @param[in] node [ImGuiID] TODO
- * @param[in,out] titles [std::vector<std::string>&] TODO
- * @param[in] start [int] TODO
- * @param[in] count [int] TODO
- * @param[in] horiz [bool] TODO
+ * @param[in] node [ImGuiID] Dock node to subdivide.
+ * @param[in,out] titles [std::vector<std::string>&] Window titles to dock; indexed by `start` and not modified.
+ * @param[in] start [int] Index in `titles` of the first window assigned to this node.
+ * @param[in] count [int] Number of windows assigned to this node.
+ * @param[in] horiz [bool] true to split left/right at this level, false to split top/bottom.
  */
 void tileHelper( ImGuiID node, std::vector<std::string>& titles,
                  int start, int count, bool horiz ) {

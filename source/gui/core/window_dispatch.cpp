@@ -29,8 +29,8 @@ namespace {
  * @brief Extracts the tab labels a window reports for itself.
  * The window's own tabBar() calls the same tabs() method, so the screenshot
  * candidate list cannot drift from what is drawn.
- * @param[in] pages [const std::vector<TabPage>&] TODO
- * @return [std::vector<std::string>] TODO
+ * @param[in] pages [const std::vector<TabPage>&] Tab pages reported by a window's tabs() method.
+ * @return [std::vector<std::string>] The page labels, in page order.
  */
 std::vector<std::string> tabLabels( const std::vector<TabPage>& pages ) {
     std::vector<std::string> labels;
@@ -47,11 +47,11 @@ template <typename Panels, typename Render>
  * to the vector (a "new view" context-menu action), which would invalidate a
  * captured reference. Indices stay valid because panels are removed only outside
  * the render loop, in removeClosed().
- * @tparam Panels TODO
- * @tparam Render TODO
- * @param[in,out] table [WindowTable&] TODO
- * @param[in,out] panels [Panels&] TODO
- * @param[in] render [Render&&] TODO
+ * @tparam Panels Container of panel objects exposing `title` and `open` members.
+ * @tparam Render Callable invoked as `render( GuiContext&, size_t panel_index )`.
+ * @param[in,out] table [WindowTable&] Window table that receives the new entries.
+ * @param[in,out] panels [Panels&] Panel vector; entries bind to each panel's `open` flag.
+ * @param[in] render [Render&&] Render callable, copied into every entry.
  */
 void appendPanels( WindowTable& table, Panels& panels, Render&& render ) {
     for ( size_t i = 0; i < panels.size(); i++ ) {

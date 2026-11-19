@@ -43,13 +43,13 @@ class DtScheduleWindow {
      * point, and restores the binding unconditionally after the plot. Triggers left
      * of the cursor are shown greyed: the solver's cursor is monotonic, so they
      * cannot take effect this run.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void render( GuiContext& ctx );
 
    private:
     /**
-     * @brief TODO
+     * @brief Pair of trigger time and timestep.
      */
     using Entry = std::pair<Type::real, Type::real>; ///< (trigger ps, dt ps)
 
@@ -65,7 +65,7 @@ class DtScheduleWindow {
 
     /**
      * @brief (Re)seed edit_ from the live schedule and sort it.
-     * @param[in,out] sys [SystemParameters&] TODO
+     * @param[in,out] sys [SystemParameters&] Parameters whose live schedule seeds the buffer.
      */
     void loadFromSystem( SystemParameters& sys );
 
@@ -74,7 +74,7 @@ class DtScheduleWindow {
      * Uses the Parameters window's apply path: the registry setter under a solver
      * pause (a no-op when no solver runs), a debounced dirty marker so a drag does
      * not recompile per frame, then one timeline event.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the parameters and solver control.
      */
     void commit( GuiContext& ctx );
 };

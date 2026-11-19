@@ -19,7 +19,7 @@ namespace PHOENIX::Gui {
  * place; it never aborts.
  * The logo is decoded on the first call and kept in a function-local static, so every OS window
  * reuses one decode and the pixels stay alive for the process lifetime.
- * @param[in,out] window [sf::WindowBase&] TODO
+ * @param[in,out] window [sf::WindowBase&] Window whose icon is set.
  */
 void applyAppIcon( sf::WindowBase& window );
 

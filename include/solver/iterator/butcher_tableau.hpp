@@ -30,13 +30,13 @@ struct RKTableau {
     std::optional<std::vector<double>> b_hat;   ///< embedded weights (adaptive)
 
     /**
-     * @brief TODO
+     * @brief Number of stages of the tableau.
      * @return [int] the number of stages (the solution-row length).
      */
     int stages() const { return (int)b.size(); }
 
     /**
-     * @brief TODO
+     * @brief Error row of an embedded pair.
      * @return [std::vector<double>] b - b_hat, the adaptive error row (b_hat must be present).
      */
     std::vector<double> errorRow() const {
@@ -47,9 +47,9 @@ struct RKTableau {
     }
 
     /**
-     * @brief TODO
-     * @param[in] v [const std::vector<double>&] TODO
-     * @param[in] n [size_t] TODO
+     * @brief Truncates a coefficient row to its leading entries.
+     * @param[in] v [const std::vector<double>&] Coefficient row to truncate.
+     * @param[in] n [size_t] Number of leading entries to keep; clamped to the row length.
      * @return [std::vector<double>] the first `n` entries of `v`, e.g. the fixed-step row of an embedded pair.
      */
     static std::vector<double> firstN( const std::vector<double>& v, size_t n ) {
@@ -57,7 +57,7 @@ struct RKTableau {
     }
 
     /**
-     * @brief TODO
+     * @brief Renders the tableau as aligned text.
      * @return [std::string] an aligned ASCII rendering of the tableau (the startup banner).
      */
     std::string format() const {

@@ -42,11 +42,11 @@ namespace ImGui {
             Color(0x9256D9), Color(0x9D64E1), Color(0xA873E9), Color(0xB483F0),
         }; ///< Dark palette, in SpectrumPalette field order. Same family order as the light palette, so a field and its dark value always sit on the same row of the two initialisers.
 
-        const SpectrumPalette* Colors = &LightPalette; ///< TODO
+        const SpectrumPalette* Colors = &LightPalette; ///< Palette in effect; set by StyleColorsSpectrum().
 
         /**
          * @brief Switches the active palette and writes every ImGui color slot from it.
-         * @param[in] dark [bool] TODO
+         * @param[in] dark [bool] true selects the dark palette, false the light one.
          */
         void StyleColorsSpectrum(bool dark) {
             Colors = dark ? &DarkPalette : &LightPalette;

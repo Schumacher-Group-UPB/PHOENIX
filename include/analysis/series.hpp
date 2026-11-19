@@ -17,9 +17,9 @@ namespace PHOENIX::Analysis {
 template <typename T>
 /**
  * @brief Trims @p dq from the front down to @p max_size, dropping the oldest first.
- * @tparam T TODO
- * @param[in,out] dq [std::deque<T>&] TODO
- * @param[in] max_size [size_t] TODO
+ * @tparam T Element type of the deque.
+ * @param[in,out] dq [std::deque<T>&] Deque trimmed in place.
+ * @param[in] max_size [size_t] Maximum number of elements to keep.
  */
 void trimFront( std::deque<T>& dq, size_t max_size ) {
     while ( dq.size() > max_size ) dq.pop_front();
@@ -47,8 +47,8 @@ struct ScalarComponents {
 
 /**
  * @brief Decompose a complex sample into its scalar components.
- * @param[in] z [const Type::complex&] TODO
- * @return [ScalarComponents] TODO
+ * @param[in] z [const Type::complex&] Complex sample.
+ * @return [ScalarComponents] abs, re, im and arg of @p z; arg in radians.
  */
 inline ScalarComponents decomposeComplex( const Type::complex& z ) {
     const float re = (float)Math::real( z );
@@ -63,8 +63,8 @@ inline ScalarComponents decomposeComplex( const Type::complex& z ) {
 
 /**
  * @brief Decompose a real sample into its scalar components.
- * @param[in] x [float] TODO
- * @return [ScalarComponents] TODO
+ * @param[in] x [float] Real sample.
+ * @return [ScalarComponents] abs and re equal to @p x, im and arg zero.
  */
 inline ScalarComponents decomposeReal( float x ) {
     ScalarComponents c;
@@ -88,19 +88,19 @@ struct PointSeries {
 
     /**
      * @brief Whether any sample has been recorded.
-     * @return [bool] TODO
+     * @return [bool] True when at least one sample is stored.
      */
     bool hasData() const { return !times.empty(); }
     /**
      * @brief Number of recorded samples.
-     * @return [int] TODO
+     * @return [int] Count of stored samples.
      */
     int  size() const { return (int)times.size(); }
 
     /**
      * @brief Append one decomposed sample at time @p t.
-     * @param[in] t [float] TODO
-     * @param[in] c [const ScalarComponents&] TODO
+     * @param[in] t [float] Sample time (ps).
+     * @param[in] c [const ScalarComponents&] Components appended to the matching value rings.
      */
     void push( float t, const ScalarComponents& c ) {
         times.push_back( t );
@@ -131,11 +131,11 @@ struct PointSeries {
 
     /**
      * @brief Last @p n samples of component @p comp into @p re_out and @p im_out.
-     * @param[in] comp [unsigned] TODO
-     * @param[in] n [int] TODO
-     * @param[in,out] re_out [std::vector<float>&] TODO
-     * @param[in,out] im_out [std::vector<float>&] TODO
-     * @param[in,out] complex_input [bool&] TODO
+     * @param[in] comp [unsigned] Component selector (one SeriesComp bit).
+     * @param[in] n [int] Number of most recent samples wanted; clamped to [1, size()].
+     * @param[out] re_out [std::vector<float>&] Receives the real part (or the selected real component); cleared first.
+     * @param[out] im_out [std::vector<float>&] Receives the imaginary part for @c SER_Z; cleared and left empty otherwise.
+     * @param[out] complex_input [bool&] Set true only for @c SER_Z.
      * @note Abs2 is computed from abs on the fly; on real input only @p re_out is populated.
      * @note An unrecognised component mask falls back to @c SER_ABS.
      */
@@ -164,22 +164,22 @@ struct CutSeries {
 
     /**
      * @brief Whether any frame has been recorded.
-     * @return [bool] TODO
+     * @return [bool] True when at least one frame is stored.
      */
     bool hasData() const { return !times.empty(); }
     /**
      * @brief Number of recorded frames.
-     * @return [int] TODO
+     * @return [int] Count of stored frames.
      */
     int  size() const { return (int)times.size(); }
 
     /**
      * @brief Append one frame's four component slices at time @p t.
-     * @param[in] t [float] TODO
-     * @param[in] abs [std::vector<float>] TODO
-     * @param[in] re [std::vector<float>] TODO
-     * @param[in] im [std::vector<float>] TODO
-     * @param[in] arg [std::vector<float>] TODO
+     * @param[in] t [float] Frame time (ps).
+     * @param[in] abs [std::vector<float>] Slice of |z| along the cut.
+     * @param[in] re [std::vector<float>] Slice of the real part.
+     * @param[in] im [std::vector<float>] Slice of the imaginary part.
+     * @param[in] arg [std::vector<float>] Slice of the phase.
      */
     void push( float t, std::vector<float> abs, std::vector<float> re,
                std::vector<float> im, std::vector<float> arg ) {
@@ -211,9 +211,9 @@ struct CutSeries {
 
     /**
      * @brief Number of frames a window covers, storing its offset into times in @p offset.
-     * @param[in] hist_window [int] TODO
+     * @param[in] hist_window [int] Requested window length in frames; clamped to size().
      * @param[in,out] offset [int*] Receives the index of the first frame in the window.
-     * @return [int] TODO
+     * @return [int] Number of frames in the window, min(@p hist_window, size()).
      */
     int windowFrames( int hist_window, int* offset ) const;
 };

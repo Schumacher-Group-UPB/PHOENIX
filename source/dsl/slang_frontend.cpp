@@ -19,8 +19,8 @@ namespace {
 
 /**
  * @brief True when @p path can be opened for reading.
- * @param[in] path [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] path [const std::string&] File path.
+ * @return [bool] True when the file opens.
  */
 bool fileExists( const std::string& path ) {
     std::ifstream f( path, std::ios::binary );
@@ -29,9 +29,9 @@ bool fileExists( const std::string& path ) {
 
 /**
  * @brief Writes @p text to @p path.
- * @param[in] path [const std::string&] TODO
- * @param[in] text [const std::string&] TODO
- * @throws std::runtime_error TODO
+ * @param[in] path [const std::string&] Destination path, truncated if present.
+ * @param[in] text [const std::string&] Contents to write.
+ * @throws std::runtime_error When the file cannot be opened for writing.
  */
 void writeFile( const std::string& path, const std::string& text ) {
     std::ofstream f( path, std::ios::binary );
@@ -42,8 +42,8 @@ void writeFile( const std::string& path, const std::string& text ) {
 
 /**
  * @brief Reads @p path as text; empty when it cannot be opened.
- * @param[in] path [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] path [const std::string&] File path.
+ * @return [std::string] File contents, or an empty string when unreadable.
  */
 std::string readTextFile( const std::string& path ) {
     std::ifstream f( path, std::ios::binary );
@@ -55,8 +55,8 @@ std::string readTextFile( const std::string& path ) {
 
 /**
  * @brief Reads @p path as bytes; empty when it cannot be opened.
- * @param[in] path [const std::string&] TODO
- * @return [std::vector<std::uint8_t>] TODO
+ * @param[in] path [const std::string&] File path.
+ * @return [std::vector<std::uint8_t>] File bytes, or an empty vector when unreadable.
  */
 std::vector<std::uint8_t> readBinaryFile( const std::string& path ) {
     std::ifstream f( path, std::ios::binary );
@@ -72,9 +72,9 @@ std::vector<std::uint8_t> readBinaryFile( const std::string& path ) {
  * maximum, the latter lets NVRTC prove distinct buffers do not alias and CSE uniform
  * scalar loads. Applied only for the CUDA target, since neither spelling is valid for
  * SPIR-V, and it is a pure function of the emitted source so the cache key stays right.
- * @param[in] cu [std::string] TODO
- * @param[in] kernel [const DslKernel&] TODO
- * @return [std::string] TODO
+ * @param[in] cu [std::string] Generated CUDA translation unit.
+ * @param[in] kernel [const DslKernel&] Kernel supplying the entry name and the PHOENIX_BLOCK_SIZE define.
+ * @return [std::string] CUDA source with the launch bounds and restrict qualifier added where the anchors are found.
  */
 std::string injectCudaCodegenHints( std::string cu, const DslKernel& kernel ) {
     if ( const auto it = kernel.defines.find( "PHOENIX_BLOCK_SIZE" ); it != kernel.defines.end() ) {

@@ -57,19 +57,19 @@ using WindowTable = std::vector<WindowEntry>;
  * timings, which outlive the solver. FFT popouts are listed only while their
  * toggle is on, and pumpAll() docks one back through findWindow()'s null check
  * when it disappears.
- * @param[in,out] ctx [GuiContext&] TODO
+ * @param[in,out] ctx [GuiContext&] GUI context supplying the mode and window state the entries bind to.
  * @param[in] include_other_mode [bool] Also list the mode-exclusive window of the other mode
  *        (Setup while running). Off for frame rendering, which submits exactly one
  *        of Control and Setup; on for the screenshot capture, which materialises
  *        both.
- * @return [WindowTable] TODO
+ * @return [WindowTable] The window entries.
  */
 WindowTable buildWindowTable( GuiContext& ctx, bool include_other_mode = false );
 
 /**
  * @brief Finds the entry carrying @p id, or null when the table has none.
- * @param[in] table [const WindowTable&] TODO
- * @param[in] id [const std::string&] TODO
+ * @param[in] table [const WindowTable&] Table to search.
+ * @param[in] id [const std::string&] Window id to look up.
  * @return [const WindowEntry*] The entry, or nullptr when no entry carries that id.
  */
 const WindowEntry* findWindow( const WindowTable& table, const std::string& id );

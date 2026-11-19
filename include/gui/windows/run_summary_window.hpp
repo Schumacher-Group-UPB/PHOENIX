@@ -35,7 +35,7 @@ struct RunSummaryMatrixRow {
     PHOENIX::Analysis::MatrixStatsFrame  stats;       ///< strided final-frame statistics
 
     std::vector<Type::complex> complex_data; ///< Full final values, kept only when no result panel already shows this matrix. "View" moves them into a new result panel, so the summary does not double the memory while the panel is open.
-    std::vector<Type::real>    real_data; ///< TODO
+    std::vector<Type::real>    real_data; ///< Full final real values, kept under the same condition as complex_data.
 
     int panel_id = 0; ///< Result panel currently showing this matrix, or 0 when none.
 };
@@ -97,7 +97,7 @@ class RunSummaryWindow {
      * CLI summary reads, so they stay frozen once the worker halts. The matrix scan
      * holds the display lock, the same footing as freezePanelsAsResults(), and links
      * a matrix to the panel this stop froze instead of copying its buffer twice.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the parameters, solver control and analysis engine.
      * @param[in] frozen_panels [const std::vector<int>&] panel ids freezePanelsAsResults() just turned into result
      * panels; they belong to this run and are what Dismiss closes.
      * @warning MUST be called at the stop boundary, after finish()/freezePanelsAsResults()
@@ -116,15 +116,15 @@ class RunSummaryWindow {
      * Closing drops the captured run: result panels hold their own copies, so they
      * survive. Dismiss closes exactly the ids recorded for this run, which is why a
      * result kept from an earlier run is never touched.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void render( GuiContext& ctx );
 
    private:
     /**
      * @brief Render one label/value row in the runtime card.
-     * @param[in] label [const char*] TODO
-     * @param[in] value [const std::string&] TODO
+     * @param[in] label [const char*] Row label.
+     * @param[in] value [const std::string&] Row value text.
      * @param[in] tooltip [const char*] Optional hover text for the label; null leaves the row plain.
      */
     void renderRow( const char* label, const std::string& value, const char* tooltip = nullptr );
@@ -133,7 +133,7 @@ class RunSummaryWindow {
      * @brief Draws the filterable per-matrix statistics table.
      * "View" moves the captured values into a new result panel and remembers its id,
      * so the summary owns no second copy while a panel shows the same matrix.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderMatrices( GuiContext& ctx );
 

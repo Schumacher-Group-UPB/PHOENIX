@@ -19,7 +19,7 @@ namespace PHOENIX::Gui {
 struct GuiContext;
 
 constexpr const char* kTimeEvolutionWindowId    = "Time Evolution##tev"; ///< ImGui window ids of the Time Evolution window and its FFT popout. @note Must match the dispatch-table registrations and beginWindow() calls exactly — never rename.
-constexpr const char* kTimeEvolutionFftWindowId = "Time Evolution FFT##tevfft"; ///< TODO
+constexpr const char* kTimeEvolutionFftWindowId = "Time Evolution FFT##tevfft"; ///< ImGui window id of the Time Evolution FFT popout.
 
 /**
  * @brief Time-series of a single pixel across matrices.
@@ -38,61 +38,61 @@ struct TrackedPoint {
     std::uint64_t     engine_version = 0;   ///< store append version last mirrored (copy gating)
 
     unsigned ts_mask  = CompRe; ///< Which components to show in the time-evolution plot / FFT popout, as CompBits masks. CompZ is only meaningful for complex matrices.
-    unsigned fft_mask = CompRe; ///< TODO
+    unsigned fft_mask = CompRe; ///< Components shown in the FFT popout, as CompBits masks.
 
     /**
      * @brief Whether |z| is shown in the time-evolution plot.
-     * @return [bool] TODO
+     * @return [bool] True when the component is selected in the mask.
      */
     bool showAbs()  const { return ( ts_mask  & CompAbs  ) != 0; }
     /**
      * @brief Whether |z|² is shown in the time-evolution plot.
-     * @return [bool] TODO
+     * @return [bool] True when the component is selected in the mask.
      */
     bool showAbs2() const { return ( ts_mask  & CompAbs2 ) != 0; }
     /**
      * @brief Whether Re is shown in the time-evolution plot.
-     * @return [bool] TODO
+     * @return [bool] True when the component is selected in the mask.
      */
     bool showRe()   const { return ( ts_mask  & CompRe   ) != 0; }
     /**
      * @brief Whether Im is shown in the time-evolution plot.
-     * @return [bool] TODO
+     * @return [bool] True when the component is selected in the mask.
      */
     bool showIm()   const { return ( ts_mask  & CompIm   ) != 0; }
     /**
      * @brief Whether arg is shown in the time-evolution plot.
-     * @return [bool] TODO
+     * @return [bool] True when the component is selected in the mask.
      */
     bool showArg()  const { return ( ts_mask  & CompArg  ) != 0; }
     /**
      * @brief Whether |z| is shown in the FFT popout.
-     * @return [bool] TODO
+     * @return [bool] True when the component is selected in the mask.
      */
     bool fftShowAbs()  const { return ( fft_mask & CompAbs  ) != 0; }
     /**
      * @brief Whether |z|² is shown in the FFT popout.
-     * @return [bool] TODO
+     * @return [bool] True when the component is selected in the mask.
      */
     bool fftShowAbs2() const { return ( fft_mask & CompAbs2 ) != 0; }
     /**
      * @brief Whether the complex (CompZ) component is shown in the FFT popout.
-     * @return [bool] TODO
+     * @return [bool] True when the component is selected in the mask.
      */
     bool fftShowZ()    const { return ( fft_mask & CompZ    ) != 0; }
     /**
      * @brief Whether Re is shown in the FFT popout.
-     * @return [bool] TODO
+     * @return [bool] True when the component is selected in the mask.
      */
     bool fftShowRe()   const { return ( fft_mask & CompRe   ) != 0; }
     /**
      * @brief Whether Im is shown in the FFT popout.
-     * @return [bool] TODO
+     * @return [bool] True when the component is selected in the mask.
      */
     bool fftShowIm()   const { return ( fft_mask & CompIm   ) != 0; }
     /**
      * @brief Whether arg is shown in the FFT popout.
-     * @return [bool] TODO
+     * @return [bool] True when the component is selected in the mask.
      */
     bool fftShowArg()  const { return ( fft_mask & CompArg  ) != 0; }
 
@@ -160,7 +160,7 @@ class TrackedPointSeries {
      * when the solver is publishing, the frame is skipped rather than blocked. The
      * store copy is gated on its append version so an unchanged history is not
      * recopied every frame.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the analysis engine and display lock.
      */
     void sample( GuiContext& ctx );
 
@@ -170,7 +170,7 @@ class TrackedPointSeries {
      * Trimming here only shrinks the series already mirrored in the window, so the
      * cap is also pushed to the store — which keeps its own retention — under the
      * display lock, to avoid mutating it while it is being sampled.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the analysis engine and display lock.
      * @param[in] new_max [int] Requested depth; clamped to at least 10 samples.
      */
     void setMaxHist( GuiContext& ctx, int new_max );

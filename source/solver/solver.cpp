@@ -273,7 +273,7 @@ namespace {
  * batch-start t once and every folded step would see the same value. The built-in systems do not
  * use t (their envelopes are host-evaluated), so this is normally false and a custom system that
  * does use it simply stays un-batched.
- * @return [bool] TODO
+ * @return [bool] `true` when any kernel block references `t`.
  */
 bool documentReferencesTime() {
     const System::SystemDocument& doc = System::activeDocument();

@@ -19,12 +19,12 @@ namespace PHOENIX::Compute::Host {
  * `sigma_x` / `sigma_y` are in pixel units and the kernel half-width is
  * `ceil(3*sigma)`. Borders clamp to the edge pixel, which is the zero-flux
  * boundary this convolution uses.
- * @param[in] src [const std::vector<Type::real>&] TODO
- * @param[in,out] dst [std::vector<Type::real>&] TODO
- * @param[in] N_c [size_t] TODO
- * @param[in] N_r [size_t] TODO
- * @param[in] sigma_x [Type::real] TODO
- * @param[in] sigma_y [Type::real] TODO
+ * @param[in] src [const std::vector<Type::real>&] Source channel, `N_c * N_r` values, row-major.
+ * @param[in,out] dst [std::vector<Type::real>&] Receives the convolved channel; must hold `N_c * N_r` values.
+ * @param[in] N_c [size_t] Number of columns (fast dimension).
+ * @param[in] N_r [size_t] Number of rows.
+ * @param[in] sigma_x [Type::real] Gaussian width along x in pixels.
+ * @param[in] sigma_y [Type::real] Gaussian width along y in pixels.
  */
 static void gaussianConvolve2D( const std::vector<Type::real>& src,
                                 std::vector<Type::real>&       dst,
@@ -77,8 +77,8 @@ static void gaussianConvolve2D( const std::vector<Type::real>& src,
 /**
  * @brief Root-mean-square of a buffer, or 1 for an all-zero buffer.
  * Returning 1 rather than 0 keeps the caller's `amplitude / rms` rescale finite.
- * @param[in] v [const std::vector<Type::real>&] TODO
- * @return [Type::real] TODO
+ * @param[in] v [const std::vector<Type::real>&] Buffer to measure; must be non-empty.
+ * @return [Type::real] RMS of `v`, or 1 when it is zero.
  */
 static Type::real computeRMS( const std::vector<Type::real>& v ) {
     const Type::real mean_sq = std::transform_reduce(
@@ -92,11 +92,11 @@ static Type::real computeRMS( const std::vector<Type::real>& v ) {
  * @brief Adds white complex noise to `buf`.
  * The counter is the element index and the key is the seed, so a given seed and
  * length reproduces the same field.
- * @param[in,out] buf [Type::complex*] TODO
- * @param[in] N [size_t] TODO
- * @param[in] amp [Type::real] TODO
- * @param[in] seed [Type::uint32] TODO
- * @param[in] gaussian [bool] TODO
+ * @param[in,out] buf [Type::complex*] Buffer the noise is added to.
+ * @param[in] N [size_t] Number of elements in `buf`.
+ * @param[in] amp [Type::real] Noise amplitude: half-width for uniform noise, standard deviation for Gaussian.
+ * @param[in] seed [Type::uint32] Philox key.
+ * @param[in] gaussian [bool] `true` for Gaussian noise, `false` for uniform noise in `[-amp, amp]`.
  */
 static void whiteComplex( Type::complex* buf, size_t N, Type::real amp, Type::uint32 seed, bool gaussian ) {
     for ( size_t i = 0; i < N; ++i ) {
@@ -120,11 +120,11 @@ static void whiteComplex( Type::complex* buf, size_t N, Type::real amp, Type::ui
 
 /**
  * @brief Adds white real noise to `buf`.
- * @param[in,out] buf [Type::real*] TODO
- * @param[in] N [size_t] TODO
- * @param[in] amp [Type::real] TODO
- * @param[in] seed [Type::uint32] TODO
- * @param[in] gaussian [bool] TODO
+ * @param[in,out] buf [Type::real*] Buffer the noise is added to.
+ * @param[in] N [size_t] Number of elements in `buf`.
+ * @param[in] amp [Type::real] Noise amplitude: half-width for uniform noise, standard deviation for Gaussian.
+ * @param[in] seed [Type::uint32] Philox key.
+ * @param[in] gaussian [bool] `true` for Gaussian noise, `false` for uniform noise in `[-amp, amp]`.
  */
 static void whiteReal( Type::real* buf, size_t N, Type::real amp, Type::uint32 seed, bool gaussian ) {
     for ( size_t i = 0; i < N; ++i ) {

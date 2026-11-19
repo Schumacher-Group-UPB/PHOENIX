@@ -39,8 +39,8 @@ namespace {
 
 /**
  * @brief Compact scientific/engineering formatter for matrix statistics.
- * @param[in] v [double] TODO
- * @return [std::string] TODO
+ * @param[in] v [double] Value to format.
+ * @return [std::string] The value with four significant digits.
  */
 std::string fmtSci( double v ) {
     char buf[32];
@@ -50,8 +50,8 @@ std::string fmtSci( double v ) {
 
 /**
  * @brief A simulation time in ps, auto-scaled to fs/ps/ns/us/ms/s.
- * @param[in] ps [double] TODO
- * @return [std::string] TODO
+ * @param[in] ps [double] Time in picoseconds.
+ * @return [std::string] The value in the largest unit giving a magnitude of at least 1, with four significant digits; fs below 1 ps.
  */
 std::string fmtSimTime( double ps ) {
     const double a = std::fabs( ps );
@@ -70,8 +70,8 @@ std::string fmtSimTime( double ps ) {
 
 /**
  * @brief A wall-clock duration in seconds, auto-scaled.
- * @param[in] s [double] TODO
- * @return [std::string] TODO
+ * @param[in] s [double] Duration in seconds.
+ * @return [std::string] `Xm Y.Ys` from one minute, `X.XX s`, `X.XX ms` or `X.X us` below.
  */
 std::string fmtWall( double s ) {
     char buf[64];
@@ -88,9 +88,9 @@ std::string fmtWall( double s ) {
 
 /**
  * @brief "a .. b" range formatter.
- * @param[in] lo [double] TODO
- * @param[in] hi [double] TODO
- * @return [std::string] TODO
+ * @param[in] lo [double] Range start.
+ * @param[in] hi [double] Range end.
+ * @return [std::string] The text `lo .. hi`, each end formatted by fmtSci().
  */
 std::string fmtRange( double lo, double hi ) {
     return fmtSci( lo ) + " .. " + fmtSci( hi );

@@ -137,9 +137,9 @@ namespace {
  * @brief Evaluates one temporal component at @p tk.
  * Uses the same analytic functions as Envelope::updateTemporal so the plot cannot
  * disagree with the solver; a constant component contributes a flat 1+0i.
- * @param[in] t [const TemporalComponentEdit&] TODO
- * @param[in] tk [float] TODO
- * @return [Type::complex] TODO
+ * @param[in] t [const TemporalComponentEdit&] Temporal component to evaluate.
+ * @param[in] tk [float] Time at which to evaluate it.
+ * @return [Type::complex] Complex component value at `tk`.
  */
 Type::complex temporalValueAt( const TemporalComponentEdit& t, float tk ) {
     switch ( t.type_idx ) {
@@ -152,9 +152,9 @@ Type::complex temporalValueAt( const TemporalComponentEdit& t, float tk ) {
 
 /**
  * @brief Sums a layer's temporal components at @p tk, which is its amplitude in the host evaluation.
- * @param[in] comp [const SpatialComponentEdit&] TODO
- * @param[in] tk [float] TODO
- * @return [Type::complex] TODO
+ * @param[in] comp [const SpatialComponentEdit&] Spatial component whose temporal list is summed.
+ * @param[in] tk [float] Time at which to evaluate.
+ * @return [Type::complex] Sum of the component's temporal values at `tk`; zero when it has none.
  */
 Type::complex componentTemporalValueAt( const SpatialComponentEdit& comp, float tk ) {
     Type::complex acc{ 0.0, 0.0 };

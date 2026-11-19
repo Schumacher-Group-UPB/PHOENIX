@@ -19,8 +19,8 @@ namespace PHOENIX::BenchmarkExport {
 
 /**
  * @brief Quotes a CSV field when it contains a separator, quote or newline.
- * @param[in] s [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] s [const std::string&] Raw field text.
+ * @return [std::string] The field unchanged, or wrapped in double quotes with embedded quotes doubled.
  */
 inline std::string csvEscape( const std::string& s ) {
     if ( s.find( ',' ) == std::string::npos && s.find( '"' ) == std::string::npos &&
@@ -58,7 +58,7 @@ struct KernelStats {
 
     /**
      * @brief Compulsory bytes moved by one call (read + write).
-     * @return [std::uint64_t] TODO
+     * @return [std::uint64_t] Sum of read_bytes and write_bytes; 0 when the cost is unknown.
      */
     std::uint64_t bytes() const { return read_bytes + write_bytes; }
 
@@ -73,7 +73,7 @@ struct KernelStats {
 
     /**
      * @brief Total float ops for one call: static per-thread count times threads run.
-     * @return [double] TODO
+     * @return [double] Floating-point operations per call; 0 when the cost is unknown.
      */
     double flopsPerCall() const {
         return double( fp_ops ) * double( elements );
@@ -81,7 +81,7 @@ struct KernelStats {
 
     /**
      * @brief Arithmetic intensity in ops per byte — the x axis of a roofline plot.
-     * @return [double] TODO
+     * @return [double] flopsPerCall() divided by bytes(); 0 when bytes() is 0.
      */
     double intensity() const {
         return bytes() > 0 ? flopsPerCall() / double( bytes() ) : 0.0;
@@ -89,7 +89,7 @@ struct KernelStats {
 
     /**
      * @brief Achieved compute rate in GFLOP/s — the y axis of a roofline plot.
-     * @return [double] TODO
+     * @return [double] flopsPerCall() over the mean call time; 0 when mean_us is 0.
      */
     double achievedGFlops() const {
         return mean_us > 0.0 ? flopsPerCall() / ( mean_us * 1e-6 ) / 1.0e9 : 0.0;
@@ -149,8 +149,8 @@ struct AggregateOptions {
  * @brief Collect run metadata from the solver system + compile-time macros.
  * A driver that steps the solver without the wall timer falls back to the total
  * runtime and replaces the rate with its own per-step measurement.
- * @param[in] system [const SystemParameters&] TODO
- * @return [Metadata] TODO
+ * @param[in] system [const SystemParameters&] Run configuration supplying precision, iterator, grid size, iteration count, backend and device.
+ * @return [Metadata] Metadata with every field filled from @p system, the timing store and the compile-time macros.
  */
 Metadata collectMetadata( const SystemParameters& system );
 

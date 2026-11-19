@@ -69,13 +69,13 @@ class FileHandler {
     FileHandler();
     /**
      * @brief Default-constructs and then applies the argv output settings.
-     * @param[in] argc [int] TODO
-     * @param[in,out] argv [char**] TODO
+     * @param[in] argc [int] Number of command-line arguments.
+     * @param[in,out] argv [char**] Command-line arguments scanned for the output options.
      */
     FileHandler( int argc, char** argv );
     /**
-     * @brief Default-constructs and then applies the argv output settings.
-     * @param[in,out] other [FileHandler&] TODO
+     * @brief Copy construction is deleted; a FileHandler owns worker threads and open streams.
+     * @param[in,out] other [FileHandler&] Object that would be copied; copying is deleted.
      */
     FileHandler( FileHandler& other ) = delete; ///< Non-copyable.
     /**
@@ -102,11 +102,11 @@ class FileHandler {
         }
         /**
          * @brief Constructor from geometry and time; oscillator fields zero.
-         * @param[in] L_x [Type::real] TODO
-         * @param[in] L_y [Type::real] TODO
-         * @param[in] dx [Type::real] TODO
-         * @param[in] dy [Type::real] TODO
-         * @param[in] t [Type::real] TODO
+         * @param[in] L_x [Type::real] System size in x [mum].
+         * @param[in] L_y [Type::real] System size in y [mum].
+         * @param[in] dx [Type::real] Grid spacing in x [mum].
+         * @param[in] dy [Type::real] Grid spacing in y [mum].
+         * @param[in] t [Type::real] Simulation time [ps].
          */
         Header( Type::real L_x, Type::real L_y, Type::real dx, Type::real dy, Type::real t ) : Header() {
             this->L_x = L_x;
@@ -120,14 +120,14 @@ class FileHandler {
         }
         /**
          * @brief Constructor from geometry, time and oscillator parameters.
-         * @param[in] L_x [Type::real] TODO
-         * @param[in] L_y [Type::real] TODO
-         * @param[in] dx [Type::real] TODO
-         * @param[in] dy [Type::real] TODO
-         * @param[in] t [Type::real] TODO
-         * @param[in] t0 [Type::real] TODO
-         * @param[in] freq [Type::real] TODO
-         * @param[in] sigma [Type::real] TODO
+         * @param[in] L_x [Type::real] System size in x [mum].
+         * @param[in] L_y [Type::real] System size in y [mum].
+         * @param[in] dx [Type::real] Grid spacing in x [mum].
+         * @param[in] dy [Type::real] Grid spacing in y [mum].
+         * @param[in] t [Type::real] Simulation time [ps].
+         * @param[in] t0 [Type::real] Oscillator centre time [ps].
+         * @param[in] freq [Type::real] Oscillator frequency [1/ps].
+         * @param[in] sigma [Type::real] Oscillator width [ps].
          */
         Header( Type::real L_x, Type::real L_y, Type::real dx, Type::real dy, Type::real t, Type::real t0, Type::real freq, Type::real sigma ) : Header() {
             this->L_x = L_x;
@@ -142,9 +142,9 @@ class FileHandler {
 
         /**
          * @brief Write the header in its on-disk text form.
-         * @param[in,out] os [std::ostream&] TODO
-         * @param[in] header [const Header&] TODO
-         * @return [std::ostream&] TODO
+         * @param[in,out] os [std::ostream&] Destination stream.
+         * @param[in] header [const Header&] Header to write above the matrix data.
+         * @return [std::ostream&] The stream @p os.
          */
         friend std::ostream& operator<<( std::ostream& os, const Header& header ) {
             os << "LX " << header.L_x << " LY " << header.L_y << " DX " << header.dx << " DY " << header.dy << " TIME " << header.t;
@@ -156,7 +156,7 @@ class FileHandler {
 
     /**
      * @brief One queued asynchronous matrix write.
-     * @tparam T TODO
+     * @tparam T Element type of the queued matrix, Type::complex or Type::real.
      */
     template <typename T>
     struct QueueItem {
@@ -171,15 +171,15 @@ class FileHandler {
 
     /**
      * @brief Resolve an output path for `name` + `filetype`.
-     * @param[in] name [const std::string&] TODO
-     * @param[in] filetype [const std::string&] TODO
-     * @return [std::string] TODO
+     * @param[in] name [const std::string&] Output name without extension.
+     * @param[in] filetype [const std::string&] File extension without the dot, e.g. "txt", "npy" or "ash".
+     * @return [std::string] Path of the form `<outputPath>[<name>_]<name>.<filetype>`.
      */
     std::string toPath( const std::string& name, const std::string& filetype );
 
     /**
      * @brief Directory the history-matrix output lands in (see filehandler.cpp).
-     * @return [std::string] TODO
+     * @return [std::string] `<outputPath>matrices/<batch>` without a trailing separator.
      */
     std::string historyOutputDir() const;
 
@@ -187,22 +187,22 @@ class FileHandler {
      * @brief Resolves the batch folder once, for the first free `batch_NNN`.
      * A candidate is taken when its directory is missing, empty or unreadable, so a
      * rerun into an existing workspace never shares a folder with older frames.
-     * @return [std::string] TODO
+     * @return [std::string] Batch folder name, e.g. `batch_000`.
      * @note Resolved lazily by scanning `<outputPath>/matrices/` for the next free index, so
      * a rerun into an existing workspace never mixes two geometries or cadences.
      */
     std::string matricesBatch() const;
     /**
      * @brief Force the batch folder name (validated to a single path component).
-     * @param[in] name [const std::string&] TODO
-     * @throws std::runtime_error TODO
+     * @param[in] name [const std::string&] Batch folder name; a single path component.
+     * @throws std::runtime_error when @p name is empty, `.`, `..` or contains a path separator.
      */
     void setMatricesBatch( const std::string& name );
     /**
      * @brief Absolute matrix output directory for @p sub.
      * @param[in] sub [const std::string&] "series" for `--output interval`, "history" for history frames; created on
      * demand by the write path.
-     * @return [std::string] TODO
+     * @return [std::string] Absolute directory path.
      */
     std::string matricesOutputDir( const std::string& sub = "history" ) const;
 
@@ -210,8 +210,8 @@ class FileHandler {
      * @brief The same path RELATIVE to outputPath, for the file writer's prefix argument.
      * History frames sit directly in the batch folder so a reader only looks one
      * level down; the periodic full-matrix series gets its own `series/` child.
-     * @param[in] sub [const std::string&] TODO
-     * @return [std::string] TODO
+     * @param[in] sub [const std::string&] "series" or "history", as for matricesOutputDir().
+     * @return [std::string] Path relative to outputPath.
      */
     std::string matricesOutputPrefix( const std::string& sub = "history" ) const;
 
@@ -220,16 +220,16 @@ class FileHandler {
      * `<outputPath>/{screenshots,plots,csv}/`.
      * `create_directories` with an error_code is idempotent and non-throwing, so no
      * folder exists until an export asks for it.
-     * @param[in] kind [ExportKind] TODO
+     * @param[in] kind [ExportKind] Export category selecting the sub-folder.
      * @return [std::string] The path without a trailing separator; callers append "/" + filename.
      */
     std::string exportDir( ExportKind kind ) const;
 
     /**
      * @brief Open (creating if needed) the output stream for @p name and @p filetype.
-     * @param[in] name [const std::string&] TODO
-     * @param[in] filetype [const std::string&] TODO
-     * @return [std::ofstream&] TODO
+     * @param[in] name [const std::string&] Output name without extension.
+     * @param[in] filetype [const std::string&] File extension without the dot, e.g. "txt", "npy" or "ash".
+     * @return [std::ofstream&] Stream for the file; stays valid for the life of the FileHandler.
      * @note For single-threaded callers; the asynchronous matrix writers go through
      * outputFile() instead so they can hold the per-name lock across their own write.
      */
@@ -237,9 +237,9 @@ class FileHandler {
 
     /**
      * @brief Open (creating if needed) the entry for @p name and @p filetype.
-     * @param[in] name [const std::string&] TODO
-     * @param[in] filetype [const std::string&] TODO
-     * @return [OutputFile&] TODO
+     * @param[in] name [const std::string&] Output name without extension.
+     * @param[in] filetype [const std::string&] File extension without the dot, e.g. "txt", "npy" or "ash".
+     * @return [OutputFile&] Entry holding the stream and its mutex.
      * @note Safe from any thread; the returned reference stays valid. A caller that writes
      * must hold `entry.mutex` for the whole write, because the write closes the stream.
      */
@@ -247,7 +247,7 @@ class FileHandler {
 
     /**
      * @brief True when any matrix/table write failed (open, write or close).
-     * @return [bool] TODO
+     * @return [bool] true when a write failed.
      */
     bool hadWriteError() const {
         return writeFailed_.load( std::memory_order_relaxed );
@@ -255,21 +255,21 @@ class FileHandler {
 
     /**
      * @brief Copy of the first write failure's message, or an empty string.
-     * @return [std::string] TODO
+     * @return [std::string] `<name>: <reason>` of the first failure, or empty.
      */
     std::string firstWriteError() const;
 
     /**
      * @brief Reads a matrix file into @p buffer as complex values.
-     * @param[in] filepath [const std::string&] TODO
-     * @param[in,out] buffer [Type::complex*] TODO
+     * @param[in] filepath [const std::string&] Path of the matrix file to read.
+     * @param[in,out] buffer [Type::complex*] Receives N_c * N_r values; the caller sizes it to the expected grid.
      * @return [bool] false, after a warning, when the file cannot be read.
      */
     bool loadMatrixFromFile( const std::string& filepath, Type::complex* buffer ) const;
     /**
      * @brief Reads a matrix file into @p buffer as real values.
-     * @param[in] filepath [const std::string&] TODO
-     * @param[in,out] buffer [Type::real*] TODO
+     * @param[in] filepath [const std::string&] Path of the matrix file to read.
+     * @param[in,out] buffer [Type::real*] Receives N_c * N_r values; the caller sizes it to the expected grid.
      * @return [bool] false, after a warning, when the file cannot be read.
      */
     bool loadMatrixFromFile( const std::string& filepath, Type::real* buffer ) const;
@@ -282,15 +282,15 @@ class FileHandler {
         std::vector<Type::complex> data;       ///< Loaded complex values.
         /**
          * @brief Size of the payload in bytes.
-         * @return [std::size_t] TODO
+         * @return [std::size_t] Payload size in bytes.
          */
         std::size_t                bytes() const { return data.size() * sizeof( Type::complex ); }
     };
 
     /**
      * @brief Kick off (or join) a load of @p path without blocking.
-     * @param[in] path [const std::string&] TODO
-     * @param[in] expected_elements [std::size_t] TODO
+     * @param[in] path [const std::string&] File path.
+     * @param[in] expected_elements [std::size_t] Number of matrix elements (N_c * N_r) the file must contain.
      * @return [std::shared_future<std::shared_ptr<const LoadResult>>] A shared future, so several callers asking for the same path share the work; a
      * cached result returns a ready future.
      * @note The reads run on a small pool of their own, not on the write workers: a UI read
@@ -303,8 +303,8 @@ class FileHandler {
 
     /**
      * @brief Queues a load for every path that is neither cached nor in flight.
-     * @param[in] paths [const std::vector<std::string>&] TODO
-     * @param[in] expected_elements [std::size_t] TODO
+     * @param[in] paths [const std::vector<std::string>&] Matrix file paths.
+     * @param[in] expected_elements [std::size_t] Number of matrix elements (N_c * N_r) the file must contain.
      */
     void prefetchMatrices( const std::vector<std::string>& paths, std::size_t expected_elements ) const;
 
@@ -318,23 +318,23 @@ class FileHandler {
 
     /**
      * @brief Current cache footprint, for a UI readout.
-     * @return [std::size_t] TODO
+     * @return [std::size_t] Bytes currently cached.
      */
     std::size_t matrixCacheBytes() const;
     /**
      * @brief Configured cache budget, for a UI readout.
-     * @return [std::size_t] TODO
+     * @return [std::size_t] Budget in bytes.
      */
     std::size_t matrixCacheLimit() const;
     /**
      * @brief Sets the cache budget and evicts down to it immediately.
-     * @param[in] bytes [std::size_t] TODO
+     * @param[in] bytes [std::size_t] Cache budget in bytes.
      */
     void        setMatrixCacheLimit( std::size_t bytes ) const;
 
     /**
      * @brief Read-pool thread count (default 2).
-     * @return [std::size_t] TODO
+     * @return [std::size_t] Number of read-pool threads.
      * @note Only matters before the pool spawns; it starts lazily on the first request and
      * the count is then fixed for the FileHandler's life.
      */
@@ -343,7 +343,7 @@ class FileHandler {
      * @brief Sets the read-pool size, clamped to 1..32.
      * The clamp is race-free: the count is only read by ensureReadThreads() before
      * the pool is spawned.
-     * @param[in] n [std::size_t] TODO
+     * @param[in] n [std::size_t] Requested thread count.
      */
     void        setReadThreadCount( std::size_t n ) const;
 
@@ -352,56 +352,56 @@ class FileHandler {
      * A binary container is copied straight from the buffer only when the region
      * spans whole rows at stride 1; otherwise the selected values are compacted
      * first. A negative @p precision falls back to fileout_precision.
-     * @param[in] buffer [const Type::complex*] TODO
-     * @param[in] col_start [Type::uint32] TODO
-     * @param[in] col_stop [Type::uint32] TODO
-     * @param[in] row_start [Type::uint32] TODO
-     * @param[in] row_stop [Type::uint32] TODO
-     * @param[in] N_c [const Type::uint32] TODO
-     * @param[in] N_r [const Type::uint32] TODO
+     * @param[in] buffer [const Type::complex*] Row-major matrix of N_c * N_r values.
+     * @param[in] col_start [Type::uint32] First column of the region (inclusive).
+     * @param[in] col_stop [Type::uint32] End column of the region (exclusive).
+     * @param[in] row_start [Type::uint32] First row of the region (inclusive).
+     * @param[in] row_stop [Type::uint32] End row of the region (exclusive).
+     * @param[in] N_c [const Type::uint32] Number of columns of the full matrix, which is the row stride of the buffer.
+     * @param[in] N_r [const Type::uint32] Number of rows of the full matrix.
      * @param[in] increment [Type::uint32] Subsampling stride within the region.
-     * @param[in] header [const Header&] TODO
-     * @param[in,out] out [std::ofstream&] TODO
-     * @param[in] name [const std::string&] TODO
-     * @param[in] format [const std::string&] TODO
-     * @param[in] precision [int] TODO
+     * @param[in] header [const Header&] Header to write above the matrix data.
+     * @param[in,out] out [std::ofstream&] Open output stream; the call closes it.
+     * @param[in] name [const std::string&] Name used in failure messages.
+     * @param[in] format [const std::string&] Container format token ("txt", "npy" or "ash"); empty selects the global output filetype.
+     * @param[in] precision [int] Significant digits for text output; negative selects the global precision.
      */
     void outputMatrixToFile( const Type::complex* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, std::ofstream& out, const std::string& name, const std::string& format = std::string(), int precision = -1 );
     /**
      * @brief Writes a complex sub-region to a named file under its per-name lock.
      * The lock spans the write and the reopen: the write closes the stream, so a
      * second writer with the same name would otherwise be handed a closed stream.
-     * @param[in] buffer [const Type::complex*] TODO
-     * @param[in] col_start [Type::uint32] TODO
-     * @param[in] col_stop [Type::uint32] TODO
-     * @param[in] row_start [Type::uint32] TODO
-     * @param[in] row_stop [Type::uint32] TODO
-     * @param[in] N_c [const Type::uint32] TODO
-     * @param[in] N_r [const Type::uint32] TODO
-     * @param[in] increment [Type::uint32] TODO
-     * @param[in] header [const Header&] TODO
-     * @param[in] out [const std::string&] TODO
-     * @param[in] format [const std::string&] TODO
-     * @param[in] precision [int] TODO
+     * @param[in] buffer [const Type::complex*] Row-major matrix of N_c * N_r values.
+     * @param[in] col_start [Type::uint32] First column of the region (inclusive).
+     * @param[in] col_stop [Type::uint32] End column of the region (exclusive).
+     * @param[in] row_start [Type::uint32] First row of the region (inclusive).
+     * @param[in] row_stop [Type::uint32] End row of the region (exclusive).
+     * @param[in] N_c [const Type::uint32] Number of columns of the full matrix, which is the row stride of the buffer.
+     * @param[in] N_r [const Type::uint32] Number of rows of the full matrix.
+     * @param[in] increment [Type::uint32] Subsampling stride within the region.
+     * @param[in] header [const Header&] Header to write above the matrix data.
+     * @param[in] out [const std::string&] Output name without extension; resolved through toPath().
+     * @param[in] format [const std::string&] Container format token ("txt", "npy" or "ash"); empty selects the global output filetype.
+     * @param[in] precision [int] Significant digits for text output; negative selects the global precision.
      */
     void outputMatrixToFile( const Type::complex* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out, const std::string& format = std::string(), int precision = -1 );
     /**
      * @brief Write a full complex matrix to a named file.
-     * @param[in] buffer [const Type::complex*] TODO
-     * @param[in] N_c [const Type::uint32] TODO
-     * @param[in] N_r [const Type::uint32] TODO
-     * @param[in] header [const Header&] TODO
-     * @param[in] out [const std::string&] TODO
+     * @param[in] buffer [const Type::complex*] Row-major matrix of N_c * N_r values.
+     * @param[in] N_c [const Type::uint32] Number of columns of the full matrix, which is the row stride of the buffer.
+     * @param[in] N_r [const Type::uint32] Number of rows of the full matrix.
+     * @param[in] header [const Header&] Header to write above the matrix data.
+     * @param[in] out [const std::string&] Output name without extension; resolved through toPath().
      */
     void outputMatrixToFile( const Type::complex* buffer, const Type::uint32 N_c, const Type::uint32 N_r, const Header& header, const std::string& out );
     /**
      * @brief Write a full complex matrix to an open stream.
-     * @param[in] buffer [const Type::complex*] TODO
-     * @param[in] N_c [const Type::uint32] TODO
-     * @param[in] N_r [const Type::uint32] TODO
-     * @param[in] header [const Header&] TODO
-     * @param[in,out] out [std::ofstream&] TODO
-     * @param[in] name [const std::string&] TODO
+     * @param[in] buffer [const Type::complex*] Row-major matrix of N_c * N_r values.
+     * @param[in] N_c [const Type::uint32] Number of columns of the full matrix, which is the row stride of the buffer.
+     * @param[in] N_r [const Type::uint32] Number of rows of the full matrix.
+     * @param[in] header [const Header&] Header to write above the matrix data.
+     * @param[in,out] out [std::ofstream&] Open output stream; the call closes it.
+     * @param[in] name [const std::string&] Name used in failure messages.
      */
     void outputMatrixToFile( const Type::complex* buffer, const Type::uint32 N_c, const Type::uint32 N_r, const Header& header, std::ofstream& out, const std::string& name );
 
@@ -410,73 +410,73 @@ class FileHandler {
      * A binary container is copied straight from the buffer only when the region
      * spans whole rows at stride 1; otherwise the selected values are compacted
      * first. A negative @p precision falls back to fileout_precision.
-     * @param[in] buffer [const Type::real*] TODO
-     * @param[in] col_start [Type::uint32] TODO
-     * @param[in] col_stop [Type::uint32] TODO
-     * @param[in] row_start [Type::uint32] TODO
-     * @param[in] row_stop [Type::uint32] TODO
-     * @param[in] N_c [const Type::uint32] TODO
-     * @param[in] N_r [const Type::uint32] TODO
+     * @param[in] buffer [const Type::real*] Row-major matrix of N_c * N_r values.
+     * @param[in] col_start [Type::uint32] First column of the region (inclusive).
+     * @param[in] col_stop [Type::uint32] End column of the region (exclusive).
+     * @param[in] row_start [Type::uint32] First row of the region (inclusive).
+     * @param[in] row_stop [Type::uint32] End row of the region (exclusive).
+     * @param[in] N_c [const Type::uint32] Number of columns of the full matrix, which is the row stride of the buffer.
+     * @param[in] N_r [const Type::uint32] Number of rows of the full matrix.
      * @param[in] increment [Type::uint32] Subsampling stride within the region.
-     * @param[in] header [const Header&] TODO
-     * @param[in,out] out [std::ofstream&] TODO
-     * @param[in] name [const std::string&] TODO
-     * @param[in] format [const std::string&] TODO
-     * @param[in] precision [int] TODO
+     * @param[in] header [const Header&] Header to write above the matrix data.
+     * @param[in,out] out [std::ofstream&] Open output stream; the call closes it.
+     * @param[in] name [const std::string&] Name used in failure messages.
+     * @param[in] format [const std::string&] Container format token ("txt", "npy" or "ash"); empty selects the global output filetype.
+     * @param[in] precision [int] Significant digits for text output; negative selects the global precision.
      */
     void outputMatrixToFile( const Type::real* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, std::ofstream& out, const std::string& name, const std::string& format = std::string(), int precision = -1 );
     /**
      * @brief Writes a real sub-region to a named file under its per-name lock.
      * The lock spans the write and the reopen: the write closes the stream, so a
      * second writer with the same name would otherwise be handed a closed stream.
-     * @param[in] buffer [const Type::real*] TODO
-     * @param[in] col_start [Type::uint32] TODO
-     * @param[in] col_stop [Type::uint32] TODO
-     * @param[in] row_start [Type::uint32] TODO
-     * @param[in] row_stop [Type::uint32] TODO
-     * @param[in] N_c [const Type::uint32] TODO
-     * @param[in] N_r [const Type::uint32] TODO
-     * @param[in] increment [Type::uint32] TODO
-     * @param[in] header [const Header&] TODO
-     * @param[in] out [const std::string&] TODO
-     * @param[in] format [const std::string&] TODO
-     * @param[in] precision [int] TODO
+     * @param[in] buffer [const Type::real*] Row-major matrix of N_c * N_r values.
+     * @param[in] col_start [Type::uint32] First column of the region (inclusive).
+     * @param[in] col_stop [Type::uint32] End column of the region (exclusive).
+     * @param[in] row_start [Type::uint32] First row of the region (inclusive).
+     * @param[in] row_stop [Type::uint32] End row of the region (exclusive).
+     * @param[in] N_c [const Type::uint32] Number of columns of the full matrix, which is the row stride of the buffer.
+     * @param[in] N_r [const Type::uint32] Number of rows of the full matrix.
+     * @param[in] increment [Type::uint32] Subsampling stride within the region.
+     * @param[in] header [const Header&] Header to write above the matrix data.
+     * @param[in] out [const std::string&] Output name without extension; resolved through toPath().
+     * @param[in] format [const std::string&] Container format token ("txt", "npy" or "ash"); empty selects the global output filetype.
+     * @param[in] precision [int] Significant digits for text output; negative selects the global precision.
      */
     void outputMatrixToFile( const Type::real* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out, const std::string& format = std::string(), int precision = -1 );
     /**
      * @brief Write a full real matrix to a named file.
-     * @param[in] buffer [const Type::real*] TODO
-     * @param[in] N_c [const Type::uint32] TODO
-     * @param[in] N_r [const Type::uint32] TODO
-     * @param[in] header [const Header&] TODO
-     * @param[in] out [const std::string&] TODO
+     * @param[in] buffer [const Type::real*] Row-major matrix of N_c * N_r values.
+     * @param[in] N_c [const Type::uint32] Number of columns of the full matrix, which is the row stride of the buffer.
+     * @param[in] N_r [const Type::uint32] Number of rows of the full matrix.
+     * @param[in] header [const Header&] Header to write above the matrix data.
+     * @param[in] out [const std::string&] Output name without extension; resolved through toPath().
      */
     void outputMatrixToFile( const Type::real* buffer, const Type::uint32 N_c, const Type::uint32 N_r, const Header& header, const std::string& out );
     /**
      * @brief Write a full real matrix to an open stream.
-     * @param[in] buffer [const Type::real*] TODO
-     * @param[in] N_c [const Type::uint32] TODO
-     * @param[in] N_r [const Type::uint32] TODO
-     * @param[in] header [const Header&] TODO
-     * @param[in,out] out [std::ofstream&] TODO
-     * @param[in] name [const std::string&] TODO
+     * @param[in] buffer [const Type::real*] Row-major matrix of N_c * N_r values.
+     * @param[in] N_c [const Type::uint32] Number of columns of the full matrix, which is the row stride of the buffer.
+     * @param[in] N_r [const Type::uint32] Number of rows of the full matrix.
+     * @param[in] header [const Header&] Header to write above the matrix data.
+     * @param[in,out] out [std::ofstream&] Open output stream; the call closes it.
+     * @param[in] name [const std::string&] Name used in failure messages.
      */
     void outputMatrixToFile( const Type::real* buffer, const Type::uint32 N_c, const Type::uint32 N_r, const Header& header, std::ofstream& out, const std::string& name );
 
     /**
      * @brief Load a multi-column list of reals from `path`.
-     * @param[in] path [const std::string&] TODO
-     * @param[in] name [const std::string&] TODO
-     * @return [std::vector<std::vector<Type::real>>] TODO
+     * @param[in] path [const std::string&] Text file with whitespace-separated columns; lines starting with `#` are skipped.
+     * @param[in] name [const std::string&] Purpose of the file, used in log messages.
+     * @return [std::vector<std::vector<Type::real>>] Columns of values; empty when the file cannot be opened.
      */
     std::vector<std::vector<Type::real>> loadListFromFile( const std::string& path, const std::string& name );
     /**
      * @brief Writes the columns as rows, padding ragged columns with NaN.
      * Every line carries the same arity so a reader can treat the file as a matrix;
      * an unset fileout_precision falls back to 10 significant digits.
-     * @param[in] path [const std::string&] TODO
-     * @param[in,out] data [std::vector<std::vector<Type::real>>&] TODO
-     * @param[in] name [const std::string&] TODO
+     * @param[in] path [const std::string&] Destination text file path.
+     * @param[in,out] data [std::vector<std::vector<Type::real>>&] Columns to write; the first column sets the row count.
+     * @param[in] name [const std::string&] Purpose of the file, used in log messages.
      */
     void outputListToFile( const std::string& path, std::vector<std::vector<Type::real>>& data, const std::string& name );
 
@@ -486,8 +486,8 @@ class FileHandler {
      * the default `data/` appears on the first write, so an early-exit run leaves no
      * empty folder behind. The output format is normalised to an on-disk
      * extension here.
-     * @param[in] argc [int] TODO
-     * @param[in,out] argv [char**] TODO
+     * @param[in] argc [int] Number of command-line arguments.
+     * @param[in,out] argv [char**] Command-line arguments scanned for the output options.
      */
     void init( int argc, char** argv );
 
@@ -495,7 +495,7 @@ class FileHandler {
      * @brief Resolve the default file format for the resolved run mode when
      * `--output type` was not given: a history or `--output every` run defaults to binary
      * (`ash`), a plain one-shot run keeps `txt`. An explicit flag always wins.
-     * @param[in] repeated_output [bool] TODO
+     * @param[in] repeated_output [bool] True when the run writes matrices repeatedly (history or `--output every`).
      */
     void resolveDefaultFiletype( bool repeated_output );
 
@@ -521,34 +521,34 @@ class FileHandler {
     void waitForCompletion();
     /**
      * @brief Queues a complex matrix write, blocking while the queue is full.
-     * @param[in] matrix [Type::host_vector<Type::complex>] TODO
-     * @param[in] col_start [Type::uint32] TODO
-     * @param[in] col_stop [Type::uint32] TODO
-     * @param[in] row_start [Type::uint32] TODO
-     * @param[in] row_stop [Type::uint32] TODO
-     * @param[in] N_c [const Type::uint32] TODO
-     * @param[in] N_r [const Type::uint32] TODO
-     * @param[in] increment [Type::uint32] TODO
-     * @param[in] header [const Header&] TODO
-     * @param[in] out [const std::string&] TODO
-     * @param[in] format [const std::string&] TODO
-     * @param[in] precision [int] TODO
+     * @param[in] matrix [Type::host_vector<Type::complex>] Matrix values, moved into the queue.
+     * @param[in] col_start [Type::uint32] First column of the region (inclusive).
+     * @param[in] col_stop [Type::uint32] End column of the region (exclusive).
+     * @param[in] row_start [Type::uint32] First row of the region (inclusive).
+     * @param[in] row_stop [Type::uint32] End row of the region (exclusive).
+     * @param[in] N_c [const Type::uint32] Number of columns of the full matrix, which is the row stride of the buffer.
+     * @param[in] N_r [const Type::uint32] Number of rows of the full matrix.
+     * @param[in] increment [Type::uint32] Subsampling stride within the region.
+     * @param[in] header [const Header&] Header to write above the matrix data.
+     * @param[in] out [const std::string&] Output name without extension; resolved through toPath().
+     * @param[in] format [const std::string&] Container format token ("txt", "npy" or "ash"); empty selects the global output filetype.
+     * @param[in] precision [int] Significant digits for text output; negative selects the global precision.
      */
     void queueComplexMatrix( Type::host_vector<Type::complex> matrix, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out, const std::string& format = std::string(), int precision = -1 );
     /**
      * @brief Queues a real matrix write, blocking while the queue is full.
-     * @param[in] matrix [Type::host_vector<Type::real>] TODO
-     * @param[in] col_start [Type::uint32] TODO
-     * @param[in] col_stop [Type::uint32] TODO
-     * @param[in] row_start [Type::uint32] TODO
-     * @param[in] row_stop [Type::uint32] TODO
-     * @param[in] N_c [const Type::uint32] TODO
-     * @param[in] N_r [const Type::uint32] TODO
-     * @param[in] increment [Type::uint32] TODO
-     * @param[in] header [const Header&] TODO
-     * @param[in] out [const std::string&] TODO
-     * @param[in] format [const std::string&] TODO
-     * @param[in] precision [int] TODO
+     * @param[in] matrix [Type::host_vector<Type::real>] Matrix values, moved into the queue.
+     * @param[in] col_start [Type::uint32] First column of the region (inclusive).
+     * @param[in] col_stop [Type::uint32] End column of the region (exclusive).
+     * @param[in] row_start [Type::uint32] First row of the region (inclusive).
+     * @param[in] row_stop [Type::uint32] End row of the region (exclusive).
+     * @param[in] N_c [const Type::uint32] Number of columns of the full matrix, which is the row stride of the buffer.
+     * @param[in] N_r [const Type::uint32] Number of rows of the full matrix.
+     * @param[in] increment [Type::uint32] Subsampling stride within the region.
+     * @param[in] header [const Header&] Header to write above the matrix data.
+     * @param[in] out [const std::string&] Output name without extension; resolved through toPath().
+     * @param[in] format [const std::string&] Container format token ("txt", "npy" or "ash"); empty selects the global output filetype.
+     * @param[in] precision [int] Significant digits for text output; negative selects the global precision.
      */
     void queueRealMatrix( Type::host_vector<Type::real> matrix, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out, const std::string& format = std::string(), int precision = -1 );
     
@@ -557,7 +557,7 @@ class FileHandler {
 
     mutable std::mutex filesMutex; ///< Guards `files`, so a write worker can add its own stream while another thread opens `scalar` or `times`.
     mutable std::mutex failureMutex; ///< First failed write, for the run-level error report. Guarded by failureMutex.
-    mutable std::string firstWriteError_; ///< TODO
+    mutable std::string firstWriteError_; ///< Most recent failure description, as `<name>: <reason>`; empty until a write fails.
     mutable std::set<std::string> reportedWriteFailures; ///< Log each failing file once.
     std::atomic<bool>  writeFailed_{ false }; ///< Set by recordFailure(); read lock-free.
 
@@ -607,16 +607,16 @@ class FileHandler {
      * One guarded lookup for the whole call: a second, unguarded one could hand back
      * a default-constructed stream on a lost insert, which showed up as 0-byte output
      * files. Map nodes are stable, so the reference survives later insertions.
-     * @param[in] name [const std::string&] TODO
-     * @return [OutputFile&] TODO
+     * @param[in] name [const std::string&] Output name without extension.
+     * @return [OutputFile&] Entry for the name; stable for the life of the FileHandler.
      * @note Holds filesMutex internally; takes no per-name lock and opens nothing.
      */
     OutputFile& entryFor( const std::string& name );
     /**
      * @brief Opens (truncating) a closed entry, creating its parent directory.
-     * @param[in,out] entry [OutputFile&] TODO
-     * @param[in] name [const std::string&] TODO
-     * @param[in] filetype [const std::string&] TODO
+     * @param[in,out] entry [OutputFile&] Entry to open; the caller holds its mutex.
+     * @param[in] name [const std::string&] Output name without extension.
+     * @param[in] filetype [const std::string&] File extension without the dot, e.g. "txt", "npy" or "ash".
      * @note The caller must hold entry.mutex, so two writers with the same name cannot both
      * decide to reopen it.
      * @note The caller holds `entry.mutex`, so two writers cannot both reopen it.
@@ -627,8 +627,8 @@ class FileHandler {
      * as failed so the process exits non-zero.
      * A failed open is followed by the writer's own "is not open" check, so the log
      * line is emitted for the first failure of a file only.
-     * @param[in] name [const std::string&] TODO
-     * @param[in] reason [const std::string&] TODO
+     * @param[in] name [const std::string&] Output name the failure belongs to.
+     * @param[in] reason [const std::string&] Failure description.
      */
     void recordFailure( const std::string& name, const std::string& reason );
     /**
@@ -637,7 +637,7 @@ class FileHandler {
     void ensureReadThreads() const;
     /**
      * @brief Marks @p path most-recently-used; the caller holds readMutex.
-     * @param[in] path [const std::string&] TODO
+     * @param[in] path [const std::string&] Cached file path.
      */
     void touchLruLocked( const std::string& path ) const;
     /**
@@ -654,8 +654,8 @@ class FileHandler {
  * The tokens are held in a function-local static deque rather than a vector:
  * a deque keeps element addresses stable across push_back, and the caller keeps
  * the returned pointers.
- * @param[in] argc [int] TODO
- * @param[in,out] argv [char**] TODO
+ * @param[in] argc [int] Number of command-line arguments.
+ * @param[in,out] argv [char**] Command-line arguments scanned for the output options.
  * @return [std::vector<char*>] Pointers into storage that stays alive across later calls.
  */
 std::vector<char*> readConfigFromFile( int argc, char** argv );

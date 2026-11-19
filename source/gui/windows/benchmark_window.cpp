@@ -47,12 +47,12 @@ enum class Group { RkStages, RkSums, Fft, Sync, Rng, Other };
 
 constexpr const char* kGroupNames[] = {
     "RK stages", "RK sums", "FFT", "Sync", "RNG", "Other",
-}; ///< TODO
+}; ///< Display names indexed by `Group`.
 
 /**
  * @brief Classifies a kernel family from its generated name.
- * @param[in] name [const std::string&] TODO
- * @return [Group] TODO
+ * @param[in] name [const std::string&] Generated kernel name.
+ * @return [Group] Family the name belongs to; `Group::Other` when no pattern matches.
  */
 Group groupOf( const std::string& name ) {
     if ( name.rfind( "Sum for K", 0 ) == 0 || name == "Sum for Error" ) return Group::RkSums;
@@ -65,15 +65,15 @@ Group groupOf( const std::string& name ) {
 
 /**
  * @brief Display label of a kernel family.
- * @param[in] g [Group] TODO
- * @return [const char*] TODO
+ * @param[in] g [Group] Kernel family.
+ * @return [const char*] Static display name of the family.
  */
 const char* groupName( Group g ) { return kGroupNames[(int)g]; }
 
 /**
  * @brief Sort rank of a family: RK stages first, other last.
- * @param[in] g [Group] TODO
- * @return [int] TODO
+ * @param[in] g [Group] Kernel family.
+ * @return [int] Sort rank; lower ranks sort first.
  */
 int groupRank( Group g ) { return (int)g; }
 
@@ -81,21 +81,21 @@ int groupRank( Group g ) { return (int)g; }
  * @brief One kernel's row in the live-sampling table.
  */
 struct Row {
-    std::string name; ///< TODO
-    Group       group = Group::Other; ///< TODO
-    double percent = 0.0; ///< TODO
-    double mean_us = 0.0, min_us = 0.0, max_us = 0.0, std_us = 0.0, cv = 0.0; ///< TODO
-    long long calls = 0; ///< TODO
-    double total_us = 0.0; ///< TODO
-    bool   has_delta = false; ///< TODO
-    double delta_pct = 0.0; ///< TODO
+    std::string name; ///< Kernel name.
+    Group       group = Group::Other; ///< Family of the kernel.
+    double percent = 0.0; ///< Share of the summed mean kernel time, in percent.
+    double mean_us = 0.0, min_us = 0.0, max_us = 0.0, std_us = 0.0, cv = 0.0; ///< Mean, minimum, maximum and standard deviation of the call time in microseconds, and the coefficient of variation in percent.
+    long long calls = 0; ///< Number of sampled calls.
+    double total_us = 0.0; ///< Summed call time in microseconds.
+    bool   has_delta = false; ///< Whether a reference mean exists for this kernel.
+    double delta_pct = 0.0; ///< Change of the mean time against the reference, in percent; negative is faster.
 
     unsigned long long bytes = 0;     ///< bytes touched per call
     double gbs = 0.0;                 ///< achieved bandwidth
     double pct_peak = 0.0;            ///< vs the measured device bandwidth, 0 = unknown
     double intensity = 0.0;           ///< arithmetic intensity, flop per byte
-    bool   has_gbs_delta = false; ///< TODO
-    double gbs_delta_pct = 0.0; ///< TODO
+    bool   has_gbs_delta = false; ///< Whether a reference bandwidth exists for this kernel.
+    double gbs_delta_pct = 0.0; ///< Change of the achieved bandwidth against the reference, in percent.
 };
 
 }
@@ -758,11 +758,11 @@ namespace {
  * same thing. A cold time at or below the hot time cannot be real — the eviction
  * sweep's jitter swamped the subtraction — so it is shown muted with that reason
  * rather than printed as if the kernel got faster.
- * @param[in] id [const char*] TODO
- * @param[in] title [const char*] TODO
- * @param[in] rows [const std::vector<PHOENIX::BenchKernels::Row>&] TODO
- * @param[in] cold_on [bool] TODO
- * @param[in] peak_gbs [double] TODO
+ * @param[in] id [const char*] ImGui table id; must be unique within the window.
+ * @param[in] title [const char*] Collapsing-header title of the section.
+ * @param[in] rows [const std::vector<PHOENIX::BenchKernels::Row>&] Result rows; an empty vector draws nothing.
+ * @param[in] cold_on [bool] true to include the cold-time and percent-of-peak columns.
+ * @param[in] peak_gbs [double] Measured device bandwidth in GB/s used for the percent-of-peak column.
  */
 void isolatedTable( const char* id, const char* title, const std::vector<PHOENIX::BenchKernels::Row>& rows,
                     bool cold_on, double peak_gbs ) {

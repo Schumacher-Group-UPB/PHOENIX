@@ -54,7 +54,7 @@ struct BenchmarkConfig {
 
     /**
      * @brief Effective cache cap: explicit value or the default 1 GB.
-     * @return [size_t] TODO
+     * @return [size_t] Cap in bytes.
      */
     size_t maxSpaceBytes() const {
         return max_space > 0 ? max_space : ( size_t )1024 * 1024 * 1024;

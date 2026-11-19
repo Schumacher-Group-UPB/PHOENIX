@@ -51,21 +51,21 @@ class SystemCatalog {
 
     /**
      * @brief The ordered entries.
-     * @return [const std::vector<SystemCatalogEntry>&] TODO
+     * @return [const std::vector<SystemCatalogEntry>&] Entries in listing order.
      */
     const std::vector<SystemCatalogEntry>& entries() const { return entries_; }
 
     /**
      * @brief Index of the entry whose `selection` equals `selection`, or -1.
-     * @param[in] selection [const std::string&] TODO
-     * @return [int] TODO
+     * @param[in] selection [const std::string&] Selection string, a built-in name or a file path.
+     * @return [int] Entry index, or -1 when no entry has that selection.
      */
     int indexOf( const std::string& selection ) const;
 
     /**
      * @brief Read and parse an external system file, replacing an entry with the same path.
-     * @param[in] path [const std::string&] TODO
-     * @param[in,out] err [std::string&] TODO
+     * @param[in] path [const std::string&] Path of the system file.
+     * @param[in,out] err [std::string&] Receives the failure message.
      * @return [bool] false, with @p err carrying the diagnostics, when the file cannot be read or
      * does not parse; no entry is added then, so the picker never lists an unusable system.
      */
@@ -77,8 +77,8 @@ class SystemCatalog {
      * `.phoenix` import can register an embedded definition under a name that a
      * built-in or a same-named file already occupies, and the picker must embed the
      * text that is actually active.
-     * @param[in] selection [const std::string&] TODO
-     * @param[in] text [const std::string&] TODO
+     * @param[in] selection [const std::string&] Selection string of the active system.
+     * @param[in] text [const std::string&] Current text of the active system.
      * @note Called once per launched session, so a `--system <path>` or an embedded
      * definition appears in the picker.
      */

@@ -57,12 +57,12 @@ template <typename T>
  * publishing, plus the display-transformed range when the colormap range is auto.
  * Phase and manual ranges come from the options instead, so their raw range needs a
  * short second loop.
- * @tparam T TODO
- * @param[in,out] img [PixelImage&] TODO
- * @param[in] data [const T*] TODO
- * @param[in] count [std::size_t] TODO
- * @param[in] opt [const BlitOptions&] TODO
- * @param[in,out] cp [ColorPalette&] TODO
+ * @tparam T Sample element type, complex or real.
+ * @param[in,out] img [PixelImage&] Image receiving the colours; re-initialized when its stride differs from @p opt.
+ * @param[in] data [const T*] Row-major source samples of img.width x img.height cells.
+ * @param[in] count [std::size_t] Number of elements in @p data; at least img.width * img.height.
+ * @param[in] opt [const BlitOptions&] Display mode, FFT shift, log scale, range and stride settings.
+ * @param[in,out] cp [ColorPalette&] Palette that maps normalized values to colours.
  * @return [BlitRange] The ranges the blit used; `.valid` is false when nothing was drawn, e.g.
  *         an empty image or a short buffer.
  */

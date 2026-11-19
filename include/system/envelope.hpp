@@ -44,7 +44,7 @@ class Envelope {
     Envelope( const Envelope& ) = delete;
     /**
      * @brief Move-only: owns unique_ptr cache members, so copying is deleted.
-     * @return [Envelope&] TODO
+     * @return [Envelope&] Reference to this envelope; unavailable because the copy is deleted.
      */
     Envelope& operator=( const Envelope& ) = delete;
     /**
@@ -53,7 +53,7 @@ class Envelope {
     Envelope( Envelope&& ) noexcept = default;
     /**
      * @brief Move assignment.
-     * @return [Envelope&] TODO
+     * @return [Envelope&] Reference to this envelope.
      */
     Envelope& operator=( Envelope&& ) noexcept = default;
     /**
@@ -242,47 +242,47 @@ class Envelope {
     void addTemporal( PHOENIX::Type::real t0, PHOENIX::Type::real sigma, PHOENIX::Type::real freq, const std::string& s_temp );
     /**
      * @brief Appends a file-loaded temporal component to the previous term.
-     * @param[in] path [const std::string&] TODO
+     * @param[in] path [const std::string&] Time-series file with columns `t real imag`, read by prepareCache().
      */
     void addTemporal( const std::string& path );
     /**
      * @brief Total number of spatial components.
-     * @return [int] TODO
+     * @return [int] Number of spatial components.
      */
     int size() const;
     /**
      * @brief Number of layers, i.e. of spatial buffers the kernel reads.
-     * @return [int] TODO
+     * @return [int] Number of layers.
      */
     int groupSize() const;
     /**
      * @brief Number of spatial components assigned to layer @p g.
-     * @param[in] g [int] TODO
-     * @return [int] TODO
+     * @param[in] g [int] Layer index in [0, groupSize()).
+     * @return [int] Number of spatial components in the layer.
      */
     int sizeOfGroup( int g ) const;
     /**
      * @brief Attach a movement kind (+ its parameters) to the most recent spatial term.
      * Attaches like addTemporal(); before any term exists it does nothing.
-     * @param[in] kind [Move] TODO
-     * @param[in] p1 [Type::real] TODO
-     * @param[in] p2 [Type::real] TODO
-     * @param[in] p3 [Type::real] TODO
-     * @param[in] p4 [Type::real] TODO
-     * @param[in] points [std::vector<Type::real>] TODO
-     * @param[in] path [const std::string&] TODO
+     * @param[in] kind [Move] Movement kind.
+     * @param[in] p1 [Type::real] First movement parameter; the per-kind meaning is documented on Move.
+     * @param[in] p2 [Type::real] Second movement parameter; the per-kind meaning is documented on Move.
+     * @param[in] p3 [Type::real] Third movement parameter; the per-kind meaning is documented on Move.
+     * @param[in] p4 [Type::real] Fourth movement parameter; currently unused by every kind.
+     * @param[in] points [std::vector<Type::real>] Flat `t,x,y` triples for a Custom move [ps, mum, mum]; ignored for other kinds.
+     * @param[in] path [const std::string&] Custom-move file with columns `t x y`, loaded by prepareCache(); empty when the points are given inline.
      */
     void addMove( Move kind, Type::real p1 = 0, Type::real p2 = 0, Type::real p3 = 0, Type::real p4 = 0,
                   std::vector<Type::real> points = {}, const std::string& path = std::string() );
     /**
      * @brief True when any spatial term declares a non-`None` movement.
-     * @return [bool] TODO
+     * @return [bool] true when at least one term has a movement other than None.
      */
     bool hasMove() const;
 
     /**
      * @brief True when the slot must be evaluated as one ordered operator chain.
-     * @return [bool] TODO
+     * @return [bool] true when the slot is one ordered operator chain.
      * @note A slot of only `add` terms keeps the fast per-layer representation. One
      * non-`add` term makes the operators depend on the running value, so
      * `finalizeLayers()` collapses the slot into a single layer, re-evaluated on the host
@@ -295,7 +295,7 @@ class Envelope {
      * needs the running value of the slot including its per-term temporal factors.
      * Motion dominates: a moving envelope cannot be cached, so even an explicit
      * `Cached` resolves to `Device`.
-     * @return [ComputeMode] TODO
+     * @return [ComputeMode] `Device` when a term moves or the slot is a chain, otherwise the stored compute mode.
      */
     ComputeMode resolvedComputeMode() const;
     /**
@@ -303,15 +303,15 @@ class Envelope {
      * A chain is host-evaluated, so an explicit `device` becomes `cached`. Explicit
      * `cached` plus motion becomes `device`. Both rewrites are idempotent, so a
      * second call never re-warns; the GUI preview rebuilds pass `warn = false`.
-     * @param[in] slot [const std::string&] TODO
+     * @param[in] slot [const std::string&] Slot name used in the warning; may be empty.
      * @param[in] warn [bool] Print one warning naming @p slot.
      * @note A no-op otherwise, so repeated calls never re-warn.
      */
     void normalizeComputeMode( const std::string& slot = std::string(), bool warn = true );
     /**
      * @brief Number of CLI parameters a movement kind takes.
-     * @param[in] kind [Move] TODO
-     * @return [int] TODO
+     * @param[in] kind [Move] Movement kind.
+     * @return [int] Parameter count: 0 for None and Custom, 1 for Rotate, 2 for Linear and Orbit, 3 for Oscillate.
      */
     static int moveArity( Move kind );
 
@@ -343,12 +343,12 @@ class Envelope {
         PHOENIX::Type::real L_x, L_y, dx, dy; ///< System size and spacing.
         /**
          * @brief Construct from geometry.
-         * @param[in] N_c [Type::uint32] TODO
-         * @param[in] N_r [Type::uint32] TODO
-         * @param[in] L_x [PHOENIX::Type::real] TODO
-         * @param[in] L_y [PHOENIX::Type::real] TODO
-         * @param[in] dx [PHOENIX::Type::real] TODO
-         * @param[in] dy [PHOENIX::Type::real] TODO
+         * @param[in] N_c [Type::uint32] Grid columns.
+         * @param[in] N_r [Type::uint32] Grid rows.
+         * @param[in] L_x [PHOENIX::Type::real] System size in x [mum].
+         * @param[in] L_y [PHOENIX::Type::real] System size in y [mum].
+         * @param[in] dx [PHOENIX::Type::real] Grid spacing in x [mum].
+         * @param[in] dy [PHOENIX::Type::real] Grid spacing in y [mum].
          */
         Dimensions( Type::uint32 N_c, Type::uint32 N_r, PHOENIX::Type::real L_x, PHOENIX::Type::real L_y, PHOENIX::Type::real dx, PHOENIX::Type::real dy ) : N_c( N_c ), N_r( N_r ), L_x( L_x ), L_y( L_y ), dx( dx ), dy( dy ) {
         }
@@ -356,14 +356,14 @@ class Envelope {
 
     /**
      * @brief Evaluates the envelope into a real buffer, discarding the imaginary part.
-     * @param[in,out] buffer [PHOENIX::Type::real*] TODO
-     * @param[in] group [const int] TODO
-     * @param[in] dim [Dimensions] TODO
-     * @param[in] default_value_if_no_mask [PHOENIX::Type::real] TODO
+     * @param[in,out] buffer [PHOENIX::Type::real*] Buffer of N_c * N_r values in row-major order; receives the real part of the evaluation.
+     * @param[in] group [const int] Layer index to evaluate; a negative value evaluates every layer.
+     * @param[in] dim [Dimensions] Grid geometry.
+     * @param[in] default_value_if_no_mask [PHOENIX::Type::real] Value written where no component contributes.
      * @param[in] clear [bool] Controls multi-slot stacking: the first slot that writes a matrix clears
      * it and applies @p default_value_if_no_mask when no component matches; later slots
      * accumulate onto the existing contents and never write the default.
-     * @param[in] t [PHOENIX::Type::real] TODO
+     * @param[in] t [PHOENIX::Type::real] Simulation time [ps] for moving terms.
      */
     void calculate( PHOENIX::Type::real* buffer, const int group, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0, bool clear = true, PHOENIX::Type::real t = 0.0 );
     /**
@@ -376,12 +376,12 @@ class Envelope {
      * each term's temporal factor into the term, so `replace`/`multiply` apply `B(t)`
      * itself. `ring` multiplies by r^2, which keeps the historical r^2/2 factor on the
      * default Gaussian.
-     * @param[in,out] buffer [PHOENIX::Type::complex*] TODO
-     * @param[in] group [const int] TODO
-     * @param[in] dim [Dimensions] TODO
-     * @param[in] default_value_if_no_mask [PHOENIX::Type::real] TODO
-     * @param[in] clear [bool] TODO
-     * @param[in] t [PHOENIX::Type::real] TODO
+     * @param[in,out] buffer [PHOENIX::Type::complex*] Buffer of N_c * N_r values in row-major order that receives the evaluation.
+     * @param[in] group [const int] Layer index to evaluate; a negative value evaluates every layer.
+     * @param[in] dim [Dimensions] Grid geometry.
+     * @param[in] default_value_if_no_mask [PHOENIX::Type::real] Value written where no component contributes.
+     * @param[in] clear [bool] true to zero the buffer first; false to accumulate onto the existing contents.
+     * @param[in] t [PHOENIX::Type::real] Simulation time [ps] for moving terms.
      */
     void calculate( PHOENIX::Type::complex* buffer, const int group, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0, bool clear = true, PHOENIX::Type::real t = 0.0 );
 
@@ -389,17 +389,17 @@ class Envelope {
      * @brief Sums every layer's temporal components into temporal_envelope.
      * A chain folds its temporal factors into the terms inside calculate(), so the
      * kernel must see a unit weight for the single buffer instead of a per-layer sum.
-     * @param[in] t [const PHOENIX::Type::real] TODO
+     * @param[in] t [const PHOENIX::Type::real] Simulation time [ps] at which the temporal components are evaluated.
      */
     void updateTemporal( const PHOENIX::Type::real t );
 
     /**
      * @brief Load the cached spatial/temporal components through a file handler.
      * Templated to avoid a circular dependency on the FileHandler type.
-     * @tparam FH TODO
-     * @param[in,out] filehandler [FH&] TODO
-     * @param[in] dim [const Dimensions&] TODO
-     * @throws std::runtime_error TODO
+     * @tparam FH File handler type providing loadListFromFile() and loadMatrixFromFile().
+     * @param[in,out] filehandler [FH&] File handler used to read the cached files.
+     * @param[in] dim [const Dimensions&] Grid geometry that sizes the cache buffers.
+     * @throws std::runtime_error when a time-loaded temporal file does not have exactly three columns.
      */
     template <class FH>
     void prepareCache( FH& filehandler, const Dimensions& dim ) {
@@ -445,15 +445,15 @@ class Envelope {
     }
     /**
      * @brief Load caches through `filehandler`, then evaluate into `buffer`.
-     * @tparam FH TODO
-     * @tparam T TODO
-     * @param[in,out] filehandler [FH&] TODO
-     * @param[in,out] buffer [T*] TODO
-     * @param[in] group [const int] TODO
-     * @param[in] dim [Dimensions] TODO
-     * @param[in] default_value_if_no_mask [PHOENIX::Type::real] TODO
-     * @param[in] clear [bool] TODO
-     * @param[in] t [PHOENIX::Type::real] TODO
+     * @tparam FH File handler type providing loadListFromFile() and loadMatrixFromFile().
+     * @tparam T Buffer element type: PHOENIX::Type::real or PHOENIX::Type::complex.
+     * @param[in,out] filehandler [FH&] File handler used to read the cached files.
+     * @param[in,out] buffer [T*] Buffer of N_c * N_r values that receives the evaluation.
+     * @param[in] group [const int] Layer index to evaluate; a negative value evaluates every layer.
+     * @param[in] dim [Dimensions] Grid geometry.
+     * @param[in] default_value_if_no_mask [PHOENIX::Type::real] Value written where no component contributes.
+     * @param[in] clear [bool] true to zero the buffer first; false to accumulate onto the existing contents.
+     * @param[in] t [PHOENIX::Type::real] Simulation time [ps] for moving terms.
      */
     template <class FH, typename T>
     void calculate( FH& filehandler, T* buffer, const int group, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0, bool clear = true, PHOENIX::Type::real t = 0.0 ) {
@@ -463,8 +463,8 @@ class Envelope {
 
     /**
      * @brief True when `key` names a known temporal profile.
-     * @param[in] key [const std::string&] TODO
-     * @return [bool] TODO
+     * @param[in] key [const std::string&] Temporal profile keyword.
+     * @return [bool] true when the keyword is a known temporal profile.
      */
     bool readInTemporal( const std::string& key ) {
         return TemporalFromString.find( key ) != TemporalFromString.end();
@@ -501,7 +501,7 @@ class Envelope {
      * @brief Set the unit table used to parse suffixed envelope quantities
      *        (width/pos/momenta/time). nullptr (the default) parses plain numbers
      *        only, which is what unit tests and non-unit callers want.
-     * @param[in] units [const Units::UnitSystem*] TODO
+     * @param[in] units [const Units::UnitSystem*] Unit table, or nullptr to parse plain numbers; the table must outlive later parsing.
      */
     static void setUnitSystem( const Units::UnitSystem* units );
     /**
@@ -509,18 +509,18 @@ class Envelope {
      * Without a table, or when @p unitExpr is not a known unit, the token is read as
      * a plain number; a failed quantity conversion is reported and falls back to the
      * same plain parse.
-     * @param[in,out] argv [char**] TODO
-     * @param[in] argc [int] TODO
-     * @param[in] name [const std::string&] TODO
-     * @param[in,out] index [int&] TODO
-     * @param[in] unitExpr [const char*] TODO
-     * @return [Type::real] TODO
+     * @param[in,out] argv [char**] Argument vector; the value token is read from `argv[index]`.
+     * @param[in] argc [int] Argument count.
+     * @param[in] name [const std::string&] Argument name used in error and conversion messages.
+     * @param[in,out] index [int&] Index of the value token; advanced past the token read.
+     * @param[in] unitExpr [const char*] Unit expression the result is expressed in, e.g. "mum" or "1/ps".
+     * @return [Type::real] Value in the unit given by @p unitExpr.
      */
     static Type::real readQuantity( char** argv, int argc, const std::string& name, int& index, const char* unitExpr );
 
     /**
      * @brief Human-readable dump of the layers and their components.
-     * @return [std::string] TODO
+     * @return [std::string] Multi-line text listing each layer and its components.
      */
     std::string toString() const;
     /**
@@ -529,11 +529,11 @@ class Envelope {
      * term, because a file-loaded term cannot carry them. Temporal components are
      * emitted as explicit `time` clauses, constants included, so a term carrying both
      * a constant and a shaped component round-trips.
-     * @param[in] key [const std::string&] TODO
+     * @param[in] key [const std::string&] Slot name, without dashes.
      * @param[in] envelope_grammar [bool] Selects the namespaced `--envelope <slot> ...` spelling
      * instead of the internal `--<slot> ...` form used where a runstring is fed straight back
      * into Envelope::fromCommandlineArguments.
-     * @return [std::string] TODO
+     * @return [std::string] CLI text that fromCommandlineArguments() parses back into an equal envelope.
      */
     std::string toRunstring( const std::string& key, bool envelope_grammar = false ) const;
 
@@ -546,9 +546,9 @@ class Envelope {
      * A loaded drive is linearly interpolated between its cached points and held at
      * the last value beyond the final point; prepareCache() guarantees the three
      * `t real imag` columns exist.
-     * @param[in] j [int] TODO
-     * @param[in] t [Type::real] TODO
-     * @return [Type::complex] TODO
+     * @param[in] j [int] Index of the temporal component.
+     * @param[in] t [Type::real] Time [ps].
+     * @return [Type::complex] Complex amplitude of the component at time @p t.
      */
     Type::complex temporalComponentValue( int j, Type::real t ) const;
 
@@ -558,10 +558,10 @@ class Envelope {
 template <typename T>
 /**
  * @brief Bitwise OR for the envelope flag enums.
- * @tparam T TODO
- * @param[in] lhs [T] TODO
- * @param[in] rhs [T] TODO
- * @return [std::enable_if<std::is_enum<T>::value && ( std::is_same<T, Envelope::Behavior>::value || std::is_same<T, Envelope::EnvType>::value || std::is_same<T, Envelope::Temporal>::value ), T>::type] TODO
+ * @tparam T Flag enum type; restricted to Envelope::Behavior, EnvType and Temporal.
+ * @param[in] lhs [T] Left operand.
+ * @param[in] rhs [T] Right operand.
+ * @return [std::enable_if<std::is_enum<T>::value && ( std::is_same<T, Envelope::Behavior>::value || std::is_same<T, Envelope::EnvType>::value || std::is_same<T, Envelope::Temporal>::value ), T>::type] Bitwise OR of the two flags, as type T.
  */
 typename std::enable_if<std::is_enum<T>::value && ( std::is_same<T, Envelope::Behavior>::value || std::is_same<T, Envelope::EnvType>::value || std::is_same<T, Envelope::Temporal>::value ), T>::type operator|( T lhs, T rhs ) {
     using underlying_type = typename std::underlying_type<T>::type;
@@ -571,9 +571,9 @@ typename std::enable_if<std::is_enum<T>::value && ( std::is_same<T, Envelope::Be
 template <typename T>
 /**
  * @brief Bitwise AND for the envelope flag enums.
- * @tparam T TODO
- * @param[in] lhs [T] TODO
- * @param[in] rhs [T] TODO
+ * @tparam T Flag enum type; restricted to Envelope::Behavior, EnvType and Temporal.
+ * @param[in] lhs [T] Left operand.
+ * @param[in] rhs [T] Right operand.
  * @return [std::enable_if<std::is_enum<T>::value && ( std::is_same<T, Envelope::Behavior>::value || std::is_same<T, Envelope::EnvType>::value || std::is_same<T, Envelope::Temporal>::value ), bool>::type] A boolean, because `&` is not otherwise needed for enums.
  */
 typename std::enable_if<std::is_enum<T>::value && ( std::is_same<T, Envelope::Behavior>::value || std::is_same<T, Envelope::EnvType>::value || std::is_same<T, Envelope::Temporal>::value ), bool>::type operator&( T lhs, T rhs ) {
@@ -583,22 +583,22 @@ typename std::enable_if<std::is_enum<T>::value && ( std::is_same<T, Envelope::Be
 
 /**
  * @brief Complex Gaussian oscillator `exp(-(t-t0)^2/(2 sigma^2) + i freq (t-t0))`.
- * @param[in] t [Type::real] TODO
- * @param[in] t0 [Type::real] TODO
- * @param[in] sigma [Type::real] TODO
- * @param[in] freq [Type::real] TODO
- * @return [Type::complex] TODO
+ * @param[in] t [Type::real] Time [ps].
+ * @param[in] t0 [Type::real] Centre time [ps].
+ * @param[in] sigma [Type::real] Width in time [ps].
+ * @param[in] freq [Type::real] Oscillation frequency [1/ps].
+ * @return [Type::complex] Complex value of the oscillator at time @p t.
  */
 static inline Type::complex gaussian_complex_oscillator( Type::real t, Type::real t0, Type::real sigma, Type::real freq ) {
     return Math::exp( -Type::complex( ( t - t0 ) * ( t - t0 ) / ( Type::real( 2.0 ) * sigma * sigma ), freq * ( t - t0 ) ) );
 }
 /**
  * @brief Real Gaussian oscillator.
- * @param[in] t [Type::real] TODO
- * @param[in] t0 [Type::real] TODO
- * @param[in] sigma [Type::real] TODO
- * @param[in] freq [Type::real] TODO
- * @return [Type::real] TODO
+ * @param[in] t [Type::real] Time [ps].
+ * @param[in] t0 [Type::real] Centre time [ps].
+ * @param[in] sigma [Type::real] Width in time [ps].
+ * @param[in] freq [Type::real] Oscillation frequency [1/ps].
+ * @return [Type::real] Real value in [0, 1] of the oscillator at time @p t.
  */
 static inline Type::real gaussian_oscillator( Type::real t, Type::real t0, Type::real sigma, Type::real freq ) {
     const auto p = ( t - t0 ) / sigma;
@@ -606,11 +606,11 @@ static inline Type::real gaussian_oscillator( Type::real t, Type::real t0, Type:
 }
 /**
  * @brief Gaussian envelope with a tunable power.
- * @param[in] t [Type::real] TODO
- * @param[in] t0 [Type::real] TODO
- * @param[in] sigma [Type::real] TODO
- * @param[in] power [Type::real] TODO
- * @return [Type::real] TODO
+ * @param[in] t [Type::real] Time [ps].
+ * @param[in] t0 [Type::real] Centre time [ps].
+ * @param[in] sigma [Type::real] Width in time [ps].
+ * @param[in] power [Type::real] Exponent applied to the squared normalized time offset.
+ * @return [Type::real] Gaussian value in (0, 1] at time @p t.
  */
 static inline Type::real gaussian_envelope( Type::real t, Type::real t0, Type::real sigma, Type::real power ) {
     const auto p = ( t - t0 ) / sigma;
@@ -630,12 +630,12 @@ struct EnvelopeMoveState {
 
 /**
  * @brief Evaluate a movement kind (+ parameters) at time `t`.
- * @param[in] kind [Envelope::Move] TODO
- * @param[in] p1 [Type::real] TODO
- * @param[in] p2 [Type::real] TODO
- * @param[in] p3 [Type::real] TODO
- * @param[in] t [Type::real] TODO
- * @return [EnvelopeMoveState] TODO
+ * @param[in] kind [Envelope::Move] Movement kind.
+ * @param[in] p1 [Type::real] First movement parameter; the per-kind meaning is documented on Envelope::Move.
+ * @param[in] p2 [Type::real] Second movement parameter.
+ * @param[in] p3 [Type::real] Third movement parameter.
+ * @param[in] t [Type::real] Time [ps].
+ * @return [EnvelopeMoveState] Centre offset and rotation angle at time @p t; zero for None and Custom.
  */
 static inline EnvelopeMoveState evaluateEnvelopeMove( Envelope::Move kind, Type::real p1, Type::real p2,
                                                       Type::real p3, Type::real, Type::real t ) {
@@ -665,8 +665,8 @@ static inline EnvelopeMoveState evaluateEnvelopeMove( Envelope::Move kind, Type:
 
 /**
  * @brief Number of parameters a movement kind takes on the CLI.
- * @param[in] kind [Envelope::Move] TODO
- * @return [int] TODO
+ * @param[in] kind [Envelope::Move] Movement kind.
+ * @return [int] Number of parameters of the kind.
  */
 static inline int envelopeMoveArity( Envelope::Move kind ) {
     switch ( kind ) {
@@ -682,10 +682,10 @@ static inline int envelopeMoveArity( Envelope::Move kind ) {
 
 /**
  * @brief Linear interpolation of a custom move's flat `t,x,y` triples at time @p t.
- * @param[in] pts [const std::vector<Type::real>&] TODO
- * @param[in] t [Type::real] TODO
- * @param[in,out] out_x [Type::real&] TODO
- * @param[in,out] out_y [Type::real&] TODO
+ * @param[in] pts [const std::vector<Type::real>&] Flat `t,x,y` triples [ps, mum, mum], ordered by increasing time.
+ * @param[in] t [Type::real] Time [ps].
+ * @param[in,out] out_x [Type::real&] Receives the x offset [mum].
+ * @param[in,out] out_y [Type::real&] Receives the y offset [mum].
  * @note Clamps to the first point before the first time and to the last point after the last,
  * so the envelope is static outside the defined range; an empty or malformed list yields no
  * offset. Mirrored exactly by the emitted Slang.

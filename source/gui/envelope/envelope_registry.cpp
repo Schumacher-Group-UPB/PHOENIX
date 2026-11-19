@@ -20,9 +20,9 @@ namespace {
  * @brief Whether a target matrix passes its declared `only_when` guard.
  * Mirrors the same gate in MatrixRegistry so the envelope rows agree with the
  * matrix rows the user sees; an undefined guard define counts as active.
- * @param[in] md [const System::MatrixDecl&] TODO
- * @param[in] sys [const SystemParameters&] TODO
- * @return [bool] TODO
+ * @param[in] md [const System::MatrixDecl&] Matrix declaration whose `only_when` guard is tested.
+ * @param[in] sys [const SystemParameters&] System parameters supplying the guard defines.
+ * @return [bool] true when the matrix has no guard, the guard define is undefined, or it is non-zero.
  */
 bool matrixActive( const System::MatrixDecl& md, const SystemParameters& sys ) {
     if ( !md.only_when ) return true;

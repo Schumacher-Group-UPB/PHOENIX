@@ -28,31 +28,31 @@ enum class CutComp : int {
 
 /**
  * @brief Frame deque of @p c that holds @p comp.
- * @param[in] c [const CutSeries&] TODO
- * @param[in] comp [CutComp] TODO
+ * @param[in] c [const CutSeries&] Recorded cut whose frames are read.
+ * @param[in] comp [CutComp] Component to select; Abs2 selects the abs frames.
  * @param[out] do_abs2 [bool*] Set for @c CutComp::Abs2, which is squared by the caller.
- * @return [const std::deque<std::vector<float>>*] TODO
+ * @return [const std::deque<std::vector<float>>*] Pointer into @p c (never null); the abs frames for any component other than Re, Im and Arg.
  */
 const std::deque<std::vector<float>>* cutComponent( const CutSeries& c, CutComp comp, bool* do_abs2 );
 
 /**
  * @brief Copies the trailing @p hist_window frames of @p c into a frame-major display buffer.
- * @param[in] c [const CutSeries&] TODO
- * @param[in] hist_window [int] TODO
- * @param[in] comp [CutComp] TODO
+ * @param[in] c [const CutSeries&] Recorded cut whose frames are read.
+ * @param[in] hist_window [int] Maximum number of trailing frames to take.
+ * @param[in] comp [CutComp] Component to extract; Abs2 is squared during the copy.
  * @param[out] n_frames [int*] Dimensions of the buffer; @p frame_offset indexes CutSeries::times.
  * @param[out] n_cols [int*] Dimensions of the buffer; @p frame_offset indexes CutSeries::times.
- * @param[in,out] frame_offset [int*] TODO
- * @return [std::vector<float>] TODO
+ * @param[out] frame_offset [int*] Receives the index into CutSeries::times of the first copied frame.
+ * @return [std::vector<float>] Row-major n_frames x n_cols values; rows shorter than the slice length are zero-padded.
  */
 std::vector<float> cutDisplay( const CutSeries& c, int hist_window, CutComp comp,
                                int* n_frames, int* n_cols, int* frame_offset );
 
 /**
  * @brief Half-cosine taper applied to sample @p i of @p n before each FFT.
- * @param[in] i [int] TODO
- * @param[in] n [int] TODO
- * @return [float] TODO
+ * @param[in] i [int] Sample index in [0, @p n).
+ * @param[in] n [int] Window length; must be greater than 1.
+ * @return [float] Window weight in [0, 1], zero at both ends.
  */
 float hannCoeff( int i, int n );
 
@@ -67,7 +67,7 @@ struct KymoSpatialFft {
     double k_max      = 1.0; ///< maximum spatial frequency (1/length unit)
     /**
      * @brief Whether the cache holds no bins.
-     * @return [bool] TODO
+     * @return [bool] True when no bins are stored.
      */
     bool  empty() const { return cmplx.empty(); }
 };
@@ -75,11 +75,11 @@ struct KymoSpatialFft {
  * @brief Spatial FFT of each frame; @p phys_len is the cut's physical extent.
  * Each row is Hann-windowed and zero-padded to the next power of two, and the
  * bins are scaled by 1/n_cols so amplitudes are comparable across cut widths.
- * @param[in] flat [const std::vector<float>&] TODO
- * @param[in] n_frames [int] TODO
- * @param[in] n_cols [int] TODO
- * @param[in] phys_len [double] TODO
- * @param[in,out] out [KymoSpatialFft&] TODO
+ * @param[in] flat [const std::vector<float>&] Frame-major display buffer of n_frames x n_cols samples.
+ * @param[in] n_frames [int] Number of rows (frames) in @p flat.
+ * @param[in] n_cols [int] Number of columns (cut points) in @p flat; fewer than 4 transforms nothing.
+ * @param[in] phys_len [double] Physical length of the cut (um).
+ * @param[out] out [KymoSpatialFft&] Receives the result; reset to an empty state first.
  * @note Nothing is transformed when @p phys_len <= 0.
  */
 void computeKymoSpatialFft( const std::vector<float>& flat, int n_frames, int n_cols,
@@ -96,7 +96,7 @@ struct KymoTemporalFft {
     double f_max      = 1.0; ///< maximum temporal frequency (1/time unit)
     /**
      * @brief Whether the cache holds no bins.
-     * @return [bool] TODO
+     * @return [bool] True when no bins are stored.
      */
     bool  empty() const { return cmplx.empty(); }
 };
@@ -104,12 +104,12 @@ struct KymoTemporalFft {
  * @brief Temporal FFT of each column, using the frame spacing from @p times.
  * Columns are Hann-windowed and zero-padded to the next power of two; the output
  * index is frequency-major, and bins are scaled by 1/n_frames.
- * @param[in] flat [const std::vector<float>&] TODO
- * @param[in] n_frames [int] TODO
- * @param[in] n_cols [int] TODO
- * @param[in] times [const std::deque<float>&] TODO
- * @param[in] frame_offset [int] TODO
- * @param[in,out] out [KymoTemporalFft&] TODO
+ * @param[in] flat [const std::vector<float>&] Frame-major display buffer of n_frames x n_cols samples.
+ * @param[in] n_frames [int] Number of rows (frames) in @p flat; fewer than 4 transforms nothing.
+ * @param[in] n_cols [int] Number of columns (cut points) in @p flat.
+ * @param[in] times [const std::deque<float>&] Per-frame simulation times (ps).
+ * @param[in] frame_offset [int] Index into @p times of the first frame in @p flat.
+ * @param[out] out [KymoTemporalFft&] Receives the result; reset to an empty state first.
  */
 void computeKymoTemporalFft( const std::vector<float>& flat, int n_frames, int n_cols,
                              const std::deque<float>& times, int frame_offset,
@@ -122,19 +122,19 @@ struct ArgmaxTrack {
     std::vector<float> x, y; ///< physical position (um) and time (ps)
     /**
      * @brief Whether the track holds no samples.
-     * @return [bool] TODO
+     * @return [bool] True when no bins are stored.
      */
     bool empty() const { return x.empty(); }
 };
 /**
  * @brief Locates the peak column of each frame and maps it to position and time.
- * @param[in] flat [const std::vector<float>&] TODO
- * @param[in] n_frames [int] TODO
- * @param[in] n_cols [int] TODO
- * @param[in] times [const std::deque<float>&] TODO
- * @param[in] frame_offset [int] TODO
- * @param[in] phys_len [double] TODO
- * @param[in,out] out [ArgmaxTrack&] TODO
+ * @param[in] flat [const std::vector<float>&] Frame-major display buffer of n_frames x n_cols samples.
+ * @param[in] n_frames [int] Number of rows (frames) in @p flat.
+ * @param[in] n_cols [int] Number of columns (cut points) in @p flat.
+ * @param[in] times [const std::deque<float>&] Per-frame simulation times (ps).
+ * @param[in] frame_offset [int] Index into @p times of the first frame in @p flat.
+ * @param[in] phys_len [double] Physical length of the cut (um); the column centres span [-phys_len/2, +phys_len/2].
+ * @param[out] out [ArgmaxTrack&] Receives one position and one time per frame; reset to an empty state first.
  * @note Frames with fewer than 2 points are skipped.
  * @note Nothing is produced when @p phys_len is not positive.
  */

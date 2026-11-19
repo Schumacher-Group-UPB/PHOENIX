@@ -27,13 +27,13 @@ namespace PHOENIX::Gui {
 
 namespace {
 
-constexpr const char* kScheduleKey = "--dt-adaptive"; ///< TODO
+constexpr const char* kScheduleKey = "--dt-adaptive"; ///< CLI key of the adaptive time-step schedule parameter.
 
 /**
  * @brief Sorts a schedule by (trigger, dt) so equal triggers keep a fixed order.
  * The pair sort matches the CLI parser's, so a round trip through the editor
  * cannot reorder a schedule the runstring produced.
- * @param[in,out] v [std::vector<std::pair<Type::real, Type::real>>&] TODO
+ * @param[in,out] v [std::vector<std::pair<Type::real, Type::real>>&] Schedule of (trigger, dt) pairs, sorted in place.
  */
 void sortSchedule( std::vector<std::pair<Type::real, Type::real>>& v ) {
     std::sort( v.begin(), v.end(), []( const auto& a, const auto& b ) {

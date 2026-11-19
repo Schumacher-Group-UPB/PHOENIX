@@ -24,14 +24,14 @@ struct TopologyField {
 
     /**
      * @brief Whether the view holds a usable grid.
-     * @return [bool] TODO
+     * @return [bool] True when data is set and the grid is at least 2x2.
      */
     bool valid() const { return data != nullptr && n_c > 1 && n_r > 1; }
     /**
      * @brief Sample at grid column @p c / row @p r (no bounds check).
-     * @param[in] c [int] TODO
-     * @param[in] r [int] TODO
-     * @return [const Type::complex&] TODO
+     * @param[in] c [int] Column index in [0, n_c).
+     * @param[in] r [int] Row index in [0, n_r).
+     * @return [const Type::complex&] Reference to the stored sample.
      */
     const Type::complex& at( int c, int r ) const {
         return data[(std::size_t)r * (std::size_t)n_c + (std::size_t)c];
@@ -52,10 +52,10 @@ struct Vortex {
  * The field is sampled bilinearly: nearest-neighbour lookup maps a small circle
  * onto few cells and aliases the phase of a strong core, reporting the wrong charge.
  * The loop is sampled at roughly half a grid step.
- * @param[in] f [const TopologyField&] TODO
- * @param[in] cx [double] TODO
- * @param[in] cy [double] TODO
- * @param[in] radius [double] TODO
+ * @param[in] f [const TopologyField&] Field to sample.
+ * @param[in] cx [double] Circle centre x in physical coordinates.
+ * @param[in] cy [double] Circle centre y in physical coordinates.
+ * @param[in] radius [double] Circle radius in physical units.
  * @return [int] The winding rounded to the nearest integer; 0 when the field is invalid
  * or @p radius is not positive.
  */
@@ -70,13 +70,13 @@ int windingNumber( const TopologyField& f, double cx, double cy, double radius )
  * is strictly higher, so flat regions contribute none while true dipping cores
  * always do; clustering buckets candidates into cells of side 2.5 grid steps and
  * compares only the 3x3 neighbourhood, keeping the pass near-linear.
- * @param[in] f [const TopologyField&] TODO
+ * @param[in] f [const TopologyField&] Field to scan.
  * @param[in] min_radius [int] Excludes sites within that many cells of the boundary.
  * @param[in] threshold [double] Rejects candidates whose minimum corner amplitude is >= it; <= 0 disables.
  * @param[in] min_dip [double] Requires the core to dip below the mean of a small surrounding ring; 0 disables.
  * @param[in] require_local_min [bool] Keeps only candidates whose lowest corner is a local amplitude minimum.
  * @param[in] min_size [int] Rejects clusters spanning fewer than that many cells; only meaningful above 1.
- * @return [std::vector<Vortex>] TODO
+ * @return [std::vector<Vortex>] Vortices sorted by descending |charge|, then x, then y; empty for an invalid field.
  * @note Returns nothing when the candidate list exceeds 200000 entries, rather than
  * spending unbounded time on a degenerate field.
  */

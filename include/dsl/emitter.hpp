@@ -22,10 +22,10 @@ namespace PHOENIX::DSL {
  * leaves the output byte-identical to the cached path. Usage analysis then merges the
  * backend target defines with the feature flags, so it sees the same branch the
  * compiler will.
- * @param[in] src [const DslSource&] TODO
+ * @param[in] src [const DslSource&] Parsed DSL metadata and body; must not be empty.
  * @param[in] cfg [const EmitConfig&] Emission configuration: kernel name, ceiling, geometry, bake set, flags.
  * @param[in] backend [SkeletonBackend] Codegen target; only CUDA is implemented.
- * @throws std::runtime_error TODO
+ * @throws std::runtime_error When @p src is empty, when `cfg.kernel_name` is empty, or when binding resolution or envelope injection rejects the source.
  * @return [DslKernel] The emitted kernel: Slang source plus its binding and param records.
  */
 DslKernel emitKernel( const DslSource& src, const EmitConfig& cfg,
@@ -33,12 +33,12 @@ DslKernel emitKernel( const DslSource& src, const EmitConfig& cfg,
 
 /**
  * @brief Emits a kernel from raw DSL source text, parsing it first.
- * @param[in] source_text [const std::string&] TODO
+ * @param[in] source_text [const std::string&] DSL source text including its metadata header.
  * @param[in] name [const std::string&] Logical name used in parse error messages; the entry point name
  *        comes from `cfg.kernel_name`.
- * @param[in] cfg [const EmitConfig&] TODO
+ * @param[in] cfg [const EmitConfig&] Emission configuration: kernel name, ceiling, geometry, bake set, flags; its type aliases are used while parsing.
  * @param[in] backend [SkeletonBackend] Codegen target; only CUDA is implemented.
- * @return [DslKernel] TODO
+ * @return [DslKernel] The emitted kernel; throws as the parsed-source overload does, plus parse errors.
  */
 DslKernel emitKernel( const std::string& source_text, const std::string& name,
                       const EmitConfig& cfg, SkeletonBackend backend = SkeletonBackend::CUDA );
@@ -48,8 +48,8 @@ DslKernel emitKernel( const std::string& source_text, const std::string& name,
  *
  * Holds the precision profile, each name's declared, selected and vector index
  * or baked literal, the bake set, and the emitted source pre-compilation.
- * @param[in] kernel [const DslKernel&] TODO
- * @return [std::string] TODO
+ * @param[in] kernel [const DslKernel&] Kernel previously returned by emitKernel().
+ * @return [std::string] Multi-line text report.
  */
 std::string debugReport( const DslKernel& kernel );
 
@@ -59,10 +59,10 @@ std::string debugReport( const DslKernel& kernel );
  * Unknown flag symbols read as false, per C preprocessor semantics, and matching
  * is whole-identifier so `in_psi` does not match `in_psi_plus`. The fused emitter
  * uses this to decide which state components need groupshared tiles.
- * @param[in] body [const std::string&] TODO
- * @param[in] flags [const std::map<std::string, std::string>&] TODO
- * @param[in] token [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] body [const std::string&] Kernel body text.
+ * @param[in] flags [const std::map<std::string, std::string>&] Baked feature flag values; an unset or "0" or empty flag reads as false.
+ * @param[in] token [const std::string&] Identifier to look for.
+ * @return [bool] True when @p token appears as a whole identifier in a live branch of @p body.
  */
 bool bodyMentions( const std::string& body, const std::map<std::string, std::string>& flags,
                    const std::string& token );

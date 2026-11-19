@@ -29,6 +29,9 @@ namespace {
 
 /**
  * @brief Builds an evaluation context backed by the given parameter and envelope maps.
+ * @param[in] params [const std::map<std::string, double>&] Parameter values by name.
+ * @param[in] envelopes [const std::map<std::string, bool>&] Envelope presence by name.
+  * @return [GuardEvalContext] The evaluation context.
  */
 GuardEvalContext makeCtx( const std::map<std::string, double>& params,
                           const std::map<std::string, bool>& envelopes ) {
@@ -48,6 +51,9 @@ GuardEvalContext makeCtx( const std::map<std::string, double>& params,
 
 /**
  * @brief Reads a guard's tri-state result from the map, or -1 when the guard was not declared.
+ * @param[in] m [const std::map<std::string, int>&] Guard results by name.
+ * @param[in] name [const std::string&] Guard to look up.
+  * @return [int] The guard's tri-state result, or -1 when @p name is not in @p m.
  */
 int guard( const std::map<std::string, int>& m, const std::string& name ) {
     const auto it = m.find( name );
@@ -165,6 +171,7 @@ void testBuiltinGuards() {
 
 /**
  * @brief Runs the guard cases and returns non-zero on any failed check.
+  * @return [int] 0 when every check passed, 1 otherwise.
  */
 int main() {
     testLeafKinds();

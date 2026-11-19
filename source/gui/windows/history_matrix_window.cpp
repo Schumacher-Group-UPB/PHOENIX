@@ -27,7 +27,7 @@ namespace {
 
 /**
  * @brief Label of one history parameter, with its tooltip on hover.
- * @param[in] d [const ParameterDescriptor&] TODO
+ * @param[in] d [const ParameterDescriptor&] Parameter whose display name and tooltip are shown.
  */
 void renderHistoryLabel( const ParameterDescriptor& d ) {
     ImGui::AlignTextToFramePadding();

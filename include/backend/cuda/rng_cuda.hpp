@@ -36,26 +36,26 @@ class RngCUDA final : public RngPhilox {
 
     /**
      * @brief Constructs the RNG for @p jit and @p dispatcher using @p engine and @p block_size.
-     * @param[in,out] jit [KernelRuntime&] TODO
-     * @param[in,out] dispatcher [Dispatcher&] TODO
-     * @param[in] engine [Engine] TODO
-     * @param[in] block_size [Type::uint32] TODO
+     * @param[in,out] jit [KernelRuntime&] Kernel runtime the DSL fills are launched through.
+     * @param[in,out] dispatcher [Dispatcher&] Dispatcher that supplies the scratch buffer.
+     * @param[in] engine [Engine] Noise engine, Philox or cuRAND.
+     * @param[in] block_size [Type::uint32] Threads per block for every fill launch.
      */
     RngCUDA( KernelRuntime& jit, Dispatcher& dispatcher, Engine engine, Type::uint32 block_size );
 
     /**
      * @brief Resets the stream to @p seed, forcing a cuRAND state reseed on the next fill.
-     * @param[in] seed [Type::uint32] TODO
+     * @param[in] seed [Type::uint32] Seed for the restarted stream.
      */
     void reseed( Type::uint32 seed ) override;
     /**
      * @brief Fills @p buffer with white or correlated noise at the requested amplitude.
-     * @param[in,out] buffer [void*] TODO
-     * @param[in] count [Type::uint32] TODO
-     * @param[in] elem [DSL::VectorType] TODO
-     * @param[in] real_amp [Type::real] TODO
-     * @param[in] imag_amp [Type::real] TODO
-     * @param[in] req [const Compute::Device::NoiseRequest&] TODO
+     * @param[in,out] buffer [void*] Device address of the field to fill.
+     * @param[in] count [Type::uint32] Number of elements to fill.
+     * @param[in] elem [DSL::VectorType] Element type of the field.
+     * @param[in] real_amp [Type::real] Real-part amplitude.
+     * @param[in] imag_amp [Type::real] Imaginary-part amplitude.
+     * @param[in] req [const Compute::Device::NoiseRequest&] Noise type, grid dimensions, correlation length and spacing.
      */
     void generateNoise( void* buffer, Type::uint32 count, DSL::VectorType elem,
                         Type::real real_amp, Type::real imag_amp,
@@ -63,7 +63,7 @@ class RngCUDA final : public RngPhilox {
 
     /**
      * @brief The active engine.
-     * @return [Engine] TODO
+     * @return [Engine] Engine selected at construction.
      */
     Engine engine() const { return engine_; }
 
@@ -77,12 +77,12 @@ class RngCUDA final : public RngPhilox {
      * @brief The cuRAND path of generateNoise.
      * The state array is seeded lazily and whenever the element count changes, then reused across steps
      * so the stream advances instead of restarting.
-     * @param[in,out] buffer [void*] TODO
-     * @param[in] count [Type::uint32] TODO
-     * @param[in] elem [DSL::VectorType] TODO
-     * @param[in] real_amp [Type::real] TODO
-     * @param[in] imag_amp [Type::real] TODO
-     * @param[in] req [const Compute::Device::NoiseRequest&] TODO
+     * @param[in,out] buffer [void*] Device address of the field to fill.
+     * @param[in] count [Type::uint32] Number of elements to fill.
+     * @param[in] elem [DSL::VectorType] Element type of the field.
+     * @param[in] real_amp [Type::real] Real-part amplitude.
+     * @param[in] imag_amp [Type::real] Imaginary-part amplitude.
+     * @param[in] req [const Compute::Device::NoiseRequest&] Noise type, grid dimensions, correlation length and spacing.
      */
     void generateCurand( void* buffer, Type::uint32 count, DSL::VectorType elem,
                          Type::real real_amp, Type::real imag_amp, const Compute::Device::NoiseRequest& req );
@@ -91,13 +91,13 @@ class RngCUDA final : public RngPhilox {
      * @brief Dispatches a cuRAND fill kernel over a device complex field.
      * The kernel must write the buffer's actual element size: a complex32 buffer would overflow if
      * the complex64 kernel wrote it.
-     * @param[in] elem [DSL::VectorType] TODO
-     * @param[in,out] state [curandState*] TODO
-     * @param[in,out] buffer [void*] TODO
-     * @param[in] count [Type::uint32] TODO
-     * @param[in] real_amp [Type::real] TODO
-     * @param[in] imag_amp [Type::real] TODO
-     * @param[in] gaussian [bool] TODO
+     * @param[in] elem [DSL::VectorType] Element type of the field.
+     * @param[in,out] state [curandState*] Device array of cuRAND states, one per element.
+     * @param[in,out] buffer [void*] Device address of the complex field to fill.
+     * @param[in] count [Type::uint32] Number of elements to fill.
+     * @param[in] real_amp [Type::real] Real-part amplitude.
+     * @param[in] imag_amp [Type::real] Imaginary-part amplitude.
+     * @param[in] gaussian [bool] true for unit normals, false for uniform values.
      * @note fp32 runs the same arithmetic in float, so the two paths differ only in the element type.
      */
     void fillCurandFill( DSL::VectorType elem, curandState* state, void* buffer,

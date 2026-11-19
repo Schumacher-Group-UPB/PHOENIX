@@ -35,6 +35,9 @@ static int g_checks = 0;
 
 /**
  * @brief Finds the descriptor with the given CLI key, or null.
+ * @param[in] ds [const std::vector<ParameterDescriptor>&] Descriptors to search.
+ * @param[in] key [const std::string&] CLI key to look for.
+  * @return [const ParameterDescriptor*] The matching descriptor, or null when none matches.
  */
 static const ParameterDescriptor* find( const std::vector<ParameterDescriptor>& ds, const std::string& key ) {
     for ( const auto& d : ds )
@@ -275,6 +278,10 @@ static void testCadence() {
 
 /**
  * @brief Compares two doubles bitwise, printing both in %a form on mismatch.
+ * @param[in] a [double] First value.
+ * @param[in] b [double] Second value.
+ * @param[in] what [const char*] Description of the expectation or call, reported on failure.
+  * @return [bool] True when the two values are bit-identical.
  */
 static bool sameBits( double a, double b, const char* what ) {
     if ( std::memcmp( &a, &b, sizeof( double ) ) == 0 ) return true;
@@ -284,7 +291,6 @@ static bool sameBits( double a, double b, const char* what ) {
 
 /**
  * @brief Pins that the GP derived formulas reproduce the retired C++ expressions bit for bit.
- * @par Implementation
  * The expected values are recomputed here with the original arithmetic. nlse2d declares no
  * dt_default, and its generic 0.5*dx*dy fallback matches the old magic timestep because the
  * scaling factor cancels at the auto m_eff.
@@ -409,6 +415,7 @@ static void testComplexFormula() {
 
 /**
  * @brief Runs every registry case and returns non-zero on any failed check.
+  * @return [int] 0 when every check passed, 1 otherwise.
  */
 int main() {
     testGpscalarDescriptors();

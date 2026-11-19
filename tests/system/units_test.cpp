@@ -27,6 +27,10 @@ static int g_checks = 0;
 
 /**
  * @brief Compares two values with a relative tolerance.
+ * @param[in] a [double] First value.
+ * @param[in] b [double] Second value.
+ * @param[in] rel [double] Relative tolerance.
+  * @return [bool] True when @p a and @p b agree within @p rel, relative to the larger of 1 and |@p b|.
  */
 static bool near( double a, double b, double rel = 1e-9 ) {
     return std::fabs( a - b ) <= rel * std::max( 1.0, std::fabs( b ) );
@@ -34,8 +38,16 @@ static bool near( double a, double b, double rel = 1e-9 ) {
 
 /**
  * @brief Compares an optional unit expression's dimensions against the seven exponents.
- * @par Implementation
  * Takes the exponents separately so the CHECK() macro never sees a top-level comma.
+ * @param[in] u [const std::optional<UnitExpr>&] Unit expression to inspect.
+ * @param[in] l [int] Expected length exponent.
+ * @param[in] t [int] Expected time exponent.
+ * @param[in] m [int] Expected mass exponent.
+ * @param[in] e [int] Expected energy exponent.
+ * @param[in] c [int] Expected charge exponent.
+ * @param[in] k [int] Expected temperature exponent.
+ * @param[in] a [int] Expected angle exponent.
+  * @return [bool] True when @p u holds a value and its dimension vector equals the given exponents.
  */
 static bool dimsAre( const std::optional<UnitExpr>& u, int l, int t, int m, int e, int c, int k, int a ) {
     if ( !u ) return false;
@@ -44,6 +56,7 @@ static bool dimsAre( const std::optional<UnitExpr>& u, int l, int t, int m, int 
 
 /**
  * @brief Builds the base units a bare number is read in and a suffixed value scaled into.
+  * @return [UnitSystem] The unit system.
  */
 static UnitSystem gpUnits() {
     UnitSystem us;
@@ -107,7 +120,6 @@ static void testUnitExprParsing() {
 
 /**
  * @brief Pins quantity scaling from a suffix into the base unit, including exact decimal results.
- * @par Implementation
  * Prefix factors are applied on the decimal rather than as a nearest-double product, so the
  * exact-equality checks below are meaningful; a non-power-of-ten factor such as the inch snaps
  * to the clean value.
@@ -195,6 +207,7 @@ static void testSystemSection() {
 
 /**
  * @brief Runs every unit case and returns non-zero on any failed check.
+  * @return [int] 0 when every check passed, 1 otherwise.
  */
 int main() {
     testUnitExprParsing();

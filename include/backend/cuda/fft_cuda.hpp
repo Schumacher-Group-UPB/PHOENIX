@@ -24,7 +24,7 @@ class FFTCUDA final : public Compute::Device::FFT {
    public:
     /**
      * @brief Selects the plan type from @p ceiling.
-     * @param[in] ceiling [DSL::PrecisionCeiling] TODO
+     * @param[in] ceiling [DSL::PrecisionCeiling] Precision ceiling selecting single- or double-precision cuFFT plans.
      */
     explicit FFTCUDA( DSL::PrecisionCeiling ceiling ) : ceiling_( ceiling ) {}
     /**
@@ -34,18 +34,18 @@ class FFTCUDA final : public Compute::Device::FFT {
 
     /**
      * @brief In-place 1-D transform of @p n elements.
-     * @param[in,out] data [void*] TODO
-     * @param[in] n [Type::uint32] TODO
-     * @param[in] dir [Direction] TODO
+     * @param[in,out] data [void*] Device buffer of @p n complex samples, transformed in place.
+     * @param[in] n [Type::uint32] Number of complex samples.
+     * @param[in] dir [Direction] Transform direction.
      */
     void transform_1d( void* data, Type::uint32 n, Direction dir ) override;
     /**
      * @brief 2-D transform of an n0 x n1 grid from @p in to @p out.
-     * @param[in,out] in [void*] TODO
-     * @param[in,out] out [void*] TODO
-     * @param[in] n0 [Type::uint32] TODO
-     * @param[in] n1 [Type::uint32] TODO
-     * @param[in] dir [Direction] TODO
+     * @param[in,out] in [void*] Device input buffer of n0 * n1 complex samples.
+     * @param[in,out] out [void*] Device output buffer of the same size; may equal @p in.
+     * @param[in] n0 [Type::uint32] Extent of the slow (row) dimension.
+     * @param[in] n1 [Type::uint32] Extent of the fast (column) dimension.
+     * @param[in] dir [Direction] Transform direction.
      */
     void transform_2d( void* in, void* out, Type::uint32 n0, Type::uint32 n1, Direction dir ) override;
 
@@ -54,15 +54,15 @@ class FFTCUDA final : public Compute::Device::FFT {
 
     /**
      * @brief Returns the cached 1-D plan of length @p n, creating it on first use.
-     * @param[in] n [int] TODO
-     * @return [cufftHandle] TODO
+     * @param[in] n [int] Transform length in samples.
+     * @return [cufftHandle] Cached plan handle.
      */
     cufftHandle getPlan1D( int n );
     /**
      * @brief Returns the cached 2-D plan of shape n0 x n1, creating it on first use.
-     * @param[in] n0 [int] TODO
-     * @param[in] n1 [int] TODO
-     * @return [cufftHandle] TODO
+     * @param[in] n0 [int] Extent of the slow (row) dimension.
+     * @param[in] n1 [int] Extent of the fast (column) dimension.
+     * @return [cufftHandle] Cached plan handle.
      */
     cufftHandle getPlan2D( int n0, int n1 );
 

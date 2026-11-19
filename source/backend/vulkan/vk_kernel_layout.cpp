@@ -21,8 +21,8 @@ using nlohmann::json;
 
 /**
  * @brief Throws a parse error prefixed with the function name.
- * @param[in] what [const std::string&] TODO
- * @throws std::runtime_error TODO
+ * @param[in] what [const std::string&] Parse failure description.
+ * @throws std::runtime_error always.
  */
 [[noreturn]] void fail( const std::string& what ) {
     throw std::runtime_error( "parseKernelLayout: " + what );
@@ -33,10 +33,10 @@ using nlohmann::json;
  * Reflection field indices are relative to their struct, so `base` accumulates the
  * enclosing index while a struct parameter is flattened into one binding per member.
  * Parameters without a binding are system values and are skipped, not rejected.
- * @param[in] param [const json&] TODO
- * @param[in] prefix [const std::string&] TODO
- * @param[in] base [std::uint32_t] TODO
- * @param[in,out] out [KernelLayout&] TODO
+ * @param[in] param [const json&] Reflection JSON object of one entry-point parameter.
+ * @param[in] prefix [const std::string&] Name prefix accumulated while flattening nested structs.
+ * @param[in] base [std::uint32_t] Binding index accumulated from the enclosing structs.
+ * @param[in,out] out [KernelLayout&] Layout the binding or push constant is appended to.
  */
 void collect( const json& param, const std::string& prefix, std::uint32_t base, KernelLayout& out ) {
     const auto name_it = param.find( "name" );

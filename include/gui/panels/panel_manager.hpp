@@ -34,8 +34,8 @@ class PanelManager {
      * The 3D subsample is derived from the grid so the initial surface is about 100×100, and
      * needs_redraw is set because the per-tick gate would otherwise leave a fresh panel black
      * until the next published frame.
-     * @param[in,out] ctx [GuiContext&] TODO
-     * @param[in] initial_selected [int] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the registries and the default dock node.
+     * @param[in] initial_selected [int] Index of the matrix registry entry the panel views.
      */
     void add( GuiContext& ctx, int initial_selected = 0 );
 
@@ -47,16 +47,16 @@ class PanelManager {
      * panel frozen at stop.
      * selected stays -1 because no registry row belongs to the panel; the first render paints it
      * through refreshResultIfDirty(), as there is no live updateAll() path without a solver.
-     * @param[in,out] ctx [GuiContext&] TODO
-     * @param[in] label [const std::string&] TODO
-     * @param[in] complex_data [std::vector<Type::complex>&&] TODO
-     * @param[in] real_data [std::vector<Type::real>&&] TODO
-     * @param[in] is_complex [bool] TODO
-     * @param[in] N_c [int] TODO
-     * @param[in] N_r [int] TODO
-     * @param[in] L_x [double] TODO
-     * @param[in] L_y [double] TODO
-     * @param[in] t [double] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the dock node and registries.
+     * @param[in] label [const std::string&] Label of the matrix the data came from.
+     * @param[in] complex_data [std::vector<Type::complex>&&] Retained complex samples, moved into the panel; used when @p is_complex.
+     * @param[in] real_data [std::vector<Type::real>&&] Retained real samples, moved into the panel; used when not @p is_complex.
+     * @param[in] is_complex [bool] True when the data is in @p complex_data, false when in @p real_data.
+     * @param[in] N_c [int] Grid width in cells.
+     * @param[in] N_r [int] Grid height in cells.
+     * @param[in] L_x [double] Physical width of the grid.
+     * @param[in] L_y [double] Physical height of the grid.
+     * @param[in] t [double] Simulation time the data was captured at.
      * @return [int] The new panel id, or 0 when there is nothing to display.
      */
     [[nodiscard]] int addResult( GuiContext& ctx, const std::string& label,
@@ -70,8 +70,8 @@ class PanelManager {
      * Resolves the stored matrix label back to a registry index.
      * The layout state carries its own stride, so it is applied before the texture is sized. A zero
      * saved_dock_id lets the restored imgui.ini re-dock the window by its ID.
-     * @param[in,out] ctx [GuiContext&] TODO
-     * @param[in] state [const PanelLayoutState&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the registries.
+     * @param[in] state [const PanelLayoutState&] Persisted panel state to restore.
      * @return [bool] false when the matrix is absent from this simulation, in which case
      *         the caller should warn and skip.
      */
@@ -90,7 +90,7 @@ class PanelManager {
     /**
      * @brief Refresh all panel textures from the synced host data (locks the
      * display mutex). Honors per-panel freeze and download cadence.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the solver control and registries.
      */
     void updateAll( GuiContext& ctx );
 
@@ -103,13 +103,13 @@ class PanelManager {
      * Frozen panels are left untouched.
      * No cadence gate applies: a deliberate source or colorize change must be shown exactly once.
      * A redraw the display mutex refused stays pending, so the next frame retries.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the solver control and registries.
      */
     void updateDirty( GuiContext& ctx );
 
     /**
      * @brief Titles of all open panels (for tiling and the Views list).
-     * @return [std::vector<std::string>] TODO
+     * @return [std::vector<std::string>] Titles of the open panels.
      */
     [[nodiscard]] std::vector<std::string> openTitles() const;
 
@@ -123,14 +123,14 @@ class PanelManager {
      * The retained buffer, not the live grid, defines the geometry: after a relaunch at a different
      * grid the image may still be sized for the previous run, so it is re-initialised from the
      * captured N_c/N_r. No display lock is taken, since no solver thread can write this copy.
-     * @param[in,out] ctx [GuiContext&] TODO
-     * @param[in,out] p [MatrixPanel&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the colormaps.
+     * @param[in,out] p [MatrixPanel&] Result panel to refresh.
      */
     void refreshResultIfDirty( GuiContext& ctx, MatrixPanel& p );
 
     /**
      * @brief Total host memory held by the retained result buffers of all panels.
-     * @return [std::size_t] TODO
+     * @return [std::size_t] Total of MatrixPanel::retainedBytes() over all panels.
      */
     [[nodiscard]] std::size_t retainedResultBytes() const;
 
@@ -145,8 +145,8 @@ class PanelManager {
      * published frames rather than rendered ones, so the serial and the counter stay in step and a
      * skipped frame is not reconsidered. A busy display mutex leaves needs_redraw set for the next
      * frame.
-     * @param[in,out] ctx [GuiContext&] TODO
-     * @param[in,out] p [MatrixPanel&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the solver control and registries.
+     * @param[in,out] p [MatrixPanel&] Panel to refresh.
      */
     void update( GuiContext& ctx, MatrixPanel& p );
 
@@ -155,9 +155,9 @@ class PanelManager {
      * getDisplayData() rather than getHostPtr(): the GUI must not trigger a device read from its own
      * thread, and a multi-group envelope matrix must be shown as the sum over its groups, not as
      * group 0 alone. The lock is taken non-blocking so a publishing solver never freezes the GUI.
-     * @param[in,out] ctx [GuiContext&] TODO
-     * @param[in,out] p [MatrixPanel&] TODO
-     * @param[in] desc [const MatrixDescriptor&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the solver control and colormaps.
+     * @param[in,out] p [MatrixPanel&] Panel to blit into.
+     * @param[in] desc [const MatrixDescriptor&] Descriptor of the matrix whose host mirror is read.
      * @return [bool] false when the display mutex was busy or the descriptor holds no buffer.
      */
     bool blitLive( GuiContext& ctx, MatrixPanel& p, const MatrixDescriptor& desc );
@@ -172,12 +172,12 @@ class PanelManager {
      * A result re-render is the same instant in a new display mode, not a new time sample, so it
      * leaves the run's history series untouched and publishes its range through
      * result_range_valid instead.
-     * @tparam T TODO
-     * @param[in,out] p [MatrixPanel&] TODO
-     * @param[in] data [const T*] TODO
-     * @param[in] count [std::size_t] TODO
-     * @param[in,out] cp [ColorPalette&] TODO
-     * @param[in] append_history [bool] TODO
+     * @tparam T Sample element type, complex or real.
+     * @param[in,out] p [MatrixPanel&] Panel whose texture and history are updated.
+     * @param[in] data [const T*] Host samples, row-major.
+     * @param[in] count [std::size_t] Number of elements in @p data.
+     * @param[in,out] cp [ColorPalette&] Palette used to colorize the samples.
+     * @param[in] append_history [bool] True to append a history sample, false for result re-renders.
      */
     void blit( MatrixPanel& p, const T* data, std::size_t count, ColorPalette& cp,
                bool append_history );

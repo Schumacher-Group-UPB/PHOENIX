@@ -96,12 +96,12 @@ struct Results {
 
     /**
      * @brief Sum of per-step hot costs over the step kernels.
-     * @return [double] TODO
+     * @return [double] Hot step cost in microseconds, summed over the step kernels.
      */
     double hotStepTotalUs() const;
     /**
      * @brief Sum of per-step cold costs over the step kernels.
-     * @return [double] TODO
+     * @return [double] Cold step cost in microseconds, summed over the step kernels.
      */
     double coldStepTotalUs() const;
 };
@@ -122,7 +122,6 @@ struct Results {
  * where an escaping exception would take the window down mid-frame.
  * @param[in,out] solver [Solver&] an initialized solver.
  * @param[in,out] system [SystemParameters&] the run configuration the solver was built from.
- * @throws std::runtime_error TODO
  * @return [Results] the measured rows; a partial result is usable if a section failed.
  * @warning The GUI calls this with the solver thread parked (ScopedSolverPause): it
  * drives the dispatcher directly, so nothing else may be touching the device.
@@ -135,8 +134,8 @@ Results measure( Solver& solver, SystemParameters& system );
 
 /**
  * @brief Renders the full report: header, the three sections and the per-step totals.
- * @param[in] results [const Results&] TODO
- * @param[in] system [const SystemParameters&] TODO
+ * @param[in] results [const Results&] Measured kernel rows.
+ * @param[in] system [const SystemParameters&] Run configuration the results were measured with.
  * @param[in] run_id [const std::string&] the run identifier used in the header.
  * @return [std::string] the report text.
  * @note The totals are the cross-check against a real per-step wall time: hot excludes host work,

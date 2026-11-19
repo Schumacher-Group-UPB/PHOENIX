@@ -82,6 +82,7 @@ static void testDiscreteRecordAndReplay() {
 
 /**
  * @brief Runs both recorder cases and returns non-zero on any failed check.
+  * @return [int] 0 when every check passed, 1 otherwise.
  */
 int main() {
     testDragCoalescesToOneEvent();

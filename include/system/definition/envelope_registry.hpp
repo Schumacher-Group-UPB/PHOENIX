@@ -60,7 +60,7 @@ class EnvelopeRegistry {
     EnvelopeRegistry( const EnvelopeRegistry& ) = delete;
     /**
      * @brief Move-only: slots address the owned envelopes by pointer.
-     * @return [EnvelopeRegistry&] TODO
+     * @return [EnvelopeRegistry&] Reference to this registry; unavailable because the copy is deleted.
      */
     EnvelopeRegistry& operator=( const EnvelopeRegistry& ) = delete;
     /**
@@ -69,7 +69,7 @@ class EnvelopeRegistry {
     EnvelopeRegistry( EnvelopeRegistry&& ) = default;
     /**
      * @brief Move assignment.
-     * @return [EnvelopeRegistry&] TODO
+     * @return [EnvelopeRegistry&] Reference to this registry.
      */
     EnvelopeRegistry& operator=( EnvelopeRegistry&& ) = default;
 
@@ -78,30 +78,30 @@ class EnvelopeRegistry {
      * that `parseEnvelopeSlots()` fills.
      * Every `& envelope` matrix gets an auto-synthesised `<slot>_amp` pair, so the
      * slot is unconditionally temporal regardless of its declared types.
-     * @param[in] doc [const SystemDocument&] TODO
+     * @param[in] doc [const SystemDocument&] Document whose envelope matrices define the slots.
      */
     void build( const SystemDocument& doc );
 
     /**
      * @brief The ordered slots.
-     * @return [const std::vector<EnvelopeSlot>&] TODO
+     * @return [const std::vector<EnvelopeSlot>&] Slots in declaration order.
      */
     const std::vector<EnvelopeSlot>& slots() const { return slots_; }
     /**
      * @brief True when no slots were built.
-     * @return [bool] TODO
+     * @return [bool] true when the registry has no slots.
      */
     bool empty() const { return slots_.empty(); }
     /**
      * @brief Number of slots.
-     * @return [std::size_t] TODO
+     * @return [std::size_t] Slot count.
      */
     std::size_t size() const { return slots_.size(); }
 
     /**
      * @brief Index of the slot named `name`, or -1.
-     * @param[in] name [const std::string&] TODO
-     * @return [int] TODO
+     * @param[in] name [const std::string&] Slot name.
+     * @return [int] Slot index, or -1 when no slot has that name.
      */
     int find( const std::string& name ) const {
         const auto it = index_.find( name );
@@ -109,8 +109,8 @@ class EnvelopeRegistry {
     }
     /**
      * @brief The slot named `name`, or nullptr.
-     * @param[in] name [const std::string&] TODO
-     * @return [const EnvelopeSlot*] TODO
+     * @param[in] name [const std::string&] Slot name.
+     * @return [const EnvelopeSlot*] Matching slot, or nullptr.
      */
     const EnvelopeSlot* slot( const std::string& name ) const {
         const int i = find( name );
@@ -118,22 +118,22 @@ class EnvelopeRegistry {
     }
     /**
      * @brief The slot at `index`.
-     * @param[in] index [std::size_t] TODO
-     * @return [const EnvelopeSlot&] TODO
+     * @param[in] index [std::size_t] Zero-based slot index; must be below size().
+     * @return [const EnvelopeSlot&] Slot at that index.
      */
     const EnvelopeSlot& slot( std::size_t index ) const { return slots_[index]; }
 
     /**
      * @brief Mutable Envelope of a slot (used by `rebuildEnvelope` and the GUI). Null
      * when the slot is unknown.
-     * @param[in] name [const std::string&] TODO
-     * @return [Envelope*] TODO
+     * @param[in] name [const std::string&] Slot name.
+     * @return [Envelope*] Envelope owned by the slot, or nullptr when the slot is unknown.
      */
     Envelope* envelope( const std::string& name ) const;
 
     /**
      * @brief Indices of the slots that contribute a per-step amplitude vector.
-     * @return [std::vector<int>] TODO
+     * @return [std::vector<int>] Slot indices in ascending order.
      * @note Every slot is temporal, since each gets an auto-synthesized `<slot>_amp` pair;
      * a slot with no temporal components simply yields an empty vector.
      */
@@ -141,14 +141,14 @@ class EnvelopeRegistry {
 
     /**
      * @brief The single concrete matrix @p s writes.
-     * @param[in] s [const EnvelopeSlot&] TODO
-     * @return [std::vector<EnvelopeTarget>] TODO
+     * @param[in] s [const EnvelopeSlot&] Slot whose target is requested.
+     * @return [std::vector<EnvelopeTarget>] Concrete matrix the slot writes.
      */
     std::vector<EnvelopeTarget> targets( const EnvelopeSlot& s ) const;
     /**
      * @brief Overload kept for callers that also hold the document.
-     * @param[in] s [const EnvelopeSlot&] TODO
-     * @return [std::vector<EnvelopeTarget>] TODO
+     * @param[in] s [const EnvelopeSlot&] Slot whose target is requested.
+     * @return [std::vector<EnvelopeTarget>] Concrete matrix the slot writes.
      */
     std::vector<EnvelopeTarget> targets( const SystemDocument&, const EnvelopeSlot& s ) const {
         return targets( s );

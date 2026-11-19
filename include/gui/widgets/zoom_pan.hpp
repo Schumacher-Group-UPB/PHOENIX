@@ -19,14 +19,14 @@ namespace PHOENIX::Gui {
  * InvisibleButton covering the canvas.
  * Panning is skipped on the initial click frame so it cannot steal the click from a
  * handler, and zoom is clamped to [1, 64].
- * @param[in,out] zoom_scale [float&] TODO
- * @param[in,out] pan_u [float&] TODO
- * @param[in,out] pan_v [float&] TODO
- * @param[in] img_cursor [ImVec2] TODO
- * @param[in] img_size [ImVec2] TODO
- * @param[in] is_hovered [bool] TODO
- * @param[in] is_active [bool] TODO
- * @param[in] in_image [bool] TODO
+ * @param[in,out] zoom_scale [float&] Zoom factor in [1, 64]; modified by the scroll wheel and by double-click reset.
+ * @param[in,out] pan_u [float&] Left edge of the visible region in texture U, in [0, 1 - 1 / zoom_scale].
+ * @param[in,out] pan_v [float&] Top edge of the visible region in texture V, in [0, 1 - 1 / zoom_scale].
+ * @param[in] img_cursor [ImVec2] Screen position of the image's top-left corner.
+ * @param[in] img_size [ImVec2] Image size in pixels.
+ * @param[in] is_hovered [bool] True while the mouse is over the canvas item.
+ * @param[in] is_active [bool] True while the canvas item is held, which enables drag panning.
+ * @param[in] in_image [bool] True when the mouse is inside the image rectangle.
  * @param[in] allow_pan [bool] false suppresses panning, e.g. while a component drag is active.
  */
 inline void applyZoomPanInteraction( float& zoom_scale, float& pan_u, float& pan_v,
@@ -78,11 +78,11 @@ struct LetterboxLayout {
 
 /**
  * @brief Compute the letterbox placement for a W×H image in @p avail.
- * @param[in] avail [ImVec2] TODO
- * @param[in] img_w [int] TODO
- * @param[in] img_h [int] TODO
- * @param[in] square_aspect [bool] TODO
- * @return [LetterboxLayout] TODO
+ * @param[in] avail [ImVec2] Available region in pixels.
+ * @param[in] img_w [int] Image width in cells.
+ * @param[in] img_h [int] Image height in cells.
+ * @param[in] square_aspect [bool] True to preserve the cell aspect ratio; false stretches to @p avail.
+ * @return [LetterboxLayout] Cursor offset and on-screen size; @p avail with no offset when not letterboxed or a dimension is non-positive.
  */
 inline LetterboxLayout computeLetterboxLayout( ImVec2 avail, int img_w, int img_h, bool square_aspect ) {
     LetterboxLayout out{ { 0.f, 0.f }, avail };
@@ -97,13 +97,13 @@ inline LetterboxLayout computeLetterboxLayout( ImVec2 avail, int img_w, int img_
  * @brief As computeLetterboxLayout(), but reserves a left and bottom margin for
  * axis ticks and labels drawn OUTSIDE the image. The returned cursor_offset already
  * includes @p margin_l.
- * @param[in] avail [ImVec2] TODO
- * @param[in] img_w [int] TODO
- * @param[in] img_h [int] TODO
- * @param[in] square_aspect [bool] TODO
- * @param[in] margin_l [float] TODO
- * @param[in] margin_b [float] TODO
- * @return [LetterboxLayout] TODO
+ * @param[in] avail [ImVec2] Available region in pixels, including the margins.
+ * @param[in] img_w [int] Image width in cells.
+ * @param[in] img_h [int] Image height in cells.
+ * @param[in] square_aspect [bool] True to preserve the cell aspect ratio; false stretches to the inset region.
+ * @param[in] margin_l [float] Width in pixels reserved at the left for tick labels.
+ * @param[in] margin_b [float] Height in pixels reserved at the bottom for tick labels.
+ * @return [LetterboxLayout] Cursor offset (including @p margin_l) and on-screen size of the image.
  */
 inline LetterboxLayout computeLetterboxLayoutInset( ImVec2 avail, int img_w, int img_h,
                                                     bool square_aspect,

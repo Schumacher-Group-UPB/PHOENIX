@@ -17,7 +17,7 @@ namespace PHOENIX {
  * predicate guard. Directives, labels and comments are not instructions. Only global and generic
  * memory traffic is counted, since ld.param and ld.shared never touch DRAM and would drown out the
  * real loads; a fused multiply-add counts as two operations.
- * @param[in] ptx [const std::string&] TODO
+ * @param[in] ptx [const std::string&] PTX assembly text of one kernel.
  * @return [KernelCostStore::Cost] The cost store, with the byte fields left zero since memory traffic is a per-launch
  * property of the bindings rather than of the code.
  * @note The counts are per thread and pre-ptxas: ptxas reassociates, folds and fuses mul+add into

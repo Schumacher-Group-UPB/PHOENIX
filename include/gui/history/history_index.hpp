@@ -59,27 +59,27 @@ class HistoryIndex {
 
     /**
      * @brief All discovered frames, sorted by (key, t).
-     * @return [const std::vector<HistoryFrame>&] TODO
+     * @return [const std::vector<HistoryFrame>&] Frames of every key, sorted by key then time.
      */
     const std::vector<HistoryFrame>& frames() const { return frames_; }
 
     /**
      * @brief Lists the distinct matrix keys in map order.
-     * @return [std::vector<std::string>] TODO
+     * @return [std::vector<std::string>] Distinct matrix keys, in map order.
      */
     [[nodiscard]] std::vector<std::string> keys() const;
 
     /**
      * @brief Number of consecutive frames recorded under @p key.
-     * @param[in] key [const std::string&] TODO
-     * @return [int] TODO
+     * @param[in] key [const std::string&] Matrix key to count frames for.
+     * @return [int] Frame count, 0 for an unknown key.
      */
     int frameCount( const std::string& key ) const;
 
     /**
      * @brief Returns the frame at @p index within @p key's run, or null when out of range.
-     * @param[in] key [const std::string&] TODO
-     * @param[in] index [int] TODO
+     * @param[in] key [const std::string&] Matrix key.
+     * @param[in] index [int] Zero-based frame index within the key's run.
      * @return [const HistoryFrame*] nullptr on invalid index.
      */
     [[nodiscard]] const HistoryFrame* frameAt( const std::string& key, int index ) const;
@@ -87,9 +87,9 @@ class HistoryIndex {
     /**
      * @brief Loads a frame's full complex data: Nc*Nr values, the real block followed
      * by the imaginary block.
-     * @param[in] fh [const FileHandler&] TODO
-     * @param[in] f [const HistoryFrame&] TODO
-     * @param[in,out] out [std::vector<Type::complex>&] TODO
+     * @param[in] fh [const FileHandler&] File handler providing the read access.
+     * @param[in] f [const HistoryFrame&] Frame to load.
+     * @param[in,out] out [std::vector<Type::complex>&] Receives Nc*Nr complex values.
      * @return [bool] false when the element count is unusable or the read fails.
      */
     [[nodiscard]] bool loadFrame( const FileHandler& fh, const HistoryFrame& f, std::vector<Type::complex>& out ) const;
@@ -101,9 +101,9 @@ class HistoryIndex {
      * applies the kMaxFrameElements guard. Never blocks: the returned shared future
      * becomes ready when the read completes. Paths already cached or in flight are
      * ignored.
-     * @param[in] fh [const FileHandler&] TODO
-     * @param[in] f [const HistoryFrame&] TODO
-     * @return [std::shared_future<std::shared_ptr<const FileHandler::LoadResult>>] TODO
+     * @param[in] fh [const FileHandler&] File handler providing the read pool.
+     * @param[in] f [const HistoryFrame&] Frame to load.
+     * @return [std::shared_future<std::shared_ptr<const FileHandler::LoadResult>>] Future of the shared load result, resolved by the read pool.
      */
     [[nodiscard]] std::shared_future<std::shared_ptr<const FileHandler::LoadResult>>
         requestFrame( const FileHandler& fh, const HistoryFrame& f ) const;
@@ -112,8 +112,8 @@ class HistoryIndex {
      * @brief Queues reads for a list of frames in one call.
      * The element count is taken from the first frame, so a prefetch batch is assumed
      * to hold frames of one grid; the guard on that count also covers the whole batch.
-     * @param[in] fh [const FileHandler&] TODO
-     * @param[in] fs [const std::vector<const HistoryFrame*>&] TODO
+     * @param[in] fh [const FileHandler&] File handler providing the read pool.
+     * @param[in] fs [const std::vector<const HistoryFrame*>&] Frames to prefetch; null entries are not allowed.
      */
     void prefetchFrames( const FileHandler& fh, const std::vector<const HistoryFrame*>& fs ) const;
 

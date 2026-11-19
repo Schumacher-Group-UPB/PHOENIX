@@ -18,8 +18,8 @@ namespace {
  * @brief Size and owning buffer of one registered allocation.
  */
 struct Entry {
-    vk::DeviceSize bytes = 0; ///< TODO
-    vk::Buffer buffer = nullptr; ///< TODO
+    vk::DeviceSize bytes = 0; ///< Allocation size in bytes.
+    vk::Buffer buffer = nullptr; ///< Buffer backing the allocation.
 };
 
 /**
@@ -29,13 +29,13 @@ struct Entry {
  * predecessor is the only candidate since allocations never overlap.
  */
 struct Table {
-    mutable std::mutex mutex; ///< TODO
-    std::map<vk::DeviceAddress, Entry> by_base; ///< TODO
+    mutable std::mutex mutex; ///< Guards by_base.
+    std::map<vk::DeviceAddress, Entry> by_base; ///< Entries keyed by device address of the allocation start.
 };
 
 /**
  * @brief The process-wide allocation table.
- * @return [Table&] TODO
+ * @return [Table&] The table.
  */
 Table& table() {
     static Table t;

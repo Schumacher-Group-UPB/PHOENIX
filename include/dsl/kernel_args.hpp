@@ -79,7 +79,7 @@ class KernelArgList {
     KernelArgList( const KernelArgList& ) = delete;
     /**
      * @brief Deleted copy assignment.
-     * @return [KernelArgList&] TODO
+     * @return [KernelArgList&] Reference to this object; not available.
      */
     KernelArgList& operator=( const KernelArgList& ) = delete;
     /**
@@ -88,17 +88,17 @@ class KernelArgList {
     KernelArgList( KernelArgList&& ) noexcept = default;
     /**
      * @brief Move-assign, replacing this list's storage.
-     * @return [KernelArgList&] TODO
+     * @return [KernelArgList&] Reference to this object.
      */
     KernelArgList& operator=( KernelArgList&& ) noexcept = default;
 
     /**
      * @brief Builds the argument list for @p kernel.
      * Every slot vector is reserved up front because ptrs_ points into them.
-     * @param[in] kernel [const DslKernel&] TODO
+     * @param[in] kernel [const DslKernel&] Kernel whose params, bindings and used vectors define the argument order.
      * @param[in] matrices [const MatrixResolver&] Resolves matrix and pointer-array names to buffers.
      * @param[in] vectors [const VectorResolver&] Resolves Arguments vector types to buffers.
-     * @throws std::runtime_error TODO
+     * @throws std::runtime_error When a resolver returns false for a required name or type, or a matrix buffer's element size differs from the binding's resolved type.
      * @return [KernelArgList] The resolved argument list.
      */
     static KernelArgList make( const DslKernel& kernel, const MatrixResolver& matrices,
@@ -172,21 +172,21 @@ class KernelArgList {
 
     /**
      * @brief The positional argument block for the launch (nullptr when empty).
-     * @return [void**] TODO
+     * @return [void**] Pointer to the arguments in kernel parameter order, or nullptr when the list is empty; valid while this object lives.
      */
     void** pointers() {
         return ptrs_.empty() ? nullptr : ptrs_.data();
     }
     /**
      * @brief Resolved bindings by kernel-visible name (see NamedBuffer).
-     * @return [const std::vector<NamedBuffer>&] TODO
+     * @return [const std::vector<NamedBuffer>&] One entry per matrix, pointer array and Arguments member.
      */
     const std::vector<NamedBuffer>& named() const {
         return named_;
     }
     /**
      * @brief Number of positional arguments.
-     * @return [size_t] TODO
+     * @return [size_t] Count of positional arguments, one per kernel parameter.
      */
     size_t size() const {
         return ptrs_.size();

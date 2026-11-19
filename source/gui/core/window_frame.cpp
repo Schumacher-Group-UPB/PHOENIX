@@ -21,16 +21,16 @@ namespace PHOENIX::Gui {
 namespace {
 
 /**
- * @brief TODO
+ * @brief Glyph variants of the frame buttons: arrow out of a window, or arrow back into it.
  */
 enum class Glyph { PopOut, DockBack };
 
 /**
  * @brief Draws the pop-out or dock-back arrow inside @p r.
- * @param[in,out] dl [ImDrawList*] TODO
- * @param[in] r [const ImRect&] TODO
- * @param[in] hovered [bool] TODO
- * @param[in] glyph [Glyph] TODO
+ * @param[in,out] dl [ImDrawList*] Draw list the glyph is added to.
+ * @param[in] r [const ImRect&] Screen-space rectangle the glyph is fitted into.
+ * @param[in] hovered [bool] true to fill the rectangle with the button-hover colour first.
+ * @param[in] glyph [Glyph] Which arrow to draw.
  */
 void drawGlyph( ImDrawList* dl, const ImRect& r, bool hovered, Glyph glyph ) {
     if ( hovered )
@@ -63,14 +63,14 @@ void drawGlyph( ImDrawList* dl, const ImRect& r, bool hovered, Glyph glyph ) {
  * deep-copy its ImVectors on every window, every frame.
  */
 struct LayoutSnapshot {
-    ImVec2 cursor_pos, cursor_pos_prev_line, cursor_max_pos, ideal_max_pos; ///< TODO
-    ImVec2 curr_line_size, prev_line_size; ///< TODO
-    float  curr_line_baseline, prev_line_baseline; ///< TODO
-    bool   is_same_line, is_set_pos; ///< TODO
+    ImVec2 cursor_pos, cursor_pos_prev_line, cursor_max_pos, ideal_max_pos; ///< Cursor position, previous-line cursor position, content maximum and ideal maximum.
+    ImVec2 curr_line_size, prev_line_size; ///< Current and previous line sizes.
+    float  curr_line_baseline, prev_line_baseline; ///< Current and previous line text baseline offsets.
+    bool   is_same_line, is_set_pos; ///< Same-line and explicit-position flags.
 
     /**
-     * @brief TODO
-     * @param[in] dc [const ImGuiWindowTempData&] TODO
+     * @brief Captures the layout fields of a window's temp data.
+     * @param[in] dc [const ImGuiWindowTempData&] Window temp data to copy the layout fields from.
      */
     explicit LayoutSnapshot( const ImGuiWindowTempData& dc )
         : cursor_pos( dc.CursorPos ), cursor_pos_prev_line( dc.CursorPosPrevLine ),
@@ -81,7 +81,7 @@ struct LayoutSnapshot {
 
     /**
      * @brief Puts the captured layout fields back into the window's temp data.
-     * @param[in,out] dc [ImGuiWindowTempData&] TODO
+     * @param[in,out] dc [ImGuiWindowTempData&] Temp data of the window the snapshot was taken from.
      */
     void restore( ImGuiWindowTempData& dc ) const {
         dc.CursorPos               = cursor_pos;
@@ -104,11 +104,11 @@ struct LayoutSnapshot {
  * layout state is restored, leaving the caller's cursor and content extents as
  * they were. Sizes are floored at one pixel because ImGui asserts on a zero-size
  * item and a collapsed window can hand in a degenerate title-bar rect.
- * @param[in] id [const char*] TODO
- * @param[in] rect [const ImRect&] TODO
- * @param[in] clip [const ImRect&] TODO
- * @param[in] glyph [Glyph] TODO
- * @param[in] tooltip [const char*] TODO
+ * @param[in] id [const char*] ImGui id string, pushed on the id stack for the button.
+ * @param[in] rect [const ImRect&] Screen-space rectangle of the button.
+ * @param[in] clip [const ImRect&] Clip rectangle that must contain the button for ImGui to accept the item.
+ * @param[in] glyph [Glyph] Which arrow to draw.
+ * @param[in] tooltip [const char*] Text shown while the button is hovered.
  * @return [bool] Whether the button was clicked.
  */
 bool iconButtonAt( const char* id, const ImRect& rect, const ImRect& clip, Glyph glyph, const char* tooltip ) {
@@ -139,10 +139,10 @@ bool iconButtonAt( const char* id, const ImRect& rect, const ImRect& clip, Glyph
  * window mid-frame is unsafe, so the glyph is drawn and hit-tested by hand. One
  * button is placed per dock node, owned by the tab currently visible. A bar too
  * narrow to hold it is skipped so it cannot collide with the tab scroll buttons.
- * @param[in,out] w [ImGuiWindow*] TODO
- * @param[in] size [float] TODO
- * @param[in] glyph [Glyph] TODO
- * @param[in] tooltip [const char*] TODO
+ * @param[in,out] w [ImGuiWindow*] Docked window whose tab bar hosts the button.
+ * @param[in] size [float] Button edge length in pixels.
+ * @param[in] glyph [Glyph] Which arrow to draw.
+ * @param[in] tooltip [const char*] Text shown while the button is hovered.
  * @return [bool] Whether the button was clicked.
  */
 bool tabBarButton( ImGuiWindow* w, float size, Glyph glyph, const char* tooltip ) {
@@ -176,8 +176,8 @@ bool tabBarButton( ImGuiWindow* w, float size, Glyph glyph, const char* tooltip 
 
 /**
  * @brief Draws the pop-out affordance and raises the pop-out request when it is used.
- * @param[in,out] ctx [GuiContext&] TODO
- * @param[in] title_id [const char*] TODO
+ * @param[in,out] ctx [GuiContext&] GUI context whose pop-out manager receives the request.
+ * @param[in] title_id [const char*] ImGui title id of the window to pop out.
  */
 void drawPopoutButton( GuiContext& ctx, const char* title_id ) {
     ImGuiWindow*  w = ImGui::GetCurrentWindow();
@@ -206,8 +206,8 @@ void drawPopoutButton( GuiContext& ctx, const char* title_id ) {
  * A popped-out window has no title bar, so the button sits in the top-right of its
  * content area and is submitted from endWindow(), after the window's own widgets,
  * so it wins hit-testing where they overlap.
- * @param[in,out] ctx [GuiContext&] TODO
- * @param[in] title_id [const char*] TODO
+ * @param[in,out] ctx [GuiContext&] GUI context whose pop-out manager receives the request.
+ * @param[in] title_id [const char*] ImGui title id of the popped-out window to dock back.
  */
 void drawDockBackButton( GuiContext& ctx, const char* title_id ) {
     ImGuiWindow*  w    = ImGui::GetCurrentWindow();
@@ -229,12 +229,12 @@ void drawDockBackButton( GuiContext& ctx, const char* title_id ) {
  * requires an End() for every Begin().
  */
 struct FrameState {
-    GuiContext* ctx      = nullptr; ///< TODO
-    const char* title_id = nullptr; ///< TODO
-    bool        is_popout_host = false; ///< TODO
-    bool        visible        = false; ///< TODO
+    GuiContext* ctx      = nullptr; ///< Context passed to beginWindow().
+    const char* title_id = nullptr; ///< Title id passed to beginWindow().
+    bool        is_popout_host = false; ///< Whether this window fills the viewport as a pop-out host.
+    bool        visible        = false; ///< Return value of ImGui::Begin().
 };
-std::vector<FrameState> g_frames; ///< TODO
+std::vector<FrameState> g_frames; ///< Open beginWindow() frames, innermost last.
 
 }
 

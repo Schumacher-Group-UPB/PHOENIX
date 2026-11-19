@@ -15,8 +15,8 @@ namespace PHOENIX::DSL {
 
 /**
  * @brief FNV-1a 64-bit hash of a byte string.
- * @param[in] s [const std::string&] TODO
- * @return [std::uint64_t] TODO
+ * @param[in] s [const std::string&] Bytes to hash.
+ * @return [std::uint64_t] 64-bit hash with offset basis 14695981039346656037 and prime 1099511628211.
  */
 inline std::uint64_t fnv1a64( const std::string& s ) {
     std::uint64_t h = 14695981039346656037ull;
@@ -29,7 +29,7 @@ inline std::uint64_t fnv1a64( const std::string& s ) {
 
 /**
  * @brief Lower-case zero-padded hexadecimal rendering of a 64-bit value.
- * @param[in] v [std::uint64_t] TODO
+ * @param[in] v [std::uint64_t] Value to render.
  * @return [std::string] 16 hex digits, no `0x` prefix.
  */
 inline std::string hex64( std::uint64_t v ) {

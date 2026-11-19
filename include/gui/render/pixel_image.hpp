@@ -48,7 +48,6 @@ struct PixelImage {
     PixelImage( const PixelImage& ) = delete;
     /**
      * @brief Move-only: owns a unique_ptr<sf::Texture>. Explicit for clarity.
-     * @return [PixelImage&] TODO
      */
     PixelImage& operator=( const PixelImage& ) = delete;
     /**
@@ -57,7 +56,7 @@ struct PixelImage {
     PixelImage( PixelImage&& ) noexcept = default;
     /**
      * @brief Move-only: owns a unique_ptr<sf::Texture>. Explicit for clarity.
-     * @return [PixelImage&] TODO
+     * @return [PixelImage&] Reference to this image.
      */
     PixelImage& operator=( PixelImage&& ) noexcept = default;
     /**
@@ -67,7 +66,7 @@ struct PixelImage {
 
     /**
      * @brief Whether the image has a live texture and a non-zero sampled size.
-     * @return [bool] TODO
+     * @return [bool] True when the texture exists and both sampled dimensions are positive.
      */
     [[nodiscard]] bool valid() const { return tex != nullptr && tex_w > 0 && tex_h > 0; }
 
@@ -81,9 +80,9 @@ struct PixelImage {
      * The background is opaque black, so texels the blit never samples — the ragged
      * last block of a non-dividing grid — read as empty rather than transparent, and
      * nearest-neighbour magnification makes each texel one flat block of cells.
-     * @param[in] w [int] TODO
-     * @param[in] h [int] TODO
-     * @param[in] s [int] TODO
+     * @param[in] w [int] Source grid width in cells; non-positive clears the texture.
+     * @param[in] h [int] Source grid height in cells; non-positive clears the texture.
+     * @param[in] s [int] Sampling stride, clamped to at least 1.
      */
     void init( int w, int h, int s = 1 ) {
         stride = std::max( 1, s );
@@ -108,10 +107,10 @@ struct PixelImage {
 
     /**
      * @brief Write one texel (index in the sampled grid, row-major tex_w wide).
-     * @param[in] i [int] TODO
-     * @param[in] r [int] TODO
-     * @param[in] g [int] TODO
-     * @param[in] b [int] TODO
+     * @param[in] i [int] Texel index in the sampled grid, row-major.
+     * @param[in] r [int] Red, 0 to 255.
+     * @param[in] g [int] Green, 0 to 255.
+     * @param[in] b [int] Blue, 0 to 255.
      */
     void setColor( int i, int r, int g, int b ) {
         const size_t off = (size_t)i * 4u;
@@ -132,7 +131,7 @@ struct PixelImage {
 
     /**
      * @brief ImTextureID encoding matches imgui-SFML's internal memcpy technique.
-     * @return [ImTextureID] TODO
+     * @return [ImTextureID] Texture id for ImGui, or 0 when the image is not valid.
      */
     ImTextureID imguiTextureId() const {
         if ( !valid() ) return 0;

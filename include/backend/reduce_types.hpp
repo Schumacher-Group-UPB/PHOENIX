@@ -45,7 +45,7 @@ struct Stats {
 
     /**
      * @brief Fold another stats set (e.g. the next subgrid) into this one.
-     * @param[in] o [const Stats&] TODO
+     * @param[in] o [const Stats&] Stats to fold in.
      */
     void merge( const Stats& o ) {
         abs2_min = std::min( abs2_min, o.abs2_min );

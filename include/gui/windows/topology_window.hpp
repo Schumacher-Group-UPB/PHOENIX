@@ -20,10 +20,10 @@ namespace PHOENIX::Gui {
 
 struct GuiContext;
 
-constexpr const char* kTopologyWindowId = "Topology##topo"; ///< TODO
+constexpr const char* kTopologyWindowId = "Topology##topo"; ///< ImGui window id of the Topology window.
 
 /**
- * @brief TODO
+ * @brief Window that adds topological tracks and plots the derived series.
  */
 class TopologyWindow {
    public:
@@ -35,7 +35,7 @@ class TopologyWindow {
      * selected" edits that track in place while "Add" clones the form into a new
      * one. Removing a row sets loaded_selected_ to a value no index can match,
      * which forces the form to reload from the new selection on the next frame.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void render( GuiContext& ctx );
 

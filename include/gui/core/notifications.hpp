@@ -42,15 +42,15 @@ class NotificationCenter {
    public:
     /**
      * @brief Queue a notification; safe to call from any thread.
-     * @param[in] level [NotificationLevel] TODO
-     * @param[in] title [std::string] TODO
-     * @param[in] message [std::string] TODO
+     * @param[in] level [NotificationLevel] Severity, which selects the toast or modal presentation.
+     * @param[in] title [std::string] Short heading.
+     * @param[in] message [std::string] Body text.
      */
     void push( NotificationLevel level, std::string title, std::string message );
 
     /**
      * @brief Moves every queued notification into the caller's vector.
-     * @return [std::vector<GuiNotification>] TODO
+     * @return [std::vector<GuiNotification>] The drained notifications, oldest first; the queue is left empty.
      */
     std::vector<GuiNotification> drain();
 
@@ -68,7 +68,7 @@ class NotificationCenter {
  * frames until they expire or are dismissed. A modal popup is opened only when
  * the front notification differs from the one currently shown, which keeps
  * ImGui from reopening it every frame.
- * @param[in,out] center [NotificationCenter&] TODO
+ * @param[in,out] center [NotificationCenter&] Queue drained and displayed.
  * @note Call once per frame, after the other windows, so toasts draw on top.
  */
 void renderNotifications( NotificationCenter& center );

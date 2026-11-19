@@ -51,8 +51,8 @@ class PopoutManager {
 
     /**
      * @brief Whether @p id is currently hosted in its own OS window.
-     * @param[in] id [const std::string&] TODO
-     * @return [bool] TODO
+     * @param[in] id [const std::string&] Window id to look up.
+     * @return [bool] True when @p id has an OS window.
      */
     [[nodiscard]] bool isPoppedOut( const std::string& id ) const;
 
@@ -61,7 +61,7 @@ class PopoutManager {
      *
      * Safe to call from inside a frame: the window and context work happens later,
      * in processRequests().
-     * @param[in] id [std::string] TODO
+     * @param[in] id [std::string] Id of the window to pop out.
      * @param[in] pos [ImVec2] The ImGui window's geometry, used to place the new OS window
      *        over the one it replaces.
      * @param[in] size [ImVec2] The ImGui window's geometry, used to place the new OS window
@@ -71,7 +71,7 @@ class PopoutManager {
 
     /**
      * @brief Requests that @p id be docked back. Safe to call from inside a frame.
-     * @param[in] id [std::string] TODO
+     * @param[in] id [std::string] Id of the window to dock back.
      */
     void requestDock( std::string id );
 
@@ -80,8 +80,8 @@ class PopoutManager {
      * Each popout's surface is made current before its events and frame, and the main surface is made
      * current again on every path out. A popout whose dispatch entry is gone docks back rather than
      * lingering as an empty OS window.
-     * @param[in,out] ctx [GuiContext&] TODO
-     * @param[in] table [const WindowTable&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared with the popout's frame.
+     * @param[in] table [const WindowTable&] Dispatch table used to draw each popout's window.
      * @note Must run after the main surface's display(), so the two contexts'
      * frames never interleave, and from inside doFrame(), so the paused loop keeps
      * popouts repainting.
@@ -106,7 +106,7 @@ class PopoutManager {
 
     /**
      * @brief Ids of the currently popped-out windows (for the menu bar).
-     * @return [std::vector<std::string>] TODO
+     * @return [std::vector<std::string>] Ids of the popped-out windows.
      */
     [[nodiscard]] std::vector<std::string> openIds() const;
 

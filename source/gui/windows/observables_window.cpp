@@ -28,14 +28,14 @@ namespace PHOENIX::Gui {
 
 namespace {
 
-const char* kReducers[] = { "sum", "mean", "max", "min", "absmax" }; ///< TODO
-const char* kKeys[]     = { "scalar", "analysis" }; ///< TODO
-constexpr int kMaxPlotSamples = 4000; ///< TODO
+const char* kReducers[] = { "sum", "mean", "max", "min", "absmax" }; ///< Reducer names offered when adding an observable, in combo order.
+const char* kKeys[]     = { "scalar", "analysis" }; ///< Source key names offered when adding an observable, in combo order.
+constexpr int kMaxPlotSamples = 4000; ///< Maximum number of trailing samples copied into a plot series.
 
 /**
  * @brief Golden-ratio hue cycle, so adjacent observables stay distinguishable.
- * @param[in] i [int] TODO
- * @return [ImVec4] TODO
+ * @param[in] i [int] Observable index.
+ * @return [ImVec4] Opaque colour for the index, spread by the golden-ratio hue step.
  */
 ImVec4 cycleColor( int i ) {
     const float h = std::fmod( 0.61803398875f * (float)i, 1.0f );
@@ -46,9 +46,9 @@ ImVec4 cycleColor( int i ) {
 
 /**
  * @brief Copies the newest @p cap samples of @p src into @p out.
- * @param[in] src [const std::vector<double>&] TODO
- * @param[in] cap [int] TODO
- * @param[in,out] out [std::vector<double>&] TODO
+ * @param[in] src [const std::vector<double>&] Full series.
+ * @param[in] cap [int] Maximum number of samples to copy.
+ * @param[in,out] out [std::vector<double>&] Receives the trailing samples, replacing its contents.
  */
 void tailFloats( const std::vector<double>& src, int cap, std::vector<double>& out ) {
     const int n = (int)src.size();

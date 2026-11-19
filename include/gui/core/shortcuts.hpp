@@ -21,8 +21,8 @@ struct GuiContext;
  * Pause acts on the solver control alone and is therefore safe from any
  * surface's event loop; every other key only sets a flag that the main frame
  * consumes, because those actions need the main render pass.
- * @param[in] key [sf::Keyboard::Key] TODO
- * @param[in,out] ctx [GuiContext&] TODO
+ * @param[in] key [sf::Keyboard::Key] Key that was pressed.
+ * @param[in,out] ctx [GuiContext&] GUI context whose solver control and shortcut flags are updated.
  * @note Actions needing an active ImGui frame or a solver pause are queued in
  * ctx.shortcuts and executed in the main frame, where both hold.
  */

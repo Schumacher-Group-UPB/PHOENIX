@@ -41,8 +41,8 @@ inline constexpr std::size_t kVectorTypeCount = 7; ///< Number of entries in kCa
  *
  * Header-only inline so the always-built main binary (DeviceArguments buffer
  * names) shares the catalog without depending on the DSL library.
- * @param[in] t [VectorType] TODO
- * @return [const char*] TODO
+ * @param[in] t [VectorType] Catalog type.
+ * @return [const char*] Lower-case type token, or "?" for an invalid value.
  */
 inline const char* vectorTypeName( VectorType t ) {
     switch ( t ) {
@@ -60,8 +60,8 @@ inline const char* vectorTypeName( VectorType t ) {
 /**
  * @brief Slang element type for a StructuredBuffer of @p t ("int", "half",
  *        "complex<float>", ...).
- * @param[in] t [VectorType] TODO
- * @return [std::string] TODO
+ * @param[in] t [VectorType] Catalog type.
+ * @return [std::string] Slang element type name.
  */
 std::string slangElementType( VectorType t );
 
@@ -69,8 +69,8 @@ std::string slangElementType( VectorType t );
  * @brief Arguments struct member name for @p t (the catalog spelling).
  *
  * Body access is `arguments.<member>[i]`.
- * @param[in] t [VectorType] TODO
- * @return [const char*] TODO
+ * @param[in] t [VectorType] Catalog type.
+ * @return [const char*] Same string as vectorTypeName().
  */
 inline const char* vectorMemberName( VectorType t ) {
     return vectorTypeName( t );
@@ -78,7 +78,7 @@ inline const char* vectorMemberName( VectorType t ) {
 
 /**
  * @brief Parses a metadata type token into @p out; false when @p s is not a catalog type.
- * @param[in] s [const std::string&] TODO
+ * @param[in] s [const std::string&] Type token such as "complex64".
  * @param[in,out] out [VectorType&] Receives the parsed type on success.
  * @return [bool] true when @p s names a catalog type.
  */
@@ -89,8 +89,8 @@ bool vectorTypeFromString( const std::string& s, VectorType& out );
  *
  * Header-only constexpr so the always-built main binary (DeviceArguments) can use
  * it even when the DSL library is not compiled in.
- * @param[in] t [VectorType] TODO
- * @return [std::size_t] TODO
+ * @param[in] t [VectorType] Catalog type.
+ * @return [std::size_t] Size in bytes; 0 for an invalid value.
  */
 inline constexpr std::size_t vectorTypeSize( VectorType t ) {
     switch ( t ) {
@@ -110,8 +110,8 @@ inline constexpr std::size_t vectorTypeSize( VectorType t ) {
  *        Complex32<Complex64.
  *
  * Used by the "highest allowed <= ceiling" rule.
- * @param[in] t [VectorType] TODO
- * @return [int] TODO
+ * @param[in] t [VectorType] Catalog type.
+ * @return [int] Rank within the family (0 lowest), or -1 for an invalid value.
  * @note One shared scale covers real, integer and complex: rank is only compared within
  *       a family, and integer precision is not subject to the fp ceiling.
  */
@@ -119,9 +119,9 @@ int vectorRank( VectorType t );
 
 /**
  * @brief True when @p a and @p b belong to the same family (integer, real or complex).
- * @param[in] a [VectorType] TODO
- * @param[in] b [VectorType] TODO
- * @return [bool] TODO
+ * @param[in] a [VectorType] First type.
+ * @param[in] b [VectorType] Second type.
+ * @return [bool] True when both types are integer, both real or both complex.
  */
 bool sameFamily( VectorType a, VectorType b );
 
@@ -136,8 +136,8 @@ enum class PrecisionCeiling {
 
 /**
  * @brief Name of a precision ceiling ("fp16" / "fp32" / "fp64").
- * @param[in] c [PrecisionCeiling] TODO
- * @return [const char*] TODO
+ * @param[in] c [PrecisionCeiling] Ceiling to name.
+ * @return [const char*] Lower-case ceiling name.
  */
 const char* precisionCeilingName( PrecisionCeiling c );
 
@@ -201,7 +201,7 @@ struct DslSource {
 
     /**
      * @brief Whether nothing at all was declared.
-     * @return [bool] TODO
+     * @return [bool] True when no scalar, matrix, shared declaration or body text is present.
      */
     bool empty() const {
         return scalars.empty() && inputs.empty() && outputs.empty() && shared.empty() && body.empty();
@@ -263,8 +263,8 @@ enum class DslTarget {
  *
  * Always both symbols, exactly one of them 1, so `#elif` chains and
  * unknown-symbol-is-false resolution behave.
- * @param[in] t [DslTarget] TODO
- * @return [std::map<std::string, std::string>] TODO
+ * @param[in] t [DslTarget] Target backend.
+ * @return [std::map<std::string, std::string>] PHOENIX_TARGET_CUDA and PHOENIX_TARGET_VULKAN mapped to "1" or "0".
  */
 inline std::map<std::string, std::string> targetFlagDefines( DslTarget t ) {
     return { { "PHOENIX_TARGET_CUDA", t == DslTarget::CUDA ? "1" : "0" },
@@ -284,9 +284,9 @@ struct EnvMoveSpec {
  * @brief One spatial envelope term (mirrors the host `Envelope` term).
  */
 struct EnvTermSpec {
-    double amp = 0, width_x = 0, width_y = 0, x = 0, y = 0, exponent = 1, k0_x = 0, k0_y = 0; ///< TODO
+    double amp = 0, width_x = 0, width_y = 0, x = 0, y = 0, exponent = 1, k0_x = 0, k0_y = 0; ///< Amplitude, widths along x and y, centre x and y, shape exponent and carrier wavevector components.
     int m = 0;                                  ///< topological charge.
-    bool ring = false, normalize = false, outer_exponent = false, local = false; ///< TODO
+    bool ring = false, normalize = false, outer_exponent = false, local = false; ///< Ring profile, area normalisation, exponent applied outside the exponential, and normalised [-1, 1] coordinates instead of physical ones.
     int  shape = 0;                             ///< 0 gauss, 1 sech, 2 lorentz, 3 disk, 4 parabola, 5 sinc, 6 exp, 7 lattice, 8 cross.
     int behavior = 1;                           ///< bitmask: Add=1,Multiply=2,Replace=4,Adaptive=8,Complex=16.
     EnvMoveSpec move;                           ///< movement over time.
@@ -296,7 +296,7 @@ struct EnvTermSpec {
  * @brief One spatial buffer (layer): its terms are summed per `calculate`.
  */
 struct EnvLayerSpec {
-    std::vector<EnvTermSpec> terms; ///< TODO
+    std::vector<EnvTermSpec> terms; ///< Terms combined per their behaviour masks.
     bool inline_layer = false; ///< True when this layer is computed inside the kernel, false when it is read from the (cached) matrix. A slot may mix both (per-layer hybrid): static layers are read, moving layers are computed inline.
 };
 
@@ -318,9 +318,9 @@ struct EnvSlotSpec {
  * @brief Grid geometry the generated envelope function decodes into.
  */
 struct EnvGeometry {
-    double L_x = 0, L_y = 0, dx = 0, dy = 0; ///< TODO
+    double L_x = 0, L_y = 0, dx = 0, dy = 0; ///< Physical grid extents and cell spacings along x and y.
     int N_c = 0, N_r = 0;                  ///< FULL grid.
-    int halo = 0, row_offset = 1, stage_stride = 1; ///< TODO
+    int halo = 0, row_offset = 1, stage_stride = 1; ///< Halo width, padded row width and padded matrix stage size used to decode a linear index.
 };
 
 /**

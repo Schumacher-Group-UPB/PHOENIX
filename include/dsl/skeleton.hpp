@@ -48,13 +48,13 @@ struct SkeletonOutput {
  * groupshared storage must precede the entry point because Slang allows it only at file
  * scope. The Arguments parameter is spelled `uniform` to avoid the E38040 warning Slang
  * would otherwise emit for an implicitly-uniform non-resource parameter.
- * @param[in] backend [SkeletonBackend] TODO
- * @param[in] kernel_name [const std::string&] TODO
+ * @param[in] backend [SkeletonBackend] Codegen backend; only CUDA is implemented.
+ * @param[in] kernel_name [const std::string&] Entry-point name.
  * @param[in] bindings [const ResolvedBindings&] The resolved scalar, matrix and shared bindings.
  * @param[in] cfg [const EmitConfig&] Emission configuration: geometry, block size, flags, ...
- * @param[in] body [const std::string&] TODO
- * @throws std::runtime_error TODO
- * @return [SkeletonOutput] TODO
+ * @param[in] body [const std::string&] Substituted kernel body.
+ * @throws std::runtime_error When the backend is not implemented or a baked flag value is not a valid literal.
+ * @return [SkeletonOutput] Emitted source, ordered params and the defines it contains.
  */
 SkeletonOutput emitSkeleton( SkeletonBackend backend, const std::string& kernel_name,
                              const ResolvedBindings& bindings, const EmitConfig& cfg,

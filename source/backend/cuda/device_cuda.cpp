@@ -24,8 +24,8 @@ namespace {
 
 /**
  * @brief Short stable decimal form; std::to_string would print six trailing zeros.
- * @param[in] v [double] TODO
- * @return [std::string] TODO
+ * @param[in] v [double] Value to format.
+ * @return [std::string] Decimal text without trailing zeros.
  */
 std::string num( double v ) {
     std::ostringstream os;
@@ -37,9 +37,9 @@ std::string num( double v ) {
  * @brief Theoretical peak bandwidth in GB/s: 2 (DDR) * clock * bus width / 8.
  * CUDA 13 removed memoryClockRate from cudaDeviceProp, so the two numbers come from
  * cudaDeviceGetAttribute there, which also keeps both reads in one form.
- * @param[in] index [int] TODO
- * @param[in] prop [const cudaDeviceProp&] TODO
- * @return [double] TODO
+ * @param[in] index [int] CUDA device ordinal.
+ * @param[in] prop [const cudaDeviceProp&] Properties of that device; read for the clock and bus width before CUDA 13, unused from CUDA 13.
+ * @return [double] Peak bandwidth in GB/s; 0 when the clock or bus width reads as 0.
  */
 double peakBandwidthGBs( int index, const cudaDeviceProp& prop ) {
 #if defined( CUDART_VERSION ) && ( CUDART_VERSION >= 13000 )

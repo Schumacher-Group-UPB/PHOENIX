@@ -39,7 +39,7 @@ struct Sample {
 
     /**
      * @brief Whether the sample represents an actual measurement; never present 0.0 as "instant".
-     * @return [bool] TODO
+     * @return [bool] true when at least one launch was timed and the median is positive.
      */
     bool valid() const {
         return launches > 0 && median_us > 0.0;
@@ -51,8 +51,8 @@ struct Sample {
  * Median rather than mean, because one outlier from a clock-boost transition or OS
  * scheduling would drag a mean far enough to flip an autotuner ranking. With an even count
  * the two central samples are averaged.
- * @param[in] v [std::vector<double>] TODO
- * @return [double] TODO
+ * @param[in] v [std::vector<double>] Samples in microseconds; taken by value because the function sorts it. Must be non-empty.
+ * @return [double] Median of @p v.
  */
 inline double medianOf( std::vector<double> v ) {
     if ( v.empty() ) return 0.0;

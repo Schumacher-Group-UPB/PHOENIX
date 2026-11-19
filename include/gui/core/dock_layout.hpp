@@ -28,7 +28,7 @@ class DockLayout {
      * and first_panel_title is docked to the right.
      * The default split is built only when the restored layout has no node or a bare
      * leaf, so an imgui.ini written by the user is left alone.
-     * @param[in] first_panel_title [const char*] TODO
+     * @param[in] first_panel_title [const char*] Window title docked to the right node on the first call.
      */
     void renderDockspaceHost( const char* first_panel_title );
 
@@ -36,7 +36,7 @@ class DockLayout {
      * @brief Re-tile all given panel titles into a balanced split of the right node.
      * The rebuild invalidates the previous node id, so default_dock_id is refreshed
      * from the new tree before anything is docked, keeping later panels in place.
-     * @param[in] open_titles [const std::vector<std::string>&] TODO
+     * @param[in] open_titles [const std::vector<std::string>&] Titles of the panels to re-tile; duplicates are not filtered.
      */
     void tileViews( const std::vector<std::string>& open_titles );
 

@@ -11,8 +11,8 @@ namespace {
 
 /**
  * @brief True for either complex element family.
- * @param[in] t [DSL::VectorType] TODO
- * @return [bool] TODO
+ * @param[in] t [DSL::VectorType] Element type to classify.
+ * @return [bool] True for Complex32 and Complex64.
  */
 bool isComplexType( DSL::VectorType t ) {
     return t == DSL::VectorType::Complex32 || t == DSL::VectorType::Complex64;

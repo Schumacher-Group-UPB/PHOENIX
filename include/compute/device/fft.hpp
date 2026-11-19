@@ -33,19 +33,19 @@ class FFT {
 
     /**
      * @brief In-place 1D transform over n complex samples.
-     * @param[in,out] data [void*] TODO
-     * @param[in] n [Type::uint32] TODO
-     * @param[in] dir [Direction] TODO
+     * @param[in,out] data [void*] Device buffer of `n` complex samples, transformed in place.
+     * @param[in] n [Type::uint32] Number of complex samples.
+     * @param[in] dir [Direction] Transform direction.
      */
     virtual void transform_1d( void* data, Type::uint32 n, Direction dir ) = 0;
 
     /**
      * @brief 2D transform over an n0 x n1 row-major buffer; in == out is in-place.
-     * @param[in,out] in [void*] TODO
-     * @param[in,out] out [void*] TODO
-     * @param[in] n0 [Type::uint32] TODO
-     * @param[in] n1 [Type::uint32] TODO
-     * @param[in] dir [Direction] TODO
+     * @param[in,out] in [void*] Device input buffer of `n0 * n1` complex samples.
+     * @param[in,out] out [void*] Device output buffer of the same size; may equal `in`.
+     * @param[in] n0 [Type::uint32] Extent of the slow (row) dimension.
+     * @param[in] n1 [Type::uint32] Extent of the fast (column) dimension.
+     * @param[in] dir [Direction] Transform direction.
      */
     virtual void transform_2d( void* in, void* out, Type::uint32 n0, Type::uint32 n1, Direction dir ) = 0;
 };

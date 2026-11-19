@@ -38,7 +38,7 @@ class Context {
      * The debug messenger is created in the constructor body, not the member list: it is
      * declared after `instance_` and does not exist while `instance_` initialises, so
      * assigning to it there would destroy a garbage handle.
-     * @param[in] create_info [const ContextCreateInfo&] TODO
+     * @param[in] create_info [const ContextCreateInfo&] Device selection hints and validation setting.
      * @throws std::runtime_error when no usable device exists, including the bufferDeviceAddress
      * refusal.
      */
@@ -57,7 +57,7 @@ class Context {
     Context( const Context& ) = delete;
     /**
      * @brief Non-copyable and non-movable: BufferVulkan holds a Context& for its lifetime.
-     * @return [Context&] TODO
+     * @return [Context&] Never returns; the operator is deleted.
      */
     Context& operator=( const Context& ) = delete;
     /**
@@ -66,44 +66,44 @@ class Context {
     Context( Context&& ) = delete;
     /**
      * @brief Non-copyable and non-movable: BufferVulkan holds a Context& for its lifetime.
-     * @return [Context&] TODO
+     * @return [Context&] Never returns; the operator is deleted.
      */
     Context& operator=( Context&& ) = delete;
 
     /**
      * @brief The Vulkan instance.
-     * @return [const vk::raii::Instance&] TODO
+     * @return [const vk::raii::Instance&] The instance.
      */
     const vk::raii::Instance& instance() const { return instance_; }
     /**
      * @brief The selected physical device.
-     * @return [const vk::raii::PhysicalDevice&] TODO
+     * @return [const vk::raii::PhysicalDevice&] The physical device.
      */
     const vk::raii::PhysicalDevice& physicalDevice() const { return physical_device_; }
     /**
      * @brief The logical device.
-     * @return [const vk::raii::Device&] TODO
+     * @return [const vk::raii::Device&] The logical device.
      */
     const vk::raii::Device& device() const { return device_; }
     /**
      * @brief The compute queue.
-     * @return [const vk::raii::Queue&] TODO
+     * @return [const vk::raii::Queue&] The compute queue.
      */
     const vk::raii::Queue& computeQueue() const { return compute_queue_; }
     /**
      * @brief The compute queue's family index.
-     * @return [uint32_t] TODO
+     * @return [uint32_t] Queue family index.
      */
     uint32_t computeQueueFamily() const { return compute_queue_family_; }
     /**
      * @brief The VMA allocator.
-     * @return [vma::Allocator&] TODO
+     * @return [vma::Allocator&] The allocator.
      */
     vma::Allocator& allocator() { return allocator_; }
 
     /**
      * @brief What the selected device actually reports; probe results, not requests.
-     * @return [const DeviceInfo&] TODO
+     * @return [const DeviceInfo&] Probed device capabilities.
      */
     const DeviceInfo& capabilities() const { return capabilities_; }
 
@@ -117,7 +117,7 @@ class Context {
      * retired. That keeps every plan-fence wait and reset on the solver thread, where
      * Vulkan's external-synchronisation requirement is trivially met. The wait before the
      * reset targets this buffer's own fence, not the whole queue.
-     * @param[in] record [const std::function<void( const vk::raii::CommandBuffer& )>&] TODO
+     * @param[in] record [const std::function<void( const vk::raii::CommandBuffer& )>&] Callback that records commands into the buffer.
      * @note Blocking by contract: every caller has host-visible semantics. The buffer is reused,
      * and the plan fence is never waited on here, since replayPlan() already blocks.
      */
@@ -125,7 +125,7 @@ class Context {
 
     /**
      * @brief Registers the fence the dispatcher's plan signals; pass nullptr to clear it.
-     * @param[in] fence [vk::Fence] TODO
+     * @param[in] fence [vk::Fence] Fence signalled by the plan submission, or null to clear.
      */
     void setPlanFence( vk::Fence fence ) {
         const std::lock_guard lock( plan_mutex_ );
@@ -139,7 +139,7 @@ class Context {
 
     /**
      * @brief Resets the registered plan fence and submits @p command with it.
-     * @param[in] command [vk::CommandBuffer] TODO
+     * @param[in] command [vk::CommandBuffer] Recorded plan command buffer to submit.
      * @note The reset and the submit are atomic with respect to each other.
      * @note The reset and the submit happen under the same lock, so the fence is never
      *       observed reset-but-unsubmitted.
@@ -151,7 +151,7 @@ class Context {
      * Deliberately tiny and device-local, since nothing accesses it, but its usage flags
      * mirror a real matrix buffer so it satisfies any descriptor a binding expects. It is a
      * portable substitute for a null descriptor, which needs VK_EXT_robustness2.
-     * @return [vk::Buffer] TODO
+     * @return [vk::Buffer] Placeholder buffer handle, created on first use.
      * @note Vulkan requires a complete descriptor set, and a null descriptor needs
      * VK_EXT_robustness2, which is not universal. Binding this placeholder is portable and safe
      * because the code that would read it is compiled out.
@@ -164,8 +164,8 @@ class Context {
      * Both the debug-utils extension and the validation layer are enabled only when the
      * loader reports them, because the layer ships with the Vulkan SDK, which this build
      * does not require.
-     * @param[in] create_info [const ContextCreateInfo&] TODO
-     * @return [vk::raii::Instance] TODO
+     * @param[in] create_info [const ContextCreateInfo&] Whether to enable validation.
+     * @return [vk::raii::Instance] The created instance.
      */
     vk::raii::Instance createInstance( const ContextCreateInfo& create_info );
     /**
@@ -176,9 +176,9 @@ class Context {
     void createDebugMessenger();
     /**
      * @brief Picks the physical device from the create info's hint and index.
-     * @param[in] create_info [const ContextCreateInfo&] TODO
-     * @throws std::runtime_error TODO
-     * @return [vk::raii::PhysicalDevice] TODO
+     * @param[in] create_info [const ContextCreateInfo&] Device selection hints.
+     * @throws std::runtime_error when no device qualifies.
+     * @return [vk::raii::PhysicalDevice] The physical device handle.
      * @note `capabilities_` decided which device; this only resolves the handle by the
      *       enumeration index the probe recorded.
      */
@@ -192,13 +192,13 @@ class Context {
      * mandatory because the dispatcher separates consecutive plan dispatches with
      * `vkCmdPipelineBarrier2`; without it the barrier does nothing and a release run
      * silently produces wrong physics.
-     * @throws std::runtime_error TODO
-     * @return [vk::raii::Device] TODO
+     * @throws std::runtime_error when no queue family reports compute; a feature the driver rejects surfaces as vk::SystemError.
+     * @return [vk::raii::Device] The created device.
      */
     vk::raii::Device createDevice();
     /**
      * @brief Creates the command pool the immediate buffer is allocated from.
-     * @return [vk::raii::CommandPool] TODO
+     * @return [vk::raii::CommandPool] The created pool.
      * @note `eResetCommandBuffer` is required because oneTimeSubmit() re-records its
      *       persistent buffer in place and the dispatcher re-records its plan buffer.
      */
@@ -209,7 +209,7 @@ class Context {
      * given the two loader entry points explicitly. `eBufferDeviceAddress` is required:
      * without it VMA allocates memory that cannot back a `vkGetBufferDeviceAddress` query,
      * which every PHOENIX buffer needs.
-     * @return [vma::Allocator] TODO
+     * @return [vma::Allocator] The created allocator.
      */
     vma::Allocator createAllocator();
 

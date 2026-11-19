@@ -21,10 +21,10 @@ namespace {
 
 /**
  * @brief Value of the option @p flag, or an empty string when it is absent.
- * @param[in] argc [int] TODO
- * @param[in,out] argv [char**] TODO
- * @param[in] flag [const char*] TODO
- * @return [std::string] TODO
+ * @param[in] argc [int] Number of entries in @p argv.
+ * @param[in,out] argv [char**] Argument vector searched; not modified.
+ * @param[in] flag [const char*] Option name to look up, e.g. "--backend".
+ * @return [std::string] The token following @p flag, or an empty string when @p flag is absent.
  */
 std::string readString( int argc, char** argv, const char* flag ) {
     const int idx = PHOENIX::CLIO::findInArgv( flag, argc, argv );
@@ -35,11 +35,11 @@ std::string readString( int argc, char** argv, const char* flag ) {
 
 /**
  * @brief Integer value of @p flag, or @p fallback when it is absent.
- * @param[in] argc [int] TODO
- * @param[in,out] argv [char**] TODO
- * @param[in] flag [const char*] TODO
- * @param[in] fallback [int] TODO
- * @return [int] TODO
+ * @param[in] argc [int] Number of entries in @p argv.
+ * @param[in,out] argv [char**] Argument vector searched; not modified.
+ * @param[in] flag [const char*] Option name to look up, e.g. "--device".
+ * @param[in] fallback [int] Value returned when @p flag is absent.
+ * @return [int] The value after @p flag truncated to int, or @p fallback.
  */
 int readInt( int argc, char** argv, const char* flag, int fallback ) {
     const int idx = PHOENIX::CLIO::findInArgv( flag, argc, argv );
@@ -50,9 +50,9 @@ int readInt( int argc, char** argv, const char* flag, int fallback ) {
 
 /**
  * @brief Backend named by `--backend`, else the compile-time default.
- * @param[in] argc [int] TODO
- * @param[in,out] argv [char**] TODO
- * @return [std::string] TODO
+ * @param[in] argc [int] Number of entries in @p argv.
+ * @param[in,out] argv [char**] Argument vector searched; not modified.
+ * @return [std::string] Backend name from `--backend`, or the registry default when the flag is absent or empty.
  */
 std::string resolveBackend( int argc, char** argv ) {
     std::string b = readString( argc, argv, "--backend" );
@@ -62,7 +62,7 @@ std::string resolveBackend( int argc, char** argv ) {
 
 /**
  * @brief Removes ANSI CSI escape sequences from @p s.
- * @param[in] s [const std::string&] TODO
+ * @param[in] s [const std::string&] Text that may contain ANSI escape sequences.
  * @return [std::string] Printable text, suitable for embedding in JSON.
  */
 std::string stripAnsi( const std::string& s ) {

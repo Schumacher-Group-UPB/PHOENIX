@@ -51,11 +51,11 @@ class SolverFactory {
     using Creator = std::function<std::unique_ptr<Solver>( SystemParameters& )>;
 
     /**
-     * @brief TODO
+     * @brief Marker type selecting an adaptive-step scheme registration.
      */
     using Adaptive = std::true_type;
     /**
-     * @brief TODO
+     * @brief Marker type selecting a fixed-step scheme registration.
      */
     using Fixed = std::false_type;
 
@@ -76,10 +76,10 @@ class SolverFactory {
 
     /**
      * @brief Register a scheme under @p key with its description and adaptivity.
-     * @param[in] key [const std::string&] TODO
-     * @param[in] description [const std::string&] TODO
-     * @param[in] is_adaptive [const bool] TODO
-     * @param[in] creator [Creator] TODO
+     * @param[in] key [const std::string&] Scheme key, matched against `system.iterator`.
+     * @param[in] description [const std::string&] Human-readable scheme description.
+     * @param[in] is_adaptive [const bool] `true` when the scheme provides adaptive time stepping.
+     * @param[in] creator [Creator] Factory that instantiates the scheme.
      */
     static void register_solver( const std::string& key, const std::string& description, const bool is_adaptive, Creator creator ) {
         registry_[key] = SolverInfo{ {description, is_adaptive}, std::move( creator ) };
@@ -91,7 +91,7 @@ class SolverFactory {
      * stepping fall back to sequential here; a fixed-step run of an adaptive tableau keeps the
      * fused path. FusedTiledStrategy gates this again at runtime for a directly constructed solver.
      * @param[in,out] system [SystemParameters&] The run's parameters.
-     * @throws std::invalid_argument TODO
+     * @throws std::invalid_argument When the key names SSFM but the active system declares no SSFM kernel blocks, or when no scheme is registered under the key.
      * @return [std::unique_ptr<Solver>] The constructed scheme.
      * @note SSFM propagates through the FFT, i.e. in a periodic box, so a wall or absorber
      * boundary is silently periodic for it, which is why it warns.

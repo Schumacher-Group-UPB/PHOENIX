@@ -21,8 +21,8 @@ namespace {
 
 /**
  * @brief Appends one human-readable binding line to @p out.
- * @param[in,out] out [std::string&] TODO
- * @param[in] b [const Binding&] TODO
+ * @param[in,out] out [std::string&] Receives the appended line.
+ * @param[in] b [const Binding&] Binding to describe.
  */
 void appendBindingLine( std::string& out, const Binding& b ) {
     out += "  ";
@@ -67,9 +67,9 @@ namespace {
  * Whole-identifier matching is required, not pedantry: `pump_amp` is a prefix of
  * `pump_amp_next`, so a plain substring search would mark the shorter binding used
  * whenever the longer one appears.
- * @param[in] hay [const std::string&] TODO
- * @param[in] needle [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] hay [const std::string&] Text to search.
+ * @param[in] needle [const std::string&] Identifier to look for.
+ * @return [bool] True when @p needle occurs delimited by non-identifier characters; false for an empty needle.
  */
 bool containsToken( const std::string& hay, const std::string& needle ) {
     if ( needle.empty() ) return false;
@@ -91,7 +91,7 @@ bool containsToken( const std::string& hay, const std::string& needle ) {
  * kernel really touches. Only a bare symbol condition per branch is supported — no
  * expressions — which is all the bodies use and what makes the backend-specialised
  * `#if ... #elif ... #else` sections work.
- * @param[in] body [const std::string&] TODO
+ * @param[in] body [const std::string&] Kernel body possibly containing preprocessor blocks.
  * @param[in] flags [const std::map<std::string, std::string>&] Baked flag values; an unknown symbol reads as false.
  * @return [std::string] The body containing only the branches that survive.
  */
@@ -168,9 +168,9 @@ std::string resolveFlagBlocks( const std::string& body,
 
 /**
  * @brief Marks every binding used when the live body still mentions its name.
- * @param[in] body [const std::string&] TODO
- * @param[in] flags [const std::map<std::string, std::string>&] TODO
- * @param[in,out] b [ResolvedBindings&] TODO
+ * @param[in] body [const std::string&] Kernel body after substitution.
+ * @param[in] flags [const std::map<std::string, std::string>&] Baked flag values used to resolve `#if` blocks.
+ * @param[in,out] b [ResolvedBindings&] Bindings whose `used` flag is set for scalars, matrices and shared tiles.
  */
 void markUsedBindings( const std::string& body, const std::map<std::string, std::string>& flags,
                        ResolvedBindings& b ) {

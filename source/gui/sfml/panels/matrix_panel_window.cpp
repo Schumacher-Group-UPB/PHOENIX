@@ -39,20 +39,20 @@ namespace {
  * is repeated only when one of these actually changed during this frame's toolbar.
  */
 struct ColorizeKey {
-    int    mode = 0, cmap = 0, stride = 0; ///< TODO
-    bool   log = false, manual = false, shift = false; ///< TODO
-    double mn = 0.0, mx = 0.0; ///< TODO
+    int    mode = 0, cmap = 0, stride = 0; ///< Display mode, colormap index and subsample stride.
+    bool   log = false, manual = false, shift = false; ///< Log-scale, manual-range and fft-shift flags.
+    double mn = 0.0, mx = 0.0; ///< Manual range minimum and maximum.
     /**
-     * @brief TODO
-     * @return [bool] TODO
+     * @brief Member-wise equality over every field.
+     * @return [bool] true when every field matches.
      */
     bool operator==( const ColorizeKey& ) const = default;
 };
 
 /**
  * @brief Snapshot of the settings a regenerate of the texture depends on.
- * @param[in] p [const MatrixPanel&] TODO
- * @return [ColorizeKey] TODO
+ * @param[in] p [const MatrixPanel&] Panel whose display settings are captured.
+ * @return [ColorizeKey] Key holding the panel's current display settings.
  */
 ColorizeKey colorizeKey( const MatrixPanel& p ) {
     return ColorizeKey{ (int)p.display_mode, p.colormap_idx, p.subsample_3d,
@@ -64,8 +64,8 @@ ColorizeKey colorizeKey( const MatrixPanel& p ) {
  * @brief Packs the line-cut component bools into the segmented bar's mask, in Abs/Re/Im/Arg order.
  * Layout persistence serialises the individual bools, so the segmented bar adapts to them rather
  * than the other way round.
- * @param[in] p [const MatrixPanel&] TODO
- * @return [unsigned] TODO
+ * @param[in] p [const MatrixPanel&] Panel whose curve visibility flags are read.
+ * @return [unsigned] Bit 0 abs, bit 1 re, bit 2 im, bit 3 arg; set when the curve is shown.
  */
 unsigned linecutSegMaskFromBools( const MatrixPanel& p ) {
     unsigned mask = 0;
@@ -78,8 +78,8 @@ unsigned linecutSegMaskFromBools( const MatrixPanel& p ) {
 
 /**
  * @brief Writes the segmented bar's mask back into the line-cut component bools.
- * @param[in,out] p [MatrixPanel&] TODO
- * @param[in] mask [unsigned] TODO
+ * @param[in,out] p [MatrixPanel&] Panel whose curve visibility flags are written.
+ * @param[in] mask [unsigned] Mask in the layout of linecutSegMaskFromBools().
  */
 void applyLinecutSegMask( MatrixPanel& p, unsigned mask ) {
     p.show_abs_curve = ( mask & ( 1u << 0 ) ) != 0;

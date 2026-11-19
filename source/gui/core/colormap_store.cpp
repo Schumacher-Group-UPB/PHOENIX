@@ -27,7 +27,7 @@
 namespace PHOENIX::Gui {
 
 constexpr int kAutoAmplitude = 0; ///< Palette indices that "auto" resolves to: vik for amplitude, viko for phase. Shared by resolve() and the plot-library id mapping so that reordering build() cannot silently change what auto means.
-constexpr int kAutoPhase     = 1; ///< TODO
+constexpr int kAutoPhase     = 1; ///< Palette index that "auto" resolves to for phase plots (viko); see kAutoAmplitude.
 
 void ColormapStore::build() {
     auto add = [&]( const char* name, const auto& data ) {

@@ -38,11 +38,11 @@ struct CutSamples {
  * `fft_shift` is undone per coordinate before the linear index is formed. A result
  * panel reads its retained buffer with no lock, since nothing writes it any more; a
  * live panel reads the host mirror under displayLock().
- * @param[in,out] ctx [GuiContext&] TODO
- * @param[in] p [const MatrixPanel&] TODO
+ * @param[in,out] ctx [GuiContext&] GUI context supplying the parameters, solver control and display lock.
+ * @param[in] p [const MatrixPanel&] Panel whose source matrix and display state are sampled.
  * @param[in] axis [int] 0 fixes the column and varies the row (abscissa y); 1 fixes the row
  *        and varies the column (abscissa x).
- * @param[in] index [int] TODO
+ * @param[in] index [int] Row or column index of the cut, per @p axis.
  * @param[in,out] out [CutSamples&] Filled on success.
  * @return [bool] false when the panel has no sampleable data.
  */

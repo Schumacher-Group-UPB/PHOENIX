@@ -30,21 +30,21 @@
 
 #ifndef PHOENIX_VERSION
     /**
-     * @brief TODO
+     * @brief Version string of the build; defaults to "unknown" when not supplied by the build.
      */
     #define PHOENIX_VERSION "unknown"
 #endif
 
-static char major_seperator = '='; ///< TODO
-static char minor_seperator = '-'; ///< TODO
-static char seperator = '.'; ///< TODO
+static char major_seperator = '='; ///< Rule character for major section dividers.
+static char minor_seperator = '-'; ///< Rule character for minor section dividers.
+static char seperator = '.'; ///< Rule character for item separators.
 
 /**
  * @brief Width available to a presentation block once the log gutter is taken out.
  * Deliberately a function rather than a cached constant, so a `--cli width` given
  * later still applies. Falls back to 40 once the terminal is no wider than the
  * gutter.
- * @return [size_t] TODO
+ * @return [size_t] Columns available to a block: the terminal width minus the gutter, or 40 when the terminal is no wider than the gutter.
  */
 static size_t content_width() {
     const size_t full   = ( size_t )PHOENIX::print::width();
@@ -110,8 +110,8 @@ namespace {
  * @brief Canonical key followed by its aliases, dash-prefixed.
  * The registry stores aliases space-separated and without dashes; the prefix is
  * a single dash for one-letter flags and a double dash otherwise.
- * @param[in] d [const PHOENIX::ParameterDescriptor&] TODO
- * @return [std::string] TODO
+ * @param[in] d [const PHOENIX::ParameterDescriptor&] Parameter descriptor from the registry.
+ * @return [std::string] Key followed by ", " separated alias flags, e.g. "--cli, -c".
  */
 std::string flagNames( const PHOENIX::ParameterDescriptor& d ) {
     std::string out = d.cli_key ? d.cli_key : "";
@@ -130,8 +130,8 @@ std::string flagNames( const PHOENIX::ParameterDescriptor& d ) {
 
 /**
  * @brief Text shown in the "Inputs" column: the explicit signature, else the type.
- * @param[in] d [const PHOENIX::ParameterDescriptor&] TODO
- * @return [std::string] TODO
+ * @param[in] d [const PHOENIX::ParameterDescriptor&] Parameter descriptor from the registry.
+ * @return [std::string] The explicit `arg_signature`, else the parameter type name.
  */
 std::string inputSignature( const PHOENIX::ParameterDescriptor& d ) {
     if ( d.arg_signature && *d.arg_signature ) return d.arg_signature;
@@ -142,9 +142,9 @@ std::string inputSignature( const PHOENIX::ParameterDescriptor& d ) {
  * @brief "Default is '<value><unit>'", or empty when there is no meaningful default.
  * The value comes from `default_fn`, else from the live getter, else from the
  * static `default_text`; a real is printed in scientific notation.
- * @param[in] d [const PHOENIX::ParameterDescriptor&] TODO
- * @param[in,out] sys [PHOENIX::SystemParameters&] TODO
- * @return [std::string] TODO
+ * @param[in] d [const PHOENIX::ParameterDescriptor&] Parameter descriptor from the registry.
+ * @param[in,out] sys [PHOENIX::SystemParameters&] System parameters read for live default values.
+ * @return [std::string] "Default is 'value'" with the unit appended, or an empty string when no default is known.
  */
 std::string defaultText( const PHOENIX::ParameterDescriptor& d, PHOENIX::SystemParameters& sys ) {
     std::string value;
@@ -170,9 +170,9 @@ std::string defaultText( const PHOENIX::ParameterDescriptor& d, PHOENIX::SystemP
 
 /**
  * @brief Bare value of the default text, without the "Default is '...'" wrapper.
- * @param[in] d [const PHOENIX::ParameterDescriptor&] TODO
- * @param[in,out] sys [PHOENIX::SystemParameters&] TODO
- * @return [std::string] TODO
+ * @param[in] d [const PHOENIX::ParameterDescriptor&] Parameter descriptor from the registry.
+ * @param[in,out] sys [PHOENIX::SystemParameters&] System parameters read for live default values.
+ * @return [std::string] The default value text, or an empty string when no default is known.
  */
 std::string defaultRawText( const PHOENIX::ParameterDescriptor& d, PHOENIX::SystemParameters& sys ) {
     std::string t = defaultText( d, sys );
@@ -187,8 +187,8 @@ std::string defaultRawText( const PHOENIX::ParameterDescriptor& d, PHOENIX::Syst
 
 /**
  * @brief The runtime-edit annotations of one flag, each in parentheses.
- * @param[in] d [const PHOENIX::ParameterDescriptor&] TODO
- * @return [std::string] TODO
+ * @param[in] d [const PHOENIX::ParameterDescriptor&] Parameter descriptor from the registry.
+ * @return [std::string] Concatenated notes such as " (restart required)", or an empty string.
  */
 std::string flagNotes( const PHOENIX::ParameterDescriptor& d ) {
     std::string s;
@@ -201,8 +201,8 @@ std::string flagNotes( const PHOENIX::ParameterDescriptor& d ) {
 
 /**
  * @brief Splits @p s on newlines.
- * @param[in] s [const std::string&] TODO
- * @return [std::vector<std::string>] TODO
+ * @param[in] s [const std::string&] Text to split.
+ * @return [std::vector<std::string>] Lines without their newline terminators.
  */
 std::vector<std::string> splitLines( const std::string& s ) {
     std::vector<std::string> out;
@@ -218,7 +218,7 @@ std::vector<std::string> splitLines( const std::string& s ) {
  * drift apart. The marker comes from `Compute::Device::selected()`, which for
  * Vulkan does not always honour the requested index.
  * @param[in] device_hint [int] The run's `--gpu` index, used for the [selected] marker.
- * @return [std::string] TODO
+ * @return [std::string] One block per backend listing its devices, or "none available" when a backend sees none.
  */
 std::string backendDevicesText( int device_hint ) {
     std::ostringstream os;
@@ -246,8 +246,8 @@ std::string backendDevicesText( int device_hint ) {
 
 /**
  * @brief Compact bound label for the Range line.
- * @param[in] v [double] TODO
- * @return [std::string] TODO
+ * @param[in] v [double] Value to format.
+ * @return [std::string] @p v streamed with default precision.
  */
 std::string fmtBound( double v ) {
     std::ostringstream ss;
@@ -257,8 +257,8 @@ std::string fmtBound( double v ) {
 
 /**
  * @brief True when @p f contains a `*` or `?` wildcard.
- * @param[in] f [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] f [const std::string&] Help filter or topic text.
+ * @return [bool] True when @p f contains `*` or `?`.
  */
 bool looksLikeGlob( const std::string& f ) { return f.find_first_of( "*?" ) != std::string::npos; }
 
@@ -266,9 +266,9 @@ bool looksLikeGlob( const std::string& f ) { return f.find_first_of( "*?" ) != s
  * @brief True when @p f names the section @p s, exactly or as a glob.
  * Matching is exact rather than a substring test, so the topic `time` does not
  * also pull in "Runtime & Modes".
- * @param[in] f [const std::string&] TODO
- * @param[in] s [PHOENIX::HelpSection] TODO
- * @return [bool] TODO
+ * @param[in] f [const std::string&] Help filter or topic text.
+ * @param[in] s [PHOENIX::HelpSection] Text to split.
+ * @return [bool] True when @p f equals the key or title of @p s (case-insensitive), or a glob filter matches either.
  */
 bool sectionMatches( const std::string& f, PHOENIX::HelpSection s ) {
     const std::string key   = PHOENIX::helpSectionKey( s );
@@ -280,9 +280,9 @@ bool sectionMatches( const std::string& f, PHOENIX::HelpSection s ) {
 
 /**
  * @brief Case-insensitive match: a glob filter is glob-matched, else a substring test.
- * @param[in] filter [const std::string&] TODO
- * @param[in] target [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] filter [const std::string&] Help filter text; a glob when it contains `*` or `?`, otherwise a case-insensitive substring.
+ * @param[in] target [const std::string&] Text the filter is tested against.
+ * @return [bool] True when the target matches; false when @p filter is empty.
  */
 bool textMatches( const std::string& filter, const std::string& target ) {
     if ( filter.empty() ) return false;
@@ -292,9 +292,9 @@ bool textMatches( const std::string& filter, const std::string& target ) {
 
 /**
  * @brief True when @p filter names the key, the display name or an alias of @p d.
- * @param[in] d [const PHOENIX::ParameterDescriptor&] TODO
- * @param[in] filter [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] d [const PHOENIX::ParameterDescriptor&] Parameter descriptor from the registry.
+ * @param[in] filter [const std::string&] Help filter text; a glob when it contains `*` or `?`, otherwise a case-insensitive substring.
+ * @return [bool] True when @p filter matches the CLI key, the key without dashes, the display name or an alias.
  */
 bool descriptorMatchesFilter( const PHOENIX::ParameterDescriptor& d, const std::string& filter ) {
     if ( d.cli_key ) {
@@ -315,10 +315,10 @@ bool descriptorMatchesFilter( const PHOENIX::ParameterDescriptor& d, const std::
 
 /**
  * @brief Renders tab-separated `keyword<TAB>description` rows as a two-column block.
- * @param[in,out] os [std::ostringstream&] TODO
- * @param[in] rows [const std::string&] TODO
- * @param[in] indent [size_t] TODO
- * @param[in] width [size_t] TODO
+ * @param[in,out] os [std::ostringstream&] Stream the text is appended to.
+ * @param[in] rows [const std::string&] Newline-separated rows, each `keyword<TAB>description`; rows without a tab are skipped.
+ * @param[in] indent [size_t] Left indent in columns.
+ * @param[in] width [size_t] Total width in display columns available to the block.
  */
 void renderSubRows( std::ostringstream& os, const std::string& rows, size_t indent, size_t width ) {
     std::vector<std::pair<std::string, std::string>> parsed;
@@ -351,10 +351,10 @@ void renderSubRows( std::ostringstream& os, const std::string& rows, size_t inde
  * @brief Renders one flag as a self-contained block.
  * A signature that fits stays on the key line, otherwise it is wrapped onto its
  * own indented lines so the head never runs past the terminal.
- * @param[in,out] os [std::ostringstream&] TODO
- * @param[in] d [const PHOENIX::ParameterDescriptor&] TODO
- * @param[in,out] sys [PHOENIX::SystemParameters&] TODO
- * @param[in] verbose [bool] TODO
+ * @param[in,out] os [std::ostringstream&] Stream the text is appended to.
+ * @param[in] d [const PHOENIX::ParameterDescriptor&] Parameter descriptor from the registry.
+ * @param[in,out] sys [PHOENIX::SystemParameters&] System parameters read for live default values.
+ * @param[in] verbose [bool] True to show the long details and examples instead of the tooltip.
  * @param[in] width [size_t] Content width; the body is indented by four columns.
  */
 void renderEntry( std::ostringstream& os, const PHOENIX::ParameterDescriptor& d,
@@ -432,8 +432,8 @@ void renderEntry( std::ostringstream& os, const PHOENIX::ParameterDescriptor& d,
 
 /**
  * @brief Escapes @p in for use inside a JSON string literal.
- * @param[in] in [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] in [const std::string&] Text to convert.
+ * @return [std::string] @p in with quotes, backslashes and control characters escaped.
  */
 std::string json_escape( const std::string& in ) {
     std::string out;
@@ -459,14 +459,14 @@ std::string json_escape( const std::string& in ) {
 }
 /**
  * @brief @p in as a quoted JSON string.
- * @param[in] in [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] in [const std::string&] Text to convert.
+ * @return [std::string] @p in escaped and wrapped in double quotes.
  */
 std::string json_string( const std::string& in ) { return "\"" + json_escape( in ) + "\""; }
 /**
  * @brief Splits a space-separated descriptor text into words.
- * @param[in] text [const char*] TODO
- * @return [std::vector<std::string>] TODO
+ * @param[in] text [const char*] Descriptor text; may be null.
+ * @return [std::vector<std::string>] Whitespace-separated words; empty for a null text.
  */
 std::vector<std::string> split_words( const char* text ) {
     std::vector<std::string> out;
@@ -478,8 +478,8 @@ std::vector<std::string> split_words( const char* text ) {
 }
 /**
  * @brief Splits a newline-separated descriptor text into lines.
- * @param[in] text [const char*] TODO
- * @return [std::vector<std::string>] TODO
+ * @param[in] text [const char*] Descriptor text; may be null.
+ * @return [std::vector<std::string>] Lines without their newline terminators; empty for a null text.
  */
 std::vector<std::string> split_lines( const char* text ) {
     std::vector<std::string> out;
@@ -491,8 +491,8 @@ std::vector<std::string> split_lines( const char* text ) {
 }
 /**
  * @brief JSON spelling of a parameter type.
- * @param[in] t [PHOENIX::ParamType] TODO
- * @return [const char*] TODO
+ * @param[in] t [PHOENIX::ParamType] Parameter type.
+ * @return [const char*] "real", "int", "bool" or "string".
  */
 const char* param_type_name( PHOENIX::ParamType t ) {
     switch ( t ) {

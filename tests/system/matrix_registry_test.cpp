@@ -27,6 +27,9 @@ static int g_failures = 0;
 
 /**
  * @brief Supplies the guard map that gpscalar's `only_when` conditions are resolved against.
+ * @param[in] reservoir [bool] True to enable the reservoir guard.
+ * @param[in] stochastic [bool] True to enable the stochastic guard.
+  * @return [MatrixBuildOptions] Build options with the requested guards.
  */
 static MatrixBuildOptions gpscalarOptions( bool reservoir = true, bool stochastic = false ) {
     MatrixBuildOptions o;
@@ -151,7 +154,6 @@ static void testSyntheticDoc() {
 
 /**
  * @brief Pins the output-selection grammar: names, globs, keywords, and left-to-right `not`/`never`.
- * @par Implementation
  * Tokens evaluate left to right: a name or glob adds matching matrices, `not` subtracts, and
  * `never` clears everything before it, so a lone `--output never` silences both passes.
  */
@@ -273,6 +275,7 @@ static void testOutputSelection() {
 
 /**
  * @brief Runs every registry case and returns non-zero on any failed check.
+  * @return [int] 0 when every check passed, 1 otherwise.
  */
 int main() {
     testGpscalarSlots();

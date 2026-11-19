@@ -21,10 +21,10 @@ namespace StepDispatchDetail {
 template <int Index, typename Target>
 /**
  * @brief Invokes one generated action on a target at a compile-time stage index.
- * @tparam Index TODO
- * @tparam Target TODO
- * @param[in,out] target [Target&] TODO
- * @param[in] action [const StageAction&] TODO
+ * @tparam Index Compile-time stage index, 1-based.
+ * @tparam Target Type exposing the step verbs.
+ * @param[in,out] target [Target&] Object the verb is invoked on.
+ * @param[in] action [const StageAction&] Action whose verb and arguments are forwarded.
  * @note The verb is selected by the action's StageVerb; this is reached only through
  * dispatchStage(), which resolves the runtime index first.
  */
@@ -48,11 +48,11 @@ inline void dispatchVerb( Target& target, const StageAction& action ) {
 template <int Index, typename Target>
 /**
  * @brief Matches the action's runtime index against a compile-time one, then dispatches.
- * @tparam Index TODO
- * @tparam Target TODO
- * @param[in,out] target [Target&] TODO
- * @param[in] action [const StageAction&] TODO
- * @throws std::runtime_error TODO
+ * @tparam Index Stage index tried at this recursion level; counts up to kMaxStagesSupported.
+ * @tparam Target Type exposing the step verbs.
+ * @param[in,out] target [Target&] Object the verb is invoked on.
+ * @param[in] action [const StageAction&] Action whose runtime index is matched.
+ * @throws std::runtime_error when @p action.index is above the supported range.
  * @note Depth is bounded by kMaxStagesSupported, so the chain inlines away. Falling off the
  * end throws rather than no-op'ing.
  */
@@ -74,11 +74,11 @@ inline void dispatchIndexed( Target& target, const StageAction& action ) {
 template <typename Target>
 /**
  * @brief Dispatches one generated stage action to a target's step verb.
- * @tparam Target TODO
+ * @tparam Target Type exposing the step verbs; see the concept below.
  * @param[in,out] target [Target&] A `Dispatcher` or a test fake.
  * @param[in] action [const StageAction&] `Error` is index-free; every other verb needs `action.index` in
  * 1..kMaxStagesSupported.
- * @throws std::runtime_error TODO
+ * @throws std::runtime_error when a stage verb carries an index outside 1..kMaxStagesSupported.
  * @par Target concept
  * @code template <Index> void calculateK( double w, BufferRole input_role );
  *   template <Index> void intermediateSumK( const std::vector<double>& weights );
@@ -101,9 +101,9 @@ inline void dispatchStage( Target& target, const StageAction& action ) {
 template <typename Target>
 /**
  * @brief Dispatches every action of @p plan, in order.
- * @tparam Target TODO
- * @param[in,out] target [Target&] TODO
- * @param[in] plan [const StepPlan&] TODO
+ * @tparam Target Type exposing the step verbs.
+ * @param[in,out] target [Target&] Object every action is dispatched to.
+ * @param[in] plan [const StepPlan&] Plan whose actions are dispatched in order.
  */
 inline void dispatchPlan( Target& target, const StepPlan& plan ) {
     for ( const StageAction& action : plan.actions ) {

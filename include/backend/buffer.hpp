@@ -38,7 +38,7 @@ class Buffer {
 
     /**
      * @brief Raw device pointer, or nullptr when the device side is not allocated yet.
-     * @return [void*] TODO
+     * @return [void*] Device pointer, or nullptr when not allocated.
      * @note CUDA-shaped: a backend without a flat address space has no meaningful answer
      * here, and neutral code uses deviceAddress() to name the allocation to a kernel.
      */
@@ -46,7 +46,7 @@ class Buffer {
 
     /**
      * @brief The allocation's device address, allocating the device side on demand.
-     * @return [DeviceAddress] TODO
+     * @return [DeviceAddress] Device address usable in kernel argument lists.
      * @note The CUDA pointer value on CUDA, the VK_KHR_buffer_device_address on Vulkan;
      * this is what kernel argument lists carry.
      */
@@ -54,7 +54,7 @@ class Buffer {
 
     /**
      * @brief Raw host pointer; lazily allocates the host side on first access.
-     * @return [void*] TODO
+     * @return [void*] Host pointer to the buffer's host side.
      */
     virtual void* hostPtr() = 0;
 
@@ -71,34 +71,34 @@ class Buffer {
 
     /**
      * @brief Whether the host side survives a device->host sync.
-     * @return [bool] TODO
+     * @return [bool] true when device->host syncs leave the host copy valid.
      */
     virtual bool persistentHost() const = 0;
     /**
      * @brief Whether the device side survives a host->device sync.
-     * @return [bool] TODO
+     * @return [bool] true when host->device syncs leave the device copy valid.
      */
     virtual bool persistentDevice() const = 0;
 
     /**
      * @brief Size of the buffer in bytes (the full region, device and host alike).
-     * @return [size_t] TODO
+     * @return [size_t] Size in bytes.
      */
     virtual size_t sizeBytes() const = 0;
 
     /**
      * @brief Partial host -> device transfer on the device side, bypassing the host allocation.
-     * @param[in] offset [size_t] TODO
-     * @param[in] bytes [size_t] TODO
-     * @param[in] src [const void*] TODO
+     * @param[in] offset [size_t] Byte offset into the device side.
+     * @param[in] bytes [size_t] Number of bytes to copy.
+     * @param[in] src [const void*] Host source; must hold at least @p bytes.
      * @note Blocking, and ordered with the backend's default submission context.
      */
     virtual void copyIn( size_t offset, size_t bytes, const void* src ) = 0;
     /**
      * @brief device -> host partial transfer; same contract as copyIn.
-     * @param[in] offset [size_t] TODO
-     * @param[in] bytes [size_t] TODO
-     * @param[in,out] dst [void*] TODO
+     * @param[in] offset [size_t] Byte offset into the device side.
+     * @param[in] bytes [size_t] Number of bytes to copy.
+     * @param[in,out] dst [void*] Host destination; must hold at least @p bytes.
      */
     virtual void copyOut( size_t offset, size_t bytes, void* dst ) = 0;
 
@@ -130,9 +130,9 @@ class BufferBase : public Buffer {
      * Rejects a buffer that is transient on both sides, since it would have no home for its
      * contents. That is a programming error, so it aborts rather than handing back a handle
      * that cannot hold data.
-     * @param[in] bytes [size_t] TODO
-     * @param[in] flags [BufferPersistence] TODO
-     * @param[in] name [const std::string&] TODO
+     * @param[in] bytes [size_t] Size of the buffer in bytes.
+     * @param[in] flags [BufferPersistence] Which sides (host, device) keep their contents across syncs.
+     * @param[in] name [const std::string&] Label used in diagnostics.
      */
     BufferBase( size_t bytes, BufferPersistence flags, const std::string& name );
 
@@ -160,14 +160,14 @@ class BufferBase : public Buffer {
 
     /**
      * @brief Whether the host side survives a device->host sync.
-     * @return [bool] TODO
+     * @return [bool] true when device->host syncs leave the host copy valid.
      */
     bool persistentHost() const final {
         return ( persistence_ == BufferPersistence::PersistentHost || persistence_ == BufferPersistence::PersistentBoth );
     }
     /**
      * @brief Whether the device side survives a host->device sync.
-     * @return [bool] TODO
+     * @return [bool] true when host->device syncs leave the device copy valid.
      */
     bool persistentDevice() const final {
         return ( persistence_ == BufferPersistence::PersistentDevice || persistence_ == BufferPersistence::PersistentBoth );
@@ -175,7 +175,7 @@ class BufferBase : public Buffer {
 
     /**
      * @brief Size of the buffer in bytes (the full region, device and host alike).
-     * @return [size_t] TODO
+     * @return [size_t] Size in bytes.
      */
     size_t sizeBytes() const final {
         return bytes_;
@@ -184,7 +184,7 @@ class BufferBase : public Buffer {
    protected:
     /**
      * @brief Whether the device side is allocated right now, without allocating it.
-     * @return [bool] TODO
+     * @return [bool] true when the device side already exists.
      * @note get() and copyOut must not allocate a device side just to read from it; the
      * backends answer this from different members.
      */

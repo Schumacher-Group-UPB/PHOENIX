@@ -18,18 +18,18 @@ namespace PHOENIX {
  */
 struct SolverThreadState {
     std::atomic<bool>   paused  { false }; ///< Control flags (GUI writes, solver reads).
-    std::atomic<bool>   stop    { false }; ///< TODO
+    std::atomic<bool>   stop    { false }; ///< Set by the GUI to request that the solver thread exit its loop.
 
     std::atomic<bool>   solver_actually_paused { false }; ///< Set by the solver thread while it is actually blocked in pause_cv.wait().
 
     std::mutex              pause_mutex; ///< Pause notification; the solver blocks here while paused.
-    std::condition_variable pause_cv; ///< TODO
+    std::condition_variable pause_cv; ///< Signalled to wake the solver thread when `paused` is cleared or `stop` is set.
 
     std::mutex              display_mutex; ///< Protects host matrix data: the solver holds it during syncDisplayMatrices/cacheValues/cacheMatrices, the GUI during updatePanel/blitPanel.
 
     std::atomic<double> display_t         { 0.0 }; ///< Display scalars; solver writes, GUI reads.
-    std::atomic<size_t> display_iteration { 0   }; ///< TODO
-    std::atomic<double> display_elapsed   { 0.0 }; ///< TODO
+    std::atomic<size_t> display_iteration { 0   }; ///< Solver iteration number last published for display.
+    std::atomic<double> display_elapsed   { 0.0 }; ///< Wall-clock seconds elapsed in the run, last published for display.
 
     std::atomic<size_t> display_mirror_serial { 0 }; ///< Bumped each time the host display mirrors were refreshed. @note Unlike display_iteration, this changes only when the pixels the panels read actually changed, so the GUI rebuilds a texture once per published frame rather than per rendered frame.
 };

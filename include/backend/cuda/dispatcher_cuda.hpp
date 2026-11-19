@@ -31,7 +31,7 @@ class DispatcherCUDA final : public Dispatcher {
    public:
     /**
      * @brief Creates the CUDA kernel runtime around @p solver and this dispatcher.
-     * @param[in,out] solver [Solver&] TODO
+     * @param[in,out] solver [Solver&] Solver the dispatcher serves; must outlive it.
      */
     explicit DispatcherCUDA( Solver& solver );
     /**
@@ -48,22 +48,22 @@ class DispatcherCUDA final : public Dispatcher {
 
     /**
      * @brief Creates a CUDA buffer: device allocation plus an on-demand host side.
-     * @param[in] bytes [size_t] TODO
-     * @param[in] flags [BufferPersistence] TODO
-     * @param[in] name [const std::string&] TODO
-     * @return [std::unique_ptr<Buffer>] TODO
+     * @param[in] bytes [size_t] Size of the allocation in bytes.
+     * @param[in] flags [BufferPersistence] Which sides (host, device) keep their contents across syncs.
+     * @param[in] name [const std::string&] Label used in diagnostics.
+     * @return [std::unique_ptr<Buffer>] A BufferCUDA owned by the caller.
      */
     std::unique_ptr<Buffer> getBuffer( size_t bytes, BufferPersistence flags, const std::string& name ) override;
 
     /**
      * @brief Creates the cuFFT backend for the run's precision ceiling.
-     * @return [std::unique_ptr<Compute::Device::FFT>] TODO
+     * @return [std::unique_ptr<Compute::Device::FFT>] An FFTCUDA owned by the caller.
      */
     std::unique_ptr<Compute::Device::FFT> getFFT() override;
 
     /**
      * @brief Creates the CUDA autotuner, capped by the device's block-size limit.
-     * @return [std::unique_ptr<Autotuner>] TODO
+     * @return [std::unique_ptr<Autotuner>] An AutotunerCUDA owned by the caller.
      */
     std::unique_ptr<Autotuner> makeAutotuner() override;
 
@@ -72,39 +72,39 @@ class DispatcherCUDA final : public Dispatcher {
      * Queries cudaDevAttrMaxSharedMemoryPerBlock, not the larger opt-in attribute: the fused-RK
      * emitter requests static groupshared, which the opt-in budget does not cover without
      * cudaFuncSetAttribute. Falls back to the conservative 48 KiB when the query fails.
-     * @return [long long] TODO
+     * @return [long long] Budget in bytes.
      */
     long long fusedSharedMemoryBudget() const override;
 
     /**
      * @brief The device's streaming-multiprocessor count, or 0 when the query fails.
-     * @return [int] TODO
+     * @return [int] Multiprocessor count, or 0 on failure.
      */
     int deviceMultiprocessorCount() const override;
 
     /**
      * @brief Creates the CUDA RNG backend; the engine follows system.rng_engine.
-     * @return [std::unique_ptr<Compute::Device::RNG>] TODO
+     * @return [std::unique_ptr<Compute::Device::RNG>] An RngCUDA owned by the caller.
      */
     std::unique_ptr<Compute::Device::RNG> getRNG() override;
 
     /**
      * @brief Gathers the per-subgrid buffers into one full grid.
-     * @param[in,out] full_grid [void*] TODO
-     * @param[in,out] subgrid_ptrs [void*] TODO
-     * @param[in] elem [DSL::VectorType] TODO
-     * @param[in] geometry [const HaloTransferGeometry&] TODO
-     * @param[in] stream [StreamHandle] TODO
+     * @param[in,out] full_grid [void*] Device address of the full-grid destination.
+     * @param[in] subgrid_ptrs [void*] Device array of per-subgrid base pointers; only read.
+     * @param[in] elem [DSL::VectorType] Element type of the matrix.
+     * @param[in] geometry [const HaloTransferGeometry&] The matrix's own layout, which may differ from the solver's.
+     * @param[in] stream [StreamHandle] Stream the transfer is enqueued on, or none for an eager transfer.
      */
     void haloToFullGrid( void* full_grid, void* subgrid_ptrs, DSL::VectorType elem,
                          const HaloTransferGeometry& geometry, StreamHandle stream = nullptr ) override;
     /**
      * @brief Scatters a full grid back into the halo-padded subgrids.
-     * @param[in,out] full_grid [void*] TODO
-     * @param[in,out] subgrid_ptrs [void*] TODO
-     * @param[in] elem [DSL::VectorType] TODO
-     * @param[in] geometry [const HaloTransferGeometry&] TODO
-     * @param[in] stream [StreamHandle] TODO
+     * @param[in,out] full_grid [void*] Device address of the full-grid source.
+     * @param[in,out] subgrid_ptrs [void*] Device array of per-subgrid base pointers that receive the data.
+     * @param[in] elem [DSL::VectorType] Element type of the matrix.
+     * @param[in] geometry [const HaloTransferGeometry&] The matrix's own layout, which may differ from the solver's.
+     * @param[in] stream [StreamHandle] Stream the transfer is enqueued on, or none for an eager transfer.
      */
     void fullGridToHalos( void* full_grid, void* subgrid_ptrs, DSL::VectorType elem,
                           const HaloTransferGeometry& geometry, StreamHandle stream = nullptr ) override;
@@ -131,14 +131,14 @@ class DispatcherCUDA final : public Dispatcher {
     void teardownPlan() override;
     /**
      * @brief The stream the recorded plan is captured on.
-     * @return [StreamHandle] TODO
+     * @return [StreamHandle] Capture stream of the plan.
      */
     StreamHandle planStream() override {
         return stream_;
     }
     /**
      * @brief Whether a graph has been instantiated and is replayable.
-     * @return [bool] TODO
+     * @return [bool] true when the instantiated graph exists.
      */
     bool planRecorded() const override {
         return graph_created_;
@@ -151,14 +151,14 @@ class DispatcherCUDA final : public Dispatcher {
 
     /**
      * @brief CUDA timestamps are supported.
-     * @return [bool] TODO
+     * @return [bool] Always true.
      */
     bool supportsTimestamps() const override {
         return true;
     }
     /**
      * @brief Number of timestamp event slots available.
-     * @return [unsigned] TODO
+     * @return [unsigned] Slot count currently allocated in the event pool.
      */
     unsigned timestampCapacity() const override;
     /**
@@ -167,21 +167,21 @@ class DispatcherCUDA final : public Dispatcher {
      * another stream is capturing makes the plan uncapturable. cudaEventRecordExternal is required
      * during capture: without it the event becomes internal to the graph, usable only as a dependency
      * between nodes, and an outside cudaEventElapsedTime reports 0.
-     * @param[in] index [unsigned] TODO
+     * @param[in] index [unsigned] Timestamp slot to record; grows the event pool on demand.
      */
     void recordTimestamp( unsigned index ) override;
     /**
      * @brief Whether a recording is in progress.
-     * @return [bool] TODO
+     * @return [bool] true between plan begin and end.
      */
     bool planRecording() const override {
         return plan_recording_;
     }
     /**
      * @brief Reads elapsed times for @p pair_count timestamp pairs starting at @p first.
-     * @param[in] first [unsigned] TODO
-     * @param[in] pair_count [unsigned] TODO
-     * @param[in,out] out_us [std::vector<double>&] TODO
+     * @param[in] first [unsigned] First timestamp slot of the first pair.
+     * @param[in] pair_count [unsigned] Number of consecutive (start, stop) pairs to read.
+     * @param[in,out] out_us [std::vector<double>&] Receives one elapsed time in microseconds per pair; unrecorded pairs stay 0.
      * @note A pair that was never recorded makes cudaEventElapsedTime fail rather than return a time;
      * leaving that slot at zero is correct, since the pair simply did not run this step.
      */
@@ -192,7 +192,7 @@ class DispatcherCUDA final : public Dispatcher {
     bool plan_recording_ = false; ///< true between beginPlanRecord and endPlanRecord
     /**
      * @brief Grows the timestamp event pool to cover slot @p index.
-     * @param[in] index [unsigned] TODO
+     * @param[in] index [unsigned] Highest slot index the pool must cover.
      * @note The events are created timing-enabled, which is the default: cudaEventDisableTiming would
      * make them usable as dependencies only.
      */

@@ -50,7 +50,7 @@ class EnvelopeHistorySet {
 
     /**
      * @brief Create one history per envelope type active in this simulation.
-     * @param[in,out] sys [SystemParameters&] TODO
+     * @param[in,out] sys [SystemParameters&] Parameters naming the active envelope types.
      */
     void build( SystemParameters& sys );
 
@@ -61,15 +61,15 @@ class EnvelopeHistorySet {
      * ScopedSolverPause, and the guard keeps a torn read out. The lock attempt is
      * non-blocking — a solver publishing a frame must not freeze the GUI, and a
      * skipped sample is harmless because the next frame records the next point.
-     * @param[in,out] sys [SystemParameters&] TODO
-     * @param[in,out] ctl [SolverControl&] TODO
+     * @param[in,out] sys [SystemParameters&] Parameters supplying the simulation time and envelopes.
+     * @param[in,out] ctl [SolverControl&] Solver control whose display lock guards the sampling; the sample is skipped when the lock cannot be taken.
      * @note Reads the solver-thread written temporal_envelope under the display lock.
      */
     void sample( SystemParameters& sys, SolverControl& ctl );
 
     /**
      * @brief Trims every history to @p cap samples immediately.
-     * @param[in] cap [int] TODO
+     * @param[in] cap [int] Maximum samples kept per history; values below 10 are raised to 10.
      * @note Shrinks the buffer immediately: a paused solver would otherwise keep the
      * oversized deques until the next push.
      */
@@ -107,7 +107,7 @@ class MatrixStatsSeries {
      * device; the rest keep engine_idx = -1 and fall back to the display mirror in
      * sample(). registered_ stays false while the window is closed, so the first
      * open registers again.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void rebuild( GuiContext& ctx );
 
@@ -120,7 +120,7 @@ class MatrixStatsSeries {
      * solver skips the sample instead of stalling the GUI. The store is the
      * preferred source, gated on its append version; the display mirror is scanned
      * as the fallback every kSampleEvery frames.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void sample( GuiContext& ctx );
 
@@ -142,7 +142,7 @@ class OverviewWindow {
 
     /**
      * @brief Draws the tab bar of the Overview window.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void render( GuiContext& ctx );
 
@@ -151,8 +151,8 @@ class OverviewWindow {
      *        for the screenshot candidate list.
      * The labels keep their `##id` suffixes because those are the ImGui tab item
      * ids; changing them would orphan the ids a saved layout refers to.
-     * @param[in,out] ctx [GuiContext&] TODO
-     * @return [std::vector<TabPage>] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     * @return [std::vector<TabPage>] Tab pages in display order.
      */
     std::vector<TabPage> tabs( GuiContext& ctx );
 
@@ -163,12 +163,12 @@ class OverviewWindow {
      * needs the whole set of value ranges up front. Shrinking the capacity trims the
      * deques under the display lock, since a paused solver would otherwise keep the
      * oversized buffers until its next push.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderEnvelopes( GuiContext& ctx );
     /**
      * @brief Draws the history-window toolbar and one card per open panel.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderPanels( GuiContext& ctx );
     /**
@@ -176,7 +176,7 @@ class OverviewWindow {
      * The history-window control edits an int copy of the float member, because the
      * inline int widget needs an int field; the copy is clamped to the retained
      * capacity before it is written back.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderMatrices( GuiContext& ctx );
 
@@ -191,7 +191,7 @@ class OverviewWindow {
     char        env_filter_[64] = "";   ///< substring filter on the slot label
 
     int        panel_window_sel_ = 0;   ///< index into envWindowPresets()
-    AxisFollow panel_follow_{ true, true }; ///< TODO
+    AxisFollow panel_follow_{ true, true }; ///< Follow flags of the panel-history plots.
 
     char mat_filter_[64] = "";          ///< substring filter on the matrix label
 

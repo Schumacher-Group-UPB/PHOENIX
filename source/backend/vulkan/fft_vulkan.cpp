@@ -29,8 +29,8 @@ namespace {
  * Anything but exactly 1 means forward, and forward is exp(-i...): the same sense as
  * CUFFT_FORWARD and FFTW_FORWARD, so the backends stay interchangeable with no
  * conjugation.
- * @param[in] dir [Compute::Device::FFT::Direction] TODO
- * @return [int] TODO
+ * @param[in] dir [Compute::Device::FFT::Direction] Transform direction.
+ * @return [int] 1 for an inverse transform, 0 for forward.
  */
 int vkfftInverseFlag( Compute::Device::FFT::Direction dir ) {
     return dir == Compute::Device::FFT::Direction::inverse ? 1 : -1;
@@ -40,8 +40,8 @@ int vkfftInverseFlag( Compute::Device::FFT::Direction dir ) {
  * @brief Bytes per complex sample under @p ceiling.
  * Complex has no fp16 in the DSL catalog, so an fp16 ceiling still stores
  * single-precision complex, matching the FFTCUDA rule that maps fp16 onto CUFFT_C2C.
- * @param[in] ceiling [DSL::PrecisionCeiling] TODO
- * @return [std::size_t] TODO
+ * @param[in] ceiling [DSL::PrecisionCeiling] Precision ceiling; fp64 selects double-precision complex.
+ * @return [std::size_t] Bytes per complex sample.
  */
 std::size_t complexSize( DSL::PrecisionCeiling ceiling ) {
     return ceiling == DSL::PrecisionCeiling::FP64 ? 2 * sizeof( double ) : 2 * sizeof( float );
@@ -49,8 +49,8 @@ std::size_t complexSize( DSL::PrecisionCeiling ceiling ) {
 
 /**
  * @brief Aborts the run when @p result is not VKFFT_SUCCESS.
- * @param[in] result [VkFFTResult] TODO
- * @param[in] what [const char*] TODO
+ * @param[in] result [VkFFTResult] VkFFT result code; VKFFT_SUCCESS is a no-op.
+ * @param[in] what [const char*] Description of the failed operation, included in the message.
  */
 void checkVkFFT( VkFFTResult result, const char* what ) {
     if ( result == VKFFT_SUCCESS )
@@ -72,12 +72,12 @@ void checkVkFFT( VkFFTResult result, const char* what ) {
  * pointer differ exactly when the buffer differs, and stay identical otherwise.
  */
 struct Plan {
-    VkFFTApplication app = {}; ///< TODO
+    VkFFTApplication app = {}; ///< The VkFFT application; pointers into this Plan stay valid for its lifetime.
     pfUINT buffer_bytes = 0; ///< `configuration.bufferSize` points at this
 
-    std::array<VkBuffer, 2> buffer_slots = { VK_NULL_HANDLE, VK_NULL_HANDLE }; ///< TODO
-    int active_slot = 0; ///< TODO
-    VkBuffer bound_buffer = VK_NULL_HANDLE; ///< TODO
+    std::array<VkBuffer, 2> buffer_slots = { VK_NULL_HANDLE, VK_NULL_HANDLE }; ///< Alternating buffer handle slots whose addresses are handed to VkFFT.
+    int active_slot = 0; ///< Index into buffer_slots of the slot currently bound.
+    VkBuffer bound_buffer = VK_NULL_HANDLE; ///< Buffer last bound, used to detect a changed destination.
 
     /**
      * @brief Destroys the VkFFT application.
@@ -87,16 +87,16 @@ struct Plan {
     }
 
     /**
-     * @brief TODO
+     * @brief Creates an empty plan; the application is built by Impl::getPlan().
      */
     Plan() = default;
     /**
-     * @brief TODO
+     * @brief Non-copyable: owns the VkFFT application.
      */
     Plan( const Plan& ) = delete;
     /**
-     * @brief TODO
-     * @return [Plan&] TODO
+     * @brief Non-copyable: owns the VkFFT application.
+     * @return [Plan&] Never returns; the operator is deleted.
      */
     Plan& operator=( const Plan& ) = delete;
 };
@@ -109,16 +109,16 @@ struct Plan {
  * a transform at offset 0 yields exactly one plan per shape.
  */
 struct PlanKey {
-    int rank = 1; ///< TODO
-    Type::uint32 n0 = 0; ///< TODO
-    Type::uint32 n1 = 0; ///< TODO
-    int double_precision = 0; ///< TODO
-    std::uint64_t buffer_bytes = 0; ///< TODO
+    int rank = 1; ///< Transform dimensionality, 1 or 2.
+    Type::uint32 n0 = 0; ///< Extent of the slow (row) dimension; the length for rank 1.
+    Type::uint32 n1 = 0; ///< Extent of the fast (column) dimension; 0 for rank 1.
+    int double_precision = 0; ///< 1 for double precision, 0 for single.
+    std::uint64_t buffer_bytes = 0; ///< Addressable byte span of the bound buffer, offset included.
 
     /**
-     * @brief TODO
-     * @param[in] other [const PlanKey&] TODO
-     * @return [bool] TODO
+     * @brief Orders keys for the plan map.
+     * @param[in] other [const PlanKey&] Key to compare against.
+     * @return [bool] true when this key sorts before @p other.
      */
     bool operator<( const PlanKey& other ) const {
         return std::tie( rank, n0, n1, double_precision, buffer_bytes ) <
@@ -137,8 +137,8 @@ struct FFTVulkan::Impl {
      * that stable storage. The pool and fence are VkFFT's own, used for the twiddle and
      * Rader LUT uploads it performs while building a plan, because VK::Context exposes
      * only oneTimeSubmit and not its pool.
-     * @param[in,out] context [VK::Context&] TODO
-     * @param[in] ceiling [DSL::PrecisionCeiling] TODO
+     * @param[in,out] context [VK::Context&] Context whose device objects are captured; must outlive the Impl.
+     * @param[in] ceiling [DSL::PrecisionCeiling] Precision ceiling selecting plan precision.
      */
     Impl( VK::Context& context, DSL::PrecisionCeiling ceiling )
         : context( context ),
@@ -153,38 +153,21 @@ struct FFTVulkan::Impl {
         raw_fence = *fence;
     }
 
-    VK::Context& context; ///< TODO
-    DSL::PrecisionCeiling ceiling; ///< TODO
+    VK::Context& context; ///< Context whose device objects VkFFT uses.
+    DSL::PrecisionCeiling ceiling; ///< Precision ceiling of every plan.
 
-    VkPhysicalDevice physical_device = VK_NULL_HANDLE; ///< TODO
-    VkDevice device = VK_NULL_HANDLE; ///< TODO
-    VkQueue queue = VK_NULL_HANDLE; ///< TODO
+    VkPhysicalDevice physical_device = VK_NULL_HANDLE; ///< Raw physical device handle VkFFT points at.
+    VkDevice device = VK_NULL_HANDLE; ///< Raw device handle VkFFT points at.
+    VkQueue queue = VK_NULL_HANDLE; ///< Raw compute queue handle VkFFT points at.
 
-    vk::raii::CommandPool command_pool; ///< TODO
-    vk::raii::Fence fence; ///< TODO
-    VkCommandPool raw_command_pool = VK_NULL_HANDLE; ///< TODO
-    VkFence raw_fence = VK_NULL_HANDLE; ///< TODO
+    vk::raii::CommandPool command_pool; ///< Command pool VkFFT records its LUT uploads into.
+    vk::raii::Fence fence; ///< Fence VkFFT waits on for those uploads.
+    VkCommandPool raw_command_pool = VK_NULL_HANDLE; ///< Raw handle of command_pool, stable storage for VkFFT.
+    VkFence raw_fence = VK_NULL_HANDLE; ///< Raw handle of fence, stable storage for VkFFT.
 
     std::map<PlanKey, std::unique_ptr<Plan>> plans; ///< plans are heap-held so their addresses stay fixed
 
-    /**
-     * @brief TODO
-     * @param[in] rank [int] TODO
-     * @param[in] n0 [Type::uint32] TODO
-     * @param[in] n1 [Type::uint32] TODO
-     * @param[in] buffer_bytes [std::uint64_t] TODO
-     * @return [Plan&] TODO
-     */
     Plan& getPlan( int rank, Type::uint32 n0, Type::uint32 n1, std::uint64_t buffer_bytes );
-    /**
-     * @brief TODO
-     * @param[in,out] app [VkFFTApplication&] TODO
-     * @param[in] in [const VK::BufferSlice&] TODO
-     * @param[in] out [const VK::BufferSlice&] TODO
-     * @param[in] transform_bytes [std::size_t] TODO
-     * @param[in,out] plan [Plan&] TODO
-     * @param[in] dir [Compute::Device::FFT::Direction] TODO
-     */
     void run( VkFFTApplication& app, const VK::BufferSlice& in, const VK::BufferSlice& out, std::size_t transform_bytes, Plan& plan,
               Compute::Device::FFT::Direction dir );
 };
@@ -198,11 +181,11 @@ struct FFTVulkan::Impl {
  * SSFM and the FFT filter apply their own 1/N, so enabling it would double-divide.
  * `buffer` is left null and supplied per launch, which lets one plan serve every matrix
  * of that shape.
- * @param[in] rank [int] TODO
- * @param[in] n0 [Type::uint32] TODO
- * @param[in] n1 [Type::uint32] TODO
- * @param[in] buffer_bytes [std::uint64_t] TODO
- * @return [Plan&] TODO
+ * @param[in] rank [int] Transform dimensionality, 1 or 2.
+ * @param[in] n0 [Type::uint32] Extent of the slow (row) dimension; the length for rank 1.
+ * @param[in] n1 [Type::uint32] Extent of the fast (column) dimension; unused for rank 1.
+ * @param[in] buffer_bytes [std::uint64_t] Addressable byte span of the bound buffer, offset included.
+ * @return [Plan&] Cached or newly built plan; the reference stays valid for the Impl's lifetime.
  */
 Plan& FFTVulkan::Impl::getPlan( int rank, Type::uint32 n0, Type::uint32 n1, std::uint64_t buffer_bytes ) {
     const int double_precision = ( ceiling == DSL::PrecisionCeiling::FP64 ) ? 1 : 0;
@@ -252,12 +235,12 @@ Plan& FFTVulkan::Impl::getPlan( int rank, Type::uint32 n0, Type::uint32 n1, std:
  * VkFFT transforms in place, so an out-of-place call copies the input into the
  * destination first and then transforms it: the input stays untouched, at the cost of
  * one device-side copy that the plan cache is not duplicated for.
- * @param[in,out] app [VkFFTApplication&] TODO
- * @param[in] in [const VK::BufferSlice&] TODO
- * @param[in] out [const VK::BufferSlice&] TODO
- * @param[in] transform_bytes [std::size_t] TODO
- * @param[in,out] plan [Plan&] TODO
- * @param[in] dir [Compute::Device::FFT::Direction] TODO
+ * @param[in,out] app [VkFFTApplication&] VkFFT application of @p plan.
+ * @param[in] in [const VK::BufferSlice&] Source allocation slice.
+ * @param[in] out [const VK::BufferSlice&] Destination allocation slice; the transform result lands here.
+ * @param[in] transform_bytes [std::size_t] Bytes of one transform, used for the out-of-place copy.
+ * @param[in,out] plan [Plan&] Plan whose buffer slots are rebound when @p out changed.
+ * @param[in] dir [Compute::Device::FFT::Direction] Transform direction.
  */
 void FFTVulkan::Impl::run( VkFFTApplication& app, const VK::BufferSlice& in, const VK::BufferSlice& out, std::size_t transform_bytes, Plan& plan,
                            Compute::Device::FFT::Direction dir ) {

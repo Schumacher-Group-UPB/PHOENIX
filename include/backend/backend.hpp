@@ -35,7 +35,7 @@ struct BackendCapabilities {
     bool supports_live_instrumentation = true; ///< Whether the backend can be instrumented mid-run: plan re-record plus the bandwidth probe. The GUI gates the live-benchmark UI behind it. @note `--benchmark kernels` does not depend on it.
 
     unsigned subgrid_target_cells = 750u * 750u; ///< Auto-subgrid sizing hints for find_auto_subgridsize() when the layout is 0. @note `subgrid_target_cells` is the preferred interior cell count; `subgrid_max_per_axis` caps the split per axis, beyond which halo overhead dominates. Both are per-backend because the sweet spot depends on launch and occupancy behaviour.
-    unsigned subgrid_max_per_axis = 5; ///< TODO
+    unsigned subgrid_max_per_axis = 5; ///< Upper bound on subgrid count per axis for auto sizing; beyond it halo overhead dominates.
 
     bool supports_fp16 = true; ///< Whether the backend can express fp16 kernels (the DSL FP16 ceiling). @note Like @ref supports_fp64 this describes the backend; a device without shaderFloat16 is refused at context creation. Declared last so the positional initialisers in all() stay valid.
 };
@@ -88,8 +88,8 @@ inline const BackendCapabilities* find( const std::string& name ) {
 
 /**
  * @brief Whether @p name selects a backend this binary can actually run.
- * @param[in] name [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] name [const std::string&] Backend CLI name, e.g. "cuda"; empty is not available.
+ * @return [bool] true when the name is registered in this build.
  */
 inline bool isAvailable( const std::string& name ) {
     return find( name ) != nullptr;
@@ -105,7 +105,7 @@ inline const BackendCapabilities& defaultBackend() {
 
 /**
  * @brief Comma-separated list of available backend names, for the validator and `--help`.
- * @return [std::string] TODO
+ * @return [std::string] Names joined with ", ".
  */
 inline std::string availableNames() {
     std::string s;
@@ -118,7 +118,7 @@ inline std::string availableNames() {
 
 /**
  * @brief The RNG engines available under @p backend_name.
- * @param[in] backend_name [const std::string&] TODO
+ * @param[in] backend_name [const std::string&] Backend CLI name; empty or unknown selects the default backend.
  * @return [const std::vector<const char*>&] A non-empty list as long as a backend is compiled in, which is what makes
  * `.front()` a safe default everywhere. Empty or unknown names fall back to the default
  * backend.
@@ -130,8 +130,8 @@ inline const std::vector<const char*>& rngEnginesFor( const std::string& backend
 
 /**
  * @brief Comma-separated engine list for error messages and the capability report.
- * @param[in] backend_name [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] backend_name [const std::string&] Backend CLI name; empty or unknown selects the default backend.
+ * @return [std::string] Engine names joined with ", ".
  * @note Resolved through rngEnginesFor(), so empty or unknown names describe the default backend.
  */
 inline std::string rngEngineNames( const std::string& backend_name ) {
@@ -145,7 +145,7 @@ inline std::string rngEngineNames( const std::string& backend_name ) {
 
 /**
  * @brief Human-readable summary of the precisions @p b can run at.
- * @param[in] b [const BackendCapabilities&] TODO
+ * @param[in] b [const BackendCapabilities&] Backend registry entry to describe.
  * @return [std::string] "fp32", "fp64", "fp32 + fp64", … or "none" when the entry claims none.
  */
 inline std::string precisionString( const BackendCapabilities& b ) {

@@ -89,7 +89,7 @@ class Solver : public PHOENIX::Bench::Sink {
         bool        forced_cached = false; ///< switched to the cached read
     };
     /**
-     * @brief TODO
+     * @brief Per-envelope-slot motion state: one entry per layer of the envelope.
      */
     struct EnvelopeMotion {
         std::vector<EnvelopeMotionLayer> layers; ///< parallel to the envelope's layers
@@ -111,7 +111,7 @@ class Solver : public PHOENIX::Bench::Sink {
 
     /**
      * @brief Per-slot/per-layer forced-cached flags (empty when none).
-     * @return [const std::map<std::string, std::vector<bool>>&] TODO
+     * @return [const std::map<std::string, std::vector<bool>>&] Forced-cached flags per slot name, one bool per layer.
      */
     const std::map<std::string, std::vector<bool>>& forcedCachedLayers() const { return env_forced_cache_; }
 
@@ -120,14 +120,14 @@ class Solver : public PHOENIX::Bench::Sink {
      *
      * The inline helper uses the batch-start `t`, so batching falls back to one step while this
      * holds.
-     * @return [bool] TODO
+     * @return [bool] `true` when at least one envelope layer is still evaluated inline.
      * @note Such a layer reads the batch-start `t`, so a batched plan would freeze its movement.
      */
     bool anyEnvelopeInline() const;
 
     /**
      * @brief True while any slot is an ordered operator chain, which a batched plan would freeze.
-     * @return [bool] TODO
+     * @return [bool] `true` when at least one slot is an ordered operator chain.
      * @note A chain is evaluated on the host once per step, which rules out folding several steps
      * into one plan.
      */
@@ -211,13 +211,13 @@ class Solver : public PHOENIX::Bench::Sink {
 
     /**
      * @brief Set the caller's next boundary time (output / analysis cadence).
-     * @param[in] t [double] TODO
+     * @param[in] t [double] Boundary time in the solver's time unit.
      */
     void setNextBoundaryTime( double t ) { next_boundary_time_ = t; }
 
     /**
      * @brief Set the caller's next boundary iteration (output / analysis cadence).
-     * @param[in] it [long long] TODO
+     * @param[in] it [long long] Boundary iteration index.
      */
     void setNextBoundaryIteration( long long it ) { next_boundary_iteration_ = it; }
 
@@ -236,13 +236,13 @@ class Solver : public PHOENIX::Bench::Sink {
     Compute::Host::RNG host_rng_; ///< Host-side RNG for the random initial-state noise, shared with the GUI's envelope noise.
 
     /**
-     * @brief TODO
+     * @brief Direction enum of the device FFT.
      */
     using FFTDirection = Compute::Device::FFT::Direction;
 
     /**
      * @brief The execution dispatcher: plan verbs, RK step verbs, kernel runtime.
-     * @return [Dispatcher&] TODO
+     * @return [Dispatcher&] Dispatcher owned by this solver.
      */
     Dispatcher& dispatcher();
 
@@ -401,7 +401,7 @@ class Solver : public PHOENIX::Bench::Sink {
     Solver( const Solver& ) = delete;
     /**
      * @brief Non-copyable: owns GPU resources (dispatcher, matrices).
-     * @return [Solver&] TODO
+     * @return [Solver&] `*this`; deleted.
      */
     Solver& operator=( const Solver& ) = delete;
 
@@ -419,7 +419,7 @@ class Solver : public PHOENIX::Bench::Sink {
      * (halo - s*r) rings; rejecting the pair up front beats a throw mid-plan. Bandwidth is measured
      * after tuning so it runs at the block size the solver will use, and also when only the isolated
      * kernel benchmark is on, which deliberately leaves benchmark.enabled unset.
-     * @throws std::runtime_error TODO
+     * @throws std::runtime_error When the scheme's halo_size is smaller than its k_max.
      */
     void initialize();
 
@@ -481,16 +481,16 @@ class Solver : public PHOENIX::Bench::Sink {
      * compact buffer is then queued as a full w x h matrix with increment 1. Every spectrum is stored
      * shifted, DC centred, which is what the FFT-space header describes and every display shows, while
      * the in-memory tagged buffer stays in native FFT order for applyFFTFilter and the GUI blit.
-     * @param[in] start_x [const Type::uint32] Column range to write (end exclusive).
-     * @param[in] end_x [const Type::uint32] Column range to write (end exclusive).
-     * @param[in] start_y [const Type::uint32] Row range to write (end exclusive).
-     * @param[in] end_y [const Type::uint32] Row range to write (end exclusive).
-     * @param[in] increment_x [const Type::uint32] TODO
-     * @param[in] increment_y [const Type::uint32] TODO
+     * @param[in] start_x [const Type::uint32] First column written.
+     * @param[in] end_x [const Type::uint32] One past the last column written.
+     * @param[in] start_y [const Type::uint32] First row written.
+     * @param[in] end_y [const Type::uint32] One past the last row written.
+     * @param[in] increment_x [const Type::uint32] Column stride of the window; 0 is treated as 1.
+     * @param[in] increment_y [const Type::uint32] Row stride of the window; 0 is treated as 1.
      * @param[in] suffix [const std::string&] Appended to each file name.
      * @param[in] prefix [const std::string&] Prepended to each file name.
      * @param[in] keys [const std::vector<std::string>*] Selection override; nullptr uses the run's runtime output keys.
-     * @param[in] rule [const OutputRule*] TODO
+     * @param[in] rule [const OutputRule*] Per-output rule supplying format, precision and cadence overrides; nullptr uses the run-global settings.
      * @warning getFullMatrix(true) gathers through the shared static full-grid staging buffer, so two
      * matrices must never be gathered concurrently. Output is deliberately single-threaded here;
      * parallelising it would need one staging buffer per worker.
@@ -647,7 +647,7 @@ class Solver : public PHOENIX::Bench::Sink {
 
     /**
      * @brief Whether `step()` executes the recorded plan's folded batch steps.
-     * @return [bool] TODO
+     * @return [bool] `true` when step() runs the plan's folded batch steps.
      * @note A scheme with a hand-written step body that launches kernels directly (SSFM) runs one
      * step per call and must return false, or `t` would advance batch_steps_ * dt per dt of state.
      */
@@ -691,42 +691,42 @@ class Solver : public PHOENIX::Bench::Sink {
     void regenerateRegenMatrices();
 
     /**
-     * @brief TODO
+     * @brief Registered scheme name.
      * @return [std::string] the iterator's registered name, i.e. the --solver scheme key.
      */
     std::string name() const {
         return name_;
     }
     /**
-     * @brief TODO
+     * @brief Scheme description.
      * @return [std::string] the human-readable description shown at startup and in --help.
      */
     std::string description() const {
         return description_;
     }
     /**
-     * @brief TODO
+     * @brief Pre-rendered Butcher tableau.
      * @return [std::string] the scheme's Butcher tableau, pre-rendered for the startup banner.
      */
     std::string butcher_tableau_string() const {
         return butcher_tableau_;
     }
     /**
-     * @brief TODO
+     * @brief Highest K stage used.
      * @return [uint32_t] the highest K stage this scheme uses; sizes the K stage matrices.
      */
     uint32_t maximum_k_used() const {
         return k_max_;
     }
     /**
-     * @brief TODO
+     * @brief Halo ring count.
      * @return [uint32_t] the number of halo rings this scheme needs; sizes the halo map.
      */
     uint32_t halo_size() const {
         return halo_size_;
     }
     /**
-     * @brief TODO
+     * @brief Fixed-step plan.
      * @return [const StepPlan&] the generated fixed-step plan; the launch-shape tuner times it.
      */
     const StepPlan& fixedStepPlan() const {
@@ -742,7 +742,7 @@ class Solver : public PHOENIX::Bench::Sink {
     RKTableau tableau_; ///< The single numeric source of truth for the scheme's coefficients.
 
     StepPlan fixed_plan_; ///< The generated stage sequences, built once from the scheme's `SchemeSpec`. `fixed_plan_` is the fixed-step sequence, `adaptive_plan_` the embedded error-estimate one.
-    StepPlan adaptive_plan_; ///< TODO
+    StepPlan adaptive_plan_; ///< The embedded error-estimate stage sequence used on the adaptive path.
 
     std::unique_ptr<ExecutionStrategy> execution_strategy_; ///< How the generated plans are executed per subgrid. @note Installed once from `system.execution_mode`; step() hands the selected plan to it inside the solverSequence content lambda, so it runs while the plan records and never on replay.
 
@@ -768,7 +768,7 @@ class Solver : public PHOENIX::Bench::Sink {
  *
  * Does not touch the wavefunction, the reservoir state or any RK/FFT scratch matrix: those are
  * state, not inputs.
- * @param[in,out] solver [Solver&] TODO
+ * @param[in,out] solver [Solver&] Solver whose envelopes are re-evaluated into its device matrices.
  * @note A slot with no data still produces a diagnostic when an `fft mask` names it, since the
  * filter will silently pass everything through. A device-compute slot carrying a file-loaded term
  * cannot be generated and is warned about before falling back to the cached path.

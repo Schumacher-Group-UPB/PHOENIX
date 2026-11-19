@@ -38,8 +38,8 @@ namespace {
 
 /**
  * @brief Field vector of one snapshot by declared state-component name.
- * @param[in] s [const SnapshotManager::Snapshot&] TODO
- * @param[in] field [const std::string&] TODO
+ * @param[in] s [const SnapshotManager::Snapshot&] Snapshot to read.
+ * @param[in] field [const std::string&] Declared state-component name.
  * @return [const Type::host_vector<Type::complex>*] nullptr when the snapshot does not carry that component.
  */
 const Type::host_vector<Type::complex>* snapshotField( const SnapshotManager::Snapshot& s,

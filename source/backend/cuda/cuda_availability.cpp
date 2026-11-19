@@ -17,13 +17,13 @@
 #if defined(_WIN32)
     #ifndef WIN32_LEAN_AND_MEAN
         /**
-         * @brief TODO
+         * @brief Keeps <windows.h> from pulling in the rarely used API subset.
          */
         #define WIN32_LEAN_AND_MEAN
     #endif
     #ifndef NOMINMAX
         /**
-         * @brief TODO
+         * @brief Keeps <windows.h> from defining the min and max macros.
          */
         #define NOMINMAX
     #endif
@@ -63,8 +63,9 @@ const char* const kCudaRuntimeDlls[] = {
 
 /**
  * @brief Loads one DLL from a specific directory.
- * @param[in] dir [const std::filesystem::path&] TODO
- * @param[in] name [const char*] TODO
+ * @param[in] dir [const std::filesystem::path&] Directory containing the DLL.
+ * @param[in] name [const char*] DLL file name.
+  * @return [HMODULE] Handle of the loaded DLL, or null when it cannot be loaded.
  * @note LOAD_WITH_ALTERED_SEARCH_PATH so satellites such as nvrtc-builtins resolve from the same
  * directory as the DLL being loaded.
  */
@@ -75,7 +76,8 @@ HMODULE tryLoadFrom( const std::filesystem::path& dir, const char* name ) {
 
 /**
  * @brief Loads one CUDA DLL from the toolkit root, falling back to the normal search path.
- * @param[in] name [const char*] TODO
+ * @param[in] name [const char*] DLL file name.
+  * @return [HMODULE] Handle of the first load that succeeds (toolkit bin/x64, toolkit bin, then the normal search path), or null when all fail.
  * @note CUDA 13+ keeps the redistributable DLLs in bin/x64, CUDA 12.x in bin.
  */
 HMODULE loadCudaDll( const char* name ) {

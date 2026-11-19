@@ -113,8 +113,8 @@ namespace {
  * envelope maths. The adaptive override is applied first: a layer the detector found stationary
  * has become a cached layer and must be filled now. A halo exchange follows the fill on every
  * group, because the neighbouring subgrids read the freshly written interior.
- * @param[in,out] solver [Solver&] TODO
- * @param[in] slot [const System::EnvelopeSlot&] TODO
+ * @param[in,out] solver [Solver&] Solver whose device matrices and halo exchange are used.
+ * @param[in] slot [const System::EnvelopeSlot&] Envelope slot to evaluate on the device.
  * @return [bool] false when the slot is not expressible, or writes a tagged/non-grid target, so the
  * caller falls back to the host evaluator.
  */
@@ -261,8 +261,8 @@ namespace {
  * the display matrix, because syncDisplayMatrices() copies the display mask back into the tagged
  * filter buffer and an unset display would clobber it. A device-computed slot is deliberately not
  * materialized: its kernel inlines the envelope, so the matrix is only a display target.
- * @param[in,out] solver [Solver&] TODO
- * @param[in] slot [const System::EnvelopeSlot&] TODO
+ * @param[in,out] solver [Solver&] Solver whose matrices and host vectors receive the slot's values.
+ * @param[in] slot [const System::EnvelopeSlot&] Envelope slot to evaluate.
  * @param[in,out] cleared [std::set<std::string>&] Names already cleared on this pass; the insert decides whether this write
  * replaces the target or accumulates onto it.
  * @param[in] initial_pass [bool] false on the per-step chain refresh, where state initial conditions must

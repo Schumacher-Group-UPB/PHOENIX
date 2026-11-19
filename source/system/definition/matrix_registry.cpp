@@ -17,8 +17,8 @@ namespace {
 
 /**
  * @brief True for either complex element family.
- * @param[in] t [DSL::VectorType] TODO
- * @return [bool] TODO
+ * @param[in] t [DSL::VectorType] Element type to classify.
+ * @return [bool] True for Complex32 and Complex64.
  */
 bool isComplexType( DSL::VectorType t ) {
     return t == DSL::VectorType::Complex32 || t == DSL::VectorType::Complex64;
@@ -28,8 +28,8 @@ bool isComplexType( DSL::VectorType t ) {
  * @brief True for the synthesized 1-D temporal-amplitude buffers.
  * Only the parser-synthesized `<slot>_amp` / `<slot>_amp_next` pair is 1-D; the
  * `& regen` noise field is a normal grid matrix and must not be excluded.
- * @param[in] name [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] name [const std::string&] Matrix name.
+ * @return [bool] True when @p name ends in `_amp` or `_amp_next`.
  */
 bool isVectorBuffer( const std::string& name ) {
     return Str::endsWith( name, "_amp" ) || Str::endsWith( name, "_amp_next" );
@@ -40,9 +40,9 @@ bool isVectorBuffer( const std::string& name ) {
  * An `& envelope` matrix takes its count from the envelope registry, and an
  * absent entry means 0 groups so an unpopulated envelope allocates nothing. Any
  * other matrix is single-group unless it opts in with `& count N`.
- * @param[in] d [const MatrixDecl&] TODO
- * @param[in] opts [const MatrixBuildOptions&] TODO
- * @return [int] TODO
+ * @param[in] d [const MatrixDecl&] Matrix declaration; its `envelope` flag and `& count` value select the rule.
+ * @param[in] opts [const MatrixBuildOptions&] Supplies the per-envelope group counts.
+ * @return [int] Number of groups to allocate; 0 for an envelope matrix with no registered entry.
  */
 int resolveGroupCount( const MatrixDecl& d, const MatrixBuildOptions& opts ) {
     if ( d.envelope ) {
@@ -194,10 +194,10 @@ namespace {
  * @brief Evaluates one token against a slot for the given pass.
  * A keyword's meaning differs between the runtime and startup passes, so the
  * pass is a parameter rather than a per-call variant of this predicate.
- * @param[in] slot [const MatrixSlot&] TODO
- * @param[in] token [const OutputToken&] TODO
- * @param[in] initial_pass [bool] TODO
- * @return [bool] TODO
+ * @param[in] slot [const MatrixSlot&] Matrix slot whose output flags are tested.
+ * @param[in] token [const OutputToken&] Parsed output selector token.
+ * @param[in] initial_pass [bool] True for the startup pass, false for the runtime pass.
+ * @return [bool] True when the token's pattern applies to @p slot in this pass.
  */
 bool tokenMatches( const MatrixSlot& slot, const OutputToken& token, bool initial_pass ) {
     const std::string& p = token.pattern;
@@ -210,10 +210,10 @@ bool tokenMatches( const MatrixSlot& slot, const OutputToken& token, bool initia
 
 /**
  * @brief Applies the token list left to right; the last matching token wins.
- * @param[in] slot [const MatrixSlot&] TODO
- * @param[in] keys [const std::vector<std::string>&] TODO
- * @param[in] initial_pass [bool] TODO
- * @return [bool] TODO
+ * @param[in] slot [const MatrixSlot&] Matrix slot being tested.
+ * @param[in] keys [const std::vector<std::string>&] Selector keywords, parsed into tokens.
+ * @param[in] initial_pass [bool] True for the startup pass, false for the runtime pass.
+ * @return [bool] True when the last token matching @p slot is not an exclusion; false when none matches or a `never` token comes last.
  */
 bool select( const MatrixSlot& slot, const std::vector<std::string>& keys, bool initial_pass ) {
     bool selected = false;

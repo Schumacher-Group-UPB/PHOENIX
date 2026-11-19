@@ -22,10 +22,10 @@ class BufferCUDA final : public BufferBase {
    public:
     /**
      * @brief Allocates @p bytes of device storage; a stream of 0 means the default stream.
-     * @param[in] bytes [size_t] TODO
-     * @param[in] flags [BufferPersistence] TODO
-     * @param[in] name [const std::string&] TODO
-     * @param[in] stream [Type::stream_t] TODO
+     * @param[in] bytes [size_t] Size of the allocation in bytes.
+     * @param[in] flags [BufferPersistence] Which sides (host, device) keep their contents across syncs.
+     * @param[in] name [const std::string&] Label used in diagnostics.
+     * @param[in] stream [Type::stream_t] CUDA stream the buffer's transfers are issued on; 0 is the default stream.
      */
     BufferCUDA( size_t bytes, BufferPersistence flags, const std::string& name, Type::stream_t stream = 0 );
     /**
@@ -41,18 +41,18 @@ class BufferCUDA final : public BufferBase {
     BufferCUDA( const BufferCUDA& ) = delete;
     /**
      * @brief Non-copyable: owns a device allocation.
-     * @return [BufferCUDA&] TODO
+     * @return [BufferCUDA&] Never returns; the operator is deleted.
      */
     BufferCUDA& operator=( const BufferCUDA& ) = delete;
 
     /**
      * @brief Raw device pointer; lazily allocates the device side on first access.
-     * @return [void*] TODO
+     * @return [void*] Device pointer, never null after the call.
      */
     void* devicePtr() override;
     /**
      * @brief On CUDA the device address is the device pointer.
-     * @return [DeviceAddress] TODO
+     * @return [DeviceAddress] The device pointer as an address.
      */
     DeviceAddress deviceAddress() override {
         return reinterpret_cast<DeviceAddress>( devicePtr() );
@@ -60,16 +60,16 @@ class BufferCUDA final : public BufferBase {
 
     /**
      * @brief Host-to-device copy of a byte range, blocking on the buffer's stream.
-     * @param[in] offset [size_t] TODO
-     * @param[in] bytes [size_t] TODO
-     * @param[in] src [const void*] TODO
+     * @param[in] offset [size_t] Byte offset into the device side.
+     * @param[in] bytes [size_t] Number of bytes to copy.
+     * @param[in] src [const void*] Host source holding at least @p bytes.
      */
     void copyIn( size_t offset, size_t bytes, const void* src ) override;
     /**
      * @brief Device-to-host copy of a byte range, blocking on the buffer's stream.
-     * @param[in] offset [size_t] TODO
-     * @param[in] bytes [size_t] TODO
-     * @param[in,out] dst [void*] TODO
+     * @param[in] offset [size_t] Byte offset into the device side.
+     * @param[in] bytes [size_t] Number of bytes to copy.
+     * @param[in,out] dst [void*] Host destination for at least @p bytes.
      * @note A device side that was never allocated is a no-op rather than an error, so get() can call
      * this unconditionally.
      */
@@ -87,7 +87,7 @@ class BufferCUDA final : public BufferBase {
    protected:
     /**
      * @brief Whether the device side is currently allocated.
-     * @return [bool] TODO
+     * @return [bool] true once the device side exists.
      */
     bool deviceAllocated() const override { return device_ != nullptr; }
 

@@ -18,8 +18,8 @@ namespace {
 
 /**
  * @brief Whether the kernel needs the half-precision support flag.
- * @param[in] kernel [const DslKernel&] TODO
- * @return [bool] TODO
+ * @param[in] kernel [const DslKernel&] Emitted kernel whose bindings and vectors are inspected.
+ * @return [bool] true when any binding or vector resolves to float16.
  * @note Matrix and shared bindings can resolve to float16 as well (a demoted pump or potential
  * buffer), not just the declared vector types.
  */

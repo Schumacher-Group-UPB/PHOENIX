@@ -46,7 +46,7 @@ struct ProjectDirective {
  * verb's own positional arguments are consumed as directive tokens.
  * @param[in,out] argv_in_out [std::vector<std::string>&] argv with the directive block removed; for an import the loaded
  * project's runstring is prepended, so the real CLI args that follow take precedence.
- * @param[in,out] directive [ProjectDirective&] TODO
+ * @param[in,out] directive [ProjectDirective&] Directive to fill with the parsed verb, file, profile and exclude set.
  * @param[in,out] boot_tokens [std::vector<std::string>&] Receives the caller's original tokens minus the directive block, so
  * the GUI can re-overlay CLI precedence on a project imported later.
  * @param[in,out] err [std::string&] Receives an error message on failure.
@@ -57,9 +57,9 @@ bool applyProjectDirective( std::vector<std::string>& argv_in_out, ProjectDirect
 
 /**
  * @brief True when `selector` is listed in the directive's `exclude` set.
- * @param[in] d [const ProjectDirective&] TODO
- * @param[in] selector [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] d [const ProjectDirective&] Parsed directive.
+ * @param[in] selector [const std::string&] Project member name, e.g. "matrices" or "state".
+ * @return [bool] true when the selector is in @c d.exclude.
  */
 inline bool projectExcludes( const ProjectDirective& d, const std::string& selector ) {
     for ( const auto& s : d.exclude )
@@ -76,8 +76,8 @@ inline bool projectExcludes( const ProjectDirective& d, const std::string& selec
  * `--path`, `--workspace`, `--outputPath`, `--config` and `--timeline` are
  * removed with their values so a ported run writes where the importing
  * invocation says; the line structure is kept for the keyword blocks.
- * @param[in] runstring [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] runstring [const std::string&] Runstring stored in a project's config.
+ * @return [std::string] Runstring without output-location directives.
  */
 std::string stripRunstringPaths( const std::string& runstring );
 

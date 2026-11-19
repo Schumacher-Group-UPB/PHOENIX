@@ -38,8 +38,8 @@ constexpr int kMinMaxDiv2        = 16; ///< floor for the ÷2 button
 
 /**
  * @brief Single-letter label for the compact variant, in CompBits order.
- * @param[in] idx [int] TODO
- * @return [const char*] TODO
+ * @param[in] idx [int] Component index in CompBits order; clamped to the table.
+ * @return [const char*] Static label string for the component.
  */
 const char* componentShortLabel( int idx ) {
     static const char* s_short[] = { "a", "\xc2\xb2", "R", "I", "\xcf\x86", "z" };
@@ -58,7 +58,7 @@ void attachDragTooltip() {
  * ImGui charges a fixed speed per pixel, which makes small parameters jump and large ones crawl, so
  * the speed is scaled by the distance travelled from the press point: 1x for a nudge, up to ~100x
  * for a long sweep, and a tenth of that while Shift is held. Returns 1 when not dragging.
- * @return [float] TODO
+ * @return [float] Scale factor, at least 1 when not holding Shift; 1 while no drag is in progress.
  */
 float dragSensitivityScale() {
     if ( !ImGui::IsMouseDown( ImGuiMouseButton_Left ) ) return 1.0f;
@@ -254,12 +254,12 @@ std::span<const CompInfo> standardComponents() {
 /**
  * @brief Multi-select segmented bar whose entries carry the standard curve colours.
  * Bit order is preserved: item @p i is bit (1 << @p i), and disallowed entries are hidden by passing
- * @param[in] id [const char*] TODO
- * @param[in,out] mask [unsigned&] TODO
- * @param[in] allowed_mask [unsigned] TODO
- * @param[in] compact [bool] TODO
- * @return [bool] TODO
  * @p allowed_mask through, so the mask keeps the meaning documented for CompBits.
+ * @param[in] id [const char*] ImGui id of the bar; must be unique within the window.
+ * @param[in,out] mask [unsigned&] Selected components, one bit per entry; updated on a click.
+ * @param[in] allowed_mask [unsigned] Bits of the components the bar offers; the others are hidden.
+ * @param[in] compact [bool] true to use single-letter labels instead of the full suffixes.
+ * @return [bool] true when `mask` changed this frame.
  */
 bool componentSegmentedRow( const char* id, unsigned& mask, unsigned allowed_mask,
                             bool compact ) {
@@ -294,7 +294,7 @@ namespace {
  * @brief Last measured outer width of each toolbar group, keyed by its window-scoped id.
  * Measuring the group after it is drawn lets the next row wrap before it overflows; a caption-width
  * guess was far smaller than a group's real width and so wrapped too late.
- * @return [std::unordered_map<ImGuiID, float>&] TODO
+ * @return [std::unordered_map<ImGuiID, float>&] Function-local static map.
  */
 std::unordered_map<ImGuiID, float>& toolbarGroupWidths() {
     static std::unordered_map<ImGuiID, float> s_widths;
@@ -303,7 +303,7 @@ std::unordered_map<ImGuiID, float>& toolbarGroupWidths() {
 
 /**
  * @brief Ids pushed by beginToolbarGroup() and popped by endToolbarGroup(), strictly nested.
- * @return [std::vector<ImGuiID>&] TODO
+ * @return [std::vector<ImGuiID>&] Function-local static stack.
  */
 std::vector<ImGuiID>& toolbarGroupStack() {
     static std::vector<ImGuiID> s_stack;
@@ -324,7 +324,7 @@ struct ToolbarRowState {
 
 /**
  * @brief The layout state of the toolbar row currently being built.
- * @return [ToolbarRowState&] TODO
+ * @return [ToolbarRowState&] Function-local static row state.
  */
 ToolbarRowState& toolbarRow() {
     static ToolbarRowState s_state;
@@ -335,8 +335,8 @@ ToolbarRowState& toolbarRow() {
  * @brief First-frame width estimate, used until a group has been measured once.
  * Deliberately generous (caption plus a couple of controls), so an unmeasured group errs toward
  * wrapping early rather than clipping.
- * @param[in] label [const char*] TODO
- * @return [float] TODO
+ * @param[in] label [const char*] Group caption.
+ * @return [float] Caption width plus 120 pixels.
  */
 float toolbarGroupEstimate( const char* label ) {
     return ImGui::CalcTextSize( label ? label : "" ).x + 120.f;
@@ -344,9 +344,9 @@ float toolbarGroupEstimate( const char* label ) {
 
 /**
  * @brief Measured width of a group, or the fallback estimate before it has been drawn.
- * @param[in] label [const char*] TODO
- * @param[in] key [ImGuiID] TODO
- * @return [float] TODO
+ * @param[in] label [const char*] Group caption, used for the fallback estimate.
+ * @param[in] key [ImGuiID] Window-scoped id the group's width was recorded under.
+ * @return [float] Group width in pixels.
  */
 float toolbarGroupWidth( const char* label, ImGuiID key ) {
     auto& widths = toolbarGroupWidths();
@@ -517,8 +517,8 @@ namespace {
 /**
  * @brief Replaces every byte outside [A-Za-z0-9+._-] with '_' for use in a filename.
  * stripImGuiId() runs first so a "##id" suffix can never leak into the name.
- * @param[in] s [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] s [const std::string&] Window or matrix name, possibly carrying a `##id` suffix.
+ * @return [std::string] `s` without its ImGui id and with unsafe bytes replaced.
  */
 std::string sanitiseFileComponent( const std::string& s ) {
     std::string out = stripImGuiId( s );
@@ -573,8 +573,8 @@ namespace {
 
 /**
  * @brief RFC-4180 field escaping: quotes only when the field holds a separator, quote or newline.
- * @param[in] s [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] s [const std::string&] Field text to emit.
+ * @return [std::string] `s` unchanged, or quoted with embedded quotes doubled when it contains a comma, quote or newline.
  */
 std::string csvField( const std::string& s ) {
     const bool quote = s.find_first_of( ",\"\n\r" ) != std::string::npos;

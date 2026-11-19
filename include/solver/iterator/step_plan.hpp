@@ -41,7 +41,7 @@ struct SchemeSpec {
 
     /**
      * @brief The number of stages the main solution row spans.
-     * @return [int] TODO
+     * @return [int] Stage count of the solution row.
      */
     int solutionStages() const {
         if ( fixed_stages > 0 ) return fixed_stages;
@@ -49,7 +49,7 @@ struct SchemeSpec {
     }
 
     /**
-     * @brief TODO
+     * @brief Highest K stage index.
      * @return [int] the highest K stage index the scheme dispatches.
      */
     int maxStage() const {
@@ -57,7 +57,7 @@ struct SchemeSpec {
     }
 
     /**
-     * @brief TODO
+     * @brief Fixed-step solution weights.
      * @return [std::vector<double>] the fixed-step solution weights (defaults to firstN(b, solutionStages())).
      */
     std::vector<double> solutionWeights() const {
@@ -106,7 +106,7 @@ inline constexpr int kMaxStagesSupported = 16; ///< The highest stage index the 
  * is unused, so the row for the stage after `i` is a[i+1].
  * @param[in] spec [const SchemeSpec&] The scheme description.
  * @param[in] adaptive [bool] true for the adaptive path; ignored when the scheme is not adaptive.
- * @throws std::invalid_argument TODO
+ * @throws std::invalid_argument When the tableau is empty or malformed, needs more than kMaxStagesSupported stages, or has a `c` row shorter than the solution row.
  * @return [StepPlan] The ordered action list.
  */
 inline StepPlan buildPlan( const SchemeSpec& spec, bool adaptive ) {

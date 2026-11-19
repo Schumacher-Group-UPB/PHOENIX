@@ -26,8 +26,8 @@ namespace {
  * Staged structural values are emitted first and every matching line is then
  * dropped from the base, so the staged value replaces the configured one rather
  * than appearing twice.
- * @param[in] line [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] line [const std::string&] One runstring line, without its trailing newline.
+ * @return [bool] true when the line's first token is `--N`, `--L`, `--solver` or `--boundary`.
  */
 bool lineIsStructural( const std::string& line ) {
     static const char* kKeys[] = { "--N", "--L", "--solver", "--boundary" };

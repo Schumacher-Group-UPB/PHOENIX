@@ -23,8 +23,8 @@ namespace {
 
 /**
  * @brief Short segmented-control caption for a save profile.
- * @param[in] p [PhoenixProfile] TODO
- * @return [std::string] TODO
+ * @param[in] p [PhoenixProfile] Save profile.
+ * @return [std::string] Caption text; the Config + state caption for an unknown value.
  */
 std::string profileLabel( PhoenixProfile p ) {
     switch ( p ) {
@@ -37,8 +37,8 @@ std::string profileLabel( PhoenixProfile p ) {
 
 /**
  * @brief One-line tooltip text describing what a save profile includes.
- * @param[in] p [PhoenixProfile] TODO
- * @return [std::string] TODO
+ * @param[in] p [PhoenixProfile] Save profile.
+ * @return [std::string] Tooltip text; empty for an unknown value.
  */
 std::string profileDetail( PhoenixProfile p ) {
     switch ( p ) {
@@ -54,9 +54,9 @@ std::string profileDetail( PhoenixProfile p ) {
 
 /**
  * @brief Copies a path into a fixed-size edit buffer, always NUL-terminated.
- * @param[in,out] buf [char*] TODO
- * @param[in] cap [size_t] TODO
- * @param[in] s [const std::string&] TODO
+ * @param[in,out] buf [char*] Destination edit buffer; receives the path, truncated to fit.
+ * @param[in] cap [size_t] Capacity of `buf` in bytes, including the terminator.
+ * @param[in] s [const std::string&] Path to copy.
  */
 void setPath( char* buf, size_t cap, const std::string& s ) {
     std::strncpy( buf, s.c_str(), cap - 1 );

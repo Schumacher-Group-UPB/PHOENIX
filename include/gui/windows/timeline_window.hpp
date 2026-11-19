@@ -31,7 +31,7 @@ class TimelineWindow {
      * the drag id stays stable; the edit panel therefore works on a copy, which the
      * following resort cannot invalidate. An import also sets `timeline_filepath`
      * so replay stays enabled exactly as with `--timeline` on the command line.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void render( GuiContext& ctx );
 

@@ -38,13 +38,13 @@ namespace {
 
 constexpr int kMaxPlotSamples = 4000; ///< cap copied samples to keep the GUI smooth
 
-const char* kProcessing[] = { "complex", "abs", "abs2", "re", "im", "arg" }; ///< TODO
+const char* kProcessing[] = { "complex", "abs", "abs2", "re", "im", "arg" }; ///< Processing names for the tracked component, in combo order.
 
 /**
  * @brief Copy the trailing @p cap samples of a double series.
- * @param[in] src [const std::vector<double>&] TODO
- * @param[in] cap [int] TODO
- * @param[in,out] out [std::vector<double>&] TODO
+ * @param[in] src [const std::vector<double>&] Full series.
+ * @param[in] cap [int] Maximum number of samples to copy.
+ * @param[in,out] out [std::vector<double>&] Receives the trailing samples, replacing its contents.
  */
 void tailDoubles( const std::vector<double>& src, int cap, std::vector<double>& out ) {
     const int n     = (int)src.size();
@@ -54,9 +54,9 @@ void tailDoubles( const std::vector<double>& src, int cap, std::vector<double>& 
 
 /**
  * @brief Format one double with a printf spec.
- * @param[in] v [double] TODO
- * @param[in] spec [const char*] TODO
- * @return [std::string] TODO
+ * @param[in] v [double] Value to format.
+ * @param[in] spec [const char*] printf format taking one double; output beyond 63 characters is truncated.
+ * @return [std::string] The formatted text.
  */
 std::string fmtDouble( double v, const char* spec ) {
     char b[64];

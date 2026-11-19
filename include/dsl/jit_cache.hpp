@@ -29,9 +29,9 @@ inline constexpr const char* kDslGeneratorVersion = "2026-09-23.2"; ///< Generat
  * the same machine can never be served each other's artifact.
  * @param[in] backend [const std::string&] The artifact kind ("cuda" for PTX, "spirv" for a SPIR-V module).
  * @param[in] arch_flag [const std::string&] The target architecture flag, e.g. "-arch=sm_86".
- * @param[in] device_name [const std::string&] TODO
- * @param[in] driver_version [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] device_name [const std::string&] Device name part of the tag.
+ * @param[in] driver_version [const std::string&] Driver version part of the tag.
+ * @return [std::string] Fields joined by '|' in the order backend, arch, device, driver, generator version.
  */
 inline std::string jitToolchainTag( const std::string& backend, const std::string& arch_flag,
                                     const std::string& device_name, const std::string& driver_version ) {
@@ -59,9 +59,9 @@ class JitCache {
 
     /**
      * @brief The stable cache key for an emitted source and its toolchain tag.
-     * @param[in] source [const std::string&] TODO
-     * @param[in] toolchain_tag [const std::string&] TODO
-     * @return [std::string] TODO
+     * @param[in] source [const std::string&] Emitted kernel source text.
+     * @param[in] toolchain_tag [const std::string&] Tag from jitToolchainTag().
+     * @return [std::string] 16-digit hex FNV-1a hash of "source|tag".
      */
     static std::string keyFor( const std::string& source, const std::string& toolchain_tag );
 
@@ -71,22 +71,22 @@ class JitCache {
      * store() still runs, refreshing the entries this run rebuilt. Set once, before
      * the compile workers start. `--jit nocache` is expressed by not creating a
      * JitCache at all.
-     * @param[in] bypass [bool] TODO
+     * @param[in] bypass [bool] True to make load() always miss.
      */
     void setBypassLoad( bool bypass ) { bypass_load_ = bypass; }
 
     /**
      * @brief Loads a previously stored PTX; false on miss, empty entry or bypass.
-     * @param[in] key [const std::string&] TODO
-     * @param[in,out] out_ptx [std::string&] Receives the PTX on a hit.
+     * @param[in] key [const std::string&] Cache key from keyFor().
+     * @param[out] out_ptx [std::string&] Receives the PTX on a hit.
      * @return [bool] false on miss, missing file, empty entry or bypass (see setBypassLoad).
      */
     bool load( const std::string& key, std::string& out_ptx ) const;
 
     /**
      * @brief Stores PTX atomically (tmp file + rename); best-effort, never throws.
-     * @param[in] key [const std::string&] TODO
-     * @param[in] ptx [const std::string&] TODO
+     * @param[in] key [const std::string&] Cache key from keyFor().
+     * @param[in] ptx [const std::string&] PTX text written to `<key>.ptx`.
      */
     void store( const std::string& key, const std::string& ptx );
 
@@ -96,22 +96,22 @@ class JitCache {
      * Uses a distinct file extension so a tuning record can never be mistaken for
      * or overwrite a PTX entry. Not affected by setBypassLoad, which is about
      * recompiling kernels.
-     * @param[in] key [const std::string&] TODO
-     * @param[in,out] out [std::string&] TODO
+     * @param[in] key [const std::string&] Cache key.
+     * @param[in,out] out [std::string&] Receives the blob on a hit; left unchanged on a miss.
      * @return [bool] false on miss.
      */
     bool loadText( const std::string& key, std::string& out ) const;
 
     /**
      * @brief Stores a generic text blob; same atomic, best-effort semantics as store().
-     * @param[in] key [const std::string&] TODO
-     * @param[in] text [const std::string&] TODO
+     * @param[in] key [const std::string&] Cache key.
+     * @param[in] text [const std::string&] Blob written to `<key>.tune`.
      */
     void storeText( const std::string& key, const std::string& text );
 
     /**
      * @brief The cache directory this instance is rooted at.
-     * @return [const std::string&] TODO
+     * @return [const std::string&] Directory path.
      */
     const std::string& dir() const { return dir_; }
 
@@ -120,17 +120,17 @@ class JitCache {
      * @brief Atomic write of @p content for @p key under file extension @p ext.
      * The bytes go to a `.tmp` sibling and are renamed into place, which is atomic on the
      * same volume, so a reader never observes a partial entry.
-     * @param[in] key [const std::string&] TODO
-     * @param[in] content [const std::string&] TODO
-     * @param[in] ext [const char*] TODO
+     * @param[in] key [const std::string&] Cache key.
+     * @param[in] content [const std::string&] Bytes to store.
+     * @param[in] ext [const char*] File extension including the dot, e.g. ".ptx".
      */
     void storeFile( const std::string& key, const std::string& content, const char* ext );
     /**
      * @brief Reads the entry for @p key into @p out; false when it is absent or empty.
-     * @param[in] key [const std::string&] TODO
-     * @param[in,out] out [std::string&] TODO
-     * @param[in] ext [const char*] TODO
-     * @return [bool] TODO
+     * @param[in] key [const std::string&] Cache key.
+     * @param[in,out] out [std::string&] Receives the file contents on a hit; left unchanged on a miss.
+     * @param[in] ext [const char*] File extension including the dot, e.g. ".ptx".
+     * @return [bool] True when the entry exists and is non-empty.
      * @note An empty entry counts as a miss, so a half-written file never surfaces as a
      *       corrupt artifact.
      */

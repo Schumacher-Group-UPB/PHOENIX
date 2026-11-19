@@ -18,8 +18,8 @@ struct GuiContext;
  * @brief Draws one matrix panel window: its frame and the shared toolbar and view body.
  * The last real dock node is kept, because a window rendered outside the main dockspace (popped out
  * into its own OS window) reports node 0, which would otherwise erase where it must return to.
- * @param[in,out] ctx [GuiContext&] TODO
- * @param[in,out] p [MatrixPanel&] TODO
+ * @param[in,out] ctx [GuiContext&] GUI context.
+ * @param[in,out] p [MatrixPanel&] Panel to draw.
  */
 void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p );
 
@@ -33,8 +33,8 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p );
  * registry: its row is detached and a later run may not even have that matrix. The 2D PNG export
  * flips the texture rows, since the texture is drawn V-flipped for physical +y up and the file
  * would otherwise be mirrored vertically.
- * @param[in,out] ctx [GuiContext&] TODO
- * @param[in,out] p [MatrixPanel&] TODO
+ * @param[in,out] ctx [GuiContext&] GUI context.
+ * @param[in,out] p [MatrixPanel&] Panel to draw.
  */
 void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p );
 
@@ -47,9 +47,9 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p );
  * pixels are read under lockDisplay(), because the solver thread writes them under the
  * display mutex. The point popup is pushed under the panel id so per-panel "##pt_menu"
  * popups cannot collide.
- * @param[in,out] ctx [GuiContext&] TODO
- * @param[in,out] p [MatrixPanel&] TODO
- * @param[in] avail [ImVec2] TODO
+ * @param[in,out] ctx [GuiContext&] GUI context supplying the solver control, tracked series and registries.
+ * @param[in,out] p [MatrixPanel&] Panel whose matrix image is drawn.
+ * @param[in] avail [ImVec2] Content region available to the image, in pixels.
  * @note A docked or restored window can report a zero-width content region for one frame;
  * ImGui asserts on a zero-size InvisibleButton, so the panel returns before drawing.
  */
@@ -64,9 +64,9 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail );
  * fresh sample at the new position. A manual y-range is applied with ImPlotCond_Always so it
  * wins over AutoFit; the computed range is only the initial fit. The minimap passes the full
  * extent as its viewport, so it is a plain thumbnail of the whole matrix.
- * @param[in,out] ctx [GuiContext&] TODO
- * @param[in,out] p [MatrixPanel&] TODO
- * @param[in] avail [ImVec2] TODO
+ * @param[in,out] ctx [GuiContext&] GUI context supplying the solver control and registries.
+ * @param[in,out] p [MatrixPanel&] Panel whose line cut is drawn.
+ * @param[in] avail [ImVec2] Content region available to the plot, in pixels.
  */
 void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, ImVec2 avail );
 
@@ -80,8 +80,8 @@ void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, ImVec2 avail );
  * or colour, so xs/ys are recomputed every frame. The view reset snaps the camera through the
  * internal plot state because ImPlot3D has no programmatic reset, then clears RangeCond and
  * RotationCond so the user can rotate and zoom again; the request lasts one frame.
- * @param[in,out] ctx [GuiContext&] TODO
- * @param[in,out] p [MatrixPanel&] TODO
+ * @param[in,out] ctx [GuiContext&] GUI context supplying the solver control and registries.
+ * @param[in,out] p [MatrixPanel&] Panel whose surface is plotted.
  */
 void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p );
 

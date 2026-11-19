@@ -50,7 +50,7 @@ class TrackedTopologySeries {
 
     /**
      * @brief Append a track (the caller has already registered the engine entity).
-     * @param[in] t [TrackedTopology] TODO
+     * @param[in] t [TrackedTopology] Track to append.
      */
     void add( TrackedTopology t );
 
@@ -59,13 +59,13 @@ class TrackedTopologySeries {
      *        append the GUI bookkeeping and open the Topology window.
      * The engine call runs under ScopedSolverPause plus the display lock; the GUI row
      * is appended only after both are released.
-     * @param[in,out] ctx [GuiContext&] TODO
-     * @param[in] matrix_idx [int] TODO
-     * @param[in] matrix_name [const std::string&] TODO
-     * @param[in] label [const std::string&] TODO
-     * @param[in] cx [double] TODO
-     * @param[in] cy [double] TODO
-     * @param[in] radius [double] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the analysis engine, solver control and windows.
+     * @param[in] matrix_idx [int] Index of the matrix in the matrix registry.
+     * @param[in] matrix_name [const std::string&] Declared matrix name, used as the engine key.
+     * @param[in] label [const std::string&] Display label.
+     * @param[in] cx [double] Physical x coordinate of the region centre.
+     * @param[in] cy [double] Physical y coordinate of the region centre.
+     * @param[in] radius [double] Region radius in physical units; 0 selects the whole grid.
      * @return [int] Engine index of the new track, or -1 when no analysis engine is running.
      */
     int create( GuiContext& ctx, int matrix_idx, const std::string& matrix_name,
@@ -74,19 +74,19 @@ class TrackedTopologySeries {
     /**
      * @brief Remove engine track @p engine_idx (and its GUI entry). Pauses, drops the
      *        engine entity, erases the model row and renumbers the survivors.
-     * @param[in,out] ctx [GuiContext&] TODO
-     * @param[in] engine_idx [int] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the analysis engine and solver control.
+     * @param[in] engine_idx [int] Engine index of the track to remove.
      * @return [bool] false when the engine had no such track, in which case nothing is erased.
      */
     bool remove( GuiContext& ctx, int engine_idx );
 
     /**
      * @brief Update a track's region/label after an in-place engine edit (by engine index).
-     * @param[in] engine_idx [int] TODO
-     * @param[in] cx [double] TODO
-     * @param[in] cy [double] TODO
-     * @param[in] radius [double] TODO
-     * @param[in] label [const std::string&] TODO
+     * @param[in] engine_idx [int] Engine index of the track to update.
+     * @param[in] cx [double] Physical x coordinate of the new region centre.
+     * @param[in] cy [double] Physical y coordinate of the new region centre.
+     * @param[in] radius [double] New region radius in physical units.
+     * @param[in] label [const std::string&] New display label.
      */
     void updateMeta( int engine_idx, double cx, double cy, double radius, const std::string& label );
 
@@ -94,14 +94,14 @@ class TrackedTopologySeries {
      * @brief Cache the latest vortices/charge of every track from the engine (locks display).
      * Skips the frame entirely when the solver holds the display lock; the next
      * frame samples a fuller series instead of blocking the GUI thread.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the analysis engine and display lock.
      */
     void sample( GuiContext& ctx );
 
     /**
      * @brief First enabled track bound to a matrix, or nullptr when none is.
-     * @param[in] matrix_name [const std::string&] TODO
-     * @return [const TrackedTopology*] TODO
+     * @param[in] matrix_name [const std::string&] Declared matrix name.
+     * @return [const TrackedTopology*] The matching track, or nullptr when none is enabled.
      */
     const TrackedTopology* forMatrix( const std::string& matrix_name ) const;
 };

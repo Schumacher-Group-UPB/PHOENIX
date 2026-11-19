@@ -17,9 +17,9 @@ struct GuiContext;
 /**
  * @brief Stable ImGui window id / menu label for a kymograph FFT sub-window of tracked
  * cut @p cut_idx.
- * @param[in] cut_idx [int] TODO
- * @param[in] spatial [bool] TODO
- * @return [std::string] TODO
+ * @param[in] cut_idx [int] Index of the tracked cut.
+ * @param[in] spatial [bool] True for the spatial k-FFT window, false for the temporal f-FFT window.
+ * @return [std::string] The ImGui window id.
  * @note Shared by window_dispatch (which registers the entries) and renderFftWindow
  * (which begins the window under the same id); never rename.
  */
@@ -43,7 +43,7 @@ class TrackedCutsWindow {
      * A cut created elsewhere still carries the FftCadence struct default, so the
      * window's default rate is seeded into it once; after that the per-popout
      * controls own the values.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void render( GuiContext& ctx );
 
@@ -54,7 +54,7 @@ class TrackedCutsWindow {
      * display window always recomputes whatever the cadence, so a slow rate cannot
      * leave the transform showing a window the user has scrolled away from;
      * fftCadenceDue() advances the last-time stamp itself.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      * @param[in] cut_idx [int] Index of the cut the popout belongs to.
      * @param[in] spatial [bool] true selects the k-FFT panel, false the f-FFT panel.
      * Registered as a dispatch-table entry, so it docks and pops out like any window.
@@ -64,12 +64,12 @@ class TrackedCutsWindow {
     /**
      * @brief Display-window depth (frames shown / FFT'd), distinct from the
      * retained-buffer cap on TrackedCutSeries.
-     * @return [int] TODO
+     * @return [int] Display-window depth in frames.
      */
     int  windowDepth() const { return hist_window_; }
     /**
      * @brief Set the display-window depth (clamped to a minimum of 10).
-     * @param[in] w [int] TODO
+     * @param[in] w [int] Requested depth in frames; values below 10 are raised to 10.
      */
     void setWindowDepth( int w ) { hist_window_ = std::max( 10, w ); }
 

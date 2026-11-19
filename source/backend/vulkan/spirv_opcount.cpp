@@ -15,21 +15,21 @@ namespace {
  * particular Vulkan-Headers revision.
  */
 enum : std::uint16_t {
-    OpLoad = 61, ///< TODO
-    OpStore = 62, ///< TODO
-    OpCopyMemory = 63, ///< TODO
-    OpAccessChain = 65, ///< TODO
+    OpLoad = 61, ///< load through a pointer
+    OpStore = 62, ///< store through a pointer
+    OpCopyMemory = 63, ///< memory-to-memory copy
+    OpAccessChain = 65, ///< pointer into a composite; address arithmetic only
 
-    OpFNegate = 127, ///< TODO
-    OpFAdd = 129, ///< TODO
-    OpFSub = 131, ///< TODO
-    OpFMul = 133, ///< TODO
-    OpFDiv = 136, ///< TODO
-    OpFMod = 141, ///< TODO
-    OpFRem = 140, ///< TODO
+    OpFNegate = 127, ///< float negate
+    OpFAdd = 129, ///< float add
+    OpFSub = 131, ///< float subtract
+    OpFMul = 133, ///< float multiply
+    OpFDiv = 136, ///< float divide
+    OpFMod = 141, ///< float modulo, sign of the divisor
+    OpFRem = 140, ///< float remainder, sign of the dividend
 
-    OpVectorTimesScalar = 142, ///< TODO
-    OpDot = 148, ///< TODO
+    OpVectorTimesScalar = 142, ///< vector scaled by a scalar
+    OpDot = 148, ///< dot product
 
     OpExtInst = 12, ///< GLSL.std.450: sqrt/sin/cos/exp/log/...
 };

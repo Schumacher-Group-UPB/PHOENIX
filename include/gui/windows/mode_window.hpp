@@ -20,10 +20,10 @@ namespace PHOENIX::Gui {
 
 struct GuiContext;
 
-constexpr const char* kModeWindowId = "Mode##mode"; ///< TODO
+constexpr const char* kModeWindowId = "Mode##mode"; ///< ImGui window id of the Mode window.
 
 /**
- * @brief TODO
+ * @brief Window that adds mode-projection tracks and plots their overlap and population.
  */
 class ModeWindow {
    public:
@@ -36,16 +36,16 @@ class ModeWindow {
      * field never outlives the form it seeds. In-memory sources are captured into
      * `preview_` as well as handed to the engine, so the thumbnail shows the exact
      * matrix that was added.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void render( GuiContext& ctx );
 
    private:
     int  matrix_ = 0; ///< state matrix to project
     int  source_ = 0; ///< 0=file 1=built 2=snapshot 3=live 4=history
-    char ref_path_[512] = ""; ///< TODO
-    char tag_[64]       = ""; ///< TODO
-    int  selected_      = 0; ///< TODO
+    char ref_path_[512] = ""; ///< Path of the reference matrix file for the file source.
+    char tag_[64]       = ""; ///< Label for the next added track; empty selects a generated label.
+    int  selected_      = 0; ///< Index of the track selected in the list for the results plots.
 
     int snap_idx_ = 0;                            ///< snapshot list index
     int snap_key_idx_ = 0;                        ///< snapshot state-component index
@@ -56,9 +56,9 @@ class ModeWindow {
     float       results_h_ = 280.f; ///< draggable height of the results pane (px)
 
     PHOENIX::Output::MatrixData preview_; ///< Parsed reference preview (file / built / snapshot / live / history).
-    bool        preview_valid_ = false; ///< TODO
+    bool        preview_valid_ = false; ///< True when preview_ holds the reference about to be added.
     std::string preview_key_; ///< what preview_ currently holds (path or a tag)
-    std::string preview_error_; ///< TODO
+    std::string preview_error_; ///< Reason the preview could not be loaded, or empty.
 
     PHOENIX::Gui::HistoryIndex history_; ///< lazy index of the run's history frames
 
@@ -66,19 +66,19 @@ class ModeWindow {
      * @brief Lists the tracks with a delete button per row.
      * The row to remove is noted during the list pass and deleted once the list box
      * is closed, so the store is never mutated while it is being read.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderList( GuiContext& ctx );
     /**
      * @brief Plots overlap and population for the selected track.
      * The series are copied under the display lock and only the newest
      * kMaxPlotSamples samples are plotted.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderResults( GuiContext& ctx );
     /**
      * @brief Loads @p path into the preview, recording the reason when it fails.
-     * @param[in] path [const std::string&] TODO
+     * @param[in] path [const std::string&] Reference matrix file to load.
      */
     void refreshPreviewFromFile( const std::string& path );
 

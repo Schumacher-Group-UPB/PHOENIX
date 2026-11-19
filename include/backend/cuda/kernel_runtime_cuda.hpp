@@ -26,8 +26,8 @@ class CudaKernelProgram final : public KernelProgram {
    public:
     /**
      * @brief Wraps a loaded @p module and its resolved entry function @p fn.
-     * @param[in] module [DSL::NVRTC::CudaModule] TODO
-     * @param[in] fn [CUfunction] TODO
+     * @param[in] module [DSL::NVRTC::CudaModule] Loaded module; ownership moves into the program.
+     * @param[in] fn [CUfunction] Resolved entry function inside @p module.
      */
     CudaKernelProgram( DSL::NVRTC::CudaModule module, CUfunction fn )
         : module_( std::move( module ) ), fn_( fn ) {}
@@ -36,9 +36,9 @@ class CudaKernelProgram final : public KernelProgram {
      * @brief Launches the kernel with cuLaunchKernel.
      * Passes args.pointers() as kernelParams: the positional void** block is already the layout
      * cuLaunchKernel expects.
-     * @param[in] shape [const LaunchShape&] TODO
-     * @param[in,out] args [DSL::KernelArgList&] TODO
-     * @param[in] stream [StreamHandle] TODO
+     * @param[in] shape [const LaunchShape&] Grid and block dimensions.
+     * @param[in,out] args [DSL::KernelArgList&] Positional kernel arguments.
+     * @param[in] stream [StreamHandle] CUDA stream the launch is enqueued on.
      */
     void launch( const LaunchShape& shape, DSL::KernelArgList& args, StreamHandle stream ) override {
         module_.launch( fn_, dim3( shape.gx, shape.gy, shape.gz ), dim3( shape.bx, shape.by, shape.bz ),
@@ -60,8 +60,8 @@ class KernelRuntimeCUDA final : public KernelRuntime {
      * Retains the primary context of the configured device before any worker exists, so the
      * workers, the solver thread and the GUI frame loop all bind to one handle that outlives the
      * thread that happened to create it (see backend/cuda/primary_context.hpp).
-     * @param[in,out] solver [Solver&] TODO
-     * @param[in,out] dispatcher [Dispatcher&] TODO
+     * @param[in,out] solver [Solver&] Solver the runtime serves.
+     * @param[in,out] dispatcher [Dispatcher&] Dispatcher that owns the plan; must outlive the runtime.
      */
     KernelRuntimeCUDA( Solver& solver, Dispatcher& dispatcher );
     /**
@@ -77,7 +77,7 @@ class KernelRuntimeCUDA final : public KernelRuntime {
      * and NVRTC would see mismatched headers. The disassembler is resolved here, on the solver thread,
      * so a missing tool is reported once instead of from every worker. The arch and device name come
      * from the system's chosen device, since the harness calls cudaSetDevice only after this point.
-     * @param[in,out] tool [DSL::JitToolchain&] TODO
+     * @param[in,out] tool [DSL::JitToolchain&] Toolchain description whose CUDA fields are filled.
      */
     void probeToolchain( DSL::JitToolchain& tool ) override;
     /**
@@ -96,10 +96,10 @@ class KernelRuntimeCUDA final : public KernelRuntime {
      * there would silently report zero operations. nvdisasm has no output-file option, so its stdout is
      * redirected and `-c` keeps the dump to code sections; on Windows the command needs a `call` prefix
      * to dodge cmd.exe's leading-quote rule, which would otherwise split a quoted path at its first space.
-     * @param[in] meta [const DSL::DslKernel&] TODO
-     * @param[in] tool [const DSL::JitToolchain&] TODO
+     * @param[in] meta [const DSL::DslKernel&] Emitted kernel: source, entry name and metadata.
+     * @param[in] tool [const DSL::JitToolchain&] Toolchain identity and options.
      * @param[in] want_asm [bool] Also produce the PTX and disassembled SASS artifacts.
-     * @return [CompileOutcome] TODO
+     * @return [CompileOutcome] Loaded program and its artefacts.
      */
     CompileOutcome compileProgram( const DSL::DslKernel& meta, const DSL::JitToolchain& tool,
                                    bool want_asm = false ) override;

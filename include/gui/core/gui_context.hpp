@@ -153,12 +153,12 @@ struct GuiContext {
      * Defined here rather than inline so the header, which every window includes,
      * only needs forward declarations of SimulationSession, Solver and
      * SystemParameters.
-     * @return [SystemParameters&] TODO
+     * @return [SystemParameters&] Mutable parameter set of the run or of the staged setup.
      */
     SystemParameters&       system();
     /**
      * @brief Const overload of system().
-     * @return [const SystemParameters&] TODO
+     * @return [const SystemParameters&] Read-only parameter set of the run or of the staged setup.
      */
     const SystemParameters& system() const;
 
@@ -167,20 +167,20 @@ struct GuiContext {
      *
      * False in Setup mode, which is where the GUI boots unless -start was given and
      * where a Stop returns to, so every device-backed call site must check it.
-     * @return [bool] TODO
+     * @return [bool] True when a solver exists (Running mode).
      */
     bool hasSolver() const;
 
     /**
      * @brief Precondition: hasSolver(). Dereferencing otherwise is a null
      * dereference.
-     * @return [Solver&] TODO
+     * @return [Solver&] The live solver.
      */
     Solver& solver();
 
     /**
      * @brief Null-tolerant variant for code that wants to branch on presence itself.
-     * @return [Solver*] TODO
+     * @return [Solver*] The live solver, or nullptr in Setup mode.
      */
     Solver* solverOrNull();
 
@@ -190,7 +190,7 @@ struct GuiContext {
      *
      * The solver thread samples it at each channel cadence; readers must hold
      * solver_ctl.displayLock().
-     * @return [PHOENIX::Analysis::AnalysisEngine*] TODO
+     * @return [PHOENIX::Analysis::AnalysisEngine*] The analysis engine, or nullptr without a solver.
      */
     PHOENIX::Analysis::AnalysisEngine* analysisEngine();
 
@@ -224,7 +224,7 @@ struct GuiContext {
 
     /**
      * @brief The parameter-edit context implied by the current mode.
-     * @return [ParamEditContext] TODO
+     * @return [ParamEditContext] Running when a solver is live, otherwise Setup.
      */
     ParamEditContext paramEditContext() const {
         return mode == AppMode::Running ? ParamEditContext::Running : ParamEditContext::Setup;
@@ -233,19 +233,19 @@ struct GuiContext {
     Popout* current_popout = nullptr; ///< Non-null while a popped-out OS window is being rendered; names the one window that surface hosts. beginWindow() uses it to decide whether to draw the popout button or fill the popout viewport.
 
     std::optional<std::string> pending_save_layout; ///< Pending layout operations, consumed by GuiApp at the safe frame boundaries. Saves are captured after ImGui::Render(), for accurate geometry; loads are applied before the next ImGui::NewFrame(), which is where imgui.ini is read.
-    std::optional<std::string> pending_load_layout; ///< TODO
+    std::optional<std::string> pending_load_layout; ///< Pending "load layout" request holding the layout file path; applied by GuiApp before the next ImGui::NewFrame() and then cleared.
 
-    bool pending_stop = false; ///< Pending "stop this run" request, raised by the Control window's Stop button. It must NOT be honoured inline: the teardown freezes panels, detaches the matrix registry and destroys the solver, none of which may happen while windows still render against them.
+    bool pending_stop = false; ///< Pending "stop this run" request, raised by the Control window's Stop button and by GuiApp itself once the solver thread has finished. It must NOT be honoured inline: the teardown freezes panels, detaches the matrix registry and destroys the solver, none of which may happen while windows still render against them.
 
-    std::optional<std::string> pending_launch; ///< Pending "launch this runstring" request, raised by the Setup window's Launch button. Consumed at the same frame boundary as pending_stop; running it inline would replace the session, and with it the SystemParameters every window holds a reference into, while those windows are mid-render.
+    std::optional<std::string> pending_launch; ///< Pending "launch this runstring" request, raised by the Setup window's Launch button and by a project import. Consumed at the same frame boundary as pending_stop; running it inline would replace the session, and with it the SystemParameters every window holds a reference into, while those windows are mid-render.
 
     bool launch_busy = false; ///< Whether a launch is currently being built on the launch thread. initializeSolver() runs on a worker rather than inline in the render thread, which would freeze the window for its whole duration; the Setup window keeps painting and disables its Launch button while this is true.
 
     const char* launch_stage = ""; ///< Human-readable stage of the in-flight launch, e.g. "Building solver…". Purely informative; the worker never writes GUI state.
 
-    std::optional<ProjectSaveRequest> pending_save_project; ///< Pending "save" and "load" .phoenix project requests from the Project dialogs. Consumed at the same frame boundaries as the launch and layout requests: saves after ImGui::Render(), loads at the session-replacing boundary. A load, like a launch, must never run while windows render.
-    std::optional<SetupImportRequest> pending_setup_import; ///< TODO
-    std::optional<ScreenshotRequest>  pending_screenshot; ///< TODO
+    std::optional<ProjectSaveRequest> pending_save_project; ///< Pending "save .phoenix project" request from the Project dialog, consumed by GuiApp after ImGui::Render(). Project loading goes through pending_setup_import and pending_launch instead.
+    std::optional<SetupImportRequest> pending_setup_import; ///< Pending request to import a project's setup into the Setup model, raised by the Setup Project tab and consumed by GuiApp at the frame boundary.
+    std::optional<ScreenshotRequest>  pending_screenshot; ///< Pending request to capture screenshots of the windows, raised by the Developer window and consumed by GuiApp after rendering.
 
     int screenshot_force_tab = -1; ///< Transient, capture-only override read by tabBar(). When >= 0 the next offscreen screenshot renders that tab index. Set and restored around each per-tab capture in GuiApp::runPendingScreenshot(), and -1 the rest of the time. Kept off the windows themselves so forcing a tab never mutates their state.
 

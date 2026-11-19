@@ -113,6 +113,17 @@ carries the direction, the declared type in square brackets, and the meaning:
 `[in,out]` when the function writes through the argument. A missing `@param`
 must never happen.
 
+### Machine-checked rules
+
+`tools/doc_lint.py` enforces the tag rules on `.hpp`, `.h`, `.cpp`, `.cu`, `.cuh`, `.c`, `.cc`, `.mm`, `.m` and `.inl` files:
+
+| Rule | Level | Checks |
+| --- | --- | --- |
+| `L109` | error | The word `TODO` inside any Doxygen block or `///<` comment |
+| `L110` | error / warning | Every `@param` name exists in the signature (error); every named parameter has an `@param` (warning). Variadic and unnamed parameters are exempt; signatures that cannot be parsed confidently are skipped |
+| `L111` | error / warning | `@return` on a function returning `void`, on a constructor or on a destructor (error); a value-returning function without `@return` (warning). `@copydoc` blocks and `= default`/`= delete` members are exempt |
+| `L112` | warning | A function, class, struct, union or enum in `include/` without a Doxygen block. `= default`/`= delete` members, `friend` declarations, out-of-class definitions (`Class::member`, documented at the declaration) and `.inl` files are exempt |
+
 ### Variables
 
 Data members, enumerators and namespace-scope variables use trailing `///<`

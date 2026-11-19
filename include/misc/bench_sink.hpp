@@ -22,7 +22,7 @@ struct Sink {
 
     /**
      * @brief Called immediately before a kernel launch; @p name identifies the kernel.
-     * @param[in] name [const std::string&] TODO
+     * @param[in] name [const std::string&] Kernel label, the same string later used as the timing key.
      */
     virtual void begin( const std::string& name ) = 0;
 
@@ -35,13 +35,13 @@ struct Sink {
 /**
  * @brief Returns a reference to the current thread's sink (nullptr when idle).
  * Thread-local storage keeps benchmarking invisible to and free for other threads.
- * @return [Sink*&] TODO
+ * @return [Sink*&] Reference to the thread-local sink pointer; assigning through it installs or removes the sink.
  */
 Sink*& current();
 
 /**
  * @brief Whether a sink is installed on the calling thread.
- * @return [bool] TODO
+ * @return [bool] True when current() is not nullptr.
  */
 inline bool active() {
     return current() != nullptr;
@@ -50,7 +50,7 @@ inline bool active() {
 template <class F>
 /**
  * @brief Benchmarks one kernel launch.
- * @tparam F TODO
+ * @tparam F Callable type of the launch; invoked exactly once with no arguments.
  * @param[in] name [const char*] Kernel name handed to Sink::begin.
  * @param[in] fn [F&&] The launch to time; called directly when benchmarking is inactive.
  */

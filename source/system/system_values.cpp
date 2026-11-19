@@ -21,8 +21,8 @@ namespace {
 
 /**
  * @brief True for the complex vector types.
- * @param[in] t [DSL::VectorType] TODO
- * @return [bool] TODO
+ * @param[in] t [DSL::VectorType] Element type to classify.
+ * @return [bool] True for Complex64 and Complex32.
  */
 bool isComplexType( DSL::VectorType t ) {
     return t == DSL::VectorType::Complex64 || t == DSL::VectorType::Complex32;
@@ -30,8 +30,8 @@ bool isComplexType( DSL::VectorType t ) {
 
 /**
  * @brief @p v as a double; zero when it is absent or not numeric.
- * @param[in] v [const ParamValue&] TODO
- * @return [double] TODO
+ * @param[in] v [const ParamValue&] Parameter value; may hold a real, an int, a bool or another alternative.
+ * @return [double] The numeric value, with a bool as 0 or 1; 0 for any other alternative.
  */
 double numericValue( const ParamValue& v ) {
     if ( const auto* r = std::get_if<Type::real>( &v ) ) return (double)*r;
@@ -42,7 +42,7 @@ double numericValue( const ParamValue& v ) {
 
 /**
  * @brief Scale parameter named by the matrix's `& init random ... scale` layer.
- * @param[in] m [const System::MatrixDecl&] TODO
+ * @param[in] m [const System::MatrixDecl&] Matrix declaration whose init layers are searched.
  * @return [const std::string*] nullptr when no random layer names one.
  */
 const std::string* regenScaleParameter( const System::MatrixDecl& m ) {

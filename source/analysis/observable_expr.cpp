@@ -17,7 +17,7 @@ namespace PHOENIX::Analysis {
 namespace {
 
 /**
- * @brief TODO
+ * @brief Complex scalar type used by the evaluator.
  */
 using C = std::complex<double>;
 
@@ -26,13 +26,13 @@ using C = std::complex<double>;
  */
 struct Node {
     /**
-     * @brief TODO
+     * @brief Node category.
      */
-    enum class Kind { Num, Ident, Call, Unary, Binary } kind = Kind::Num; ///< TODO
-    double                       num = 0.0; ///< TODO
+    enum class Kind { Num, Ident, Call, Unary, Binary } kind = Kind::Num; ///< Category of this node.
+    double                       num = 0.0; ///< Literal value for Num nodes.
     std::string                  name; ///< Identifier or call target.
     char                         op = 0; ///< Unary or binary operator.
-    std::vector<Node>            kids; ///< TODO
+    std::vector<Node>            kids; ///< Operands (unary, binary) or call arguments.
 };
 
 /**
@@ -40,12 +40,12 @@ struct Node {
  */
 struct Token {
     /**
-     * @brief TODO
+     * @brief Token category.
      */
-    enum class Kind { End, Num, Ident, Op } kind = Kind::End; ///< TODO
-    double      num = 0.0; ///< TODO
-    std::string text; ///< TODO
-    char        op = 0; ///< TODO
+    enum class Kind { End, Num, Ident, Op } kind = Kind::End; ///< Category of this token.
+    double      num = 0.0; ///< Value of a Num token.
+    std::string text; ///< Spelling of an Ident token.
+    char        op = 0; ///< Character of an Op token.
 };
 
 /**
@@ -54,14 +54,14 @@ struct Token {
 class Lexer {
    public:
     /**
-     * @brief TODO
-     * @param[in] s [const std::string&] TODO
+     * @brief Creates a lexer over @p s.
+     * @param[in] s [const std::string&] Input text; must outlive the lexer.
      */
     explicit Lexer( const std::string& s ) : s_( s ) {}
 
     /**
      * @brief Returns the next token, or an End token at the end of the input.
-     * @return [Token] TODO
+     * @return [Token] The next token; End once the input is exhausted.
      */
     Token next() {
         while ( i_ < s_.size() && std::isspace( (unsigned char)s_[i_] ) ) ++i_;
@@ -94,8 +94,8 @@ class Lexer {
     }
 
    private:
-    const std::string& s_; ///< TODO
-    std::size_t        i_ = 0; ///< TODO
+    const std::string& s_; ///< Input text.
+    std::size_t        i_ = 0; ///< Index of the next unread character.
 };
 
 /**
@@ -104,15 +104,15 @@ class Lexer {
 class ExprParser {
    public:
     /**
-     * @brief TODO
-     * @param[in] s [const std::string&] TODO
+     * @brief Creates a parser over @p s and reads the first token.
+     * @param[in] s [const std::string&] Expression text; must outlive the parser.
      */
     explicit ExprParser( const std::string& s ) : lex_( s ) { advance(); }
 
     /**
      * @brief Parses the whole input and rejects trailing tokens.
-     * @throws std::runtime_error TODO
-     * @return [Node] TODO
+     * @throws std::runtime_error On a malformed expression (unexpected token, missing parenthesis).
+     * @return [Node] Root of the parsed tree.
      */
     Node parse() {
         Node n = parseAdd();
@@ -121,12 +121,12 @@ class ExprParser {
     }
 
    private:
-    Lexer lex_; ///< TODO
-    Token tok_; ///< TODO
+    Lexer lex_; ///< Token source.
+    Token tok_; ///< Current look-ahead token.
 
     /**
-     * @brief TODO
-     * @return [std::string] TODO
+     * @brief Describes the current token for error messages.
+     * @return [std::string] Identifier text, operator character, number or "<end>".
      */
     std::string tokText() const {
         if ( tok_.kind == Token::Kind::Ident ) return tok_.text;
@@ -136,19 +136,19 @@ class ExprParser {
     }
 
     /**
-     * @brief TODO
+     * @brief Replaces the look-ahead token with the next one.
      */
     void advance() { tok_ = lex_.next(); }
     /**
-     * @brief TODO
-     * @param[in] c [char] TODO
-     * @return [bool] TODO
+     * @brief Tests whether the look-ahead token is a given operator.
+     * @param[in] c [char] Operator character to test.
+     * @return [bool] True when the look-ahead is the operator @p c.
      */
     bool isOp( char c ) const { return tok_.kind == Token::Kind::Op && tok_.op == c; }
 
     /**
-     * @brief TODO
-     * @return [Node] TODO
+     * @brief Parses left-associative `+` and `-` over multiplicative terms.
+     * @return [Node] Subtree for the sum.
      */
     Node parseAdd() {
         Node n = parseMul();
@@ -166,8 +166,8 @@ class ExprParser {
     }
 
     /**
-     * @brief TODO
-     * @return [Node] TODO
+     * @brief Parses left-associative `*` and `/` over power terms.
+     * @return [Node] Subtree for the product.
      */
     Node parseMul() {
         Node n = parsePow();
@@ -185,8 +185,8 @@ class ExprParser {
     }
 
     /**
-     * @brief TODO
-     * @return [Node] TODO
+     * @brief Parses right-associative `^` over unary operands.
+     * @return [Node] Subtree for the power.
      */
     Node parsePow() {
         Node base = parseUnary();
@@ -203,8 +203,8 @@ class ExprParser {
     }
 
     /**
-     * @brief TODO
-     * @return [Node] TODO
+     * @brief Parses unary minus; unary plus is dropped.
+     * @return [Node] Subtree for the unary expression.
      */
     Node parseUnary() {
         if ( isOp( '-' ) ) {
@@ -220,9 +220,9 @@ class ExprParser {
     }
 
     /**
-     * @brief TODO
-     * @throws std::runtime_error TODO
-     * @return [Node] TODO
+     * @brief Parses a number, identifier, call with comma-separated arguments, or parenthesised expression.
+     * @throws std::runtime_error On a missing closing parenthesis or an unexpected token.
+     * @return [Node] Subtree for the primary expression.
      */
     Node parsePrimary() {
         if ( tok_.kind == Token::Kind::Num ) {
@@ -271,17 +271,18 @@ class ExprParser {
  * @brief Column, row, physical coordinates and name resolution for one evaluation.
  */
 struct EvalState {
-    const ObservableContext& ctx; ///< TODO
-    int                      col, row; ///< TODO
-    double                   cx, cy; ///< TODO
+    const ObservableContext& ctx; ///< Resolver for matrix and scalar names.
+    int                      col, row; ///< Column and row of the evaluated element.
+    double                   cx, cy; ///< Physical coordinates bound to coord_x and coord_y.
 };
 
 /**
  * @brief Evaluates one node, resolving identifiers against the context.
  * Unknown identifiers fall back to the scalar lookup, unknown calls and division
  * by zero both yield zero rather than throwing.
- * @param[in] n [const Node&] TODO
- * @param[in] st [const EvalState&] TODO
+ * @param[in] n [const Node&] Node to evaluate.
+ * @param[in] st [const EvalState&] Element position, coordinates and resolver.
+ * @return [C] Complex value of the node at the element; real-valued nodes have a zero imaginary part.
  */
 C evalNode( const Node& n, const EvalState& st ) {
     switch ( n.kind ) {
@@ -356,8 +357,8 @@ C evalNode( const Node& n, const EvalState& st ) {
 
 /**
  * @brief Collects the identifiers referenced by a tree, in encounter order.
- * @param[in] n [const Node&] TODO
- * @param[in,out] out [std::vector<std::string>&] TODO
+ * @param[in] n [const Node&] Subtree to scan.
+ * @param[in,out] out [std::vector<std::string>&] Receives each new identifier once, appended in encounter order.
  * @note Call names are function names, so only their arguments are collected.
  */
 void collectIdentifiers( const Node& n, std::vector<std::string>& out ) {
@@ -375,15 +376,15 @@ void collectIdentifiers( const Node& n, std::vector<std::string>& out ) {
  * @brief Type-erased tree and identifier list behind an ObservableExpr.
  */
 struct ObservableExpr::Impl {
-    Node                     root; ///< TODO
-    std::vector<std::string> identifiers; ///< TODO
-    bool                     valid = false; ///< TODO
+    Node                     root; ///< Root of the parse tree.
+    std::vector<std::string> identifiers; ///< Distinct identifiers referenced by the tree.
+    bool                     valid = false; ///< True once parsing succeeded.
 };
 
 ObservableExpr::ObservableExpr() : impl_( std::make_unique<Impl>() ) {}
 ObservableExpr::~ObservableExpr() = default;
 ObservableExpr::ObservableExpr( ObservableExpr&& ) noexcept = default;
-ObservableExpr& ObservableExpr::operator=( ObservableExpr&& ) noexcept = default; ///< TODO
+ObservableExpr& ObservableExpr::operator=( ObservableExpr&& ) noexcept = default; ///< Move-assigns, transferring the parse tree.
 
 bool ObservableExpr::parse( const std::string& text, ObservableExpr& out, std::string& error ) {
     out = ObservableExpr();

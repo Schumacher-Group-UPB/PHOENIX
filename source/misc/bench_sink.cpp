@@ -8,7 +8,7 @@
 namespace PHOENIX::Bench {
 
 namespace {
-thread_local Sink* t_sink = nullptr; ///< TODO
+thread_local Sink* t_sink = nullptr; ///< Sink installed on the calling thread; nullptr when none.
 }
 
 Sink*& current() {

@@ -12,7 +12,7 @@
  * Flavors:
  *   SumToInput   out[i] = in[i] + dt * sum(w_k * k[i + k*stage_stride])
  *   AddToInput   io[i]  +=     dt * sum(...)        (io readwrite, in-place)
- *   Error        rk_error[i] =[+=] abs2(dt * sum(...))
+ *   Error        rk_error[i] = cabs2(dt * sum(...)), or accumulated onto rk_error[i] unless `reset`
  * `complex_dt` applies the step as -i*dt (cmi_conjugate(dt * res)).
  *
  * Equation-specific non-RK terms come from the system document's
@@ -73,8 +73,8 @@ struct SummationSpec {
 
 /**
  * @brief Builds the summation kernel source for @p opts.
- * @param[in] opts [const SummationOptions&] TODO
- * @throws std::runtime_error TODO
+ * @param[in] opts [const SummationOptions&] Weights, update mode, precision types and optional hook.
+ * @throws std::runtime_error When @p opts has no weights or no buffer types, or the hook writes an output other than its target.
  * @return [SummationSpec] The generated source and the weight literals to bake.
  * @note The hook's extra matrices and scalars are declared as inputs only when the hook
  *       contributes to this kernel, so an untouched component carries no extra signature.
@@ -88,9 +88,9 @@ SummationSpec emitSummationSource( const SummationOptions& opts );
  * The same selection rules the summation emitter applies internally, so a
  * generator that inlines the hook into another kernel (the fused RK emitter)
  * slices it identically. Empty when nothing assigns @p target.
- * @param[in] body [const std::string&] TODO
- * @param[in] target [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] body [const std::string&] Hook body, possibly spanning several outputs.
+ * @param[in] target [const std::string&] State component whose `out(<target>)` statements are kept.
+ * @return [std::string] The kept statements with their preprocessor structure, or empty when none assign @p target.
  */
 std::string sliceSummationHook( const std::string& body, const std::string& target );
 

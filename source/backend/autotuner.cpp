@@ -43,8 +43,8 @@ namespace {
  * @brief The sweep's timing options, from the run's --autotune warmup and reps.
  * The batch length is fixed rather than exposed: it is not a sample count (`reps` is), it only has
  * to be large enough that one submit divided by it is negligible against a kernel.
- * @param[in] sys [const SystemParameters&] TODO
- * @return [KernelTiming::Options] TODO
+ * @param[in] sys [const SystemParameters&] Run settings supplying the autotune warmup and sample counts.
+ * @return [KernelTiming::Options] Warmup, batch and rep counts for the sweep.
  */
 KernelTiming::Options tuningOptions( const SystemParameters& sys ) {
     KernelTiming::Options opts;
@@ -513,8 +513,8 @@ constexpr double kFusedMargin = 0.05; ///< Fused must beat sequential by this fr
  * @brief The fused codegen identity without a tile.
  * Shared by the tile sweep and the `--solver ... tile` fit validation, so the two cannot disagree
  * about what a tile is emitted against.
- * @param[in,out] solver [Solver&] TODO
- * @return [KernelRuntime::Key] TODO
+ * @param[in,out] solver [Solver&] Solver whose configuration, precision and iterator form the key.
+ * @return [KernelRuntime::Key] Fused-family key with the tile left unset.
  */
 KernelRuntime::Key fusedBaseKeyFor( Solver& solver ) {
     auto& sys = solver.system;

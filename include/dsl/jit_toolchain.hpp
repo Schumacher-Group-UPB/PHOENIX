@@ -26,7 +26,7 @@ struct JitToolchain {
     std::string cuda_include;  ///< CUDA toolkit include dir (needed for the half path)
     std::string disassembler; ///< Disassembler for `--jit debug asm`: nvdisasm on CUDA, spirv-dis on Vulkan. Empty when it could not be resolved; the backend then warns and dumps whatever assembly it can still produce.
     std::string device_name; ///< Disk-cache identity: the running device and driver, filled by the backend probe; empty in test toolchains.
-    std::string driver_version; ///< TODO
+    std::string driver_version; ///< Disk-cache identity: driver version string reported by the backend probe; empty in test toolchains.
     bool quiet = true;         ///< suppress the slangc command echo
 };
 

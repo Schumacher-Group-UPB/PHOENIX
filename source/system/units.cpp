@@ -17,14 +17,14 @@ namespace PHOENIX::Units {
 
 namespace {
 
-constexpr double kPi = 3.14159265358979323846; ///< TODO
+constexpr double kPi = 3.14159265358979323846; ///< Circle constant used by the angle units.
 
 /**
  * @brief One row of the hardcoded standard table.
  */
 struct StdUnit {
-    const char* name; ///< TODO
-    Dim         dim; ///< TODO
+    const char* name; ///< Unit symbol as written after a number, e.g. "mum".
+    Dim         dim; ///< Physical dimension of the unit.
     double      factor; ///< factor to the SI base unit of `dim`
 };
 
@@ -99,8 +99,8 @@ const StdUnit kStandard[] = {
  * The candidate is confirmed by comparing against the C library's own parse of
  * "1e<k>", so the test accepts exactly the values the SI table stores (1e-6,
  * 1e-3, ...) and never a near miss.
- * @param[in] factor [double] TODO
- * @param[in,out] k [int&] TODO
+ * @param[in] factor [double] Value to test.
+ * @param[in,out] k [int&] Receives the exponent k with @p factor == 1e<k>; unchanged on failure.
  * @return [bool] false for a non-positive, non-finite or non-power-of-ten factor.
  */
 bool powerOfTenExponent( double factor, int& k ) {
@@ -120,9 +120,9 @@ bool powerOfTenExponent( double factor, int& k ) {
  * The shift is applied to the decimal digits and base-10 exponent before any
  * binary conversion, so `0.02mm` (shift +3) becomes exactly 20. `strtod` on the
  * resulting plain decimal is correctly rounded in both the MSVC UCRT and glibc.
- * @param[in] literal [const std::string&] TODO
- * @param[in] shift [int] TODO
- * @param[in,out] out [double&] TODO
+ * @param[in] literal [const std::string&] Plain decimal literal, with optional sign, fraction and exponent.
+ * @param[in] shift [int] Power-of-ten places to add to the base-10 exponent.
+ * @param[in,out] out [double&] Receives the shifted value on success.
  * @return [bool] false when @p literal is not a plain decimal (a hex float, trailing
  *         garbage) or the result is out of range; the caller then falls back to
  *         a floating multiply.
@@ -182,8 +182,8 @@ bool shiftedDecimalToDouble( const std::string& literal, int shift, double& out 
  * A non-power-of-ten ratio such as 0.0254 / 1e-6 lands a few ulps off the clean
  * value; snapping keeps `1in` at exactly 25400 mum without claiming precision a
  * double cannot hold. At most 15 significant digits are tried.
- * @param[in] v [long double] TODO
- * @return [double] TODO
+ * @param[in] v [long double] Value to round.
+ * @return [double] The shortest decimal (1 to 15 significant digits) within 4 ulps of @p v, or the plain double conversion when none is.
  */
 double snapToShortestDecimal( long double v ) {
     const double d = double( v );
@@ -206,11 +206,11 @@ double snapToShortestDecimal( long double v ) {
  * Grammar: `term (('*'|'/') term)*`, `term := '1' | ident ['^' int]`. A literal
  * `1` contributes no dimension and no factor, which is what makes `1/mum^2`
  * work. Factors multiply as `siFactor^exponent`.
- * @param[in] us [const UnitSystem&] TODO
+ * @param[in] us [const UnitSystem&] Unit table used to resolve identifiers.
  * @param[in] text [const std::string&] Already trimmed and non-empty.
- * @param[in,out] out [UnitExpr&] TODO
- * @param[in,out] err [std::string&] TODO
- * @return [bool] TODO
+ * @param[in,out] out [UnitExpr&] Receives the parsed dimensions, SI factor and text on success.
+ * @param[in,out] err [std::string&] Receives the failure description when the call returns false.
+ * @return [bool] True when the whole of @p text parsed as a unit expression.
  */
 bool parseExprImpl( const UnitSystem& us, const std::string& text, UnitExpr& out, std::string& err ) {
     UnitExpr result;

@@ -7,7 +7,7 @@
  */
 
 /**
- * @brief TODO
+ * @brief Emits the VMA implementation in this translation unit.
  */
 #define VMA_IMPLEMENTATION
 #include "backend/vulkan/vk_common.hpp"

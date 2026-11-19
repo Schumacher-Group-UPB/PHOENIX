@@ -36,7 +36,7 @@ namespace {
 
 /**
  * @brief Picks a time unit so the displayed magnitude is at least 1.
- * @param[in] ps [double] TODO
+ * @param[in] ps [double] Time in picoseconds; the sign is ignored when choosing the unit.
  * @param[in,out] scale [double&] Receives the ps-to-unit multiplier, so the display value is `ps * scale`.
  * @return [const char*] Unit name; never "0.x", because the unit steps down to fs first.
  */
@@ -55,9 +55,9 @@ const char* timeUnitFor( double ps, double& scale ) {
  * The constant width is what stops the readout flickering as the value grows:
  * integer part space-padded to three digits, never zero-padded, always three
  * decimals.
- * @param[in] ps [double] TODO
- * @param[in,out] out [char*] TODO
- * @param[in] n [size_t] TODO
+ * @param[in] ps [double] Time in picoseconds.
+ * @param[in,out] out [char*] Destination buffer for the null-terminated text.
+ * @param[in] n [size_t] Capacity of `out` in bytes.
  */
 void formatTime( double ps, char* out, size_t n ) {
     double      scale = 1.0;
@@ -68,9 +68,9 @@ void formatTime( double ps, char* out, size_t n ) {
 /**
  * @brief Formats a time with no padding and trailing zeros stripped.
  * Meant for values that do not change (t_max), where a fixed width is pointless.
- * @param[in] ps [double] TODO
- * @param[in,out] out [char*] TODO
- * @param[in] n [size_t] TODO
+ * @param[in] ps [double] Time in picoseconds.
+ * @param[in,out] out [char*] Destination buffer for the null-terminated text.
+ * @param[in] n [size_t] Capacity of `out` in bytes.
  */
 void formatTimeTrim( double ps, char* out, size_t n ) {
     double      scale = 1.0;

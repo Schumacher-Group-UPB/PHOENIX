@@ -37,8 +37,8 @@ class PanelExporter {
    public:
     /**
      * @brief Construct over the main surface and the palette store.
-     * @param[in,out] main_surface [ImGuiSurface&] TODO
-     * @param[in,out] colormaps [ColormapStore&] TODO
+     * @param[in,out] main_surface [ImGuiSurface&] Main surface, made current again after every capture.
+     * @param[in,out] colormaps [ColormapStore&] Palette store registered into the offscreen surface.
      */
     PanelExporter( ImGuiSurface& main_surface, ColormapStore& colormaps );
     /**
@@ -52,7 +52,6 @@ class PanelExporter {
     PanelExporter( const PanelExporter& ) = delete;
     /**
      * @brief Non-copyable: owns unique surface and texture resources.
-     * @return [PanelExporter&] TODO
      */
     PanelExporter& operator=( const PanelExporter& ) = delete;
 
@@ -67,9 +66,9 @@ class PanelExporter {
      * display() is what resolves it into the texture copyToImage() reads. ImGuiTabItemFlags_SetSelected
      * only takes effect on the next frame (TabBarQueueFocus sets NextSelectedTabId), so one discarded
      * frame is primed before the captured one. Every exit path restores the main surface.
-     * @param[in,out] ctx [GuiContext&] TODO
-     * @param[in] window_id [const std::string&] TODO
-     * @param[in] render [const std::function<void( GuiContext& )>&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context rendered against.
+     * @param[in] window_id [const std::string&] Dispatch-table id of the window, used to find its rect.
+     * @param[in] render [const std::function<void( GuiContext& )>&] Draws the window's content for one frame.
      * @return [sf::Image] The capture cropped to the window's rect; empty when it produced no frame.
      */
     sf::Image captureWindow( GuiContext& ctx, const std::string& window_id,
@@ -103,7 +102,7 @@ class PanelExporter {
      * On Windows getNativeHandle() is already the HWND, so hiding it keeps the host window off the
      * screen and the taskbar; elsewhere there is no portable hidden window and it is parked far
      * off-screen instead.
-     * @param[in,out] w [sf::Window&] TODO
+     * @param[in,out] w [sf::Window&] Native window to hide.
      */
     static void hideWindow( sf::Window& w );
 
@@ -120,10 +119,10 @@ class PanelExporter {
  * ImPlot panels (kymograph, FFT) have no RenderTexture to copyToImage from, so the
  * whole window is captured instead, exactly like the matrix panel's line-cut and 3D
  * fallback.
- * @param[in] ctx [const GuiContext&] TODO
- * @param[in] window_kind [const std::string&] TODO
- * @param[in] matrix_label [const std::string&] TODO
- * @param[in] kind [const char*] TODO
+ * @param[in] ctx [const GuiContext&] GUI context supplying the main window and the output paths.
+ * @param[in] window_kind [const std::string&] Window family used in the file name, for example "matrix" or "kymograph".
+ * @param[in] matrix_label [const std::string&] Matrix or series label used in the file name.
+ * @param[in] kind [const char*] Capture kind used in the file name, for example "heatmap".
  * @param[in] t [double] Stamps the filename; pass the panel's result time for a frozen panel.
  * @return [std::string] The written path, or an empty string on failure.
  */

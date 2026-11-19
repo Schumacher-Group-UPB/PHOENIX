@@ -42,7 +42,7 @@ class Autotuner {
 
     /**
      * @brief Constructs the autotuner for @p solver, whose settings the sweep reads and applies.
-     * @param[in,out] solver [Solver&] TODO
+     * @param[in,out] solver [Solver&] Solver whose settings the sweep reads and mutates; must outlive the autotuner.
      */
     explicit Autotuner( Solver& solver );
     /**
@@ -56,7 +56,7 @@ class Autotuner {
     Autotuner( const Autotuner& ) = delete;
     /**
      * @brief Non-copyable: holds a reference to the solver.
-     * @return [Autotuner&] TODO
+     * @return [Autotuner&] Never returns; the operator is deleted.
      */
     Autotuner& operator=( const Autotuner& ) = delete;
 
@@ -87,14 +87,14 @@ class Autotuner {
    protected:
     /**
      * @brief Largest launchable block size on the running device; bounds the sweep.
-     * @return [Type::uint32] TODO
+     * @return [Type::uint32] Device limit on threads per block.
      * @note A candidate above it does not merely run slow, it fails to launch.
      */
     virtual Type::uint32 maxThreadsPerBlock() const = 0;
 
     /**
      * @brief The backend's identity in the tuning cache key, e.g. "cuda" / "spirv".
-     * @return [const char*] TODO
+     * @return [const char*] Static backend tag string.
      * @note A tuning result is a launch shape for one backend's kernels; serving a CUDA
      * result to Vulkan would silently apply a meaningless block size.
      */
@@ -104,7 +104,7 @@ class Autotuner {
 
    private:
     /**
-     * @brief TODO
+     * @brief One launch-shape candidate: block size and subgrid layout.
      */
     struct Candidate {
         Type::uint32 block = 0; ///< threads per block
@@ -116,7 +116,7 @@ class Autotuner {
      * @brief Block sizes to sweep, clamped to the device's maximum.
      * Falls back to the configured block size when nothing survives the filter, so the sweep always
      * contains the status-quo candidate.
-     * @return [std::vector<Type::uint32>] TODO
+     * @return [std::vector<Type::uint32>] Ascending block sizes, never empty.
      */
     std::vector<Type::uint32> blockCandidates() const;
     /**
@@ -125,7 +125,7 @@ class Autotuner {
      * tuning can only improve the status quo. The list is capped at five because every layout is a
      * separately compiled kernel variant. A zero halo (SSFM) launches full-grid kernels on subgrid 0,
      * so only the current layout is returned there.
-     * @return [std::vector<std::pair<Type::uint32, Type::uint32>>] TODO
+     * @return [std::vector<std::pair<Type::uint32, Type::uint32>>] (cols, rows) subgrid layouts, current layout first.
      */
     std::vector<std::pair<Type::uint32, Type::uint32>> subgridCandidates() const;
     /**
@@ -133,7 +133,7 @@ class Autotuner {
      * A pinned axis is filtered down to its configured value rather than dropped. The layout axis also
      * stays frozen for fused/auto, which pin a 1x1 layout internally, so a split would only stack halo
      * work on the tile overlap.
-     * @return [std::vector<Candidate>] TODO
+     * @return [std::vector<Candidate>] Every block/layout pair to time.
      */
     std::vector<Candidate> candidates() const;
 
@@ -186,8 +186,8 @@ class Autotuner {
      * devicePtr(), which is null by design on Vulkan. The halo kernel bakes its copy-list length at
      * compile time, so the candidate's map is uploaded before kernelSync; initializeHaloMap overwrites
      * it afterwards and no stale state survives.
-     * @param[in] c [const Candidate&] TODO
-     * @return [StepTiming] TODO
+     * @param[in] c [const Candidate&] Block size and subgrid layout to install and time.
+     * @return [StepTiming] Per-step time decomposed into halo, physics and summation parts.
      */
     StepTiming timeCandidate( const Candidate& c );
 
@@ -197,18 +197,19 @@ class Autotuner {
      * Extends the launch-shape key with the requested mode, the fixed plan's action count and any
      * explicit tile, since all three are baked into the fused variant. JitCache uses the key verbatim as
      * a file name, so it must be hex rather than the readable string.
-     * @return [std::string] TODO
+     * @return [std::string] Hex key string.
      */
     std::string fusedCacheKey() const;
     /**
      * @brief Loads the cached fused result; a fused verdict without a usable tile is a miss.
-     * @param[in,out] out [FusedResult&] TODO
-     * @return [bool] TODO
+     * @param[out] out [FusedResult&] Receives the cached mode and tile. Untouched when there is no cache or
+     * no cache entry; filled even when the entry is rejected for a fused verdict without a usable tile.
+     * @return [bool] true on a usable cache hit, false on a miss or a rejected entry.
      */
     bool loadCachedFused( FusedResult& out ) const;
     /**
      * @brief Persists a fused execution result under the fused cache key.
-     * @param[in] r [const FusedResult&] TODO
+     * @param[in] r [const FusedResult&] Fused result to persist.
      */
     void storeCachedFused( const FusedResult& r ) const;
 
@@ -222,7 +223,7 @@ class Autotuner {
      * real fused step.
      * @param[in] requested [ExecutionMode] Fused takes the fastest tile; Auto takes it only when meaningfully
      * faster than sequential.
-     * @param[in,out] out [FusedResult&] TODO
+     * @param[in,out] out [FusedResult&] Receives the winning tile and the mode verdict.
      * @param[in,out] rows [std::vector<FusedTiming>&] Per-tile timings, for the report.
      * @param[in,out] seq_step_us [double&] Sequential subgrid step time.
      * @param[in,out] best_fused_us [double&] Fastest fused subgrid step time, 0 when none fit.
@@ -232,19 +233,19 @@ class Autotuner {
                                 std::vector<FusedTiming>& rows, double& seq_step_us, double& best_fused_us );
     /**
      * @brief Applies a fused execution result to the solver: mode and dispatcher tile.
-     * @param[in] r [const FusedResult&] TODO
-     * @param[in] requested [ExecutionMode] TODO
+     * @param[in] r [const FusedResult&] Fused result to apply.
+     * @param[in] requested [ExecutionMode] Mode the user requested; Auto falls back to sequential when fused does not win.
      * @note An explicit fused request with no fitting tile keeps its mode and lets the plan-record fit
      * probe print the note, which is why only `auto` falls back here.
      */
     void applyFusedResult( const FusedResult& r, ExecutionMode requested );
     /**
      * @brief Writes the fused section of the autotune report.
-     * @param[in] r [const FusedResult&] TODO
-     * @param[in] rows [const std::vector<FusedTiming>&] TODO
-     * @param[in] seq_step_us [double] TODO
-     * @param[in] best_fused_us [double] TODO
-     * @param[in] from_cache [bool] TODO
+     * @param[in] r [const FusedResult&] Fused result being reported.
+     * @param[in] rows [const std::vector<FusedTiming>&] Per-tile timings; empty on a cache hit.
+     * @param[in] seq_step_us [double] Sequential subgrid step time in microseconds.
+     * @param[in] best_fused_us [double] Fastest fused subgrid step time in microseconds, 0 when none fit.
+     * @param[in] from_cache [bool] true when the result came from the disk cache rather than a fresh sweep.
      */
     void writeFusedReport( const FusedResult& r, const std::vector<FusedTiming>& rows,
                            double seq_step_us, double best_fused_us, bool from_cache ) const;
@@ -254,24 +255,24 @@ class Autotuner {
      * Identity covers toolchain, precision, grid, halo, iterator, component count, guard defines and
      * the pinned-axis flags. Baked scalar values are deliberately absent: they only recompile a kernel,
      * they never change which launch shape wins.
-     * @return [std::string] TODO
+     * @return [std::string] Key string.
      */
     std::string cacheKey() const;
     /**
      * @brief Loads the cached launch-shape result; an absent or incomplete entry is a miss.
-     * @param[in,out] out [Result&] TODO
-     * @return [bool] TODO
+     * @param[in,out] out [Result&] Receives the cached launch shape on a hit; untouched on a miss.
+     * @return [bool] true on a usable cache hit, false on a miss.
      */
     bool loadCached( Result& out ) const;
     /**
      * @brief Persists a launch-shape result under this run's cache key.
-     * @param[in] r [const Result&] TODO
+     * @param[in] r [const Result&] Launch-shape result to persist.
      */
     void storeCached( const Result& r );
 
     /**
      * @brief Applies the winning layout, leaving any axis the user pinned untouched.
-     * @param[in] r [const Result&] TODO
+     * @param[in] r [const Result&] Winning launch-shape result to apply.
      */
     void applyResult( const Result& r );
 
@@ -288,10 +289,10 @@ class Autotuner {
      * The file records the conditions the result is valid for — exactly the cache-key fields — because
      * a block size tuned for another grid or device is meaningless rather than merely suboptimal. An
      * empty @p rows means a cache hit, which the report states instead of printing an empty table.
-     * @param[in] chosen [const Result&] TODO
+     * @param[in] chosen [const Result&] Launch-shape result being reported.
      * @param[in] rows [const std::vector<Timing>&] Empty on a cache hit, which the report states rather than showing an empty
      * table.
-     * @param[in] from_cache [bool] TODO
+     * @param[in] from_cache [bool] true when the result came from the disk cache rather than a fresh sweep.
      * @note Best-effort: a report that cannot be written must never take the run down.
      */
     void writeReport( const Result& chosen, const std::vector<Timing>& rows, bool from_cache ) const;

@@ -17,7 +17,7 @@ namespace PHOENIX::System::Builtin {
 
 /**
  * @brief The embedded built-in system names, in selection order.
- * @return [const std::vector<std::string>&] TODO
+ * @return [const std::vector<std::string>&] Names of the built-in systems; the first is the default.
  * @note The first entry is the default system.
  */
 inline const std::vector<std::string>& names() {
@@ -27,8 +27,8 @@ inline const std::vector<std::string>& names() {
 
 /**
  * @brief True when `name` is one of the embedded built-in systems.
- * @param[in] name [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] name [const std::string&] System name to test.
+ * @return [bool] true when the name is a built-in.
  */
 inline bool contains( const std::string& name ) {
     for ( const std::string& n : names() )
@@ -38,7 +38,7 @@ inline bool contains( const std::string& name ) {
 
 /**
  * @brief Embedded source text for a built-in.
- * @param[in] name [const std::string&] TODO
+ * @param[in] name [const std::string&] Built-in system name.
  * @return [const char*] A string literal with static storage, or nullptr when @p name is not built in.
  */
 inline const char* text( const std::string& name ) {

@@ -19,8 +19,8 @@ namespace {
 
 /**
  * @brief Round-trippable numeric literal for Slang.
- * @param[in] v [double] TODO
- * @return [std::string] TODO
+ * @param[in] v [double] Value to format.
+ * @return [std::string] Decimal text with 17 significant digits.
  * @note The element type is applied by the call sites, keeping the precision choice
  *       explicit.
  */
@@ -32,9 +32,9 @@ std::string num( double v ) {
 
 /**
  * @brief Whole-identifier presence, so `pump` does not match `pump_amp`.
- * @param[in] hay [const std::string&] TODO
- * @param[in] needle [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] hay [const std::string&] Text to search.
+ * @param[in] needle [const std::string&] Identifier to look for.
+ * @return [bool] True when @p needle occurs delimited by non-identifier characters; false for an empty needle.
  */
 bool containsIdent( const std::string& hay, const std::string& needle ) {
     if ( needle.empty() ) return false;
@@ -48,18 +48,18 @@ bool containsIdent( const std::string& hay, const std::string& needle ) {
 
 /**
  * @brief A baked literal in the real type @p R.
- * @param[in] R [const std::string&] TODO
- * @param[in] v [double] TODO
- * @return [std::string] TODO
+ * @param[in] R [const std::string&] Real type name, e.g. "float" or "double".
+ * @param[in] v [double] Literal value.
+ * @return [std::string] Slang expression `R(v)`.
  */
 std::string lit( const std::string& R, double v ) { return R + "(" + num( v ) + ")"; }
 
 /**
  * @brief The x offset a move produces at @p t.
- * @param[in] m [const EnvMoveSpec&] TODO
- * @param[in] R [const std::string&] TODO
- * @param[in] t [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] m [const EnvMoveSpec&] Move description; kind 1 is linear, 2 circular, 3 oscillating.
+ * @param[in] R [const std::string&] Real type name.
+ * @param[in] t [const std::string&] Slang expression naming the time.
+ * @return [std::string] Slang expression for the x offset; zero for other kinds.
  * @note Must mirror `Envelope::evaluateEnvelopeMove`, which is the reference for the math.
  */
 std::string moveOffsetX( const EnvMoveSpec& m, const std::string& R, const std::string& t ) {
@@ -72,10 +72,10 @@ std::string moveOffsetX( const EnvMoveSpec& m, const std::string& R, const std::
 }
 /**
  * @brief The y offset a move produces at @p t.
- * @param[in] m [const EnvMoveSpec&] TODO
- * @param[in] R [const std::string&] TODO
- * @param[in] t [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] m [const EnvMoveSpec&] Move description; kind 1 is linear, 2 circular, 3 oscillating.
+ * @param[in] R [const std::string&] Real type name.
+ * @param[in] t [const std::string&] Slang expression naming the time.
+ * @return [std::string] Slang expression for the y offset; zero for other kinds.
  */
 std::string moveOffsetY( const EnvMoveSpec& m, const std::string& R, const std::string& t ) {
     switch ( m.kind ) {
@@ -87,10 +87,10 @@ std::string moveOffsetY( const EnvMoveSpec& m, const std::string& R, const std::
 }
 /**
  * @brief The rotation angle a move produces at @p t.
- * @param[in] m [const EnvMoveSpec&] TODO
- * @param[in] R [const std::string&] TODO
- * @param[in] t [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] m [const EnvMoveSpec&] Move description; only kind 4 rotates.
+ * @param[in] R [const std::string&] Real type name.
+ * @param[in] t [const std::string&] Slang expression naming the time.
+ * @return [std::string] Slang expression for the angle; zero for non-rotating kinds.
  */
 std::string moveAngle( const EnvMoveSpec& m, const std::string& R, const std::string& t ) {
     if ( m.kind == 4 ) return lit( R, m.p1 ) + " * " + t;
@@ -99,9 +99,9 @@ std::string moveAngle( const EnvMoveSpec& m, const std::string& R, const std::st
 
 /**
  * @brief Emits the offsets of a custom move (kind 5) as a clamped piecewise-linear chain.
- * @param[in] m [const EnvMoveSpec&] TODO
- * @param[in] R [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] m [const EnvMoveSpec&] Custom move whose points are (time, x, y) triples.
+ * @param[in] R [const std::string&] Real type name.
+ * @return [std::string] Slang statements declaring `mox` and `moy`; zero when there are no points.
  * @note Must mirror `Envelope::evaluateCustomMove`.
  */
 std::string emitCustomMove( const EnvMoveSpec& m, const std::string& R ) {
@@ -131,11 +131,11 @@ std::string emitCustomMove( const EnvMoveSpec& m, const std::string& R ) {
  * value. Behaviours combine in the order adaptive, complex, then combine; the flags are
  * tested rather than the value, so a combined mask such as multiply-plus-complex cannot
  * fall through, and a bare adaptive or complex term combines as an add.
- * @param[in] layer [const EnvLayerSpec&] TODO
- * @param[in] geo [const EnvGeometry&] TODO
- * @param[in] R [const std::string&] TODO
- * @param[in] C [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] layer [const EnvLayerSpec&] Layer whose terms are accumulated into `v`.
+ * @param[in] geo [const EnvGeometry&] Grid geometry used to map indices to coordinates.
+ * @param[in] R [const std::string&] Real type name.
+ * @param[in] C [const std::string&] Complex type name.
+ * @return [std::string] Slang statements, one block per term.
  */
 std::string emitLayerBody( const EnvLayerSpec& layer, const EnvGeometry& geo,
                            const std::string& R, const std::string& C ) {
@@ -233,10 +233,10 @@ std::string emitLayerBody( const EnvLayerSpec& layer, const EnvGeometry& geo,
 
 /**
  * @brief Rewrites `slot[expr]` reads into calls to the generated envelope helper.
- * @param[in] body [const std::string&] TODO
- * @param[in] slot [const std::string&] TODO
+ * @param[in] body [const std::string&] Kernel body text.
+ * @param[in] slot [const std::string&] Slot whose reads are rewritten.
  * @param[in] with_cache [bool] When true the helper also receives the slot as a cache argument.
- * @return [std::string] TODO
+ * @return [std::string] Body with each `slot[expr]` replaced by the helper call.
  * @note Skips comments, string literals and `.slot` member accesses, so only a real
  *       matrix read is rewritten.
  */
@@ -329,8 +329,8 @@ std::string envelopeCallExpression( const std::string& slot, const std::string& 
 
 /**
  * @brief True when at least one of @p slot's layers is cached rather than inlined.
- * @param[in] slot [const EnvSlotSpec&] TODO
- * @return [bool] TODO
+ * @param[in] slot [const EnvSlotSpec&] Slot to inspect.
+ * @return [bool] True when any layer of @p slot is not inlined.
  * @note A hybrid helper takes the matrix and returns `cache[idx]` for its cached layers.
  */
 bool slotIsHybrid( const EnvSlotSpec& slot ) {

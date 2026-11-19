@@ -66,14 +66,16 @@ bool PHOENIX::SystemParameters::scalarOutputSelected() const {
 /**
  * @brief Suggests the (columns, rows) subgrid count for a grid.
  * `total/side + 1` rather than a rounded divide, so a side of 750 reproduces the
- * earlier 750-cell heuristic exactly. Each divisor then walks up to the next
- * exact divisor within @p max_per_axis and falls back to 1, because a
- * non-dividing layout would be silently truncated by deriveSubgridGeometry.
- * @param[in] total_rows [size_t] TODO
- * @param[in] total_cols [size_t] TODO
- * @param[in] target_cells [size_t] TODO
- * @param[in] max_per_axis [size_t] TODO
- * @return [std::tuple<size_t, size_t>] TODO
+ * earlier 750-cell heuristic exactly. A non-dividing divisor then walks up to the
+ * next exact divisor, stopping at @p max_per_axis, and falls back to 1, because a
+ * non-dividing layout would be silently truncated by deriveSubgridGeometry. The cap
+ * bounds only that upward walk: an initial estimate above it that already divides
+ * the extent is kept.
+ * @param[in] total_rows [size_t] Grid height in cells.
+ * @param[in] total_cols [size_t] Grid width in cells.
+ * @param[in] target_cells [size_t] Desired cells per subgrid; 0 selects 750 x 750.
+ * @param[in] max_per_axis [size_t] Upper bound of the divisor search along either axis; 0 selects 5.
+ * @return [std::tuple<size_t, size_t>] Subgrid counts as (columns, rows); each divides the grid extent exactly, or is 1.
  */
 std::tuple<size_t, size_t> find_auto_subgridsize( size_t total_rows, size_t total_cols,
                                                   size_t target_cells, size_t max_per_axis ) {

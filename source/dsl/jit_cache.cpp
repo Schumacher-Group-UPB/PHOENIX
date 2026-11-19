@@ -19,7 +19,7 @@ namespace {
  * @brief The cache directory: `PHOENIX_CACHE_DIR`, else `~/.cache/phoenix`.
  * Falls back from HOME to USERPROFILE and finally to the system temp directory, so a
  * host with no home variable still gets a writable path.
- * @return [std::string] TODO
+ * @return [std::string] Directory path, not created here.
  */
 std::string defaultCacheDir() {
     if ( const char* e = std::getenv( "PHOENIX_CACHE_DIR" ); e && *e ) return e;

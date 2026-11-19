@@ -47,8 +47,8 @@ void restartBadge() {
 
 /**
  * @brief Picks a folder into a fixed-size buffer.
- * @param[in,out] buf [char*] TODO
- * @param[in] cap [size_t] TODO
+ * @param[in,out] buf [char*] Destination buffer; receives the chosen path, truncated to fit.
+ * @param[in] cap [size_t] Capacity of `buf` in bytes, including the terminator.
  * @return [bool] true when the user picked one; the buffer is untouched otherwise.
  */
 bool pickFolderInto( char* buf, size_t cap ) {
@@ -64,7 +64,7 @@ bool pickFolderInto( char* buf, size_t cap ) {
  * @brief Reveals a directory in the OS file browser.
  * Best effort by design: this is the only caller and it is a convenience, so a
  * failed launch is silent.
- * @param[in] dir [const std::string&] TODO
+ * @param[in] dir [const std::string&] Directory to open; an empty string does nothing.
  */
 void openInFileBrowser( const std::string& dir ) {
     if ( dir.empty() ) return;
@@ -82,8 +82,8 @@ void openInFileBrowser( const std::string& dir ) {
  * @brief Directory the kernel dump goes to.
  * Mirrors KernelRuntime::debugDumpDir(), which is private; this is the one place
  * that has to follow that convention.
- * @param[in,out] sys [SystemParameters&] TODO
- * @return [std::string] TODO
+ * @param[in,out] sys [SystemParameters&] System parameters supplying the JIT debug path and the output path.
+ * @return [std::string] The configured debug path, or `<output>/debug/kernels/` when none is set.
  */
 std::string debugDumpDirFor( SystemParameters& sys ) {
     return sys.jit.debug.path.empty() ? sys.filehandler.outputPath + "debug/kernels/" : sys.jit.debug.path;

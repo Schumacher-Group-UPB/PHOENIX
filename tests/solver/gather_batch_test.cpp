@@ -25,6 +25,9 @@ static int g_checks = 0;
 
 /**
  * @brief Builds a gather request into a fixed 64x64 source with the default element type.
+ * @param[in] region [BatchRegion] Batch region to gather.
+ * @param[in] elem [DSL::VectorType] Device element type of the source.
+  * @return [GatherRequest] The gather request for @p region.
  */
 static GatherRequest makeRequest( BatchRegion region, DSL::VectorType elem = DSL::VectorType::Complex64 ) {
     GatherRequest r;
@@ -102,6 +105,7 @@ static void testInvalidDropsWholeBatch() {
 
 /**
  * @brief Runs every gather-planning case and returns non-zero on any failed check.
+  * @return [int] 0 when every check passed, 1 otherwise.
  */
 int main() {
     testPacking();

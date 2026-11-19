@@ -15,13 +15,13 @@ namespace PHOENIX::Gui {
 /**
  * @brief Draw a compact polyline mini-plot with a dark background rectangle and
  * an overlay label in the top-left corner. @p p0 / @p p1 are screen-space corners.
- * @param[in,out] dl [ImDrawList*] TODO
- * @param[in] p0 [ImVec2] TODO
- * @param[in] p1 [ImVec2] TODO
- * @param[in] data [const float*] TODO
- * @param[in] n [int] TODO
- * @param[in] line_col [ImU32] TODO
- * @param[in] overlay_text [const char*] TODO
+ * @param[in,out] dl [ImDrawList*] Draw list the plot is added to.
+ * @param[in] p0 [ImVec2] Screen-space top-left corner of the plot rectangle.
+ * @param[in] p1 [ImVec2] Screen-space bottom-right corner of the plot rectangle.
+ * @param[in] data [const float*] Samples drawn as a polyline, auto-scaled to the plot height.
+ * @param[in] n [int] Number of samples in @p data.
+ * @param[in] line_col [ImU32] Packed colour of the polyline.
+ * @param[in] overlay_text [const char*] Label drawn in the top-left corner, or nullptr.
  */
 inline void drawMiniHistPlot( ImDrawList* dl, ImVec2 p0, ImVec2 p1,
                                const float* data, int n, ImU32 line_col,

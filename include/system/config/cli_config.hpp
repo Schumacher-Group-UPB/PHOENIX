@@ -18,15 +18,15 @@ namespace PHOENIX {
  */
 struct CliConfig {
     /**
-     * @brief TODO
+     * @brief Interim-progress rendering style.
      */
     enum class Progress { Auto, Live, Milestones, Json, Plain, Off }; ///< Interim-progress rendering style.
     /**
-     * @brief TODO
+     * @brief Colour policy for ANSI output.
      */
     enum class Color { Auto, Always, Never };                         ///< Colour policy for ANSI output.
     /**
-     * @brief TODO
+     * @brief Severity filter for log lines.
      */
     enum class LogLevel { Error = 0, Warn = 1, Info = 2, Debug = 3, Trace = 4 }; ///< Severity filter for log lines.
 
@@ -47,7 +47,7 @@ struct CliConfig {
 
     /**
      * @brief True when any field differs from its default, i.e. `--cli` was given.
-     * @return [bool] TODO
+     * @return [bool] true when any field is non-default.
      */
     bool any() const {
         return progress != Progress::Auto || color != Color::Auto ||

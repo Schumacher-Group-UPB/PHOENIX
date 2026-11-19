@@ -32,10 +32,10 @@ using StreamHandle = void*;
 
 /**
  * @brief The standard launch geometry: a 1-D grid of 1-D blocks covering @p N_c * @p N_r.
- * @param[in] block_size [std::uint32_t] TODO
- * @param[in] N_c [std::uint32_t] TODO
- * @param[in] N_r [std::uint32_t] TODO
- * @return [LaunchShape] TODO
+ * @param[in] block_size [std::uint32_t] Threads per block.
+ * @param[in] N_c [std::uint32_t] Number of columns to cover.
+ * @param[in] N_r [std::uint32_t] Number of rows to cover; defaults to 1.
+ * @return [LaunchShape] Grid and block dimensions.
  * @note This is the single source of truth for that formula; backend-neutral callers use
  * it instead of naming dim3.
  */

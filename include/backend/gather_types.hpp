@@ -36,7 +36,7 @@ struct BatchRegion {
 struct GatherRequest {
     void*        src_full = nullptr; ///< device address of the full-grid source
     std::uint32_t full_w = 0;        ///< source full-grid dimensions (row stride = full_w)
-    std::uint32_t full_h = 0; ///< TODO
+    std::uint32_t full_h = 0; ///< source full-grid height in elements
     BatchRegion   region;            ///< the region to gather
     std::size_t   dst_offset = 0;    ///< byte offset into the staging buffer (planner output)
     DSL::VectorType elem = DSL::VectorType::Complex32; ///< device element type
@@ -44,7 +44,7 @@ struct GatherRequest {
 
 /**
  * @brief Assigns byte offsets to @p requests in order and returns the staging size.
- * @param[in,out] requests [std::vector<GatherRequest>&] TODO
+ * @param[in,out] requests [std::vector<GatherRequest>&] Requests to lay out; dst_offset is written for each when all are valid.
  * @return [std::size_t] 0 when any request is invalid (null source, empty extent or a region past the
  * source bounds); the caller must then drop the whole batch, and no offset is changed.
  * @note Pure host logic: the bounds check is what keeps a bad GUI coordinate from reading

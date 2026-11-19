@@ -18,7 +18,7 @@ class NSRK78 : public Solver {
      * @brief Installs the nullspace 13-stage tableau and its adaptive step plan.
      * b_hat is chosen so that errorRow() reproduces this scheme's error estimate exactly; the
      * adaptive path uses EmbeddedShape::NoExtraStage, so all 13 stages belong to the solution row.
-     * @param[in,out] system [SystemParameters&] TODO
+     * @param[in,out] system [SystemParameters&] Run parameter set; the Solver base keeps a reference to it.
      */
     NSRK78( SystemParameters& system );
 };

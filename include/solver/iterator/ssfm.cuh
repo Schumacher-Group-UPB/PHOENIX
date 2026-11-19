@@ -16,7 +16,7 @@ class SSFM : public Solver {
    public:
     /**
      * @brief Installs the non-Runge-Kutta SSFM stepper: no K stages, no halo, fixed step.
-     * @param[in,out] system [SystemParameters&] TODO
+     * @param[in,out] system [SystemParameters&] Run parameter set; the Solver base keeps a reference to it.
      */
     SSFM( SystemParameters& system );
 
@@ -29,13 +29,13 @@ class SSFM : public Solver {
      * component reads and writes the role pair of the stage: nonlinear advances Current into Buffer,
      * independent consumes that Buffer and writes Current back. The bindings are built per launch
      * because the roles differ per stage.
-     * @param[in] variable_time_step [bool] TODO
+     * @param[in] variable_time_step [bool] Ignored; SSFM always takes one fixed step.
      */
     void step( bool variable_time_step ) override;
 
     /**
      * @brief False: SSFM launches its kernels directly, so one step() call is one step.
-     * @return [bool] TODO
+     * @return [bool] Always `false`.
      * @note Returning true would advance `t` by batch_steps_ * dt while the state advances dt.
      */
     bool batchesFixedSteps() const override { return false; }

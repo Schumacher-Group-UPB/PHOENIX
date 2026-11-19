@@ -28,7 +28,7 @@ class RunstringWindow {
 
     /**
      * @brief Rebuilds the cached runstring and the buffer that mirrors it.
-     * @param[in,out] system [SystemParameters&] TODO
+     * @param[in,out] system [SystemParameters&] Parameters the runstring is generated from.
      */
     void refresh( SystemParameters& system );
 
@@ -37,7 +37,7 @@ class RunstringWindow {
      * Both buttons act on the cache rather than the buffer, which only mirrors it.
      * The cache is filled on the first frame after opening so Copy never copies an
      * empty string.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void render( GuiContext& ctx );
 

@@ -32,8 +32,8 @@ constexpr size_t kMaxFrameElements = 8192ull * 8192ull; ///< Upper bound on a fr
  * Integers go through from_chars rather than atoi, so garbage such as
  * "SIZE 12abc 4" is rejected instead of silently truncated, and both the
  * dimensions and the resulting element count are capped.
- * @param[in] line [const std::string&] TODO
- * @param[in,out] out [HistoryFrame&] TODO
+ * @param[in] line [const std::string&] One matrix-file header line.
+ * @param[in,out] out [HistoryFrame&] Receives the grid size, physical extents and time parsed from the line.
  * @return [bool] false when the line is not a usable header.
  */
 bool parseHeaderLine( const std::string& line, HistoryFrame& out ) {
@@ -162,7 +162,7 @@ namespace {
  * @brief Returns a ready future carrying a failed load result.
  * Lets requestFrame() report a guard failure without making the caller branch on
  * a different return type; the promise is fulfilled before the future is used.
- * @return [std::shared_future<std::shared_ptr<const FileHandler::LoadResult>>] TODO
+ * @return [std::shared_future<std::shared_ptr<const FileHandler::LoadResult>>] Future that is already ready and holds an empty LoadResult.
  */
 std::shared_future<std::shared_ptr<const FileHandler::LoadResult>> failedLoad() {
     std::promise<std::shared_ptr<const FileHandler::LoadResult>> p;

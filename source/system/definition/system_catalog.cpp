@@ -16,8 +16,8 @@ namespace {
 
 /**
  * @brief Filename stem of `path`, or `path` itself when it has none.
- * @param[in] path [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] path [const std::string&] Path or selection token.
+ * @return [std::string] The filename without directory or extension, or @p path unchanged when that is empty.
  */
 std::string pathStem( const std::string& path ) {
     std::filesystem::path p( path );
@@ -31,9 +31,9 @@ std::string pathStem( const std::string& path ) {
  * it differs from the selection token, then the file stem. parseSystemSource()
  * falls back to the source name, so "declared name differs" is exactly what an
  * explicit name looks like.
- * @param[in] selection [const std::string&] TODO
- * @param[in] doc [const PHOENIX::System::SystemDocument&] TODO
- * @return [std::string] TODO
+ * @param[in] selection [const std::string&] Token the system was selected by: a path or a built-in name.
+ * @param[in] doc [const PHOENIX::System::SystemDocument&] Parsed system document supplying `title` and `name`.
+ * @return [std::string] Label shown in the system picker.
  */
 std::string labelFor( const std::string& selection, const PHOENIX::System::SystemDocument& doc ) {
     if ( !doc.title.empty() ) return doc.title;
@@ -43,8 +43,8 @@ std::string labelFor( const std::string& selection, const PHOENIX::System::Syste
 
 /**
  * @brief Copies the picker label and the GUI metadata off a parsed document.
- * @param[in,out] e [PHOENIX::System::SystemCatalogEntry&] TODO
- * @param[in] doc [const PHOENIX::System::SystemDocument&] TODO
+ * @param[in,out] e [PHOENIX::System::SystemCatalogEntry&] Entry whose `selection` is read and whose `label`, `title` and `description` are written.
+ * @param[in] doc [const PHOENIX::System::SystemDocument&] Parsed system document supplying the title and description.
  */
 void fillEntryMetadata( PHOENIX::System::SystemCatalogEntry& e,
                         const PHOENIX::System::SystemDocument& doc ) {
@@ -55,8 +55,8 @@ void fillEntryMetadata( PHOENIX::System::SystemCatalogEntry& e,
 
 /**
  * @brief Reads a whole file as binary text; empty when it cannot be opened.
- * @param[in] path [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] path [const std::string&] File path to read.
+ * @return [std::string] The file contents, or an empty string when the file cannot be opened.
  */
 std::string readFile( const std::string& path ) {
     std::ifstream file( path, std::ios::binary );

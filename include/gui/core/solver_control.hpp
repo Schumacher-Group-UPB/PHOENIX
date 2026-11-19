@@ -35,7 +35,7 @@ class SolverControl {
 
     /**
      * @brief Rebind when a session gains a solver.
-     * @param[in,out] solver [Solver*] TODO
+     * @param[in,out] solver [Solver*] Solver to bind, or nullptr when the session has none; not owned.
      */
     void attachSolver( Solver* solver ) { solver_ = solver; }
 
@@ -49,20 +49,20 @@ class SolverControl {
      *
      * A relaunch builds a fresh SystemParameters, so the old pointer dangles the
      * moment the previous session is destroyed.
-     * @param[in,out] system [SystemParameters&] TODO
+     * @param[in,out] system [SystemParameters&] Parameter set to bind; must outlive this control.
      */
     void attachSystem( SystemParameters& system ) { system_ = &system; }
 
     /**
      * @brief Whether a solver is currently attached.
-     * @return [bool] TODO
+     * @return [bool] True when a solver is bound.
      */
     bool hasSolver() const { return solver_ != nullptr; }
 
     /**
      * @brief Attach the thread state, which arrives with the first update() call
      * rather than at construction.
-     * @param[in,out] st [SolverThreadState*] TODO
+     * @param[in,out] st [SolverThreadState*] Worker-thread state to bind, or nullptr; not owned.
      */
     void attachThreadState( SolverThreadState* st ) { st_ = st; }
 
@@ -71,7 +71,7 @@ class SolverControl {
      *
      * A session has a solver before it has a worker, and during that window
      * pauseForUpdate() treats "no live thread" as "safe to mutate".
-     * @param[in] running [bool] TODO
+     * @param[in] running [bool] True while the worker thread is live.
      */
     void setThreadRunning( bool running ) {
         thread_running_ = running;
@@ -79,25 +79,25 @@ class SolverControl {
     }
     /**
      * @brief Whether the session's worker thread is currently live.
-     * @return [bool] TODO
+     * @return [bool] True while the worker thread is live.
      */
     [[nodiscard]] bool threadRunning() const { return thread_running_; }
 
     /**
      * @brief The attached thread state, or nullptr.
-     * @return [SolverThreadState*] TODO
+     * @return [SolverThreadState*] The bound thread state, or nullptr.
      */
     SolverThreadState* threadState() { return st_; }
 
     /**
      * @brief Whether the user has requested a pause.
-     * @return [bool] TODO
+     * @return [bool] True when a pause was requested.
      */
     bool paused() const { return paused_; }
 
     /**
      * @brief User-facing pause/resume (Space key, Control window button).
-     * @param[in] paused [bool] TODO
+     * @param[in] paused [bool] True to pause, false to resume.
      */
     void setPaused( bool paused ) {
         paused_ = paused;
@@ -150,13 +150,13 @@ class SolverControl {
      * False when no solver thread is attached or when it did not park within the
      * wait budget. A caller about to mutate device matrices MUST check this and
      * abort otherwise (see ScopedSolverPause::confirmed()).
-     * @return [bool] TODO
+     * @return [bool] True when the worker acknowledged idling.
      */
     [[nodiscard]] bool pauseConfirmed() const { return pause_confirmed_; }
 
     /**
      * @brief Resume iff @p auto_paused is true (the value returned by pauseForUpdate()).
-     * @param[in] auto_paused [bool] TODO
+     * @param[in] auto_paused [bool] Value returned by pauseForUpdate(); when false nothing is resumed.
      */
     void resumeAfterUpdate( bool auto_paused ) {
         if ( !auto_paused ) return;
@@ -171,7 +171,7 @@ class SolverControl {
      *
      * Returns an unlocked guard when no solver thread is attached, so callers can
      * use one code path.
-     * @return [std::unique_lock<std::mutex>] TODO
+     * @return [std::unique_lock<std::mutex>] Lock on the display mutex, or an unlocked lock when no thread state is bound.
      * @warning Blocking. Only for callers that must see a consistent frame:
      * snapshot capture, project save, or a mutation already parked by
      * ScopedSolverPause. Per-frame reads on the render thread use lockDisplay().
@@ -190,8 +190,8 @@ class SolverControl {
      * std::mutex has no timed lock, so the wait is bounded by hand. The tiny
      * default absorbs a boundary that is about to release, not a whole publish
      * pass.
-     * @param[in,out] lock [std::unique_lock<std::mutex>&] TODO
-     * @param[in] timeout [std::chrono::milliseconds] TODO
+     * @param[in,out] lock [std::unique_lock<std::mutex>&] Lock object to acquire; left unlocked when the timeout expires.
+     * @param[in] timeout [std::chrono::milliseconds] Maximum time to wait for the mutex.
      * @return [bool] true when @p lock is held, or when there is no thread state: nothing
      *         can be writing the mirrors, so reading is safe.
      * @p timeout and reports failure instead.
@@ -279,13 +279,13 @@ class ScopedSolverPause {
    public:
     /**
      * @brief Pause (if needed) for the guard's lifetime.
-     * @param[in,out] ctl [SolverControl&] TODO
+     * @param[in,out] ctl [SolverControl&] Control to pause; must outlive the guard.
      */
     explicit ScopedSolverPause( SolverControl& ctl ) : ctl_( ctl ), auto_paused_( ctl.pauseForUpdate() ), confirmed_( ctl.pauseConfirmed() ) {}
 
     /**
      * @brief Whether the solver thread confirmed it was idle before the mutation.
-     * @return [bool] TODO
+     * @return [bool] True when the worker confirmed it was idle.
      */
     [[nodiscard]] bool confirmed() const { return confirmed_; }
 
@@ -300,7 +300,6 @@ class ScopedSolverPause {
     ScopedSolverPause( const ScopedSolverPause& ) = delete;
     /**
      * @brief Non-copyable: the guard owns a pause that is released exactly once.
-     * @return [ScopedSolverPause&] TODO
      */
     ScopedSolverPause& operator=( const ScopedSolverPause& ) = delete;
 

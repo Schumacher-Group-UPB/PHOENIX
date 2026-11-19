@@ -31,9 +31,9 @@ namespace PHOENIX::Gui {
  * Setup allows anything the registry can write. `requires_restart` is vacuous
  * before there is anything to restart, and the documentation-only descriptors have
  * no setter, so `d.set != nullptr` already excludes them.
- * @param[in] d [const ParameterDescriptor&] TODO
- * @param[in] c [ParamEditContext] TODO
- * @return [bool] TODO
+ * @param[in] d [const ParameterDescriptor&] Descriptor to test.
+ * @param[in] c [ParamEditContext] Edit context, Running or Setup.
+ * @return [bool] True when runtime-updatable (Running) or when a setter exists (Setup).
  * @note The six STRUCTURAL parameters have no setter on purpose: the Setup window
  * stages them as text rather than writing them into a live SystemParameters.
  */

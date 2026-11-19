@@ -22,14 +22,14 @@ namespace PHOENIX::DSL {
  * The body is stored verbatim: the parser never interprets math, and everything up to
  * the `-- Kernel --` marker is metadata. A matrix may appear in both Input and Output
  * (inout); every other name must be unique.
- * @param[in] text [const std::string&] TODO
+ * @param[in] text [const std::string&] DSL kernel source text.
  * @param[in] name [const std::string&] Used in error messages (typically the file or logical kernel name).
  * @param[in] aliases [const std::map<std::string, std::string>*] Optional `EmitConfig::type_aliases` table: a declaration whose
  *        type position is an alias token (`$T`) gets the alias's type-list text
  *        before any validation. nullptr or an alias-free source skips alias
  *        resolution; an unresolvable alias throws like any other metadata error.
- * @throws std::runtime_error TODO
- * @return [DslSource] TODO
+ * @throws std::runtime_error On any malformed metadata; the message is prefixed with `name:line`.
+ * @return [DslSource] Declarations and the verbatim body.
  */
 DslSource parseDslSource( const std::string& text, const std::string& name = {},
                           const std::map<std::string, std::string>* aliases = nullptr );

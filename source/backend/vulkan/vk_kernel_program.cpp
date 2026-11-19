@@ -41,10 +41,10 @@ class VulkanKernelProgram final : public KernelProgram {
      * `StorageBuffer`/`Block` for every StructuredBuffer parameter, the flattened
      * Arguments members included. The push-constant range covers the whole reflected
      * block and exists only when the kernel declares one.
-     * @param[in,out] context [VK::Context&] TODO
-     * @param[in] spirv [const std::vector<std::uint32_t>&] TODO
-     * @param[in] entry [const std::string&] TODO
-     * @param[in] layout [VK::KernelLayout] TODO
+     * @param[in,out] context [VK::Context&] Context the pipeline is created in; must outlive the program.
+     * @param[in] spirv [const std::vector<std::uint32_t>&] SPIR-V module words.
+     * @param[in] entry [const std::string&] Entry-point name inside the module.
+     * @param[in] layout [VK::KernelLayout] Reflected bindings and push constants.
      */
     VulkanKernelProgram( VK::Context& context, const std::vector<std::uint32_t>& spirv,
                          const std::string& entry, VK::KernelLayout layout )
@@ -94,11 +94,11 @@ class VulkanKernelProgram final : public KernelProgram {
      * stream, so without the barrier the RK stages race and the physics is subtly
      * wrong. The push-constant payload is one device address per pointer parameter at
      * the offset the reflection reported; a null binding is an error here.
-     * @param[in] shape [const LaunchShape&] TODO
-     * @param[in,out] args [DSL::KernelArgList&] TODO
+     * @param[in] shape [const LaunchShape&] Grid and block dimensions; the grid is dispatched in workgroups.
+     * @param[in,out] args [DSL::KernelArgList&] Named device buffers supplying every reflected binding and push constant.
      * @param[in] stream [StreamHandle] Raw VkCommandBuffer of the plan being recorded, or null for the
      *        immediate path.
-     * @throws std::runtime_error TODO
+     * @throws std::runtime_error when a declared binding or push constant has no supplied buffer, or a push constant is not a device address that fits the block.
      */
     void launch( const LaunchShape& shape, DSL::KernelArgList& args, StreamHandle stream ) override {
         const vk::DescriptorSet set = setFor( args );
@@ -144,8 +144,8 @@ class VulkanKernelProgram final : public KernelProgram {
    private:
     /**
      * @brief FNV-1a hash of the resolved addresses and byte counts of @p args.
-     * @param[in] args [const DSL::KernelArgList&] TODO
-     * @return [std::uint64_t] TODO
+     * @param[in] args [const DSL::KernelArgList&] Arguments whose addresses and sizes are hashed.
+     * @return [std::uint64_t] Hash used as the descriptor-set cache key.
      */
     static std::uint64_t bindingHash( const DSL::KernelArgList& args ) {
         std::uint64_t h = 14695981039346656037ull;
@@ -160,9 +160,9 @@ class VulkanKernelProgram final : public KernelProgram {
 
     /**
      * @brief Finds the named buffer in @p args, or null.
-     * @param[in] args [const DSL::KernelArgList&] TODO
-     * @param[in] name [const std::string&] TODO
-     * @return [const DSL::KernelArgList::NamedBuffer*] TODO
+     * @param[in] args [const DSL::KernelArgList&] Arguments to search.
+     * @param[in] name [const std::string&] Binding name.
+     * @return [const DSL::KernelArgList::NamedBuffer*] Matching entry, or nullptr.
      */
     static const DSL::KernelArgList::NamedBuffer* find( const DSL::KernelArgList& args, const std::string& name ) {
         for ( const auto& nb : args.named() )
@@ -182,9 +182,9 @@ class VulkanKernelProgram final : public KernelProgram {
      * error. A declared binding whose address is null is pointed at the context's
      * placeholder buffer: the matrix is absent for that feature combination and the
      * code that would touch it is compiled out, but the set still has to be complete.
-     * @param[in] args [const DSL::KernelArgList&] TODO
-     * @throws std::runtime_error TODO
-     * @return [vk::DescriptorSet] TODO
+     * @param[in] args [const DSL::KernelArgList&] Arguments whose buffers fill the descriptors; hashed to look up a cached set.
+     * @throws std::runtime_error when a declared binding has no supplied buffer.
+     * @return [vk::DescriptorSet] Descriptor set with every binding written.
      */
     vk::DescriptorSet setFor( const DSL::KernelArgList& args ) {
         const std::uint64_t key = bindingHash( args );
@@ -246,17 +246,17 @@ class VulkanKernelProgram final : public KernelProgram {
 
     static constexpr std::uint32_t kSetsPerPool = 64; ///< descriptor sets per pool before another is added
 
-    VK::Context& context_; ///< TODO
-    VK::KernelLayout layout_; ///< TODO
-    std::string entry_; ///< TODO
-    vk::raii::ShaderModule module_ = nullptr; ///< TODO
-    vk::raii::DescriptorSetLayout set_layout_ = nullptr; ///< TODO
-    vk::raii::PipelineLayout pipeline_layout_ = nullptr; ///< TODO
-    vk::raii::Pipeline pipeline_ = nullptr; ///< TODO
-    std::vector<vk::raii::DescriptorPool> pools_; ///< TODO
-    std::vector<vk::raii::DescriptorSet> owned_sets_; ///< TODO
-    std::uint32_t sets_in_pool_ = 0; ///< TODO
-    std::map<std::uint64_t, vk::DescriptorSet> sets_; ///< TODO
+    VK::Context& context_; ///< Context that owns the device.
+    VK::KernelLayout layout_; ///< Reflected bindings and push constants.
+    std::string entry_; ///< Entry-point name inside the module.
+    vk::raii::ShaderModule module_ = nullptr; ///< Shader module created from the SPIR-V.
+    vk::raii::DescriptorSetLayout set_layout_ = nullptr; ///< Layout of descriptor set 0.
+    vk::raii::PipelineLayout pipeline_layout_ = nullptr; ///< Pipeline layout: set 0 plus the push-constant range.
+    vk::raii::Pipeline pipeline_ = nullptr; ///< The compute pipeline.
+    std::vector<vk::raii::DescriptorPool> pools_; ///< Descriptor pools; another is appended when the current one is full.
+    std::vector<vk::raii::DescriptorSet> owned_sets_; ///< Allocated descriptor sets, kept alive with the program.
+    std::uint32_t sets_in_pool_ = 0; ///< Sets allocated from the newest pool.
+    std::map<std::uint64_t, vk::DescriptorSet> sets_; ///< Descriptor sets keyed by binding hash.
 };
 
 }
@@ -276,8 +276,8 @@ std::vector<std::uint32_t> spirvWords( const void* data, std::size_t bytes, cons
  * and passing the DSL name to pipeline creation fails with "entry point not found" that
  * only the validation layer explains. Reading the name from the module survives a change
  * of that renaming policy.
- * @param[in] words [const std::vector<std::uint32_t>&] TODO
- * @param[in] fallback [const std::string&] TODO
+ * @param[in] words [const std::vector<std::uint32_t>&] SPIR-V module words.
+ * @param[in] fallback [const std::string&] Name returned when the module declares none.
  * @return [std::string] The declared name, or @p fallback when none is readable.
  */
 std::string spirvEntryName( const std::vector<std::uint32_t>& words, const std::string& fallback ) {

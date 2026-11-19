@@ -28,6 +28,8 @@ static int g_checks = 0;
 
 /**
  * @brief Formats a coefficient with enough digits to compare stage weights exactly.
+ * @param[in] v [double] Coefficient to format.
+  * @return [std::string] The formatted coefficient.
  */
 static std::string fmt( double v ) {
     std::ostringstream os;
@@ -37,6 +39,8 @@ static std::string fmt( double v ) {
 
 /**
  * @brief Formats a weight row as a bracketed list.
+ * @param[in] w [const std::vector<double>&] Weight row to format.
+  * @return [std::string] The bracketed, comma-separated list.
  */
 static std::string fmtVec( const std::vector<double>& w ) {
     std::string s = "[";
@@ -50,6 +54,8 @@ static std::string fmtVec( const std::vector<double>& w ) {
 
 /**
  * @brief Renders a plan's actions in the textual form the expected sequences use.
+ * @param[in] p [const StepPlan&] Plan to render.
+  * @return [std::string] The rendered action sequence.
  */
 static std::string describe( const StepPlan& p ) {
     std::ostringstream os;
@@ -76,7 +82,6 @@ static std::string describe( const StepPlan& p ) {
 
 /**
  * @brief Dispatch target recording the verb call order in the same text as describe().
- * @par Implementation
  * The member templates mirror the dispatcher's step verbs, so a plan's dispatch order can be
  * compared with its expected legacy sequence directly.
  */
@@ -112,6 +117,8 @@ struct FakeDispatch {
 
 /**
  * @brief Dispatches a generated plan through the runtime-index bridge and returns the recorded trace.
+ * @param[in] plan [const StepPlan&] Plan to dispatch.
+  * @return [std::string] The trace recorded by the dispatch target.
  */
 static std::string dispatchTrace( const StepPlan& plan ) {
     FakeDispatch target;
@@ -121,6 +128,7 @@ static std::string dispatchTrace( const StepPlan& plan ) {
 
 /**
  * @brief Classical fourth-order Runge-Kutta as a fixed-step scheme.
+  * @return [SchemeSpec] The RK4 scheme.
  */
 static SchemeSpec rk4Spec() {
     SchemeSpec s;
@@ -135,6 +143,7 @@ static SchemeSpec rk4Spec() {
 
 /**
  * @brief Heun's second-order method as a fixed-step scheme.
+  * @return [SchemeSpec] The Heun scheme.
  */
 static SchemeSpec heun2Spec() {
     SchemeSpec s;
@@ -149,6 +158,7 @@ static SchemeSpec heun2Spec() {
 
 /**
  * @brief A single-stage first-order scheme, the narrowest plan shape.
+  * @return [SchemeSpec] The single-stage scheme.
  */
 static SchemeSpec newtonSpec() {
     SchemeSpec s;
@@ -163,6 +173,7 @@ static SchemeSpec newtonSpec() {
 
 /**
  * @brief Cash-Karp 5(4) as an adaptive scheme whose pair needs no extra stage.
+  * @return [SchemeSpec] The Cash-Karp scheme.
  */
 static SchemeSpec cashKarpSpec() {
     SchemeSpec s;
@@ -184,6 +195,7 @@ static SchemeSpec cashKarpSpec() {
 
 /**
  * @brief Dormand-Prince 5(4) as an adaptive scheme that reuses the last stage as the error estimate.
+  * @return [SchemeSpec] The Dormand-Prince scheme.
  */
 static SchemeSpec dp45Spec() {
     SchemeSpec s;
@@ -209,6 +221,7 @@ static SchemeSpec dp45Spec() {
 
 /**
  * @brief Bogacki-Shampine 3(2) as an adaptive scheme with an extra stage.
+  * @return [SchemeSpec] The Bogacki-Shampine scheme.
  */
 static SchemeSpec bogackiSpec() {
     SchemeSpec s;
@@ -226,6 +239,9 @@ static SchemeSpec bogackiSpec() {
 
 /**
  * @brief Builds the expected `CalculateK`/`IntermediateSum` run up to the given stage.
+ * @param[in] s [const SchemeSpec&] Scheme specification.
+ * @param[in] up_to [int] Highest stage included.
+  * @return [std::string] The expected action sequence up to stage @p up_to.
  */
 static std::string prefix( const SchemeSpec& s, int up_to ) {
     const RKTableau& t = s.tableau;
@@ -314,7 +330,6 @@ static void testAdaptiveExtraStage() {
 
 /**
  * @brief Pins the stage-count bound: the widest scheme fits, one stage past it throws.
- * @par Implementation
  * NSRK78 is the widest real scheme at 13 stages, so it doubles as the bound's fixture.
  */
 static void testStageBound() {
@@ -365,6 +380,7 @@ static void testStageBound() {
 
 /**
  * @brief Runs every plan case and returns non-zero on any failed check.
+  * @return [int] 0 when every check passed, 1 otherwise.
  */
 int main() {
     std::printf( "PHOENIX integrator plan test\n" );

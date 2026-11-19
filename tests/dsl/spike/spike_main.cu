@@ -82,7 +82,11 @@ struct SizeBuffers {
     int grid = 0;
 };
 
-/** @brief Prints @p what with the CUDA error text, then exits, when @p r fails. */
+/**
+ * @brief Prints @p what with the CUDA error text, then exits, when @p r fails.
+ * @param[in] r [cudaError_t] Result of the CUDA runtime call.
+ * @param[in] what [const char*] Description of the expectation or call, reported on failure.
+ */
 static void check( cudaError_t r, const char* what ) {
     if ( r != cudaSuccess ) {
         std::fprintf( stderr, "%s: %s\n", what, cudaGetErrorString( r ) );
@@ -90,7 +94,11 @@ static void check( cudaError_t r, const char* what ) {
     }
 }
 
-/** @brief Reads a whole file as text, or returns empty when it is missing. */
+/**
+ * @brief Reads a whole file as text, or returns empty when it is missing.
+ * @param[in] path [const std::string&] File to read.
+  * @return [std::string] File contents, or an empty string when the file cannot be opened.
+ */
 static std::string readFile( const std::string& path ) {
     std::ifstream f( path, std::ios::binary );
     if ( !f ) return {};
@@ -99,7 +107,11 @@ static std::string readFile( const std::string& path ) {
     return ss.str();
 }
 
-/** @brief Reads a generated source file, exiting when it cannot be read. */
+/**
+ * @brief Reads a generated source file, exiting when it cannot be read.
+ * @param[in] name [const std::string&] Generated source file name.
+  * @return [std::string] The generated source text.
+ */
 static std::string readGenerated( const std::string& name ) {
     std::string path = std::string( SPIKE_GEN_CU_DIR ) + "/" + name;
     std::string src = readFile( path );
@@ -110,7 +122,11 @@ static std::string readGenerated( const std::string& name ) {
     return src;
 }
 
-/** @brief Fills @p count complex values from a fixed seed on [-1, 1]. */
+/**
+ * @brief Fills @p count complex values from a fixed seed on [-1, 1].
+ * @param[out] data [C2*] Receives the values.
+ * @param[in] count [size_t] Number of values.
+ */
 static void genInput( C2* data, size_t count ) {
     std::srand( 1234 );
     for ( size_t k = 0; k < count; ++k ) {
@@ -119,12 +135,24 @@ static void genInput( C2* data, size_t count ) {
     }
 }
 
-/** @brief Padded flat index of the interior cell at (@p r, @p c). */
+/**
+ * @brief Padded flat index of the interior cell at (@p r, @p c).
+ * @param[in] n [int] Interior edge length in cells.
+ * @param[in] r [int] Interior row.
+ * @param[in] c [int] Interior column.
+  * @return [size_t] Flat index into the padded array.
+ */
 static size_t interiorIndex( int n, int r, int c ) {
     return size_t( n + 2 ) * ( r + 1 ) + 1 + c;
 }
 
-/** @brief Maximum relative difference over the interior between two outputs. */
+/**
+ * @brief Maximum relative difference over the interior between two outputs.
+ * @param[in] a [const C2*] First output.
+ * @param[in] b [const C2*] Second output.
+ * @param[in] n [int] Interior edge length in cells.
+  * @return [double] Largest relative difference over the interior cells.
+ */
 static double maxRelDiff( const C2* a, const C2* b, int n ) {
     double m = 0.0;
     for ( int r = 0; r < n; ++r ) {
@@ -139,7 +167,12 @@ static double maxRelDiff( const C2* a, const C2* b, int n ) {
     return m;
 }
 
-/** @brief Fills the launch arguments for one size's buffers. */
+/**
+ * @brief Fills the launch arguments for one size's buffers.
+ * @param[out] a [KernelArgs&] Receives the launch arguments.
+ * @param[in] b [const SizeBuffers&] Buffers of one size.
+ * @param[in] graph_dummy [bool] True to bind placeholder buffers for graph capture.
+ */
 static void fillArgs( KernelArgs& a, const SizeBuffers& b, bool graph_dummy ) {
     (void)graph_dummy;
     a.in     = { b.in, b.padded };
@@ -153,7 +186,13 @@ static void fillArgs( KernelArgs& a, const SizeBuffers& b, bool graph_dummy ) {
     std::memcpy( a.phys, kSpikeParams, sizeof( float ) * kSpikeParamCount );
 }
 
-/** @brief Launches a JIT variant directly into @p out. */
+/**
+ * @brief Launches a JIT variant directly into @p out.
+ * @param[in] v [const Variant&] JIT variant to launch.
+ * @param[in] b [const SizeBuffers&] Buffers of the size under test.
+ * @param[out] out [C2*] Output buffer.
+ * @param[in,out] stream [void*] CUDA stream to launch on.
+ */
 static void launchJit( const Variant& v, const SizeBuffers& b, C2* out, void* stream ) {
     KernelArgs a;
     fillArgs( a, b, false );
@@ -161,12 +200,24 @@ static void launchJit( const Variant& v, const SizeBuffers& b, C2* out, void* st
     v.module->launch( v.fn, dim3( b.grid ), dim3( kBlock ), a.get(), static_cast<CUstream>( stream ) );
 }
 
-/** @brief Launches the AOT reference into @p out. */
+/**
+ * @brief Launches the AOT reference into @p out.
+ * @param[in] cfg [const PHOENIX::DSL::Spike::AotConfig&] Geometry and physical constants.
+ * @param[in] b [const SizeBuffers&] Buffers of the size under test.
+ * @param[out] out [C2*] Output buffer.
+ * @param[in,out] stream [void*] CUDA stream to launch on.
+ */
 static void launchAot( const PHOENIX::DSL::Spike::AotConfig& cfg, const SizeBuffers& b, C2* out, void* stream ) {
     PHOENIX::DSL::Spike::launchAotReference( cfg, b.in, out, stream );
 }
 
-/** @brief Captures one launch into a graph and checks that replay matches a direct launch. */
+/**
+ * @brief Captures one launch into a graph and checks that replay matches a direct launch.
+ * @param[in] v [const Variant&] JIT variant to capture.
+ * @param[in] b [const SizeBuffers&] Buffers of the size under test.
+ * @param[in] stream [cudaStream_t] Stream the capture runs on.
+  * @return [bool] True when the graph replay matches the direct launch.
+ */
 static bool graphCaptureOk( const Variant& v, const SizeBuffers& b, cudaStream_t stream ) {
     C2* ref = b.out_graph;
     launchJit( v, b, ref, stream );
@@ -198,7 +249,14 @@ static bool graphCaptureOk( const Variant& v, const SizeBuffers& b, cudaStream_t
     return ok;
 }
 
-/** @brief Median of @p reps launches in microseconds, after @p warmup discarded ones. */
+/**
+ * @brief Median of @p reps launches in microseconds, after @p warmup discarded ones.
+ * @param[in] step [const std::function<void()>&] Callable that issues one launch.
+ * @param[in] warmup [int] Launches discarded before timing.
+ * @param[in] reps [int] Timed launches.
+ * @param[in] stream [cudaStream_t] Stream synchronised after each launch.
+  * @return [double] Median launch time in microseconds.
+ */
 static double medianUs( const std::function<void()>& step, int warmup, int reps, cudaStream_t stream ) {
     for ( int i = 0; i < warmup; ++i ) step();
     check( cudaStreamSynchronize( stream ), "sync warmup" );
@@ -226,7 +284,12 @@ static double medianUs( const std::function<void()>& step, int warmup, int reps,
 
 static int runSpike( int argc, char** argv );
 
-/** @brief Runs the spike, turning an exception into an exit code. */
+/**
+ * @brief Runs the spike, turning an exception into an exit code.
+ * @param[in] argc [int] Number of command-line tokens, including the program name.
+ * @param[in,out] argv [char**] Command-line tokens; argv[0] is the program name.
+  * @return [int] The exit code of the spike run, or 1 when it threw.
+ */
 int main( int argc, char** argv ) {
     setvbuf( stdout, nullptr, _IONBF, 0 );
     try {
@@ -239,10 +302,12 @@ int main( int argc, char** argv ) {
 
 /**
  * @brief Compiles the JIT variants and measures them against the AOT reference.
- * @par Implementation
  * The embedded production kernel runs last: a Debug/MSVC -O0 build miscompiles its
  * by-value KernelArguments field reads and can scribble into neighbouring buffers,
  * so the JIT outputs are pulled to the host first.
+ * @param[in] argc [int] Number of command-line tokens, including the program name.
+ * @param[in,out] argv [char**] Command-line tokens; argv[0] is the program name.
+  * @return [int] Always 0 once the run completes; agreement is printed, not gated.
  */
 static int runSpike( int argc, char** argv ) {
     std::vector<int> sizes = { 256, 1024 };

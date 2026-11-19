@@ -27,6 +27,7 @@ static int g_checks = 0;
 
 /**
  * @brief Returns the scratch directory the container cases write into.
+  * @return [std::filesystem::path] Path of the scratch directory.
  */
 static std::filesystem::path testDir() {
     const auto dir = std::filesystem::temp_directory_path() / "phoenix_project_test";
@@ -36,6 +37,7 @@ static std::filesystem::path testDir() {
 
 /**
  * @brief Builds 12 complex samples with a recognisable ramp.
+  * @return [std::vector<Type::complex>] The 12 samples.
  */
 static std::vector<Type::complex> sampleComplex() {
     std::vector<Type::complex> v( 12 );
@@ -45,6 +47,7 @@ static std::vector<Type::complex> sampleComplex() {
 
 /**
  * @brief Builds 12 real samples with a recognisable ramp.
+  * @return [std::vector<Type::real>] The 12 samples.
  */
 static std::vector<Type::real> sampleReal() {
     std::vector<Type::real> v( 12 );
@@ -54,6 +57,8 @@ static std::vector<Type::real> sampleReal() {
 
 /**
  * @brief Fills a save record with the run configuration every profile shares.
+ * @param[in] profile [PhoenixProfile] Project profile the record is filled for.
+  * @return [PhoenixSaveData] The populated save record.
  */
 static PhoenixSaveData baseSave( PhoenixProfile profile ) {
     PhoenixSaveData d;
@@ -80,6 +85,9 @@ static PhoenixSaveData baseSave( PhoenixProfile profile ) {
 
 /**
  * @brief Compares two complex vectors element-wise.
+ * @param[in] a [const std::vector<Type::complex>&] First vector.
+ * @param[in] b [const std::vector<Type::complex>&] Second vector.
+  * @return [bool] True when the sizes match and every element is equal.
  */
 static bool equalComplex( const std::vector<Type::complex>& a, const std::vector<Type::complex>& b ) {
     if ( a.size() != b.size() ) return false;
@@ -90,6 +98,9 @@ static bool equalComplex( const std::vector<Type::complex>& a, const std::vector
 
 /**
  * @brief Compares two real vectors element-wise.
+ * @param[in] a [const std::vector<Type::real>&] First vector.
+ * @param[in] b [const std::vector<Type::real>&] Second vector.
+  * @return [bool] True when the sizes match and every element is equal.
  */
 static bool equalReal( const std::vector<Type::real>& a, const std::vector<Type::real>& b ) {
     if ( a.size() != b.size() ) return false;
@@ -177,7 +188,6 @@ static void testConfigOnlyHonesty() {
 
 /**
  * @brief Pins that the embedded system definition round-trips and its hash matches the text.
- * @par Implementation
  * The FNV-1a expectations are shared with the Python client's hash_system(); changing one side
  * without the other breaks project compatibility.
  */
@@ -232,6 +242,7 @@ static void testReadConfigRunstringAndManifest() {
 
 /**
  * @brief Runs every project-container case and returns non-zero on any failed check.
+  * @return [int] 0 when every check passed, 1 otherwise.
  */
 int main() {
     testRoundTrip();

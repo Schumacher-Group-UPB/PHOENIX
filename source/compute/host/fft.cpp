@@ -20,7 +20,7 @@ namespace {
  * Plans are built with FFTW_ESTIMATE because they are always executed with
  * new-array execute on freshly allocated buffers; measuring plans against these
  * placeholder arrays would buy nothing.
- * @tparam T TODO
+ * @tparam T Real scalar type (`float` or `double`).
  */
 template <typename T>
 struct FftwApi;
@@ -31,44 +31,44 @@ struct FftwApi;
 template <>
 struct FftwApi<float> {
     /**
-     * @brief TODO
+     * @brief FFTW plan handle type of this precision.
      */
     using PlanT = fftwf_plan;
     /**
-     * @brief TODO
-     * @param[in] n [int] TODO
-     * @param[in,out] in [void*] TODO
-     * @param[in,out] out [void*] TODO
-     * @param[in] sign [int] TODO
-     * @return [PlanT] TODO
+     * @brief Creates a 1D complex plan with `FFTW_ESTIMATE`.
+     * @param[in] n [int] Number of complex samples.
+     * @param[in,out] in [void*] Input array.
+     * @param[in,out] out [void*] Output array.
+     * @param[in] sign [int] FFTW sign constant (`FFTW_FORWARD` or `FFTW_BACKWARD`).
+     * @return [PlanT] Created plan, or null when FFTW cannot plan.
      */
     static PlanT plan_1d( int n, void* in, void* out, int sign ) {
         return fftwf_plan_dft_1d( n, static_cast<fftwf_complex*>( in ), static_cast<fftwf_complex*>( out ), sign, FFTW_ESTIMATE );
     }
     /**
-     * @brief TODO
-     * @param[in] n0 [int] TODO
-     * @param[in] n1 [int] TODO
-     * @param[in,out] in [void*] TODO
-     * @param[in,out] out [void*] TODO
-     * @param[in] sign [int] TODO
-     * @return [PlanT] TODO
+     * @brief Creates a 2D complex plan with `FFTW_ESTIMATE`.
+     * @param[in] n0 [int] Extent of the slow (row) dimension.
+     * @param[in] n1 [int] Extent of the fast (column) dimension.
+     * @param[in,out] in [void*] Input array.
+     * @param[in,out] out [void*] Output array.
+     * @param[in] sign [int] FFTW sign constant (`FFTW_FORWARD` or `FFTW_BACKWARD`).
+     * @return [PlanT] Created plan, or null when FFTW cannot plan.
      */
     static PlanT plan_2d( int n0, int n1, void* in, void* out, int sign ) {
         return fftwf_plan_dft_2d( n0, n1, static_cast<fftwf_complex*>( in ), static_cast<fftwf_complex*>( out ), sign, FFTW_ESTIMATE );
     }
     /**
-     * @brief TODO
-     * @param[in] p [PlanT] TODO
-     * @param[in,out] in [void*] TODO
-     * @param[in,out] out [void*] TODO
+     * @brief Runs `p` on new input and output arrays.
+     * @param[in] p [PlanT] Plan handle.
+     * @param[in,out] in [void*] Input array.
+     * @param[in,out] out [void*] Output array.
      */
     static void execute( PlanT p, void* in, void* out ) {
         fftwf_execute_dft( p, static_cast<fftwf_complex*>( in ), static_cast<fftwf_complex*>( out ) );
     }
     /**
-     * @brief TODO
-     * @param[in] p [PlanT] TODO
+     * @brief Destroys `p`.
+     * @param[in] p [PlanT] Plan handle.
      */
     static void destroy( PlanT p ) { fftwf_destroy_plan( p ); }
 };
@@ -79,52 +79,52 @@ struct FftwApi<float> {
 template <>
 struct FftwApi<double> {
     /**
-     * @brief TODO
+     * @brief FFTW plan handle type of this precision.
      */
     using PlanT = fftw_plan;
     /**
-     * @brief TODO
-     * @param[in] n [int] TODO
-     * @param[in,out] in [void*] TODO
-     * @param[in,out] out [void*] TODO
-     * @param[in] sign [int] TODO
-     * @return [PlanT] TODO
+     * @brief Creates a 1D complex plan with `FFTW_ESTIMATE`.
+     * @param[in] n [int] Number of complex samples.
+     * @param[in,out] in [void*] Input array.
+     * @param[in,out] out [void*] Output array.
+     * @param[in] sign [int] FFTW sign constant (`FFTW_FORWARD` or `FFTW_BACKWARD`).
+     * @return [PlanT] Created plan, or null when FFTW cannot plan.
      */
     static PlanT plan_1d( int n, void* in, void* out, int sign ) {
         return fftw_plan_dft_1d( n, static_cast<fftw_complex*>( in ), static_cast<fftw_complex*>( out ), sign, FFTW_ESTIMATE );
     }
     /**
-     * @brief TODO
-     * @param[in] n0 [int] TODO
-     * @param[in] n1 [int] TODO
-     * @param[in,out] in [void*] TODO
-     * @param[in,out] out [void*] TODO
-     * @param[in] sign [int] TODO
-     * @return [PlanT] TODO
+     * @brief Creates a 2D complex plan with `FFTW_ESTIMATE`.
+     * @param[in] n0 [int] Extent of the slow (row) dimension.
+     * @param[in] n1 [int] Extent of the fast (column) dimension.
+     * @param[in,out] in [void*] Input array.
+     * @param[in,out] out [void*] Output array.
+     * @param[in] sign [int] FFTW sign constant (`FFTW_FORWARD` or `FFTW_BACKWARD`).
+     * @return [PlanT] Created plan, or null when FFTW cannot plan.
      */
     static PlanT plan_2d( int n0, int n1, void* in, void* out, int sign ) {
         return fftw_plan_dft_2d( n0, n1, static_cast<fftw_complex*>( in ), static_cast<fftw_complex*>( out ), sign, FFTW_ESTIMATE );
     }
     /**
-     * @brief TODO
-     * @param[in] p [PlanT] TODO
-     * @param[in,out] in [void*] TODO
-     * @param[in,out] out [void*] TODO
+     * @brief Runs `p` on new input and output arrays.
+     * @param[in] p [PlanT] Plan handle.
+     * @param[in,out] in [void*] Input array.
+     * @param[in,out] out [void*] Output array.
      */
     static void execute( PlanT p, void* in, void* out ) {
         fftw_execute_dft( p, static_cast<fftw_complex*>( in ), static_cast<fftw_complex*>( out ) );
     }
     /**
-     * @brief TODO
-     * @param[in] p [PlanT] TODO
+     * @brief Destroys `p`.
+     * @param[in] p [PlanT] Plan handle.
      */
     static void destroy( PlanT p ) { fftw_destroy_plan( p ); }
 };
 
 /**
  * @brief Maps a transform direction onto FFTW's sign convention.
- * @param[in] dir [Direction] TODO
- * @return [int] TODO
+ * @param[in] dir [Direction] Transform direction.
+ * @return [int] `FFTW_BACKWARD` for inverse, `FFTW_FORWARD` otherwise.
  */
 int toSign( Direction dir ) {
     return dir == Direction::inverse ? FFTW_BACKWARD : FFTW_FORWARD;
@@ -134,11 +134,11 @@ int toSign( Direction dir ) {
  * @brief Cache key of a 1-D plan: length and direction.
  */
 struct Key1d {
-    int       n; ///< TODO
-    Direction dir; ///< TODO
+    int       n; ///< Transform length in samples.
+    Direction dir; ///< Transform direction.
     /**
-     * @brief TODO
-     * @return [bool] TODO
+     * @brief Member-wise equality.
+     * @return [bool] `true` when all members compare equal.
      */
     bool operator==( const Key1d& ) const = default;
 };
@@ -147,11 +147,11 @@ struct Key1d {
  * @brief Cache key of a 2-D plan: both extents and direction.
  */
 struct Key2d {
-    int       n0, n1; ///< TODO
-    Direction dir; ///< TODO
+    int       n0, n1; ///< Extents of the slow and fast dimensions.
+    Direction dir; ///< Transform direction.
     /**
-     * @brief TODO
-     * @return [bool] TODO
+     * @brief Member-wise equality.
+     * @return [bool] `true` when all members compare equal.
      */
     bool operator==( const Key2d& ) const = default;
 };
@@ -167,8 +167,8 @@ Plan::Plan( Plan&& other ) noexcept
 
 /**
  * @brief Destroys any held plan, then takes over `other`'s.
- * @param[in] other [Plan&&] TODO
- * @return [Plan& Plan::] TODO
+ * @param[in] other [Plan&&] Plan whose FFTW plan and function pointers are taken.
+ * @return [Plan& Plan::] `*this`.
  */
 Plan& Plan::operator=( Plan&& other ) noexcept {
     if ( this != &other ) {
@@ -229,10 +229,10 @@ template <typename T>
  * One function-local cache per precision, guarded by its own mutex. The plan is
  * planned against `data` but re-executed through new-array execute, so later
  * calls may pass any buffer of the same length.
- * @tparam T TODO
- * @param[in,out] data [std::complex<T>*] TODO
- * @param[in] n [int] TODO
- * @param[in] dir [Direction] TODO
+ * @tparam T Real scalar type (`float` or `double`).
+ * @param[in,out] data [std::complex<T>*] Buffer transformed in place.
+ * @param[in] n [int] Number of complex samples.
+ * @param[in] dir [Direction] Transform direction.
  */
 void transform_1d_impl( std::complex<T>* data, int n, Direction dir ) {
     static std::mutex                                      mtx;
@@ -266,12 +266,12 @@ template <typename T>
  * @brief 2-D transform through a cached plan for (n0, n1, dir).
  * Same cache shape as the 1-D path, one per precision. `in == out` is legal
  * because FFTW's new-array execute supports in-place application.
- * @tparam T TODO
- * @param[in,out] in [std::complex<T>*] TODO
- * @param[in,out] out [std::complex<T>*] TODO
- * @param[in] n0 [int] TODO
- * @param[in] n1 [int] TODO
- * @param[in] dir [Direction] TODO
+ * @tparam T Real scalar type (`float` or `double`).
+ * @param[in,out] in [std::complex<T>*] Input buffer; used for planning and execution.
+ * @param[in,out] out [std::complex<T>*] Output buffer; may equal `in`.
+ * @param[in] n0 [int] Extent of the slow (row) dimension.
+ * @param[in] n1 [int] Extent of the fast (column) dimension.
+ * @param[in] dir [Direction] Transform direction.
  */
 void transform_2d_impl( std::complex<T>* in, std::complex<T>* out, int n0, int n1, Direction dir ) {
     static std::mutex                                      mtx;

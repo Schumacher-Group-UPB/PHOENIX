@@ -33,10 +33,10 @@ struct PhiloxKey {
 
 /**
  * @brief 64-bit multiply-high: returns the low 32 bits, writes the high 32 bits.
- * @param[in] a [Type::uint32] TODO
- * @param[in] b [Type::uint32] TODO
- * @param[in,out] hi [Type::uint32*] TODO
- * @return [Type::uint32] TODO
+ * @param[in] a [Type::uint32] First factor.
+ * @param[in] b [Type::uint32] Second factor.
+ * @param[in,out] hi [Type::uint32*] Receives the high 32 bits of `a * b`.
+ * @return [Type::uint32] Low 32 bits of `a * b`.
  */
 PHOENIX_HOST_DEVICE PHOENIX_INLINE Type::uint32 philox_mulhilo( Type::uint32 a, Type::uint32 b, Type::uint32* hi ) {
     const unsigned long long result = (unsigned long long)a * (unsigned long long)b;
@@ -46,9 +46,9 @@ PHOENIX_HOST_DEVICE PHOENIX_INLINE Type::uint32 philox_mulhilo( Type::uint32 a, 
 
 /**
  * @brief 10-round Philox4x32 permutation.
- * @param[in] ctr [PhiloxCounter] TODO
- * @param[in] key [PhiloxKey] TODO
- * @return [PhiloxCounter] TODO
+ * @param[in] ctr [PhiloxCounter] Counter block to permute.
+ * @param[in] key [PhiloxKey] Key; its words are advanced by the Weyl increments each round on a local copy.
+ * @return [PhiloxCounter] Permuted counter, i.e. four 32-bit random words.
  * @note Random123 reference layout: the high word of each 64-bit product is XORed into the
  * other pair, with no separate swap step.
  */
@@ -66,8 +66,8 @@ PHOENIX_HOST_DEVICE PHOENIX_INLINE PhiloxCounter philox4x32_10( PhiloxCounter ct
 
 /**
  * @brief Maps a uint32 word to a uniform in (0, 1] with 24 bits of mantissa.
- * @param[in] word [Type::uint32] TODO
- * @return [Type::real] TODO
+ * @param[in] word [Type::uint32] Random 32-bit word; its top 24 bits are used.
+ * @return [Type::real] Uniform value in `(0, 1]`.
  * @note The same mapping runs in every backend and precision, so the stream is reproducible.
  */
 PHOENIX_HOST_DEVICE PHOENIX_INLINE Type::real uniform_unit( Type::uint32 word ) {
@@ -75,9 +75,9 @@ PHOENIX_HOST_DEVICE PHOENIX_INLINE Type::real uniform_unit( Type::uint32 word ) 
 }
 
 /**
- * @brief Map a uint32 word to a uniform in (-1, 1).
- * @param[in] word [Type::uint32] TODO
- * @return [Type::real] TODO
+ * @brief Map a uint32 word to a uniform in (-1, 1].
+ * @param[in] word [Type::uint32] Random 32-bit word.
+ * @return [Type::real] Uniform value in `(-1, 1]`.
  */
 PHOENIX_HOST_DEVICE PHOENIX_INLINE Type::real uniform_signed( Type::uint32 word ) {
     return Type::real( 2.0 ) * uniform_unit( word ) - Type::real( 1.0 );
@@ -85,10 +85,10 @@ PHOENIX_HOST_DEVICE PHOENIX_INLINE Type::real uniform_signed( Type::uint32 word 
 
 /**
  * @brief Box-Muller: two independent standard normals from two uniforms in (0, 1].
- * @param[in] u1 [Type::real] TODO
- * @param[in] u2 [Type::real] TODO
- * @param[in,out] z0 [Type::real&] TODO
- * @param[in,out] z1 [Type::real&] TODO
+ * @param[in] u1 [Type::real] Uniform in `(0, 1]`; must be non-zero for the logarithm.
+ * @param[in] u2 [Type::real] Uniform in `(0, 1]`, the angle fraction.
+ * @param[in,out] z0 [Type::real&] Receives the first standard normal.
+ * @param[in,out] z1 [Type::real&] Receives the second standard normal.
  */
 PHOENIX_HOST_DEVICE PHOENIX_INLINE void gaussian_pair( Type::real u1, Type::real u2, Type::real& z0, Type::real& z1 ) {
     const Type::real r = std::sqrt( Type::real( -2.0 ) * std::log( u1 ) );
@@ -99,8 +99,8 @@ PHOENIX_HOST_DEVICE PHOENIX_INLINE void gaussian_pair( Type::real u1, Type::real
 
 /**
  * @brief Radius in pixels of the 1-D Gaussian kernel: max(1, ceil(3*sigma)).
- * @param[in] sigma [Type::real] TODO
- * @return [int] TODO
+ * @param[in] sigma [Type::real] Gaussian width in pixels.
+ * @return [int] Kernel half-width in pixels, at least 1.
  */
 PHOENIX_HOST_DEVICE PHOENIX_INLINE int gaussianKernelRadius( Type::real sigma ) {
     return std::max( 1, (int)std::ceil( Type::real( 3.0 ) * sigma ) );
@@ -108,9 +108,9 @@ PHOENIX_HOST_DEVICE PHOENIX_INLINE int gaussianKernelRadius( Type::real sigma ) 
 
 /**
  * @brief Unnormalized 1-D Gaussian kernel weight at offset @p k, with @p sigma in pixels.
- * @param[in] sigma [Type::real] TODO
- * @param[in] k [int] TODO
- * @return [Type::real] TODO
+ * @param[in] sigma [Type::real] Gaussian width in pixels.
+ * @param[in] k [int] Integer pixel offset from the kernel centre.
+ * @return [Type::real] `exp(-k^2 / (2 sigma^2))`.
  * @note The host RNG, the device convolution kernels and the analytic gain share this formula,
  * so every correlated-noise path matches.
  */
@@ -120,8 +120,8 @@ PHOENIX_HOST_DEVICE PHOENIX_INLINE Type::real gaussianKernelWeight( Type::real s
 
 /**
  * @brief Analytic RMS gain of the normalized separable kernel, per channel.
- * @param[in] sigma [Type::real] TODO
- * @return [Type::real] TODO
+ * @param[in] sigma [Type::real] Gaussian width in pixels.
+ * @return [Type::real] RMS gain factor, `sqrt(sum w^2) / sum w` over the kernel.
  * @note Convolving a unit-variance white field multiplies its RMS by this factor, which is how
  * correlated noise is scaled back without a per-realization reduction.
  */

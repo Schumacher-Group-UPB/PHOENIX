@@ -26,16 +26,16 @@ enum class DisplayMode { Abs2 = 0, Abs, Real, Imag, Phase };
 
 /**
  * @brief Whether @p m displays the complex phase (locks the colormap to [-pi, pi]).
- * @param[in] m [DisplayMode] TODO
- * @return [bool] TODO
+ * @param[in] m [DisplayMode] Display mode to test.
+ * @return [bool] True for DisplayMode::Phase.
  */
 inline bool isPhase( DisplayMode m ) { return m == DisplayMode::Phase; }
 
 /**
  * @brief Reduce a complex value to the scalar selected by the display mode.
- * @param[in] z [const Type::complex&] TODO
- * @param[in] mode [DisplayMode] TODO
- * @return [double] TODO
+ * @param[in] z [const Type::complex&] Complex value.
+ * @param[in] mode [DisplayMode] Component to extract.
+ * @return [double] The selected scalar, in double precision.
  */
 inline double complexComponent( const Type::complex& z, DisplayMode mode ) {
     switch ( mode ) {
@@ -49,10 +49,10 @@ inline double complexComponent( const Type::complex& z, DisplayMode mode ) {
 
 /**
  * @brief Optional log10 display transform (never applied to phase values).
- * @param[in] raw [double] TODO
- * @param[in] log_scale [bool] TODO
- * @param[in] is_phase [bool] TODO
- * @return [double] TODO
+ * @param[in] raw [double] Raw component value.
+ * @param[in] log_scale [bool] True to take log10 of the value, floored at 1e-30.
+ * @param[in] is_phase [bool] True for phase data, which is passed through unchanged.
+ * @return [double] Value to display.
  */
 inline double displayValue( double raw, bool log_scale, bool is_phase ) {
     if ( log_scale && !is_phase )
@@ -64,12 +64,12 @@ inline double displayValue( double raw, bool log_scale, bool is_phase ) {
  * @brief FFT-shift index remapping: moves DC from the corners to the centre.
  *
  * Maps display pixel (r,c) back to the source layout ((r+H/2)%H, (c+W/2)%W).
- * @param[in] r [int] TODO
- * @param[in] c [int] TODO
- * @param[in] W [int] TODO
- * @param[in] H [int] TODO
- * @param[in] enabled [bool] TODO
- * @return [int] TODO
+ * @param[in] r [int] Display row.
+ * @param[in] c [int] Display column.
+ * @param[in] W [int] Grid width in cells.
+ * @param[in] H [int] Grid height in cells.
+ * @param[in] enabled [bool] True to apply the shift; otherwise the index is unchanged.
+ * @return [int] Linear row-major source index.
  */
 inline int fftShiftIndex( int r, int c, int W, int H, bool enabled ) {
     if ( enabled ) {
@@ -82,10 +82,10 @@ inline int fftShiftIndex( int r, int c, int W, int H, bool enabled ) {
 /**
  * @brief Single-axis FFT-shift: shift one display index back to source layout.
  * (0,0) top-left is the DC corner in the unshifted layout.
- * @param[in] i [int] TODO
- * @param[in] size [int] TODO
- * @param[in] enabled [bool] TODO
- * @return [int] TODO
+ * @param[in] i [int] Display index along the axis.
+ * @param[in] size [int] Axis length in cells.
+ * @param[in] enabled [bool] True to apply the shift; otherwise the index is unchanged.
+ * @return [int] Source index along the axis.
  */
 inline int fftShiftCoord( int i, int size, bool enabled ) {
     return enabled ? ( i + size / 2 ) % size : i;
@@ -108,11 +108,11 @@ struct RangeOptions {
 template <typename Accessor>
 /**
  * @brief Computes the (vmin, vmax) colormap range over @p n values from @p value.
- * @tparam Accessor TODO
- * @param[in] n [size_t] TODO
+ * @tparam Accessor Callable type returning the display-transformed value for an index.
+ * @param[in] n [size_t] Number of values.
  * @param[in] value [Accessor&&] `double(size_t i)`, already display-transformed.
- * @param[in] opt [const RangeOptions&] TODO
- * @return [std::pair<double, double>] TODO
+ * @param[in] opt [const RangeOptions&] Phase, manual range and log-scale settings.
+ * @return [std::pair<double, double>] The (vmin, vmax) range.
  */
 inline std::pair<double, double> computeValueRange( size_t n, Accessor&& value, const RangeOptions& opt ) {
     if ( opt.is_phase )

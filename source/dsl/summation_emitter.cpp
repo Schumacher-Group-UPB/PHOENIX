@@ -20,8 +20,8 @@ namespace {
 
 /**
  * @brief Projects declared types onto their real counterparts: complexX becomes floatX.
- * @param[in] types [const std::vector<VectorType>&] TODO
- * @return [std::vector<VectorType>] TODO
+ * @param[in] types [const std::vector<VectorType>&] Declared types.
+ * @return [std::vector<VectorType>] Same list with complex types replaced by their real counterparts.
  * @note Keeps scalar and buffer precision resolution identical under any ceiling, which
  *       the prelude's T-mixing operations require.
  */
@@ -43,8 +43,8 @@ std::vector<VectorType> realTypesOf( const std::vector<VectorType>& types ) {
  * The `lf` suffix is Slang's double literal syntax, not C. Slang treats an unsuffixed
  * floating literal as `float`, so `1.0/6.0` would round to fp32 before the bake cast and
  * quietly lose the fp64 tableau.
- * @param[in] w [double] TODO
- * @return [std::string] TODO
+ * @param[in] w [double] Weight value.
+ * @return [std::string] Literal with 17 significant digits and an `lf` suffix.
  */
 std::string weightLiteral( double w ) {
     std::ostringstream os;
@@ -63,9 +63,9 @@ std::string weightLiteral( double w ) {
  * positional — it always multiplies stage n — so callers select a later stage by padding
  * with leading zeros, and skipping the zeros here makes that free. With no weight the
  * result is the exact zero `k[i] - k[i]`.
- * @param[in] weights [const std::vector<double>&] TODO
+ * @param[in] weights [const std::vector<double>&] Butcher weights; weight n multiplies stage n.
  * @param[in] wprefix [const std::string&] Binding prefix of the weights ("w", or "phx_w" when hoisted).
- * @return [std::string] TODO
+ * @return [std::string] Slang expression for the weighted sum of the K stages.
  */
 std::string sumTerms( const std::vector<double>& weights, const std::string& wprefix ) {
     std::vector<std::string> terms;
@@ -81,11 +81,11 @@ std::string sumTerms( const std::vector<double>& weights, const std::string& wpr
 
 /**
  * @brief Emits the mode's `dt * res` update line.
- * @param[in] complex_dt [bool] TODO
- * @param[in] lhs [const std::string&] TODO
- * @param[in] rhs [const std::string&] TODO
- * @param[in] dt_name [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] complex_dt [bool] When true the increment is applied as -i·dt through cmi_conjugate.
+ * @param[in] lhs [const std::string&] Assigned expression.
+ * @param[in] rhs [const std::string&] Base the increment is added to.
+ * @param[in] dt_name [const std::string&] Name of the time-step binding.
+ * @return [std::string] Slang statement ending in a newline.
  */
 std::string dtUpdate( bool complex_dt, const std::string& lhs, const std::string& rhs, const std::string& dt_name ) {
     if ( complex_dt )
@@ -95,9 +95,9 @@ std::string dtUpdate( bool complex_dt, const std::string& lhs, const std::string
 
 /**
  * @brief True when @p stmt contains an exact `out(<target>)` accessor.
- * @param[in] stmt [const std::string&] TODO
- * @param[in] target [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] stmt [const std::string&] Statement text.
+ * @param[in] target [const std::string&] Component name.
+ * @return [bool] True when an `out(<target>)` accessor occurs outside comments and literals.
  */
 bool containsOutAccessor( const std::string& stmt, const std::string& target ) {
     const std::size_t n = stmt.size();
@@ -147,9 +147,9 @@ bool containsOutAccessor( const std::string& stmt, const std::string& target ) {
  * Comments and string or char literals are opaque. This is what lets one system-wide hook
  * feed per-component kernels: the hook may write several outputs, and each kernel keeps
  * only its own statement.
- * @param[in] body [const std::string&] TODO
- * @param[in] target [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] body [const std::string&] Hook body.
+ * @param[in] target [const std::string&] State component whose statements are kept.
+ * @return [std::string] Kept statements with their preprocessor structure.
  */
 std::string sliceHookBody( const std::string& body, const std::string& target ) {
     std::vector<std::string> lines;
@@ -233,12 +233,12 @@ std::string sliceHookBody( const std::string& body, const std::string& target ) 
 
 /**
  * @brief Rewrites the hook's `in()` / `out()` accessors to concrete binding names.
- * @param[in] body [const std::string&] TODO
- * @param[in] target [const std::string&] TODO
- * @param[in] in_binding [const std::string&] TODO
- * @param[in] out_binding [const std::string&] TODO
- * @throws std::runtime_error TODO
- * @return [std::string] TODO
+ * @param[in] body [const std::string&] Sliced hook body.
+ * @param[in] target [const std::string&] State component the kernel writes.
+ * @param[in] in_binding [const std::string&] Binding name substituted for `in(<target>)`.
+ * @param[in] out_binding [const std::string&] Binding name substituted for `out(<target>)`.
+ * @throws std::runtime_error When the body contains `out(<name>)` for a name other than @p target.
+ * @return [std::string] Body with the accessors replaced by binding names.
  * @note `in(<other>)` becomes the extra input `in_<other>`; the slicer should already
  *       have removed any `out(<other>)`.
  */
@@ -312,8 +312,8 @@ std::string rewriteHookAccessors( const std::string& body, const std::string& ta
 
 /**
  * @brief The resolved hook text for this kernel, or empty when it contributes nothing.
- * @param[in] o [const SummationOptions&] TODO
- * @return [std::string] TODO
+ * @param[in] o [const SummationOptions&] Options carrying the hook body, target and mode.
+ * @return [std::string] Hook statements for this kernel, or empty when it contributes none.
  */
 std::string hookSnippet( const SummationOptions& o ) {
     if ( o.hook_body.empty() ) return {};
@@ -330,10 +330,10 @@ std::string hookSnippet( const SummationOptions& o ) {
  * loop's store may alias, so without a local the compiler reloads the same address for
  * every element. The hook runs after the dt update, and `w_sum` (the sum of the Butcher
  * weights) is provided unconditionally because the GP Langevin term multiplies by it.
- * @param[in] o [const SummationOptions&] TODO
+ * @param[in] o [const SummationOptions&] Options carrying weights, mode and flags.
  * @param[in] hoisted [bool] True when the multi-element path has already read `dt` and the weights
  *        into locals, which the body then uses.
- * @return [std::string] TODO
+ * @return [std::string] Slang statements for one element.
  */
 std::string coreBody( const SummationOptions& o, bool hoisted = false ) {
     const std::size_t n = o.weights.size();
@@ -378,8 +378,8 @@ std::string coreBody( const SummationOptions& o, bool hoisted = false ) {
  * to the padded subgrid index itself. The per-element arithmetic is unchanged, so the
  * result matches the one-element kernel, and the scalars are hoisted before the loop for
  * the aliasing reason given in coreBody.
- * @param[in] o [const SummationOptions&] TODO
- * @return [std::string] TODO
+ * @param[in] o [const SummationOptions&] Options carrying weights, mode, hook and elements_per_thread.
+ * @return [std::string] Slang kernel body.
  */
 std::string buildBody( const SummationOptions& o ) {
     if ( o.elements_per_thread <= 1 ) return coreBody( o );

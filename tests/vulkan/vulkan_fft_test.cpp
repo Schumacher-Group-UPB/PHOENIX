@@ -29,7 +29,11 @@ namespace {
 
 int failures = 0;
 
-/** @brief Records one check and counts a failure. */
+/**
+ * @brief Records one check and counts a failure.
+ * @param[in] condition [bool] Expectation result; false is counted as a failure.
+ * @param[in] what [const std::string&] Description of the expectation or call, reported on failure.
+ */
 void check( bool condition, const std::string& what ) {
     std::cout << ( condition ? "  PASS  " : "  FAIL  " ) << what << std::endl;
     if ( !condition ) failures++;
@@ -37,6 +41,9 @@ void check( bool condition, const std::string& what ) {
 
 /**
  * @brief Gaussian plus two pure tones, so a wrong axis order or sign moves obvious bins.
+ * @param[in] n0 [int] Row count.
+ * @param[in] n1 [int] Column count.
+  * @return [std::vector<std::complex<double>>] The row-major input samples.
  */
 std::vector<std::complex<double>> makeInput( int n0, int n1 ) {
     std::vector<std::complex<double>> data( (size_t)n0 * n1 );
@@ -57,9 +64,11 @@ std::vector<std::complex<double>> makeInput( int n0, int n1 ) {
 
 /**
  * @brief Maximum |a - b| relative to the largest reference magnitude.
- * @par Implementation
  * Per-element relative error is meaningless for an FFT because most bins are near
  * zero; scaling by the spectrum's peak is the measure a wrong convention fails.
+ * @param[in] got [const std::vector<std::complex<double>>&] Computed spectrum.
+ * @param[in] expect [const std::vector<std::complex<double>>&] Reference spectrum.
+  * @return [double] Largest absolute difference divided by the reference peak magnitude.
  */
 double maxRelativeError( const std::vector<std::complex<double>>& got, const std::vector<std::complex<double>>& expect ) {
     double peak = 0.0;
@@ -71,7 +80,11 @@ double maxRelativeError( const std::vector<std::complex<double>>& got, const std
 }
 
 template <typename T>
-/// @brief Stages fp64 reference data into the buffer at @p T's precision.
+/**
+ * @brief Stages fp64 reference data into the buffer at @p T's precision.
+ * @param[out] buffer [PHOENIX::BufferVulkan&] Device buffer to fill.
+ * @param[in] src [const std::vector<std::complex<double>>&] fp64 reference data, converted to the buffer precision.
+ */
 void writeBuffer( PHOENIX::BufferVulkan& buffer, const std::vector<std::complex<double>>& src ) {
     std::vector<std::complex<T>> staged( src.size() );
     for ( size_t i = 0; i < src.size(); i++ ) staged[i] = std::complex<T>( (T)src[i].real(), (T)src[i].imag() );
@@ -79,7 +92,12 @@ void writeBuffer( PHOENIX::BufferVulkan& buffer, const std::vector<std::complex<
 }
 
 template <typename T>
-/// @brief Reads @p count elements back at @p T's precision.
+/**
+ * @brief Reads @p count elements back at @p T's precision.
+ * @param[in] buffer [PHOENIX::BufferVulkan&] Device buffer to read.
+ * @param[in] count [size_t] Number of elements to read back.
+  * @return [std::vector<std::complex<double>>] The buffer contents converted to fp64.
+ */
 std::vector<std::complex<double>> readBuffer( PHOENIX::BufferVulkan& buffer, size_t count ) {
     std::vector<std::complex<T>> staged( count );
     buffer.copyOut( 0, count * sizeof( std::complex<T> ), staged.data() );
@@ -88,7 +106,13 @@ std::vector<std::complex<double>> readBuffer( PHOENIX::BufferVulkan& buffer, siz
     return out;
 }
 
-/// @brief Computes the FFTW forward reference in fp64, whatever the device precision.
+/**
+ * @brief Computes the FFTW forward reference in fp64, whatever the device precision.
+ * @param[in] input [const std::vector<std::complex<double>>&] Input samples, row-major.
+ * @param[in] n0 [int] Row count.
+ * @param[in] n1 [int] Column count.
+  * @return [std::vector<std::complex<double>>] The forward transform of @p input.
+ */
 std::vector<std::complex<double>> hostForward( const std::vector<std::complex<double>>& input, int n0, int n1 ) {
     std::vector<std::complex<double>> out = input;
     if ( n0 == 1 )
@@ -107,11 +131,14 @@ struct CaseResult {
 template <typename T>
 /**
  * @brief Runs one shape at one precision and returns its forward and round-trip errors.
- * @param n0 Row count; 1 selects a 1-D transform of length @p n1.
- * @par Implementation
  * The neutral interface's void* carries the buffer device address, resolved through
  * the allocation registry. Both directions are unnormalised, so the round trip comes
  * back scaled by N and is divided out before comparison.
+ * @param[in,out] context [PHOENIX::VK::Context&] Vulkan context the buffers are allocated on.
+ * @param[in,out] fft [PHOENIX::FFTVulkan&] FFT under test.
+ * @param[in] n0 [int] Row count; 1 selects a 1-D transform of length @p n1.
+ * @param[in] n1 [int] Column count, or the transform length when n0 is 1.
+  * @return [CaseResult] The forward and round-trip errors.
  */
 CaseResult runCase( PHOENIX::VK::Context& context, PHOENIX::FFTVulkan& fft, int n0, int n1 ) {
     using Direction = PHOENIX::Compute::Device::FFT::Direction;
@@ -158,7 +185,11 @@ CaseResult runCase( PHOENIX::VK::Context& context, PHOENIX::FFTVulkan& fft, int 
 }
 
 template <typename T>
-/// @brief Tolerance for N-point rounding that still fails any convention error.
+/**
+ * @brief Tolerance for N-point rounding that still fails any convention error.
+ * @param[in] count [size_t] Number of transformed points.
+  * @return [double] The error bound.
+ */
 double tolerance( size_t count ) {
     const double eps = (double)std::numeric_limits<T>::epsilon();
     return 64.0 * eps * std::log2( (double)count + 2.0 );
@@ -167,9 +198,11 @@ double tolerance( size_t count ) {
 template <typename T>
 /**
  * @brief Runs the 1-D and 2-D cases at one precision and checks the plan cache.
- * @par Implementation
  * The 2-D case is deliberately non-square; a square grid cannot distinguish the two
  * axis sizes.
+ * @param[in,out] context [PHOENIX::VK::Context&] Vulkan context the case is run on.
+ * @param[in] label [const std::string&] Precision name printed in the header.
+ * @param[in] ceiling [PHOENIX::DSL::PrecisionCeiling] Precision ceiling the FFT is created with.
  */
 void runPrecision( PHOENIX::VK::Context& context, const std::string& label, PHOENIX::DSL::PrecisionCeiling ceiling ) {
     std::cout << "--- FFTVulkan, " << label << " ---" << std::endl;
@@ -204,7 +237,12 @@ void runPrecision( PHOENIX::VK::Context& context, const std::string& label, PHOE
 
 }
 
-/** @brief Checks the allocation registry, then runs fp32 and, if supported, fp64. */
+/**
+ * @brief Checks the allocation registry, then runs fp32 and, if supported, fp64.
+ * @param[in] argc [int] Number of command-line tokens, including the program name.
+ * @param[in,out] argv [char**] Command-line tokens; argv[0] is the program name.
+  * @return [int] 0 when every check passed, 1 otherwise.
+ */
 int main( int argc, char** argv ) {
     const std::string hint = ( argc > 1 ) ? argv[1] : std::string{};
 

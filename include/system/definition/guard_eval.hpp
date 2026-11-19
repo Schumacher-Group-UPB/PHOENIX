@@ -36,9 +36,9 @@ struct GuardEvalContext {
  * before the resolver is installed. A guard already in progress on the current
  * path is a reference cycle and resolves to 0. An unknown gate resolves to
  * present: the parser rejects it, so that branch is defensive.
- * @param[in] doc [const SystemDocument&] TODO
+ * @param[in] doc [const SystemDocument&] Document declaring the guards.
  * @param[in] ctx [const GuardEvalContext&] Leaf resolvers.
- * @return [std::map<std::string, int>] TODO
+ * @return [std::map<std::string, int>] Guards keyed by name; 1 when the guard holds, 0 otherwise.
  * @note Guards may reference other guards, including forward references; a reference cycle
  * resolves to 0. An envelope slot and its target matrix may share a name, so `empty` and
  * `not empty` resolve to the slot when one exists and to the matrix otherwise.
@@ -48,11 +48,11 @@ std::map<std::string, int> evaluateGuards( const SystemDocument& doc,
 
 /**
  * @brief Converts one expression's numeric result to a boolean.
- * @param[in] doc [const SystemDocument&] TODO
- * @param[in] expr [const ExprAst&] TODO
+ * @param[in] doc [const SystemDocument&] Document supplying declared names for the expression.
+ * @param[in] expr [const ExprAst&] Expression to evaluate.
  * @param[in] ctx [const GuardEvalContext&] Leaf resolvers.
  * @param[in] guard_lookup [const std::function<bool( const std::string&, int& )>&] Resolves an already-evaluated guard name, false when unknown.
- * @return [bool] TODO
+ * @return [bool] true when the expression evaluates to a non-zero value.
  */
 bool evaluateGuardExpr( const SystemDocument& doc, const ExprAst& expr,
                         const GuardEvalContext& ctx,

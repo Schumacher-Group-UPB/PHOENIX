@@ -20,8 +20,8 @@ namespace {
 
 /**
  * @brief The first declared envelope slot that targets a matrix with non-empty data.
- * @param[in] system [const PHOENIX::SystemParameters&] TODO
- * @param[in] matrix_name [const std::string&] TODO
+ * @param[in] system [const PHOENIX::SystemParameters&] Run parameter set holding the envelope slots.
+ * @param[in] matrix_name [const std::string&] Declared matrix name.
  * @return [const PHOENIX::Envelope*] nullptr when no slot targets it.
  */
 const PHOENIX::Envelope* initialEnvelopeFor( const PHOENIX::SystemParameters& system,
@@ -37,8 +37,8 @@ const PHOENIX::Envelope* initialEnvelopeFor( const PHOENIX::SystemParameters& sy
 
 /**
  * @brief Whether an input matrix carries initial data worth dumping.
- * @param[in] slot [const PHOENIX::System::MatrixSlot&] TODO
- * @param[in] env [const PHOENIX::Envelope*] TODO
+ * @param[in] slot [const PHOENIX::System::MatrixSlot&] Matrix slot to inspect.
+ * @param[in] env [const PHOENIX::Envelope*] Envelope targeting the slot, or nullptr.
  * @return [bool] false for a matrix whose only init layer is a constant `default`.
  */
 bool hasInitialSource( const PHOENIX::System::MatrixSlot& slot, const PHOENIX::Envelope* env ) {
@@ -51,8 +51,8 @@ bool hasInitialSource( const PHOENIX::System::MatrixSlot& slot, const PHOENIX::E
 
 /**
  * @brief Whether a guard-gated matrix's guard is currently on.
- * @param[in] system [const PHOENIX::SystemParameters&] TODO
- * @param[in] slot [const PHOENIX::System::MatrixSlot&] TODO
+ * @param[in] system [const PHOENIX::SystemParameters&] Run parameter set holding the guard defines.
+ * @param[in] slot [const PHOENIX::System::MatrixSlot&] Matrix slot to inspect.
  * @return [bool] true when the slot is ungated or its define is absent or non-zero.
  */
 bool guardAllows( const PHOENIX::SystemParameters& system, const PHOENIX::System::MatrixSlot& slot ) {
@@ -63,8 +63,8 @@ bool guardAllows( const PHOENIX::SystemParameters& system, const PHOENIX::System
 
 /**
  * @brief Whether the FFT transform is scheduled for this run.
- * @param[in] system [const PHOENIX::SystemParameters&] TODO
- * @return [bool] TODO
+ * @param[in] system [const PHOENIX::SystemParameters&] Run parameter set.
+ * @return [bool] `true` when the FFT transform is scheduled.
  * @note An allocated-but-unscheduled spectrum is not written: it would not describe anything.
  */
 bool fftScheduled( const PHOENIX::SystemParameters& system ) {

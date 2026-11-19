@@ -29,16 +29,16 @@ struct FieldComparison {
 
 /**
  * @brief Computes the scalar metrics for two same-sized fields on an N_c×N_r grid.
- * @param[in] a [const Type::host_vector<Type::complex>&] TODO
- * @param[in] b [const Type::host_vector<Type::complex>&] TODO
- * @param[in] N_c [std::size_t] TODO
- * @param[in] N_r [std::size_t] TODO
+ * @param[in] a [const Type::host_vector<Type::complex>&] First field, row-major N_r rows of N_c columns.
+ * @param[in] b [const Type::host_vector<Type::complex>&] Second field, same layout and size as @p a.
+ * @param[in] N_c [std::size_t] Number of columns.
+ * @param[in] N_r [std::size_t] Number of rows.
  * @param[in] dx [double] Grid spacing per column and row; pass <= 0 to skip the energy term.
  * @param[in] dy [double] Grid spacing per column and row; pass <= 0 to skip the energy term.
- * @param[in] hbar [double] TODO
- * @param[in] meff [double] TODO
- * @param[in] g_c [double] TODO
- * @return [FieldComparison] TODO
+ * @param[in] hbar [double] Reduced Planck constant for the energy term; non-positive falls back to 1.
+ * @param[in] meff [double] Effective mass for the energy term; non-positive falls back to 1.
+ * @param[in] g_c [double] Contact interaction strength for the energy term.
+ * @return [FieldComparison] Metrics; valid is false when the sizes of @p a, @p b and N_c*N_r disagree.
  * @note @p hbar, @p meff and @p g_c only feed the energy approximation.
  * @note Sizes must match the N_c×N_r grid or the result stays invalid.
  */
@@ -54,15 +54,15 @@ FieldComparison compareFields( const Type::host_vector<Type::complex>& a,
  *
  * Gradients use centred differences with periodic wrap in both axes, so the
  * outermost cells see their opposite neighbour rather than a one-sided stencil.
- * @param[in] wf [const Type::host_vector<Type::complex>&] TODO
- * @param[in] N_c [std::size_t] TODO
- * @param[in] N_r [std::size_t] TODO
- * @param[in] dx [double] TODO
- * @param[in] dy [double] TODO
- * @param[in] hbar [double] TODO
- * @param[in] meff [double] TODO
- * @param[in] g_c [double] TODO
- * @return [double] TODO
+ * @param[in] wf [const Type::host_vector<Type::complex>&] Field, row-major N_r rows of N_c columns.
+ * @param[in] N_c [std::size_t] Number of columns.
+ * @param[in] N_r [std::size_t] Number of rows.
+ * @param[in] dx [double] Grid spacing along columns; must be positive.
+ * @param[in] dy [double] Grid spacing along rows; must be positive.
+ * @param[in] hbar [double] Reduced Planck constant.
+ * @param[in] meff [double] Effective mass.
+ * @param[in] g_c [double] Contact interaction strength; the contact term is skipped when zero.
+ * @return [double] Kinetic plus contact energy, or 0 for an empty field, a size mismatch or non-positive spacing.
  * @note Kinetic and contact terms only; trap, pump and exchange contributions are omitted.
  */
 double fieldEnergyApprox( const Type::host_vector<Type::complex>& wf,
@@ -85,10 +85,10 @@ enum class DeltaKind {
  * The phase kind stores (A/|A|)·conj(B/|B|), whose modulus is one, so arg() of the
  * result is exactly the wrapped phase difference and the shared phase
  * colorization applies unchanged.
- * @param[in] kind [DeltaKind] TODO
- * @param[in] a [const Type::host_vector<Type::complex>&] TODO
- * @param[in] b [const Type::host_vector<Type::complex>&] TODO
- * @param[in,out] out [Type::host_vector<Type::complex>&] TODO
+ * @param[in] kind [DeltaKind] Which difference to compute.
+ * @param[in] a [const Type::host_vector<Type::complex>&] Minuend field.
+ * @param[in] b [const Type::host_vector<Type::complex>&] Subtrahend field.
+ * @param[out] out [Type::host_vector<Type::complex>&] Receives the difference field, sized like @p a; all zeros when the sizes of @p a and @p b differ.
  * @note Every kind yields a complex field so one colorization path serves all four.
  * @warning @p out is resized to a.size(); its content is unspecified when the sizes differ.
  */

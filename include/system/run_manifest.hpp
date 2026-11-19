@@ -19,10 +19,10 @@ namespace RunManifest {
 
 /**
  * @brief Builds the sidecar document and writes it into `dir`.
- * @param[in] system [const SystemParameters&] TODO
+ * @param[in] system [const SystemParameters&] System whose configuration, grid and output plan are recorded.
  * @param[in] solver [const Solver*] The live solver, or null at init-identity time, which leaves the
  * scalar and output lists empty.
- * @param[in] dir [const std::string&] TODO
+ * @param[in] dir [const std::string&] Output directory that receives the manifest file.
  * @param[in] final [bool] false writes the init identity; true writes the finish state after the
  * outputs exist.
  * @return [bool] false on an unwritable path; the write is best-effort and non-fatal.

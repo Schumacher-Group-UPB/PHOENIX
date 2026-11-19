@@ -81,7 +81,6 @@ static void testParseMoveAndCompute() {
 
 /**
  * @brief Pins the Auto rule: a still slot caches, a moving one computes on device.
- * @par Implementation
  * An explicit `cached` on a moving slot is incompatible: the motion wins, so the raw field is
  * normalised to device once at parse time and the normalisation is idempotent.
  */
@@ -259,7 +258,6 @@ static void testCustomMoveShift() {
 
 /**
  * @brief Pins that a still and a moving term with the same temporal profile stay in separate buffers.
- * @par Implementation
  * They cannot share one move, so splitting lets the still term cache while the moving one computes
  * inline; two still terms with the same temporal profile still merge.
  */
@@ -296,7 +294,6 @@ static Envelope makeBehaviourSlot( const std::vector<std::pair<Type::real, std::
 
 /**
  * @brief Evaluates a slot and returns the centre pixel of the 5x5 local grid.
- * @par Implementation
  * `local` maps the centre to (0,0), so a width-1 gaussian is exactly its amplitude there.
  */
 static Type::complex centreValue( Envelope& e, int group = Envelope::AllGroups ) {
@@ -310,7 +307,6 @@ static Type::complex centreValue( Envelope& e, int group = Envelope::AllGroups )
 
 /**
  * @brief Pins the per-layer behaviour chain, the combine operators, and the moving-chain rule.
- * @par Implementation
  * The first term of a layer seeds the accumulator with its own contribution rather than combining
  * with the zero buffer; later terms combine against it and `replace` resets it. A slot holding a
  * non-add term collapses into one ordered chain buffer instead of the additive fast path.

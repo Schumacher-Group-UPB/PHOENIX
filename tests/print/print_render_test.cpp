@@ -18,6 +18,8 @@ int failures = 0;
 
 /**
  * @brief Records one named expectation and counts the failures.
+ * @param[in] condition [bool] Expectation result; false is counted as a failure.
+ * @param[in] name [const std::string&] Name of the expectation, reported on failure.
  */
 void check( bool condition, const std::string& name ) {
     if ( condition ) {
@@ -30,11 +32,16 @@ void check( bool condition, const std::string& name ) {
 
 /**
  * @brief Reinterprets a UTF-8 literal as a narrow string for the API under test.
+ * @param[in] s [const char8_t*] UTF-8 literal to reinterpret.
+  * @return [std::string] The same bytes as a narrow string.
  */
 std::string u8( const char8_t* s ) { return std::string( reinterpret_cast<const char*>( s ) ); }
 
 /**
  * @brief Reports whether every line is exactly @p width visible columns wide.
+ * @param[in] lines [const std::vector<std::string>&] Lines to measure.
+ * @param[in] width [int] Expected visible width in columns.
+  * @return [bool] True when every line has display width @p width.
  */
 bool allWidth( const std::vector<std::string>& lines, int width ) {
     for ( const auto& l : lines )
@@ -44,6 +51,7 @@ bool allWidth( const std::vector<std::string>& lines, int width ) {
 
 /**
  * @brief Fills a status block with representative run figures.
+  * @return [print::Stats] The populated status block.
  */
 print::Stats sampleStats() {
     print::Stats st;
@@ -68,6 +76,7 @@ print::Stats sampleStats() {
 
 /**
  * @brief Runs every print case and returns non-zero on any failed check.
+  * @return [int] 0 when every check passed, 1 otherwise.
  */
 int main() {
     {

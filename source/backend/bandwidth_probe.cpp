@@ -21,8 +21,8 @@ namespace {
 
 constexpr std::size_t kBufferBytes = 128ull * 1024 * 1024; ///< Working set must exceed the last-level cache, or this measures cache bandwidth instead.
 
-constexpr int kWarmupReps = 5; ///< TODO
-constexpr int kTimedReps = 50; ///< TODO
+constexpr int kWarmupReps = 5; ///< Untimed replays before measuring.
+constexpr int kTimedReps = 50; ///< Timed replays of the recorded plan.
 constexpr int kBatch = 4; ///< Small: one copy rep already dominates the submit cost, so batching only lengthens the replay.
 
 }

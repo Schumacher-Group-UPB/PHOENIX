@@ -28,9 +28,9 @@ namespace {
  * zero only (`csub(v, v)` gives a typed complex zero): the quotient is bounded
  * because every surviving term is proportional to the field. A gated component
  * keeps its `#if <guard>` so a compiled-out buffer is never touched.
- * @param[in] doc [const SystemDocument&] TODO
- * @param[in] rhs_body [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] doc [const SystemDocument&] System document supplying the state matrices, their `fft` flags and guards.
+ * @param[in] rhs_body [const std::string&] Space-diagonal right-hand-side kernel body writing `out_<matrix>[i]`.
+ * @return [std::string] Kernel body: input captures, then @p rhs_body, then the per-component update.
  */
 std::string autoNonlinearBody( const SystemDocument& doc, const std::string& rhs_body ) {
     std::string pre;
@@ -228,9 +228,9 @@ namespace {
  * @brief Gate test for a hook matrix input.
  * An unknown guard name keeps the matrix present, matching the default
  * MatrixRegistry::evaluateGate.
- * @param[in] m [const MatrixDecl&] TODO
- * @param[in] guards [const std::map<std::string, int>&] TODO
- * @return [bool] TODO
+ * @param[in] m [const MatrixDecl&] Hook matrix declaration; its `only_when` guard is tested.
+ * @param[in] guards [const std::map<std::string, int>&] Guard values by name.
+ * @return [bool] True when the matrix has no guard, the guard is not in @p guards, or its value is non-zero.
  */
 bool hookMatrixActive( const MatrixDecl& m, const std::map<std::string, int>& guards ) {
     if ( !m.only_when ) return true;

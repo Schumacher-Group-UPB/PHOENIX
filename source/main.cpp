@@ -45,7 +45,6 @@
 
 /**
  * @brief Reports the uncaught exception driving std::terminate on stderr, then aborts.
- * @throws std::exception TODO
  */
 static void phoenixTerminate() {
     try {
@@ -68,8 +67,8 @@ static void phoenixTerminate() {
  * exiting is not acceptable), so the dispatch is wrapped and a FatalError only needs the exit
  * code. Modes are tried most-specific first: isolated kernel benchmark, harness, production
  * batch, then GUI or headless, because the benchmark modes are headless by definition.
- * @param[in] argc [int] TODO
- * @param[in,out] argv [char* []] TODO
+ * @param[in] argc [int] Number of command-line tokens, including the program name.
+ * @param[in,out] argv [char* []] Command-line tokens; argv[0] is the program name.
  * @return [int] The process exit status; non-zero for a rejected command line or a failed run.
  */
 int main( int argc, char* argv[] ) {

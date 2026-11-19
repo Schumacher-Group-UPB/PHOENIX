@@ -92,16 +92,16 @@ struct LayoutState {
  * Both directions are spelled out field by field, and the clamps in
  * applyPanelLayoutState() mirror from_json's defaults so a state is normalised
  * identically whether it arrives from a file or from a live panel.
- * @param[in] p [const MatrixPanel&] TODO
- * @param[in] matrix_label [const std::string&] TODO
- * @return [PanelLayoutState] TODO
+ * @param[in] p [const MatrixPanel&] Live panel to capture.
+ * @param[in] matrix_label [const std::string&] Label of the panel's matrix, stored in place of the registry index.
+ * @return [PanelLayoutState] The persisted state of the panel.
  */
 PanelLayoutState panelLayoutStateFrom( const MatrixPanel& p, const std::string& matrix_label );
 
 /**
  * @brief Writes a persisted panel state onto a live panel, clamping anything out of range.
- * @param[in,out] p [MatrixPanel&] TODO
- * @param[in] s [const PanelLayoutState&] TODO
+ * @param[in,out] p [MatrixPanel&] Live panel to modify.
+ * @param[in] s [const PanelLayoutState&] Persisted state to apply; out-of-range fields are clamped.
  */
 void             applyPanelLayoutState( MatrixPanel& p, const PanelLayoutState& s );
 
@@ -111,8 +111,8 @@ void             applyPanelLayoutState( MatrixPanel& p, const PanelLayoutState& 
  * SaveIniSettingsToMemory() may return null when no settings are live, so the
  * snapshot is only taken when it yields a buffer. Must run after ImGui::Render()
  * for the geometry to be current.
- * @param[in] ctx [const GuiContext&] TODO
- * @return [LayoutState] TODO
+ * @param[in] ctx [const GuiContext&] GUI context supplying the panels and window flags.
+ * @return [LayoutState] Snapshot of the workspace.
  */
 LayoutState captureLayout( const GuiContext& ctx );
 
@@ -128,8 +128,8 @@ LayoutState captureLayout( const GuiContext& ctx );
  * dropped, one generic panel is added so the workspace is never empty; that
  * fallback needs a solver, since a panel built against the pre-launch grid would
  * carry the wrong dimensions.
- * @param[in,out] ctx [GuiContext&] TODO
- * @param[in] layout [const LayoutState&] TODO
+ * @param[in,out] ctx [GuiContext&] GUI context whose panels and window flags are rebuilt.
+ * @param[in] layout [const LayoutState&] Layout to apply.
  * @return [std::string] An empty string on success, otherwise a message naming what was lost.
  * @note The imgui.ini restore must run before the next ImGui::NewFrame.
  */
@@ -141,8 +141,8 @@ std::string applyLayoutState( GuiContext& ctx, const LayoutState& layout );
  * separately as the "layout.ini" member. Inverse of deserializePortableLayout.
  * The imgui.ini snapshot is deliberately excluded; a project carries it as its own
  * "layout.ini" member, so this stays a pure inverse of deserializePortableLayout.
- * @param[in] layout [const LayoutState&] TODO
- * @return [std::string] TODO
+ * @param[in] layout [const LayoutState&] Layout to serialize; its ini snapshot is ignored.
+ * @return [std::string] JSON text of the panels and window flags.
  */
 std::string serializePortableLayout( const LayoutState& layout );
 
@@ -150,17 +150,17 @@ std::string serializePortableLayout( const LayoutState& layout );
  * @brief Parse the .phoenix "panels.json" member into a LayoutState (leaving
  * imgui_ini_snapshot empty). Returns false + a message on malformed JSON.
  * An empty string is not an error: a project is allowed to carry no panels.
- * @param[in] json [const std::string&] TODO
- * @param[in,out] layout [LayoutState&] TODO
- * @param[in,out] err [std::string&] TODO
+ * @param[in] json [const std::string&] JSON text of the panels member; empty means no panels.
+ * @param[in,out] layout [LayoutState&] Receives the parsed panels and window flags.
+ * @param[in,out] err [std::string&] Receives the parse failure message.
  * @return [bool] false with @p err set when the text is not a JSON object or fails to parse.
  */
 bool deserializePortableLayout( const std::string& json, LayoutState& layout, std::string& err );
 
 /**
  * @brief Serialize + write the current workspace to a .layout JSON file.
- * @param[in] path [const std::string&] TODO
- * @param[in] ctx [const GuiContext&] TODO
+ * @param[in] path [const std::string&] Destination file path.
+ * @param[in] ctx [const GuiContext&] GUI context captured via captureLayout().
  * @return [bool] false when the file cannot be opened or written.
  */
 [[nodiscard]] bool saveLayout( const std::string& path, const GuiContext& ctx );
@@ -174,62 +174,62 @@ bool deserializePortableLayout( const std::string& json, LayoutState& layout, st
  * `imgui_ini_snapshot` and `panels` are required sections. A file written by a
  * different version family is still applied, but its version is reported as a
  * warning so an unexpected result is attributable.
- * @param[in] path [const std::string&] TODO
- * @param[in,out] ctx [GuiContext&] TODO
+ * @param[in] path [const std::string&] Layout file to read.
+ * @param[in,out] ctx [GuiContext&] GUI context the layout is applied to.
  * @return [std::string] An empty string on full success, otherwise an error or warning message.
  */
 std::string loadLayout( const std::string& path, GuiContext& ctx );
 
 /**
  * @brief Native file-dialog helper for saving a .layout file. Returns "" when cancelled.
- * @param[in] default_dir [const std::string&] TODO
- * @param[in] default_name [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] default_dir [const std::string&] Directory the dialog opens in.
+ * @param[in] default_name [const std::string&] File name pre-filled in the dialog.
+ * @return [std::string] Chosen path, or an empty string when cancelled.
  */
 std::string pickLayoutSavePath( const std::string& default_dir, const std::string& default_name );
 
 /**
  * @brief Native file-dialog helper for opening a .layout file. Returns "" when cancelled.
- * @param[in] default_dir [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] default_dir [const std::string&] Directory the dialog opens in.
+ * @return [std::string] Chosen path, or an empty string when cancelled.
  */
 std::string pickLayoutOpenPath( const std::string& default_dir );
 
 /**
  * @brief Native file-dialog helper for saving a .phoenix project file. Returns "" when cancelled.
- * @param[in] default_dir [const std::string&] TODO
- * @param[in] default_name [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] default_dir [const std::string&] Directory the dialog opens in.
+ * @param[in] default_name [const std::string&] File name pre-filled in the dialog.
+ * @return [std::string] Chosen path, or an empty string when cancelled.
  */
 std::string pickProjectSavePath( const std::string& default_dir, const std::string& default_name );
 
 /**
  * @brief Native file-dialog helper for opening a .phoenix project file. Returns "" when cancelled.
- * @param[in] default_dir [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] default_dir [const std::string&] Directory the dialog opens in.
+ * @return [std::string] Chosen path, or an empty string when cancelled.
  */
 std::string pickProjectOpenPath( const std::string& default_dir );
 
 /**
  * @brief Native file-dialog helper for `.system` definition files (the Setup window's
  * system picker). Returns "" when cancelled.
- * @param[in] default_dir [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] default_dir [const std::string&] Directory the dialog opens in.
+ * @return [std::string] Chosen path, or an empty string when cancelled.
  */
 std::string pickSystemOpenPath( const std::string& default_dir );
 
 /**
  * @brief Native file-dialog helper for opening a PHOENIX matrix (.npy/.ash/.txt). Returns "" when cancelled.
- * @param[in] default_dir [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] default_dir [const std::string&] Directory the dialog opens in.
+ * @return [std::string] Chosen path, or an empty string when cancelled.
  */
 std::string pickMatrixOpenPath( const std::string& default_dir );
 
 /**
  * @brief Native file-dialog helper for saving a PHOENIX matrix (default .npy). Returns "" when cancelled.
- * @param[in] default_dir [const std::string&] TODO
- * @param[in] default_name [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] default_dir [const std::string&] Directory the dialog opens in.
+ * @param[in] default_name [const std::string&] File name pre-filled in the dialog.
+ * @return [std::string] Chosen path, or an empty string when cancelled.
  */
 std::string pickMatrixSavePath( const std::string& default_dir, const std::string& default_name );
 
@@ -238,8 +238,8 @@ std::string pickMatrixSavePath( const std::string& default_dir, const std::strin
  * with the other NFD-backed dialogs rather than in a window's anonymous
  * namespace, so a second caller does not have to copy it. Returns "" when
  * cancelled.
- * @param[in] default_dir [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] default_dir [const std::string&] Directory the dialog opens in.
+ * @return [std::string] Chosen directory, or an empty string when cancelled.
  */
 std::string pickDirectoryPath( const std::string& default_dir );
 

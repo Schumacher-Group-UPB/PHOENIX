@@ -17,10 +17,10 @@ namespace PHOENIX::Gui {
 
 struct GuiContext;
 
-constexpr const char* kObservablesWindowId = "Observables##obs"; ///< TODO
+constexpr const char* kObservablesWindowId = "Observables##obs"; ///< ImGui window id of the Observables window.
 
 /**
- * @brief TODO
+ * @brief Window that defines observables and plots their accumulated series.
  */
 class ObservablesWindow {
    public:
@@ -32,7 +32,7 @@ class ObservablesWindow {
      * short or steady run still samples it. The status line is coloured by matching
      * the engine's error wording, which is the only failure signal the add call
      * returns.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void render( GuiContext& ctx );
 
@@ -52,7 +52,7 @@ class ObservablesWindow {
      * Every series is snapshotted under the display lock before the table is drawn,
      * so a row can be deleted safely once the table is closed; only the newest
      * kMaxPlotSamples samples are plotted.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderSeries( GuiContext& ctx );
 };

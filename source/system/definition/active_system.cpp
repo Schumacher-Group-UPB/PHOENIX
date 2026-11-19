@@ -17,20 +17,20 @@
 namespace {
 
 /**
- * @brief TODO
+ * @brief Process-wide state of the active system definition and its registered import texts.
  */
 struct ActiveSystemStorage {
-    PHOENIX::System::SystemDocument document; ///< TODO
-    std::string source_name; ///< TODO
+    PHOENIX::System::SystemDocument document; ///< Parsed active system document; meaningful only when `loaded`.
+    std::string source_name; ///< Name or path the active system was loaded under.
     std::string text; ///< raw source the document was parsed from
-    bool loaded = false; ///< TODO
-    int version = 0; ///< TODO
+    bool loaded = false; ///< True once a system has been loaded.
+    int version = 0; ///< Counter that changes each time the active system is replaced.
     std::map<std::string, std::string> registered; ///< Texts registered by a .phoenix import, keyed by the name/path the runstring uses for `--system`.
 };
 
 /**
  * @brief The single storage instance shared by every accessor in this file.
- * @return [ActiveSystemStorage&] TODO
+ * @return [ActiveSystemStorage&] Storage shared by every accessor in this file.
  */
 ActiveSystemStorage& storage() {
     static ActiveSystemStorage s;
@@ -39,9 +39,9 @@ ActiveSystemStorage& storage() {
 
 /**
  * @brief Reads a whole file as binary text.
- * @param[in] path [const std::string&] TODO
- * @throws std::runtime_error TODO
- * @return [std::string] TODO
+ * @param[in] path [const std::string&] File path to read.
+ * @throws std::runtime_error When the file cannot be opened.
+ * @return [std::string] The file contents, unmodified.
  */
 std::string readFile( const std::string& path ) {
     std::ifstream file( path, std::ios::binary );

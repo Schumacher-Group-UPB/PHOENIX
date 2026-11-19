@@ -31,6 +31,7 @@ namespace {
 
 /**
  * @brief Recreates an empty scratch directory for one case.
+  * @return [std::filesystem::path] Path of the scratch directory.
  */
 std::filesystem::path testDir() {
     const auto dir = std::filesystem::temp_directory_path() / "phoenix_filehandler_test";
@@ -41,6 +42,10 @@ std::filesystem::path testDir() {
 
 /**
  * @brief A small complex matrix whose first element encodes @p tag so a write can be traced.
+ * @param[in] cols [Type::uint32] Number of columns.
+ * @param[in] rows [Type::uint32] Number of rows.
+ * @param[in] tag [int] Value encoded in the first element.
+  * @return [Type::host_vector<Type::complex>] The matrix data, row-major.
  */
 Type::host_vector<Type::complex> makeMatrix( Type::uint32 cols, Type::uint32 rows, int tag ) {
     Type::host_vector<Type::complex> data( (std::size_t)cols * rows );
@@ -52,6 +57,9 @@ Type::host_vector<Type::complex> makeMatrix( Type::uint32 cols, Type::uint32 row
 
 /**
  * @brief Loads a written matrix back, reporting the reader's error on failure.
+ * @param[in] path [const std::filesystem::path&] Matrix file to read.
+ * @param[out] out [Output::MatrixData&] Receives the loaded matrix.
+  * @return [bool] True when the matrix was read; @p out holds it only then.
  */
 bool loadMatrix( const std::filesystem::path& path, Output::MatrixData& out ) {
     std::string error;
@@ -187,6 +195,7 @@ void testFailureIsReported() {
 
 /**
  * @brief Runs the writer cases and returns non-zero on any failed check.
+  * @return [int] 0 when every check passed, 1 otherwise.
  */
 int main() {
     testConcurrentWrites();

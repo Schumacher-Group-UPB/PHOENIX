@@ -22,9 +22,9 @@ namespace {
 
 /**
  * @brief Fills `tl` from a parsed timeline document, replacing its event list.
- * @param[in,out] tl [ChangeTimeline&] TODO
- * @param[in,out] j [nlohmann::json&] TODO
- * @return [bool] TODO
+ * @param[in,out] tl [ChangeTimeline&] Timeline to fill; its metadata, time offset and event list are overwritten and its replay cursor reset.
+ * @param[in,out] j [nlohmann::json&] Parsed timeline document; absent keys fall back to empty or zero values. Not modified in practice.
+ * @return [bool] Always true.
  */
 bool applyTimelineJson( ChangeTimeline& tl, nlohmann::json& j ) {
     tl.meta.phoenix_version = j.value( "phoenix_version", "" );

@@ -35,12 +35,12 @@ struct TypeDecl {
 
     /**
      * @brief True when the declared kind is numeric.
-     * @return [bool] TODO
+     * @return [bool] true when the kind is numeric.
      */
     bool isNumeric() const { return kind == ScalarKind::Numeric; }
     /**
      * @brief The highest-precision numeric type, or Float32 when none was declared.
-     * @return [DSL::VectorType] TODO
+     * @return [DSL::VectorType] Highest-precision declared type, or Float32 when none.
      */
     DSL::VectorType primary() const {
         return numeric.empty() ? DSL::VectorType::Float32 : numeric.front();
@@ -55,8 +55,8 @@ enum class MatrixRole { State, Input, Auxiliary };
 
 /**
  * @brief Human-readable name of a matrix role.
- * @param[in] r [MatrixRole] TODO
- * @return [const char*] TODO
+ * @param[in] r [MatrixRole] Role to name.
+ * @return [const char*] Lowercase role name.
  */
 inline const char* matrixRoleName( MatrixRole r ) {
     switch ( r ) {
@@ -69,9 +69,9 @@ inline const char* matrixRoleName( MatrixRole r ) {
 
 /**
  * @brief Parse a matrix role name into `out`. Returns false when unrecognized.
- * @param[in] s [const std::string&] TODO
- * @param[in,out] out [MatrixRole&] TODO
- * @return [bool] TODO
+ * @param[in] s [const std::string&] Role name.
+ * @param[in,out] out [MatrixRole&] Receives the role on success.
+ * @return [bool] true when the name is a known role.
  */
 inline bool matrixRoleFromString( const std::string& s, MatrixRole& out ) {
     if ( s == "state" ) { out = MatrixRole::State; return true; }
@@ -87,8 +87,8 @@ enum class KernelKind { Compute, SsfmLinear, SsfmNonlinear, SsfmIndependent };
 
 /**
  * @brief Human-readable name of a kernel kind.
- * @param[in] k [KernelKind] TODO
- * @return [const char*] TODO
+ * @param[in] k [KernelKind] Kernel kind to name.
+ * @return [const char*] Kernel kind name.
  */
 inline const char* kernelKindName( KernelKind k ) {
     switch ( k ) {
@@ -107,8 +107,8 @@ enum class InitKind { Default, Envelope, File, Empty, Random, Copy };
 
 /**
  * @brief Human-readable name of an init kind.
- * @param[in] k [InitKind] TODO
- * @return [const char*] TODO
+ * @param[in] k [InitKind] Init kind to name.
+ * @return [const char*] Init kind name.
  */
 inline const char* initKindName( InitKind k ) {
     switch ( k ) {
@@ -221,7 +221,7 @@ struct MatrixDecl {
 
     /**
      * @brief The effective on-disk name: `file_name`, or the matrix name when none is declared.
-     * @return [const std::string&] TODO
+     * @return [const std::string&] On-disk file name.
      */
     const std::string& fileName() const { return file_name.empty() ? name : file_name; }
 };
@@ -314,8 +314,8 @@ struct SystemDocument {
 
     /**
      * @brief Index of the parameter named `n`, or -1.
-     * @param[in] n [const std::string&] TODO
-     * @return [int] TODO
+     * @param[in] n [const std::string&] Parameter name.
+     * @return [int] Parameter index, or -1 when undeclared.
      */
     int findParameter( const std::string& n ) const {
         const auto it = param_index.find( n );
@@ -323,8 +323,8 @@ struct SystemDocument {
     }
     /**
      * @brief Index of the matrix named `n`, or -1.
-     * @param[in] n [const std::string&] TODO
-     * @return [int] TODO
+     * @param[in] n [const std::string&] Matrix name.
+     * @return [int] Matrix index, or -1 when undeclared.
      */
     int findMatrix( const std::string& n ) const {
         const auto it = matrix_index.find( n );
@@ -332,8 +332,8 @@ struct SystemDocument {
     }
     /**
      * @brief Index of the guard named `n`, or -1.
-     * @param[in] n [const std::string&] TODO
-     * @return [int] TODO
+     * @param[in] n [const std::string&] Guard name.
+     * @return [int] Guard index, or -1 when undeclared.
      */
     int findGuard( const std::string& n ) const {
         const auto it = guard_index.find( n );
@@ -341,8 +341,8 @@ struct SystemDocument {
     }
     /**
      * @brief Index of the observable named `n`, or -1.
-     * @param[in] n [const std::string&] TODO
-     * @return [int] TODO
+     * @param[in] n [const std::string&] Observable name.
+     * @return [int] Observable index, or -1 when undeclared.
      */
     int findObservable( const std::string& n ) const {
         const auto it = observable_index.find( n );
@@ -351,8 +351,8 @@ struct SystemDocument {
 
     /**
      * @brief The parameter named `n`, or nullptr.
-     * @param[in] n [const std::string&] TODO
-     * @return [const ParameterDecl*] TODO
+     * @param[in] n [const std::string&] Parameter name.
+     * @return [const ParameterDecl*] Matching declaration, or nullptr.
      */
     const ParameterDecl* parameter( const std::string& n ) const {
         const int i = findParameter( n );
@@ -360,8 +360,8 @@ struct SystemDocument {
     }
     /**
      * @brief The matrix named `n`, or nullptr.
-     * @param[in] n [const std::string&] TODO
-     * @return [const MatrixDecl*] TODO
+     * @param[in] n [const std::string&] Matrix name.
+     * @return [const MatrixDecl*] Matching declaration, or nullptr.
      */
     const MatrixDecl* matrix( const std::string& n ) const {
         const int i = findMatrix( n );
@@ -369,8 +369,8 @@ struct SystemDocument {
     }
     /**
      * @brief The guard named `n`, or nullptr.
-     * @param[in] n [const std::string&] TODO
-     * @return [const GuardDecl*] TODO
+     * @param[in] n [const std::string&] Guard name.
+     * @return [const GuardDecl*] Matching declaration, or nullptr.
      */
     const GuardDecl* guard( const std::string& n ) const {
         const int i = findGuard( n );
@@ -378,8 +378,8 @@ struct SystemDocument {
     }
     /**
      * @brief The block of the given kind, or nullptr.
-     * @param[in] k [KernelKind] TODO
-     * @return [const KernelBlock*] TODO
+     * @param[in] k [KernelKind] Kernel kind.
+     * @return [const KernelBlock*] Matching block, or nullptr.
      */
     const KernelBlock* kernel( KernelKind k ) const {
         for ( const KernelBlock& b : kernels )
@@ -389,7 +389,7 @@ struct SystemDocument {
 
     /**
      * @brief All three SSFM blocks present ⇒ operator-split (SSFM) is available.
-     * @return [bool] TODO
+     * @return [bool] true when the linear, nonlinear and independent SSFM blocks all exist.
      */
     bool hasSsfm() const {
         return kernel( KernelKind::SsfmLinear ) != nullptr
@@ -399,7 +399,7 @@ struct SystemDocument {
 
     /**
      * @brief Ordered indices of the `state` matrices (the components the solver integrates).
-     * @return [std::vector<int>] TODO
+     * @return [std::vector<int>] Matrix indices in declaration order.
      */
     std::vector<int> stateMatrices() const {
         std::vector<int> out;
@@ -410,7 +410,7 @@ struct SystemDocument {
 
     /**
      * @brief Ordered indices of the `& envelope` matrices (the declared envelope slots).
-     * @return [std::vector<int>] TODO
+     * @return [std::vector<int>] Matrix indices in declaration order.
      */
     std::vector<int> envelopeMatrices() const {
         std::vector<int> out;
@@ -421,8 +421,8 @@ struct SystemDocument {
 
     /**
      * @brief True when `name` names an `& envelope` matrix.
-     * @param[in] name [const std::string&] TODO
-     * @return [bool] TODO
+     * @param[in] name [const std::string&] Matrix name.
+     * @return [bool] true when the matrix is declared as an envelope.
      */
     bool isEnvelopeMatrix( const std::string& name ) const {
         const MatrixDecl* m = matrix( name );
@@ -449,16 +449,16 @@ struct SystemParseResult {
 
     /**
      * @brief True when parsing produced no diagnostics.
-     * @return [bool] TODO
+     * @return [bool] true when @c diagnostics is empty.
      */
     bool ok() const { return diagnostics.empty(); }
 };
 
 /**
  * @brief Parses a system text into a document plus diagnostics.
- * @param[in] text [const std::string&] TODO
+ * @param[in] text [const std::string&] System definition text.
  * @param[in] source_name [const std::string&] Used in diagnostics (file path or embedded-system name).
- * @return [SystemParseResult] TODO
+ * @return [SystemParseResult] Parsed document and its diagnostics.
  * @note Never throws on malformed input; every problem arrives through `diagnostics`.
  */
 SystemParseResult parseSystemSource( const std::string& text,
@@ -466,16 +466,16 @@ SystemParseResult parseSystemSource( const std::string& text,
 
 /**
  * @brief Render one diagnostic as a human-readable, line-numbered message.
- * @param[in] d [const Diagnostic&] TODO
- * @param[in] source_name [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] d [const Diagnostic&] Diagnostic to render.
+ * @param[in] source_name [const std::string&] Name of the source shown in the message, typically a file path or built-in name.
+ * @return [std::string] Rendered message.
  */
 std::string formatDiagnostic( const Diagnostic& d, const std::string& source_name );
 /**
  * @brief Render every diagnostic, one per line.
- * @param[in] ds [const std::vector<Diagnostic>&] TODO
- * @param[in] source_name [const std::string&] TODO
- * @return [std::string] TODO
+ * @param[in] ds [const std::vector<Diagnostic>&] Diagnostics to render.
+ * @param[in] source_name [const std::string&] Name of the source shown in the messages.
+ * @return [std::string] Rendered messages joined by newlines.
  */
 std::string formatDiagnostics( const std::vector<Diagnostic>& ds, const std::string& source_name );
 

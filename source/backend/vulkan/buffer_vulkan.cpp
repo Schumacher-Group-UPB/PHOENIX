@@ -26,10 +26,10 @@ namespace {
 struct Staging {
     /**
      * @brief Allocates @p bytes of mapped staging memory for one transfer.
-     * @param[in,out] context [VK::Context&] TODO
-     * @param[in] bytes [size_t] TODO
-     * @param[in] usage [vk::BufferUsageFlags] TODO
-     * @param[in] for_readback [bool] TODO
+     * @param[in,out] context [VK::Context&] Context whose allocator creates the buffer.
+     * @param[in] bytes [size_t] Allocation size in bytes.
+     * @param[in] usage [vk::BufferUsageFlags] Buffer usage flags.
+     * @param[in] for_readback [bool] true for a host-read (device-to-host) buffer, false for a host-write one.
      */
     Staging( VK::Context& context, size_t bytes, vk::BufferUsageFlags usage, bool for_readback ) : context_( context ) {
         const vk::BufferCreateInfo buffer_info{
@@ -55,21 +55,21 @@ struct Staging {
     }
 
     /**
-     * @brief Allocates @p bytes of mapped staging memory for one transfer.
+     * @brief Non-copyable: owns the staging allocation.
      */
     Staging( const Staging& ) = delete;
     /**
-     * @brief Allocates @p bytes of mapped staging memory for one transfer.
-     * @return [Staging&] TODO
+     * @brief Non-copyable: owns the staging allocation.
+     * @return [Staging&] Never returns; the operator is deleted.
      */
     Staging& operator=( const Staging& ) = delete;
 
-    vk::Buffer buffer = nullptr; ///< TODO
-    void* mapped = nullptr; ///< TODO
+    vk::Buffer buffer = nullptr; ///< Staging buffer handle.
+    void* mapped = nullptr; ///< Persistent host mapping of the allocation.
 
    private:
-    VK::Context& context_; ///< TODO
-    vma::Allocation allocation_ = nullptr; ///< TODO
+    VK::Context& context_; ///< Context whose allocator owns the allocation.
+    vma::Allocation allocation_ = nullptr; ///< VMA allocation behind buffer.
 };
 
 }

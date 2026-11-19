@@ -24,7 +24,7 @@ struct DebugConfig {
 
     /**
      * @brief True when kernel dumping was requested.
-     * @return [bool] TODO
+     * @return [bool] true when a kernel dump was requested.
      */
     bool any() const {
         return dump_kernels;

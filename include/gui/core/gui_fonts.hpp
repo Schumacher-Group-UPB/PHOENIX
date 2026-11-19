@@ -20,9 +20,9 @@ namespace PHOENIX::Gui {
 
 /**
  * @brief Returns the first existing path from the candidate list, or an empty string.
- * @param[in] candidates [const char* const*] TODO
- * @param[in] n [size_t] TODO
- * @return [std::string] TODO
+ * @param[in] candidates [const char* const*] Array of font file paths to probe, in preference order.
+ * @param[in] n [size_t] Number of entries in @p candidates.
+ * @return [std::string] First existing path, or an empty string when none exists.
  */
 inline std::string findExistingFont( const char* const* candidates, size_t n ) {
     for ( size_t i = 0; i < n; i++ ) {

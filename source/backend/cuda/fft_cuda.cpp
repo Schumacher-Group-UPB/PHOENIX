@@ -20,8 +20,8 @@ namespace {
  * (CUDA 13) no longer defines three of these codes, so they are guarded rather than dropped: naming
  * them unconditionally would fail to compile against CUDA 13, and the `default` arm is unreachable
  * there because those results cannot occur.
- * @param[in] result [cufftResult] TODO
- * @return [const char*] TODO
+ * @param[in] result [cufftResult] cuFFT result code.
+ * @return [const char*] Static name of the code, or a generic string for an unknown code.
  */
 const char* cufftErrorString( cufftResult result ) {
     switch ( result ) {
@@ -50,8 +50,8 @@ const char* cufftErrorString( cufftResult result ) {
 
 /**
  * @brief Aborts the run when @p result is not CUFFT_SUCCESS.
- * @param[in] result [cufftResult] TODO
- * @param[in] what [const char*] TODO
+ * @param[in] result [cufftResult] cuFFT result code; CUFFT_SUCCESS is a no-op.
+ * @param[in] what [const char*] Description of the failed operation, included in the message.
  */
 void checkCufft( cufftResult result, const char* what ) {
     if ( result != CUFFT_SUCCESS )
@@ -60,8 +60,8 @@ void checkCufft( cufftResult result, const char* what ) {
 
 /**
  * @brief The plan type for @p ceiling; complex has no fp16 form, so fp16 still runs C2C.
- * @param[in] ceiling [DSL::PrecisionCeiling] TODO
- * @return [cufftType] TODO
+ * @param[in] ceiling [DSL::PrecisionCeiling] Precision ceiling; fp64 selects the double-precision plan type.
+ * @return [cufftType] CUFFT_C2C or CUFFT_Z2Z.
  */
 cufftType fftPlanType( DSL::PrecisionCeiling ceiling ) {
     return ceiling == DSL::PrecisionCeiling::FP64 ? CUFFT_Z2Z : CUFFT_C2C;
@@ -69,8 +69,8 @@ cufftType fftPlanType( DSL::PrecisionCeiling ceiling ) {
 
 /**
  * @brief The cuFFT sign flag for a transform direction.
- * @param[in] dir [Compute::Device::FFT::Direction] TODO
- * @return [int] TODO
+ * @param[in] dir [Compute::Device::FFT::Direction] Transform direction.
+ * @return [int] CUFFT_FORWARD or CUFFT_INVERSE.
  */
 int cufftSign( Compute::Device::FFT::Direction dir ) {
     return dir == Compute::Device::FFT::Direction::inverse ? CUFFT_INVERSE : CUFFT_FORWARD;
@@ -79,12 +79,12 @@ int cufftSign( Compute::Device::FFT::Direction dir ) {
 template <typename Key, typename Create>
 /**
  * @brief Returns the cached plan for @p key, creating it on a miss.
- * @tparam Key TODO
- * @tparam Create TODO
- * @param[in,out] cache [std::map<Key, cufftHandle>&] TODO
- * @param[in] key [const Key&] TODO
- * @param[in] create [Create&&] TODO
- * @return [cufftHandle] TODO
+ * @tparam Key Plan cache key type.
+ * @tparam Create Callable taking `cufftHandle*` and returning a cufftResult.
+ * @param[in,out] cache [std::map<Key, cufftHandle>&] Plan cache; gains an entry on a miss.
+ * @param[in] key [const Key&] Cache key identifying the plan shape.
+ * @param[in] create [Create&&] Creates the plan on a miss.
+ * @return [cufftHandle] Cached or newly created plan handle.
  * @note A failed creation aborts, so the cache only ever holds live plans.
  */
 cufftHandle getOrCreatePlan( std::map<Key, cufftHandle>& cache, const Key& key, Create&& create ) {
@@ -99,11 +99,11 @@ cufftHandle getOrCreatePlan( std::map<Key, cufftHandle>& cache, const Key& key, 
 
 /**
  * @brief Runs @p plan at the ceiling's precision; @p in aliases @p out for an in-place transform.
- * @param[in] plan [cufftHandle] TODO
- * @param[in,out] in [void*] TODO
- * @param[in,out] out [void*] TODO
- * @param[in] sign [int] TODO
- * @param[in] ceiling [DSL::PrecisionCeiling] TODO
+ * @param[in] plan [cufftHandle] Plan to execute.
+ * @param[in,out] in [void*] Device input buffer.
+ * @param[in,out] out [void*] Device output buffer; may equal @p in.
+ * @param[in] sign [int] CUFFT_FORWARD or CUFFT_INVERSE.
+ * @param[in] ceiling [DSL::PrecisionCeiling] Precision ceiling selecting the exec function.
  */
 void execute( cufftHandle plan, void* in, void* out, int sign,
               DSL::PrecisionCeiling ceiling ) {

@@ -53,8 +53,8 @@ class SnapshotManager {
         std::map<std::string, std::string> state_paths; ///< Disk file paths, keyed by declared state-component name.
 
         /**
-         * @brief TODO
-         * @param[in] name [const std::string&] TODO
+         * @brief Returns the state vector of one declared component.
+         * @param[in] name [const std::string&] Declared state-component name.
          * @return [const Type::host_vector<Type::complex>*] the state vector for `name`, or nullptr when absent.
          */
         const Type::host_vector<Type::complex>* state( const std::string& name ) const {
@@ -77,13 +77,13 @@ class SnapshotManager {
 
     /**
      * @brief Whether a valid snapshot is selected.
-     * @return [bool] TODO
+     * @return [bool] True when the selected index addresses a stored snapshot.
      */
     [[nodiscard]] bool hasSelection() const { return selected >= 0 && selected < (int)snapshots.size(); }
 
     /**
      * @brief Total host RAM held by every snapshot's state vectors, in bytes.
-     * @return [std::size_t] TODO
+     * @return [std::size_t] Total size in bytes.
      */
     [[nodiscard]] std::size_t storedBytes() const;
 
@@ -96,12 +96,12 @@ class SnapshotManager {
      * Capture is always host-side, one entry per active state component. Disk-only
      * mode keeps the files and drops the RAM vectors, and the configurable cap
      * trims the oldest entries — never the one just taken, which is the newest.
-     * @param[in,out] solver [Solver&] TODO
+     * @param[in,out] solver [Solver&] Solver whose state is copied.
      */
     void take( Solver& solver );
     /**
      * @brief Remove the selected snapshot. Must be called with the solver parked.
-     * @param[in,out] solver [Solver&] TODO
+     * @param[in,out] solver [Solver&] Solver the snapshot state belongs to.
      */
     void removeSelected( Solver& solver );
     /**
@@ -116,7 +116,7 @@ class SnapshotManager {
      * invalidate the GUI's raw DeviceMatrix pointers and free memory the recorded
      * plan references. The state goes into both the current and the step buffer, or
      * the next swapBuffers() would bring stale propagated data back.
-     * @param[in,out] solver [Solver&] TODO
+     * @param[in,out] solver [Solver&] Solver the snapshot is written into.
      * @param[in] reset_flags [int] SystemParameters::ResetFlag bitmask controlling whether a
      * restore also rebuilds parameters (ResetParams) and envelopes (ResetEnvelopes).
      * Must be called with the solver parked.
@@ -137,7 +137,7 @@ class SnapshotManager {
      * the first step, while the envelope fields are step inputs and must not be
      * zeroed. The state goes into both the current and the buffer matrix, or the
      * next swapBuffers() would restore stale propagated data.
-     * @param[in,out] solver [Solver&] TODO
+     * @param[in,out] solver [Solver&] Solver being reset.
      * @param[in] reset_flags [int] SystemParameters::ResetFlag bitmask selecting what reverts.
      * @p reset_flags (see SystemParameters::ResetFlag).
      *
@@ -160,16 +160,16 @@ class SnapshotManager {
      * loadMatrixFromFile writes up to 2*N elements, and a 128x256 file has as many
      * elements as a 256x128 grid but a different row layout, so a mismatch is
      * skipped rather than corrupting the live state.
-     * @param[in,out] solver [Solver&] TODO
-     * @param[in,out] s [Snapshot&] TODO
+     * @param[in,out] solver [Solver&] Solver whose grid the vectors must match.
+     * @param[in,out] s [Snapshot&] Disk-backed snapshot to load; its host vectors are filled.
      */
     void loadToRam( Solver& solver, Snapshot& s );
 
     /**
      * @brief Build a Snapshot holding a consistent HOST copy of the live solver state
      * (wavefunctions/reservoir only), without adding it to the list.
-     * @param[in,out] solver [Solver&] TODO
-     * @return [Snapshot] TODO
+     * @param[in,out] solver [Solver&] Solver whose state is downloaded.
+     * @return [Snapshot] Snapshot holding the host copy.
      * @note A read-only probe for the comparison tool. Must be called with the solver
      * parked; it touches device state and must not race the solver thread.
      */
@@ -183,14 +183,14 @@ class SnapshotManager {
  * vectors, PhoenixSnapshot carries a generic PhoenixMatrix list. KernelParameters
  * travels as opaque params_json, serialised through ParameterRegistry so the two can
  * never drift.
- * @param[in] s [const SnapshotManager::Snapshot&] TODO
- * @return [PhoenixSnapshot] TODO
+ * @param[in] s [const SnapshotManager::Snapshot&] Live snapshot to convert.
+ * @return [PhoenixSnapshot] The project representation.
  */
 PhoenixSnapshot toPhoenixSnapshot( const SnapshotManager::Snapshot& s );
 /**
  * @brief Convert a `.phoenix` snapshot back to a live snapshot.
- * @param[in] s [const PhoenixSnapshot&] TODO
- * @return [SnapshotManager::Snapshot] TODO
+ * @param[in] s [const PhoenixSnapshot&] Project snapshot to convert.
+ * @return [SnapshotManager::Snapshot] The live snapshot.
  * @see toPhoenixSnapshot for the representation difference.
  */
 SnapshotManager::Snapshot fromPhoenixSnapshot( const PhoenixSnapshot& s );

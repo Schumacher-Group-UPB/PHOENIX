@@ -48,7 +48,7 @@ class EnvelopeRegistry {
      * One row per `& envelope` matrix with no target or polarization expansion. The
      * targets are device- and solver-owned, so this half stays valid without a
      * solver and lets the user stage edits before one exists.
-     * @param[in,out] system [SystemParameters&] TODO
+     * @param[in,out] system [SystemParameters&] Parameters the rows are derived from.
      */
     void buildFromSystem( SystemParameters& system );
 
@@ -62,41 +62,41 @@ class EnvelopeRegistry {
      * the two passes cannot disagree on the row set. An unbound slot is looked up
      * among the state components' host initial vectors, which is where an
      * initial-condition envelope's storage lives.
-     * @param[in,out] solver [Solver&] TODO
+     * @param[in,out] solver [Solver&] Solver whose targetable matrices are registered.
      */
     void build( Solver& solver );
 
     /**
      * @brief Number of registered targets.
-     * @return [int] TODO
+     * @return [int] Number of registered targets.
      */
     int  count() const { return (int)items_.size(); }
 
     /**
      * @brief Whether @p i is a valid index.
-     * @param[in] i [int] TODO
-     * @return [bool] TODO
+     * @param[in] i [int] Index to test.
+     * @return [bool] True when 0 <= @p i < count().
      */
     bool validIndex( int i ) const { return i >= 0 && i < count(); }
 
     /**
      * @brief Access the descriptor at @p i (validIndex must hold).
-     * @param[in] i [int] TODO
-     * @return [EnvelopeDescriptor&] TODO
+     * @param[in] i [int] Descriptor index, in [0, count()).
+     * @return [EnvelopeDescriptor&] Mutable descriptor at @p i.
      */
     EnvelopeDescriptor&       operator[]( int i ) { return items_[i]; }
 
     /**
      * @brief Access the descriptor at @p i (validIndex must hold).
-     * @param[in] i [int] TODO
-     * @return [const EnvelopeDescriptor&] TODO
+     * @param[in] i [int] Descriptor index, in [0, count()).
+     * @return [const EnvelopeDescriptor&] Descriptor at @p i.
      */
     const EnvelopeDescriptor& operator[]( int i ) const { return items_[i]; }
 
     /**
      * @brief First available entry, or -1 when none are available (guarded by
      * validIndex at the call sites).
-     * @return [int] TODO
+     * @return [int] Index of the first available entry, or -1 when none.
      */
     int firstAvailable() const;
 

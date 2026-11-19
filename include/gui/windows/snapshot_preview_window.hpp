@@ -32,7 +32,7 @@ class SnapshotPreviewWindow {
 
     /**
      * @brief Open the popup for the snapshot at @p index and force a reload.
-     * @param[in] index [int] TODO
+     * @param[in] index [int] Snapshot-list index to show.
      */
     void openFor( int index ) {
         snapshot_index = index;
@@ -42,7 +42,7 @@ class SnapshotPreviewWindow {
 
     /**
      * @brief Draws the preview popup: field selector, matrix body and captured state tables.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void render( GuiContext& ctx );
 
@@ -58,8 +58,8 @@ class SnapshotPreviewWindow {
      * dirty so it re-colourises on the next renderMatrixPanelBody call.
      * The snapshot may have been taken on a different grid, so only the captured data is fed through,
      * and result_dirty makes renderMatrixPanelBody re-blit and re-size the image to N_c x N_r.
-     * @param[in,out] ctx [GuiContext&] TODO
-     * @param[in] component [const std::string&] TODO
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the snapshot manager and colormaps.
+     * @param[in] component [const std::string&] Declared state-component name to show.
      */
     void loadField( GuiContext& ctx, const std::string& component );
 };
