@@ -5,6 +5,8 @@ if(ENABLE_TESTS)
 add_executable(PHOENIX_phoenix_project_test
     "${PROJECT_SOURCE_DIR}/tests/system/phoenix_project_test.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/phoenix_project.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/phoenix_manifest.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/phoenix_matrix_members.cpp"
     "${miniz_SOURCE_DIR}/miniz.c"
     "${miniz_SOURCE_DIR}/miniz_zip.c"
     "${miniz_SOURCE_DIR}/miniz_tinfl.c"

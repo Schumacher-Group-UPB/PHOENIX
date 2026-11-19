@@ -12,9 +12,15 @@ add_executable(PHOENIX_envelope_move_test
     "${PROJECT_SOURCE_DIR}/source/system/definition/builtin_scalars.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/definition/active_system.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/envelope.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/envelope_layers.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/envelope_parse.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/envelope_print.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/envelope_evaluate.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/units.cpp"
     "${PROJECT_SOURCE_DIR}/source/misc/commandline_io.cpp"
     "${PROJECT_SOURCE_DIR}/source/misc/print.cpp"
+    "${PROJECT_SOURCE_DIR}/source/misc/print_progress.cpp"
+    "${PROJECT_SOURCE_DIR}/source/misc/print_text.cpp"
 )
 
 target_include_directories(PHOENIX_envelope_move_test PRIVATE

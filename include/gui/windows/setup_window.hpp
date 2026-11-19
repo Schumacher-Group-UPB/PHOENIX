@@ -46,7 +46,7 @@ class SetupWindow {
      * start never lands on Project; a programmatic jump (menu "Load Project...", a
      * boot import) still wins, and an offscreen screenshot capture must not consume
      * that one-shot because it forces its own tab.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] Context owning the setup model and the active system.
      */
     void render( GuiContext& ctx );
 
@@ -54,17 +54,17 @@ class SetupWindow {
      * @brief The window's tabs (label + body): Configure and Project. The single source
      * of truth: render() draws them via tabBar(), and buildWindowTable() reads the
      * labels from the same call, so both are automatically screenshot candidates.
-     * @param[in,out] ctx [GuiContext&] TODO
-     * @return [std::vector<TabPage>] TODO
+     * @param[in,out] ctx [GuiContext&] Context owning the setup model and the active system.
+     * @return [std::vector<TabPage>] The Configure and Project tab pages.
      */
     std::vector<TabPage> tabs( GuiContext& ctx );
 
     /**
      * @brief Records a deferred launch request rejected at the frame boundary, so the
      * failure lands in the same report list the Validate button fills.
-     * @param[in] ok [bool] TODO
-     * @param[in] errors [std::vector<std::string>] TODO
-     * @param[in] warnings [std::vector<std::string>] TODO
+     * @param[in] ok [bool] Whether the configuration validated.
+     * @param[in] errors [std::vector<std::string>] Validation errors, shown as a list.
+     * @param[in] warnings [std::vector<std::string>] Validation notes, shown as a list.
      */
     void setLaunchReport( bool ok, std::vector<std::string> errors, std::vector<std::string> warnings );
 
@@ -79,7 +79,7 @@ class SetupWindow {
      * section renders inline under its own SeparatorText header. The workspace row
      * normalises its trailing separator the way FileHandler::init does and moves both
      * path fields, which is safe because no run exists yet.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] Context owning the setup model and the active system.
      */
     void renderConfigureTab( GuiContext& ctx );
     /**
@@ -88,21 +88,57 @@ class SetupWindow {
      * offered while nothing is staged. Clearing drops the staged import but keeps the
      * export-at-end and start-paused settings, which belong to the launch, not to the
      * project.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] Context owning the setup model and the active system.
      */
     void renderProjectTab( GuiContext& ctx );
     /**
      * @brief Raise a deferred import request, launching the run when @p run_now.
-     * @param[in,out] ctx [GuiContext&] TODO
+     * @param[in,out] ctx [GuiContext&] Context owning the setup model and the active system.
      * @param[in] run_now [bool] True for "Import & run now".
      */
     void raiseImport( GuiContext& ctx, bool run_now );
 
+    /**
+     * @brief Configure tab section: the system picker cards, the Load file button and selection status.
+     * @param[in,out] ctx [GuiContext&] Context owning the system catalog and setup model.
+     */
+    void renderSystemSection( GuiContext& ctx );
+    /**
+     * @brief Configure tab section: the workspace path field and its Browse button.
+     * @param[in,out] ctx [GuiContext&] Context whose active system holds the workspace paths.
+     */
+    void renderWorkspaceSection( GuiContext& ctx );
+    /**
+     * @brief Configure tab section: grid size, system size and boundary rows with the reseed button.
+     * @param[in,out] ctx [GuiContext&] Context owning the staged structural values.
+     */
+    void renderGridSection( GuiContext& ctx );
+    /**
+     * @brief Configure tab section: precision, backend cards and device selector.
+     * @param[in,out] ctx [GuiContext&] Context whose active system receives the registry writes.
+     */
+    void renderDeviceSection( GuiContext& ctx );
+    /**
+     * @brief Configure tab section: start-paused switch, Validate and Launch, report and editable runstring.
+     * @param[in,out] ctx [GuiContext&] Context that receives the pending launch request.
+     */
+    void renderLaunchSection( GuiContext& ctx );
+    /**
+     * @brief Project tab section: the staged-import review or the file picker with restore toggles.
+     * @param[in,out] ctx [GuiContext&] Context owning the setup model.
+     */
+    void renderImportSection( GuiContext& ctx );
+    /**
+     * @brief Project tab section: the export-at-end switch and path field.
+     * @param[in,out] ctx [GuiContext&] Context owning the setup model.
+     */
+    void renderExportSection( GuiContext& ctx );
+
     char workspace_buf_[512] = {}; ///< Edit buffer for the workspace path, seeded from the live --path once.
     bool workspace_synced_   = false; ///< whether the buffer was seeded
 
-    bool grid_link_   = false; ///< X/Y link toggles for the Grid size / System size rows: editing one axis mirrors the other.
-    bool system_link_ = false; ///< TODO
+    bool grid_link_   = false; ///< X/Y link toggle for the Grid size row: editing one axis mirrors the other.
+    bool system_link_ = false; ///< X/Y link toggle for the System size row: editing one axis mirrors the other.
 
     char export_buf_[512] = {}; ///< Edit buffer + sync flag for the export-at-end path (SetupModel::export_path).
     bool export_synced_   = false; ///< whether the buffer was seeded
@@ -117,13 +153,13 @@ class SetupWindow {
                  import_restore_timeline_ = true;
 
     std::vector<std::string> report_errors_; ///< Last Validate result, rendered as a list until the next Validate/Launch.
-    std::vector<std::string> report_warnings_; ///< TODO
+    std::vector<std::string> report_warnings_; ///< Notes of the last Validate or launch report.
     bool                     report_ok_   = false; ///< whether validation passed
     bool                     have_report_ = false; ///< whether a report exists
 
     std::vector<char> runstring_buf_; ///< Backing store for the editable runstring. Re-synced from the composed configuration whenever that changes and the box is not dirty; once the user edits it, the edits win until the reset icon clears the dirty flag.
-    std::string       runstring_cache_; ///< TODO
-    bool              runstring_dirty_ = false; ///< TODO
+    std::string       runstring_cache_; ///< Runstring composed from the staged configuration on the previous frame.
+    bool              runstring_dirty_ = false; ///< True once the user edited the runstring text.
 
     bool tabs_initialized_ = false; ///< One-shot: on the first render, force the Configure tab unless a programmatic jump (menu "Load Project...", boot import) asked for Project.
 

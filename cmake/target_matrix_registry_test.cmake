@@ -13,6 +13,8 @@ add_executable(PHOENIX_matrix_registry_test
     "${PROJECT_SOURCE_DIR}/source/system/definition/matrix_registry.cpp"
     "${PROJECT_SOURCE_DIR}/source/misc/commandline_io.cpp"
     "${PROJECT_SOURCE_DIR}/source/misc/print.cpp"
+    "${PROJECT_SOURCE_DIR}/source/misc/print_progress.cpp"
+    "${PROJECT_SOURCE_DIR}/source/misc/print_text.cpp"
 )
 
 target_include_directories(PHOENIX_matrix_registry_test PRIVATE

@@ -264,3 +264,19 @@ configs = [
 batch = px.run_batch(configs, root="runs", name="gc")
 strong = px.results(batch.root).get(g_c=3e-6).latest().load("psi")
 ```
+
+## Source layout
+
+The public API is `pyphoenix/__init__.py`; the rest of the package is split by concern, and every underscore module is private.
+
+| Module | Holds |
+|---|---|
+| `runner.py` | `run()`, `run_batch()`, `prepare()`, `runstring()`; native/container planning and the shared launch path (`_plan_run`, `_launch_recorded`) |
+| `_records.py` | `Run`, `Batch`, `PhoenixError` (re-exported by `runner`) |
+| `_argv.py` | Argument preparation (`--output type npy`, `-headless`, `--path`) and path resolution |
+| `_batch.py` | Batch helpers: spec-line validation, skip detection, `gui=` normalisation, `[k/N]` banner parsing, console output |
+| `_sidecar.py` | The `pyphoenix.json` launch sidecar |
+| `_spec.py` | The spec-line format shared by writer and reader (`quote_token`/`join_tokens` mirror `CLIO::quoteArg`, `split_args` mirrors `CLIO::tokenizeConfigLine`) and the argv-to-config helpers |
+| `_scan.py` | Run-directory discovery, `is_complete`, batch index and spec files |
+| `_result.py` | `Result`: one run directory, its loaders and summary |
+| `results.py` | `Results` (the immutable collection), query matching and `results()` |

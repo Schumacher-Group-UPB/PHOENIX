@@ -25,19 +25,36 @@ own quoting rules, so an argument may contain spaces, ``#`` or quotes.
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import shlex
 import shutil
 import subprocess
-import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterable, Iterator, Optional, Sequence, Union
+from typing import Callable, Iterable, Optional, Sequence, Union
 
-from pyphoenix._version import __version__
+from pyphoenix._argv import (
+    _PATH_FLAGS,
+    _absolute,
+    _path_from_args,
+    _prepare_args,
+    _requested_backend,
+    _strip_flag,
+)
+from pyphoenix._batch import (
+    _batch_progress,
+    _batch_run_dir,
+    _batch_spec_lines,
+    _console,
+    _duration,
+    _gui_indices,
+    _skipped_indices,
+)
+from pyphoenix._records import Batch, PhoenixError, Run
+from pyphoenix._sidecar import _sidecar, _stamp, _write_sidecar
+from pyphoenix._spec import SIDECAR_NAME
 from pyphoenix.binary import BinaryNotFoundError, find_binary
 
 _RUNTIME_ENV = "PHOENIX_RUNTIME"
@@ -56,84 +73,8 @@ __all__ = [
 
 PathLike = Union[str, os.PathLike]
 
-#: Per-run launch sidecar written next to PHOENIX's own ``manifest.json``.
-SIDECAR_NAME = "pyphoenix.json"
-
-#: PHOENIX's per-run banner: ``[3/75] <run-dir>`` (possibly ANSI-prefixed and
-#: with a ``(skipped)`` marker).
-_BATCH_LINE = re.compile(r"\[\s*(\d+)\s*/\s*(\d+)\s*\](.*)$")
-_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
-
-_PATH_FLAGS = ("--path", "--workspace", "--outputPath")
-_FORMAT_FLAGS = ("--outputFileType", "--of")
-#: Bare switches that turn the window off. A GUI launch drops all of them.
-_RENDER_OFF_FLAGS = ("-headless", "-norender", "-nosfml")
-_DATA_DIR = "data"
-
 #: PHOENIX's own line when the GUI picks its ``run_NNN`` output directory.
 _RUN_DIRECTORY = re.compile(r"Run output directory:\s*'([^']+)'")
-
-
-class PhoenixError(RuntimeError):
-    """A PHOENIX process returned a non-zero exit code."""
-
-    def __init__(self, run: "Run"):
-        self.run = run
-        tail = "\n".join((run.stdout or "").strip().splitlines()[-20:])
-        super().__init__(
-            "PHOENIX failed with exit code %s%s"
-            % (run.returncode, ("\n" + tail) if tail else "")
-        )
-
-
-def _as_args(args: Sequence[object]) -> list[str]:
-    if isinstance(args, str):
-        raise TypeError("run() expects a list of arguments, not a single string")
-    return [str(value) for value in args]
-
-
-def _strip_flag(args: list[str], flags: Sequence[str]) -> list[str]:
-    out: list[str] = []
-    index = 0
-    while index < len(args):
-        token = args[index]
-        if token in flags:
-            index += 2
-            continue
-        if any(token.startswith(flag + "=") for flag in flags):
-            index += 1
-            continue
-        out.append(token)
-        index += 1
-    return out
-
-
-def _strip_bare_flags(args: list[str], flags: Sequence[str]) -> list[str]:
-    """Remove exact bare switches without consuming a following value."""
-    return [token for token in args if token not in flags]
-
-
-def _prepare_args(args: Sequence[object], path: Optional[PathLike], *, gui: bool = False) -> list[str]:
-    """The argv pyphoenix actually launches (and records).
-
-    Headless is the wrapper's default: ``-headless`` is appended when the
-    caller did not already pass it, so a printed runstring behaves like the
-    notebook run. ``gui=True`` is the explicit opt-out: every render-disabling
-    switch is removed and ``-start`` begins the run instead of opening the
-    Setup workspace.
-    """
-    prepared = _strip_flag(_as_args(args), _FORMAT_FLAGS)
-    if gui:
-        prepared = _strip_bare_flags(prepared, _RENDER_OFF_FLAGS)
-        if "-start" not in prepared:
-            prepared.append("-start")
-    elif "-headless" not in prepared:
-        prepared.append("-headless")
-    if path is not None:
-        prepared = _strip_flag(prepared, _PATH_FLAGS)
-        prepared.extend(["--path", os.fspath(path)])
-    prepared.extend(["--output", "type", "npy"])
-    return prepared
 
 
 def prepare(
@@ -147,6 +88,7 @@ def prepare(
 
 
 def _shell_command(command: Sequence[str]) -> str:
+    """Join *command* into one copy-pasteable shell string (``cmd`` quoting on Windows, ``shlex`` elsewhere)."""
     if os.name == "nt":
         return subprocess.list2cmdline([str(token) for token in command])
     return shlex.join(str(token) for token in command)
@@ -163,29 +105,6 @@ def runstring(
     """A copy-pasteable shell command for the run :func:`run` would launch."""
     executable = _resolve_binary(binary, directory)
     return _shell_command([executable, *_prepare_args(args, path, gui=gui)])
-
-
-def _gui_indices(gui: Union[bool, int, str, Sequence[int], None]) -> Optional[list[int]]:
-    """Normalise the ``gui=`` argument: ``None`` = off, ``[]`` = all, else indices."""
-    if gui is None or gui is False:
-        return None
-    if gui is True:
-        return []
-    if isinstance(gui, str):
-        text = gui.strip().lower()
-        if text in ("", "all", "true", "yes"):
-            return []
-        if text in ("none", "false", "no", "off"):
-            return None
-        parts = [part for part in re.split(r"[,\s]+", text) if part]
-    elif isinstance(gui, int):
-        parts = [str(gui)]
-    else:
-        parts = [str(value) for value in gui]
-    indices = [int(part) for part in parts]
-    if any(index < 0 for index in indices):
-        raise ValueError("gui indices must be >= 0")
-    return indices
 
 
 def _gui_run_directory(output_path: str, stdout: str) -> str:
@@ -207,41 +126,8 @@ def _gui_run_directory(output_path: str, stdout: str) -> str:
     return str(max(candidates, key=lambda item: item.stat().st_mtime).resolve())
 
 
-def _quote_token(token: str) -> str:
-    """Quote one spec token the way PHOENIX's ``CLIO::quoteArg`` does.
-
-    A token is left alone unless it is empty or contains whitespace, ``"``,
-    ``'`` or ``#`` (the solver's spec reader splits on whitespace and treats
-    ``#`` as a comment).  Inside the quotes ``\\`` and ``"`` are escaped, which
-    is what ``CLIO::tokenizeConfigLine`` unescapes again; the solver escapes a
-    backslash only when it would confuse the tokenizer, but both spellings read
-    back as the same token.  An unquoted backslash is kept verbatim so Windows
-    paths stay readable.
-    """
-    if token and not any(
-        char.isspace() or char in "\"'#" for char in token
-    ):
-        return token
-    escaped = token.replace("\\", "\\\\").replace('"', '\\"')
-    return '"' + escaped + '"'
-
-
-def _absolute(path: PathLike, cwd: Optional[PathLike]) -> str:
-    target = Path(path).expanduser()
-    if target.is_absolute():
-        return str(target)
-    base = Path(cwd).expanduser() if cwd is not None else Path.cwd()
-    return str((base / target).resolve())
-
-
-def _path_from_args(args: Sequence[str], cwd: Optional[PathLike]) -> str:
-    for index, token in enumerate(args):
-        if token in _PATH_FLAGS and index + 1 < len(args):
-            return _absolute(args[index + 1], cwd)
-    return _absolute(_DATA_DIR, cwd)
-
-
 def _resolve_binary(binary, directory) -> str:
+    """Resolve the PHOENIX executable: an explicit file or directory, else :func:`find_binary`."""
     if binary is None:
         return find_binary(directory=directory)
     candidate = Path(str(binary)).expanduser()
@@ -250,16 +136,6 @@ def _resolve_binary(binary, directory) -> str:
     if candidate.is_dir():
         return find_binary(directory=candidate)
     return find_binary(path=candidate)
-
-
-def _requested_backend(args: Sequence[str]) -> Optional[str]:
-    """Value of ``--backend`` in *args*, if the caller passed one."""
-    for index, token in enumerate(args):
-        if token == "--backend" and index + 1 < len(args):
-            return str(args[index + 1])
-        if token.startswith("--backend="):
-            return token.split("=", 1)[1]
-    return None
 
 
 @dataclass(frozen=True)
@@ -294,13 +170,11 @@ def _container_launch(
     from pyphoenix import container  # imported lazily: only the container path needs it
 
     if path is None:
-        # The user may have passed --path inside the argument list instead of
-        # path=...; the workspace mount has to follow it either way.
         path = _path_from_args(list(args), cwd)
     workspace = container.host_workspace(path, cwd)
     workspace.mkdir(parents=True, exist_ok=True)
 
-    cleaned = _strip_flag(list(args), ("--path", "--workspace", "--outputPath"))
+    cleaned = _strip_flag(list(args), _PATH_FLAGS)
     if os.name == "nt":
         offending = [token for token in cleaned if _WINDOWS_ABSOLUTE.match(token)]
         if offending:
@@ -328,6 +202,7 @@ def _container_launch(
 
 
 def _slangc_beside(binary: str) -> Optional[str]:
+    """Path of a ``slangc`` shipped next to *binary* (or in its ``bin/``), if any."""
     root = Path(binary).resolve().parent
     for base in (root, root / "bin"):
         for name in ("slangc.exe", "slangc"):
@@ -338,6 +213,7 @@ def _slangc_beside(binary: str) -> Optional[str]:
 
 
 def _environment(binary: str, env: Optional[dict]) -> dict:
+    """Process environment for a launch: ``os.environ`` plus *env*, with ``PHOENIX_SLANGC`` defaulted."""
     result = dict(os.environ)
     if env:
         result.update({str(key): str(value) for key, value in env.items()})
@@ -348,82 +224,6 @@ def _environment(binary: str, env: Optional[dict]) -> dict:
     return result
 
 
-def _console(text: str) -> None:
-    """Write to stdout without raising on a non-UTF-8 Windows console."""
-    try:
-        sys.stdout.write(text)
-    except UnicodeEncodeError:
-        encoding = sys.stdout.encoding or "utf-8"
-        sys.stdout.write(text.encode(encoding, "replace").decode(encoding))
-    sys.stdout.flush()
-
-
-def _now_iso() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-
-
-def _duration(seconds: Optional[float]) -> str:
-    if seconds is None:
-        return "?"
-    total = max(0, int(round(seconds)))
-    hours, remainder = divmod(total, 3600)
-    minutes, secs = divmod(remainder, 60)
-    if hours:
-        return "%dh%02dm%02ds" % (hours, minutes, secs)
-    if minutes:
-        return "%dm%02ds" % (minutes, secs)
-    return "%ds" % secs
-
-
-def _batch_line(line: str) -> Optional[tuple[int, int, str, bool]]:
-    """Parse PHOENIX's ``[k/N] <dir>`` batch banner, if *line* is one."""
-    clean = _ANSI.sub("", line)
-    match = _BATCH_LINE.search(clean)
-    if match is None:
-        return None
-    index, total = int(match.group(1)), int(match.group(2))
-    rest = match.group(3).strip()
-    skipped = rest.endswith("(skipped)")
-    if skipped:
-        rest = rest[: -len("(skipped)")].strip()
-    # Split on both separators: a batch banner may describe a run directory
-    # written on another platform (shared results), so `os.path.basename` is
-    # wrong here - it only knows the host's separator.
-    name = re.split(r"[/\\]", rest.rstrip("/\\"))[-1] or rest
-    return index, total, name, skipped
-
-
-def _write_sidecar(directory: PathLike, payload: dict) -> None:
-    """Write ``<directory>/pyphoenix.json``; never fail a launch over it."""
-    target = Path(directory) / SIDECAR_NAME
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        temporary = target.with_name(target.name + ".tmp")
-        temporary.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-        os.replace(temporary, target)
-    except OSError:
-        pass
-
-
-def _sidecar(
-    args: Sequence[str],
-    command: Sequence[str],
-    binary: str,
-    cwd: Optional[PathLike],
-    path: str,
-) -> dict:
-    return {
-        "schema": 1,
-        "pyphoenix_version": __version__,
-        "args": list(args),
-        "command": list(command),
-        "binary": binary,
-        "cwd": str(cwd) if cwd is not None else None,
-        "path": path,
-        "started": _now_iso(),
-    }
-
-
 def _launch(
     command: list[str],
     *,
@@ -432,6 +232,11 @@ def _launch(
     env: Optional[dict],
     on_line: Optional[Callable[[str], None]] = None,
 ) -> tuple[int, str]:
+    """Run *command* to completion, streaming its merged stdout/stderr.
+
+    Every line goes to *on_line* when given and to the console unless *quiet*.
+    Returns ``(returncode, full output)``.
+    """
     process = subprocess.Popen(
         command,
         cwd=str(cwd) if cwd is not None else None,
@@ -455,94 +260,113 @@ def _launch(
     return process.wait(), "".join(lines)
 
 
-@dataclass
-class Run:
-    """One PHOENIX launch: the command, the output directory and its exit code.
+def _launch_recorded(
+    command: list[str],
+    *,
+    cwd: Optional[PathLike],
+    quiet: bool,
+    env: Optional[dict],
+    on_line: Optional[Callable[[str], None]] = None,
+    records: Sequence[tuple[PathLike, dict]] = (),
+    started: float = 0.0,
+) -> tuple[int, str]:
+    """Run *command* via :func:`_launch`, recording a launch failure in the sidecars.
 
-    This object deliberately has no loader methods.  Use
-    :func:`pyphoenix.results` (``px.results(run.path)``) to read the data.
+    *records* pairs each sidecar with the directory it is written to.  When the
+    launch raises (the binary cannot start, Ctrl-C, ...), every sidecar gains
+    ``finished``, ``duration_s`` and ``error`` and is rewritten before the
+    exception propagates.  With no *records* this is exactly :func:`_launch`.
     """
+    try:
+        return _launch(command, cwd=cwd, quiet=quiet, env=env, on_line=on_line)
+    except BaseException as exc:
+        error = "%s: %s" % (type(exc).__name__, exc)
+        for directory, sidecar in records:
+            sidecar.update(_stamp(started), error=error)
+            _write_sidecar(directory, sidecar)
+        raise
 
-    args: list[str]
-    path: str
+
+@dataclass(frozen=True)
+class _RunPlan:
+    """How one :func:`run` call will launch: native binary or container."""
+
+    executable: Optional[str]
+    launcher: Optional[_ContainerLaunch]
+    prepared: list[str]
+    output_path: str
     command: list[str]
-    cwd: Optional[str] = None
-    returncode: Optional[int] = None
-    stdout: str = ""
-    skipped: bool = False
 
     @property
-    def ok(self) -> bool:
-        return self.returncode == 0
+    def binary(self) -> str:
+        """What the sidecar records as ``binary``: the executable or the image reference."""
+        if self.executable is not None:
+            return self.executable
+        return self.launcher.reference if self.launcher else ""
 
-    def check(self) -> "Run":
-        if not self.ok:
-            raise PhoenixError(self)
-        return self
 
-    def __repr__(self) -> str:
-        return "Run(path=%r, returncode=%r%s)" % (
-            self.path,
-            self.returncode,
-            ", skipped=True" if self.skipped else "",
+def _plan_run(
+    args: Sequence[object],
+    *,
+    binary: Optional[Union[str, os.PathLike]],
+    directory: Optional[Union[str, os.PathLike]],
+    cwd: Optional[Union[str, os.PathLike]],
+    path: Optional[Union[str, os.PathLike]],
+    env: Optional[dict],
+    gui: bool,
+    runtime: str,
+    image: Optional[str],
+    pull: bool,
+) -> _RunPlan:
+    """Choose native or container execution for :func:`run` and build the command.
+
+    ``runtime="auto"`` (or the ``PHOENIX_RUNTIME`` default) falls back to the
+    container image when no local binary is found; ``"native"`` re-raises
+    :class:`BinaryNotFoundError`; ``"docker"`` never looks for a binary.  A GUI
+    run in a container is rejected with :class:`ValueError`.
+    """
+    mode = (runtime or os.environ.get(_RUNTIME_ENV) or "auto").lower()
+    if mode not in ("auto", "native", "docker"):
+        raise ValueError("runtime must be 'auto', 'native' or 'docker', not %r" % runtime)
+
+    executable: Optional[str] = None
+    if mode != "docker":
+        try:
+            executable = _resolve_binary(binary, directory)
+        except BinaryNotFoundError:
+            if mode == "native":
+                raise
+
+    if executable is not None:
+        prepared = _prepare_args(args, path, gui=gui)
+        return _RunPlan(
+            executable=executable,
+            launcher=None,
+            prepared=prepared,
+            output_path=_path_from_args(prepared, cwd),
+            command=[executable, *prepared],
         )
 
-
-@dataclass
-class Batch:
-    """The result of one ``PHOENIX --runs`` invocation."""
-
-    runs: list[Run]
-    spec: str
-    command: list[str]
-    returncode: Optional[int] = None
-    stdout: str = ""
-    root: str = ""
-    name: str = ""
-
-    @property
-    def ok(self) -> bool:
-        return self.returncode == 0
-
-    @property
-    def executed(self) -> int:
-        """Number of runs this invocation actually simulated."""
-        return sum(1 for run in self.runs if not run.skipped)
-
-    @property
-    def skipped(self) -> int:
-        """Number of runs skipped because ``skip_existing=True`` found them."""
-        return sum(1 for run in self.runs if run.skipped)
-
-    def check(self) -> "Batch":
-        if not self.ok:
-            tail = "\n".join((self.stdout or "").strip().splitlines()[-20:])
-            raise PhoenixError(
-                Run(
-                    args=list(self.command),
-                    path=str(Path(self.spec).parent),
-                    command=self.command,
-                    returncode=self.returncode,
-                    stdout=tail,
-                )
-            )
-        return self
-
-    def __iter__(self) -> Iterator[Run]:
-        return iter(self.runs)
-
-    def __len__(self) -> int:
-        return len(self.runs)
-
-    def __getitem__(self, index: int) -> Run:
-        return self.runs[index]
-
-    def __repr__(self) -> str:
-        return "Batch(%d run(s), %d skipped, returncode=%r)" % (
-            len(self.runs),
-            self.skipped,
-            self.returncode,
+    if gui:
+        raise ValueError(
+            "a GUI run inside a container needs a display server, which pyphoenix "
+            "does not set up yet. Use runtime='native' for the GUI, or run headless."
         )
+    launcher = _container_launch(
+        _prepare_args(args, None, gui=gui),
+        path=path,
+        cwd=cwd,
+        image=image,
+        pull=pull,
+        env=env,
+    )
+    return _RunPlan(
+        executable=None,
+        launcher=launcher,
+        prepared=launcher.args,
+        output_path=str(launcher.workspace),
+        command=launcher.argv,
+    )
 
 
 def run(
@@ -588,55 +412,31 @@ def run(
     changed: PHOENIX overwrites the files it writes but leaves files from the
     previous configuration behind (notably stale history frames).
     """
-    mode = (runtime or os.environ.get(_RUNTIME_ENV) or "auto").lower()
-    if mode not in ("auto", "native", "docker"):
-        raise ValueError("runtime must be 'auto', 'native' or 'docker', not %r" % runtime)
-
-    executable: Optional[str] = None
-    if mode != "docker":
-        try:
-            executable = _resolve_binary(binary, directory)
-        except BinaryNotFoundError:
-            if mode == "native":
-                raise
-
-    launcher = None
-    if executable is not None:
-        prepared = _prepare_args(args, path, gui=gui)
-        output_path = _path_from_args(prepared, cwd)
-        command = [executable, *prepared]
-    else:
-        # No local executable (or runtime="docker"): run the container image.
-        if gui:
-            raise ValueError(
-                "a GUI run inside a container needs a display server, which pyphoenix "
-                "does not set up yet. Use runtime='native' for the GUI, or run headless."
-            )
-        launcher = _container_launch(
-            _prepare_args(args, None, gui=gui),
-            path=path,
-            cwd=cwd,
-            image=image,
-            pull=pull,
-            env=env,
-        )
-        prepared = launcher.args
-        output_path = str(launcher.workspace)
-        command = launcher.argv
+    plan = _plan_run(
+        args,
+        binary=binary,
+        directory=directory,
+        cwd=cwd,
+        path=path,
+        env=env,
+        gui=gui,
+        runtime=runtime,
+        image=image,
+        pull=pull,
+    )
+    launcher = plan.launcher
+    output_path = plan.output_path
 
     if clean:
         shutil.rmtree(output_path, ignore_errors=True)
         if launcher is not None:
-            # The bind-mount source must exist before `docker run`.
             Path(output_path).mkdir(parents=True, exist_ok=True)
 
     sidecar = None
     started = 0.0
     if record:
         started = time.monotonic()
-        sidecar = _sidecar(
-            prepared, command, executable or (launcher.reference if launcher else ""), cwd, output_path
-        )
+        sidecar = _sidecar(plan.prepared, plan.command, plan.binary, cwd, output_path)
         if launcher is not None:
             sidecar.update(runtime="docker", image=launcher.reference, image_digest=launcher.digest)
         else:
@@ -644,33 +444,26 @@ def run(
         if not gui:
             _write_sidecar(output_path, sidecar)
 
-    try:
-        returncode, output = _launch(command, cwd=cwd, quiet=quiet, env=env)
-    except BaseException as exc:
-        if sidecar is not None:
-            sidecar.update(
-                finished=_now_iso(),
-                duration_s=round(time.monotonic() - started, 3),
-                error="%s: %s" % (type(exc).__name__, exc),
-            )
-            _write_sidecar(output_path, sidecar)
-        raise
+    returncode, output = _launch_recorded(
+        plan.command,
+        cwd=cwd,
+        quiet=quiet,
+        env=env,
+        records=[(output_path, sidecar)] if sidecar is not None else [],
+        started=started,
+    )
 
     run_path = _gui_run_directory(output_path, output) if gui else output_path
 
     if sidecar is not None:
-        sidecar.update(
-            finished=_now_iso(),
-            duration_s=round(time.monotonic() - started, 3),
-            returncode=returncode,
-        )
+        sidecar.update(_stamp(started), returncode=returncode)
         sidecar["path"] = run_path
         _write_sidecar(run_path, sidecar)
 
     result = Run(
-        args=prepared,
+        args=plan.prepared,
         path=run_path,
-        command=command,
+        command=plan.command,
         cwd=str(cwd) if cwd is not None else None,
         returncode=returncode,
         stdout=output,
@@ -739,42 +532,20 @@ def run_batch(
     if os.sep in name or (os.altsep and os.altsep in name):
         raise ValueError("batch name must not contain path separators: %r" % name)
 
-    lines: list[str] = []
-    for run_index, prepared in enumerate(prepared_runs):
-        for token in prepared:
-            if "\n" in token or "\r" in token:
-                raise ValueError(
-                    "PHOENIX --runs cannot represent a line break in an argument "
-                    "(run %d, token %r)" % (run_index, token)
-                )
-        lines.append(" ".join(_quote_token(token) for token in prepared))
+    lines = _batch_spec_lines(prepared_runs)
 
     root_path = Path(_absolute(root, cwd))
     root_path.mkdir(parents=True, exist_ok=True)
     spec_path = root_path / (name + ".spec.txt")
 
-    skip_indices: set[int] = set()
-    if skip_existing and spec_path.is_file():
-        from pyphoenix.results import is_complete
-
-        previous = [
-            line.strip()
-            for line in spec_path.read_text(encoding="utf-8", errors="replace").splitlines()
-            if line.strip() and not line.lstrip().startswith("#")
-        ]
-        for index, line in enumerate(lines):
-            if index >= len(previous) or previous[index] != line:
-                continue
-            if is_complete(root_path / ("%s_%03d" % (name, index))):
-                skip_indices.add(index)
+    skip_indices = _skipped_indices(root_path, name, spec_path, lines) if skip_existing else set()
 
     spec_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     if clean:
         for index in range(len(lines)):
-            if index in skip_indices:
-                continue
-            shutil.rmtree(root_path / ("%s_%03d" % (name, index)), ignore_errors=True)
+            if index not in skip_indices:
+                shutil.rmtree(_batch_run_dir(root_path, name, index), ignore_errors=True)
 
     command = [
         executable,
@@ -793,7 +564,7 @@ def run_batch(
         command.append("gui")
         command.extend(str(index) for index in gui_indices)
 
-    run_paths = [str(root_path / ("%s_%03d" % (name, index))) for index in range(len(lines))]
+    run_paths = [str(_batch_run_dir(root_path, name, index)) for index in range(len(lines))]
 
     sidecars: Optional[list[dict]] = None
     started = 0.0
@@ -807,20 +578,7 @@ def run_batch(
             _write_sidecar(run_path, sidecar)
 
     batch_started = time.monotonic()
-
-    def report(line: str) -> None:
-        if not progress:
-            return
-        parsed = _batch_line(line)
-        if parsed is None:
-            return
-        index, total, name, skipped = parsed
-        elapsed = time.monotonic() - batch_started
-        done = index - 1
-        eta = (elapsed / done * (total - done)) if done > 0 else None
-        suffix = "  (skipped)" if skipped else ""
-        eta_text = "  elapsed %s, eta %s" % (_duration(elapsed), _duration(eta)) if eta else ""
-        _console("pyphoenix: [%d/%d] %s%s%s\n" % (index, total, name, suffix, eta_text))
+    nothing_to_run = len(skip_indices) == len(lines)
 
     if progress:
         _console(
@@ -828,26 +586,21 @@ def run_batch(
             % (name, len(lines), root_path)
         )
 
-    if len(skip_indices) == len(lines):
+    if nothing_to_run:
         returncode, output = 0, ""
     else:
-        try:
-            returncode, output = _launch(
-                command, cwd=cwd, quiet=quiet, env=env, on_line=report
-            )
-        except BaseException as exc:
-            if sidecars is not None:
-                for run_path, sidecar in zip(run_paths, sidecars):
-                    sidecar.update(
-                        finished=_now_iso(),
-                        duration_s=round(time.monotonic() - started, 3),
-                        error="%s: %s" % (type(exc).__name__, exc),
-                    )
-                    _write_sidecar(run_path, sidecar)
-            raise
+        returncode, output = _launch_recorded(
+            command,
+            cwd=cwd,
+            quiet=quiet,
+            env=env,
+            on_line=_batch_progress(batch_started, progress),
+            records=list(zip(run_paths, sidecars)) if sidecars is not None else [],
+            started=started,
+        )
 
     if progress:
-        if len(skip_indices) == len(lines):
+        if nothing_to_run:
             _console(
                 "pyphoenix: nothing to run - all %d run(s) are already complete\n"
                 % len(lines)
@@ -864,12 +617,9 @@ def run_batch(
             )
 
     if sidecars is not None:
-        finished = _now_iso()
-        duration = round(time.monotonic() - started, 3)
-        for index, (prepared, run_path, sidecar) in enumerate(
-            zip(prepared_runs, run_paths, sidecars)
-        ):
-            sidecar.update(finished=finished, duration_s=duration, batch_returncode=returncode)
+        stamp = _stamp(started)
+        for index, (run_path, sidecar) in enumerate(zip(run_paths, sidecars)):
+            sidecar.update(stamp, batch_returncode=returncode)
             if index in skip_indices:
                 sidecar["returncode"] = 0
             _write_sidecar(run_path, sidecar)

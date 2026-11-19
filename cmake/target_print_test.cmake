@@ -3,6 +3,8 @@ if(ENABLE_TESTS)
 add_executable(PHOENIX_print_test
     "${PROJECT_SOURCE_DIR}/tests/print/print_render_test.cpp"
     "${PROJECT_SOURCE_DIR}/source/misc/print.cpp"
+    "${PROJECT_SOURCE_DIR}/source/misc/print_progress.cpp"
+    "${PROJECT_SOURCE_DIR}/source/misc/print_text.cpp"
 )
 
 target_include_directories(PHOENIX_print_test PRIVATE

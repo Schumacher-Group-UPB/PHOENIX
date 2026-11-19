@@ -16,18 +16,13 @@
 #include <string>
 #include <vector>
 
+#include "misc/source_lines.hpp"
 #include "system/definition/system_document.hpp"
 
 namespace PHOENIX::System::detail {
 
-/**
- * @brief One physical source line with its position in the source text.
- */
-struct Line {
-    std::string text; ///< Line content without the line terminator.
-    std::size_t offset = 0; ///< Byte offset of the line start in the source text.
-    std::size_t raw_len = 0; ///< Byte length of the line, excluding the trailing '\n'.
-};
+using Str::Line;
+using Str::splitLines;
 
 /**
  * @brief The line-oriented section a declaration belongs to.
@@ -99,14 +94,6 @@ std::string collapseWhitespace( const std::string& s );
  * @return [bool] True when `s` may not name a parameter, matrix, guard or observable.
  */
 bool isReservedName( const std::string& s );
-
-/**
- * @brief Splits the source into lines, recording each line's byte offset.
- * A trailing '\r' is removed from `Line::text` but still counted in `Line::raw_len`.
- * @param[in] text [const std::string&] Whole source text.
- * @return [std::vector<Line>] One entry per line, including a final empty line after a trailing newline.
- */
-std::vector<Line> splitLines( const std::string& text );
 
 /**
  * @brief Removes a trailing `//` comment from one non-body line.

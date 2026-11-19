@@ -68,28 +68,6 @@ bool isReservedName( const std::string& s ) {
         || s == "state" || s == "input" || s == "output" || s == "auxiliary";
 }
 
-std::vector<Line> splitLines( const std::string& text ) {
-    std::vector<Line> out;
-    std::size_t start = 0;
-    while ( start <= text.size() ) {
-        const std::size_t nl = text.find( '\n', start );
-        Line l;
-        l.offset = start;
-        if ( nl == std::string::npos ) {
-            l.text = text.substr( start );
-            l.raw_len = l.text.size();
-            start = text.size() + 1;
-        } else {
-            l.text = text.substr( start, nl - start );
-            l.raw_len = l.text.size();
-            start = nl + 1;
-        }
-        if ( !l.text.empty() && l.text.back() == '\r' ) l.text.pop_back();
-        out.push_back( std::move( l ) );
-    }
-    return out;
-}
-
 std::string stripTrailingComment( const std::string& s ) {
     char quote = 0;
     for ( std::size_t i = 0; i < s.size(); ++i ) {

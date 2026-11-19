@@ -10,52 +10,20 @@
 #include <map>
 #include <stdexcept>
 #include <cstddef>
+#include "misc/source_lines.hpp"
 #include "misc/string_util.hpp"
 
 namespace PHOENIX::DSL {
 
 namespace {
 
-/**
- * @brief One source line plus its raw extent, used to slice the verbatim body.
- */
-struct Line {
-    std::string text; ///< TODO
-    std::size_t offset = 0; ///< TODO
-    std::size_t raw_len = 0; ///< length in the original text, excluding the newline
-};
-
-/**
- * @brief Splits @p text into lines, stripping any carriage return.
- * @param[in] text [const std::string&] TODO
- * @return [std::vector<Line>] TODO
- */
-std::vector<Line> splitLines( const std::string& text ) {
-    std::vector<Line> out;
-    std::size_t start = 0;
-    while ( start <= text.size() ) {
-        const std::size_t nl = text.find( '\n', start );
-        Line l;
-        l.offset = start;
-        if ( nl == std::string::npos ) {
-            l.text    = text.substr( start );
-            l.raw_len = l.text.size();
-            start     = text.size() + 1;
-        } else {
-            l.text    = text.substr( start, nl - start );
-            l.raw_len = l.text.size();
-            start     = nl + 1;
-        }
-        if ( !l.text.empty() && l.text.back() == '\r' ) l.text.pop_back();
-        out.push_back( std::move( l ) );
-    }
-    return out;
-}
+using Str::Line;
+using Str::splitLines;
 
 /**
  * @brief True for a blank line, a directive or a `//` comment.
- * @param[in] line [const std::string&] TODO
- * @return [bool] TODO
+ * @param[in] line [const std::string&] One source line.
+ * @return [bool] True when the line carries no declaration and may be skipped.
  */
 bool isCommentOrBlank( const std::string& line ) {
     const std::string t = Str::trim( line );
@@ -64,8 +32,11 @@ bool isCommentOrBlank( const std::string& line ) {
 
 /**
  * @brief True for a name the skeleton or emitters own; users may not shadow them.
- * @param[in] s [const std::string&] TODO
- * @return [bool] TODO
+ * The set is the kernel-body builtins only. The `.system` parser's `isReservedName` extends it
+ * with role keywords (`in`, `out`, `state`, ...) that are meaningless in a kernel metadata block,
+ * so the two lists are intentionally separate.
+ * @param[in] s [const std::string&] Candidate declaration name.
+ * @return [bool] True when @p s may not name a kernel argument.
  */
 bool isReserved( const std::string& s ) {
     return s == "arguments" || s == "i" || s == "row_stride" || s == "stage_stride" ||
@@ -75,9 +46,11 @@ bool isReserved( const std::string& s ) {
 
 /**
  * @brief Recognises a `-- Section --` marker and returns its lower-cased name.
- * @param[in] line [const std::string&] TODO
- * @param[in,out] section_out [std::string&] TODO
- * @return [bool] TODO
+ * Unlike the `.system` parser's `isSectionMarker`, inner whitespace is not collapsed: section
+ * names here are single words, so the two helpers are intentionally separate.
+ * @param[in] line [const std::string&] One source line.
+ * @param[out] section_out [std::string&] Receives the trimmed, lower-cased section name when @p line is a marker.
+ * @return [bool] True when @p line is a section marker.
  */
 bool isSectionMarker( const std::string& line, std::string& section_out ) {
     const std::string t = Str::trim( line );
@@ -87,7 +60,7 @@ bool isSectionMarker( const std::string& line, std::string& section_out ) {
 }
 
 /**
- * @brief TODO
+ * @brief The metadata section a declaration line belongs to.
  */
 enum class Section { None, Input, Output, Shared };
 
@@ -96,16 +69,16 @@ enum class Section { None, Input, Output, Shared };
  * An alias is substituted after the `& matrix` suffix has been stripped and before the
  * type list is split, so the family-homogeneity and highest-first checks see the
  * resolved types and every other rule applies unchanged. Aliases never nest.
- * @param[in] line [const std::string&] TODO
- * @param[in] line_no [int] TODO
- * @param[in] source_name [const std::string&] TODO
+ * @param[in] line [const std::string&] The declaration line.
+ * @param[in] line_no [int] 1-based line number, used in diagnostics.
+ * @param[in] source_name [const std::string&] Source name, used as the diagnostic prefix.
  * @param[in] in_output_section [bool] Gates scalar declarations, which are input-only.
  * @param[in] aliases [const std::map<std::string, std::string>*] Optional alias table; a type position of `$NAME` is expanded from it.
- * @param[in,out] name_out [std::string&] TODO
- * @param[in,out] types_out [std::vector<VectorType>&] TODO
- * @param[in,out] matrix_out [bool&] TODO
- * @param[in,out] pointer_array_out [bool&] TODO
- * @throws std::runtime_error TODO
+ * @param[out] name_out [std::string&] Receives the declared name.
+ * @param[out] types_out [std::vector<VectorType>&] Receives the accepted types, highest precision first.
+ * @param[out] matrix_out [bool&] Receives whether the declaration carries `& matrix`.
+ * @param[out] pointer_array_out [bool&] Receives whether the declaration carries `& matrix*`.
+ * @throws std::runtime_error On any malformed declaration; the message is prefixed with `source_name:line_no`.
  */
 void parseDeclaration( const std::string& line, int line_no, const std::string& source_name,
                        bool in_output_section, const std::map<std::string, std::string>* aliases,

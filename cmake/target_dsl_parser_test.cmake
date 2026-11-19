@@ -27,6 +27,10 @@ add_custom_target(PHOENIX_dsl_parser_ref_emit
 
 add_executable(PHOENIX_dsl_parser_test
     "${PROJECT_SOURCE_DIR}/tests/dsl/parser/parser_test_main.cpp"
+    "${PROJECT_SOURCE_DIR}/tests/dsl/parser/parser_unit_tests.cpp"
+    "${PROJECT_SOURCE_DIR}/tests/dsl/parser/parser_roundtrip_tests.cpp"
+    "${PROJECT_SOURCE_DIR}/tests/dsl/parser/parser_halo_tests.cpp"
+    "${PROJECT_SOURCE_DIR}/tests/dsl/parser/parser_fused_tests.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/definition/system_parser.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/definition/system_parser_declarations.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/definition/system_parser_validate.cpp"
@@ -36,6 +40,8 @@ add_executable(PHOENIX_dsl_parser_test
     "${PROJECT_SOURCE_DIR}/source/system/definition/builtin_scalars.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/definition/kernel_binding.cpp"
     "${PROJECT_SOURCE_DIR}/source/misc/print.cpp"
+    "${PROJECT_SOURCE_DIR}/source/misc/print_progress.cpp"
+    "${PROJECT_SOURCE_DIR}/source/misc/print_text.cpp"
 )
 
 target_include_directories(PHOENIX_dsl_parser_test PRIVATE

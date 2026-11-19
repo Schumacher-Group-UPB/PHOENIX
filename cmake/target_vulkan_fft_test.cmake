@@ -11,6 +11,8 @@ add_executable(PHOENIX_vulkan_fft_test
     "${PROJECT_SOURCE_DIR}/source/compute/host/fft.cpp"
     "${PROJECT_SOURCE_DIR}/source/misc/commandline_io.cpp"
     "${PROJECT_SOURCE_DIR}/source/misc/print.cpp"
+    "${PROJECT_SOURCE_DIR}/source/misc/print_progress.cpp"
+    "${PROJECT_SOURCE_DIR}/source/misc/print_text.cpp"
 )
 
 target_include_directories(PHOENIX_vulkan_fft_test PRIVATE "${PROJECT_SOURCE_DIR}/include")

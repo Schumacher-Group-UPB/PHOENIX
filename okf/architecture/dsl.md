@@ -47,7 +47,10 @@ data : complex64 | complex32 & matrix
 (`-- Input --`, `-- Output --`, `-- Shared --`, `-- Kernel --`) into a
 `DSL::DslSource`: `scalars`, `inputs`, `outputs`, `shared`, and the body stored
 verbatim. The parser does **not** interpret the body; it only validates the
-metadata and reports line-numbered errors.
+metadata and reports line-numbered errors. It splits lines with the shared
+`Str::splitLines` (`include/misc/source_lines.hpp`), which the `.system` parser
+also uses; the reserved-name set and the section-marker rule stay separate
+because the two grammars differ.
 
 The rules the metadata enforces (`include/dsl/kernel_format.hpp`):
 

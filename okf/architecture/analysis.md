@@ -25,10 +25,26 @@ it runs.
 
 # How
 
+## Source layout
+
+The track specs (`PointTrackSpec`, `CutTrackSpec`, `MatrixStatsSpec`,
+`ObservableSpec`, `TopologyTrackSpec`, `ModeTrackSpec`) and the read-only
+`*SeriesView` structs are in `include/analysis/analysis_specs.hpp`.
+`analysis_engine.hpp` includes it and `matrix_source.hpp`, so a caller includes
+one header. The engine implementation is split by concern:
+
+| File | Owns |
+| --- | --- |
+| `source/analysis/analysis_engine.cpp` | `configure()`, runtime add/remove/update, the `*At` views, cadence (`collectDue`), `resolveSnapshot()`, `finish()` |
+| `source/analysis/analysis_sampling.cpp` | `samplePoints()`, `sampleCuts()`, `sampleStats()` and the host fallbacks |
+| `source/analysis/analysis_compute.cpp` | `compute()` (observable, topology and mode passes) and `commit()` |
+| `source/analysis/analysis_writers.cpp` | The CSV writers called by `finish()` |
+
 ## The transport
 
 Everything the engine reads from the solver goes through
-`Analysis::MatrixSource`:
+`Analysis::MatrixSource` (`include/analysis/matrix_source.hpp`, with `MatrixSlice`
+and `CutSamples`):
 
 | Method | Use |
 | --- | --- |

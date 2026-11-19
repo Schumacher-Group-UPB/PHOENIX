@@ -11,7 +11,8 @@ generated: { by: agent:phoenix-docs/1.0, at: 2026-11-10T00:00:00Z }
 # What
 
 `PHOENIX::PhoenixGUI` (`include/gui/phoenix_gui.hpp`) is the pimpl facade the
-main loop drives; behind it sits `GuiApp` (`source/gui/sfml/gui_app.cpp`), which
+main loop drives; behind it sits `GuiApp` (declared in the private header
+`include/gui/sfml/detail/gui_app.hpp`, defined across `source/gui/sfml/gui_app*.cpp`), which
 owns every window, panel and model and runs the per-frame event / sample / render
 sequence. The GUI is a *client* of a running simulation: it never steps the
 solver, it samples host mirrors the solver publishes and mutates parameters only
@@ -169,7 +170,11 @@ failure. After a stop the panels keep working from buffers they own
 reader/writer and is deliberately GUI-free so a headless build can consume it.
 The archive is a zip of manifest, `config.runstring`, `state.json`, `matrices/`,
 and the optional `layout.ini`, `panels.json`, `timeline.json`, `provenance.json`,
-`snapshots/` and `system.definition`.
+`snapshots/` and `system.definition`. `phoenix_project.cpp` holds `save()`,
+`load()` and the single-member readers, `phoenix_manifest.cpp` the manifest and
+provenance JSON codec, and `phoenix_matrix_members.cpp` the matrix and snapshot
+member I/O; they share `include/system/detail/phoenix_project_internal.hpp` and
+the zip wrapper `phoenix_archive.hpp`.
 
 `PhoenixSaveData` is the whole input: the runstring (authoritative — the rest of
 the manifest is provenance), version/git/host/backend/device/precision, iterator
@@ -261,10 +266,13 @@ ImGui-SFML-dependent and structural:
 
 | File | Why it cannot be backend-agnostic |
 | --- | --- |
-| `gui_app.cpp` | The application shell: owns `ImGuiSurface`, polls `sf::Event`s, drives `ImGui::SFML::Update` / `Render` / `display`, implements `PhoenixGUI` and the headless stub |
+| `gui_app.cpp` | The application shell: owns `ImGuiSurface`, polls `sf::Event`s, drives `ImGui::SFML::Update` / `Render` / `display` |
+| `gui_app_{session,project,screenshot}.cpp` | The rest of `GuiApp`: launch/stop, project save/import, batch capture |
+| `../phoenix_gui.cpp` | Implements `PhoenixGUI`, including the headless stub (guarded by `SFML_RENDER`) |
 | `imgui_surface.cpp` | Creates one OS window plus its ImGui, ImPlot and ImPlot3D contexts; `makeCurrent()` is the only place all three are switched together |
 | `popout_manager.cpp` | Creates and destroys extra `sf::RenderWindow`s and their contexts |
 | `app_icon.cpp` | Applies the embedded logo to an `sf::Window` |
+| `panels/matrix_panel_window.cpp` | The matrix view window; its PNG export reads the texture back through `sf::Texture::copyToImage()` |
 
 Everything else — ImGui/ImPlot widgets, windows, panels, models — is written
 against ImGui alone and lives in `source/gui/{core,envelope,history,panels,render,widgets,windows}`.

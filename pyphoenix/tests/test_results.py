@@ -622,22 +622,22 @@ def test_config_without_a_sidecar_uses_the_runstring(tmp_path):
 
 
 def test_split_args_preserves_quoted_spaces_and_backslashes():
-    from pyphoenix.results import _split_args
+    from pyphoenix._spec import split_args
 
-    tokens = _split_args(r'--path "C:\my results" --name x')
+    tokens = split_args(r'--path "C:\my results" --name x')
     assert tokens == ["--path", r"C:\my results", "--name", "x"]
 
 
 def test_split_args_unescapes_quotes_and_backslashes():
-    from pyphoenix.results import _split_args
+    from pyphoenix._spec import split_args
 
-    tokens = _split_args(r'--name "say \"hi\"" --path "C:\\tmp\\x" --empty ""')
+    tokens = split_args(r'--name "say \"hi\"" --path "C:\\tmp\\x" --empty ""')
     assert tokens == ["--name", 'say "hi"', "--path", r"C:\tmp\x", "--empty", ""]
 
 
 def test_split_args_round_trips_the_spec_writer():
-    from pyphoenix.results import _split_args
-    from pyphoenix.runner import _quote_token
+    from pyphoenix._spec import split_args
+    from pyphoenix._spec import quote_token
 
     args = [
         "--system", "gpscalar",
@@ -647,21 +647,21 @@ def test_split_args_round_trips_the_spec_writer():
         "--path", r"C:\my results",
         "--empty", "",
     ]
-    line = " ".join(_quote_token(token) for token in args)
-    assert _split_args(line) == args
+    line = " ".join(quote_token(token) for token in args)
+    assert split_args(line) == args
 
 
 def test_repeated_scalar_flag_is_last_wins():
-    from pyphoenix.results import _config_from_args
+    from pyphoenix._spec import config_from_args
 
-    config = _config_from_args(["--tmax", "1.0", "--tmax", "0.5"])
+    config = config_from_args(["--tmax", "1.0", "--tmax", "0.5"])
     assert config["--tmax"] == ["0.5"]
 
 
 def test_repeated_structured_flag_keeps_every_value():
-    from pyphoenix.results import _config_from_args
+    from pyphoenix._spec import config_from_args
 
-    config = _config_from_args(
+    config = config_from_args(
         ["--envelope", "pump", "load", "a.npy", "--envelope", "potential", "load", "b.npy"]
     )
     assert config["--envelope"] == ["pump", "load", "a.npy", "potential", "load", "b.npy"]

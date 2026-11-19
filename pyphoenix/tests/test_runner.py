@@ -8,6 +8,8 @@ import os
 import pytest
 
 from pyphoenix import runner
+from pyphoenix._batch import _batch_line
+from pyphoenix._spec import quote_token
 
 
 def _binary(tmp_path):
@@ -153,18 +155,18 @@ def test_run_batch_rejects_newlines_in_arguments(tmp_path):
 
 
 def test_quote_token_matches_the_solver_rules():
-    assert runner._quote_token("plain") == "plain"
-    assert runner._quote_token(r"C:\path\to") == r"C:\path\to"
-    assert runner._quote_token("two words") == '"two words"'
-    assert runner._quote_token("") == '""'
-    assert runner._quote_token('a"b') == '"a\\"b"'
-    assert runner._quote_token("a#b") == '"a#b"'
-    assert runner._quote_token("a'b") == '"a\'b"'
-    assert runner._quote_token("a\\b c") == '"a\\\\b c"'
+    assert quote_token("plain") == "plain"
+    assert quote_token(r"C:\path\to") == r"C:\path\to"
+    assert quote_token("two words") == '"two words"'
+    assert quote_token("") == '""'
+    assert quote_token('a"b') == '"a\\"b"'
+    assert quote_token("a#b") == '"a#b"'
+    assert quote_token("a'b") == '"a\'b"'
+    assert quote_token("a\\b c") == '"a\\\\b c"'
 
 
 def test_run_batch_quotes_spec_tokens(tmp_path, monkeypatch):
-    from pyphoenix.results import _split_args
+    from pyphoenix._spec import split_args
 
     binary = _binary(tmp_path)
     monkeypatch.setattr(runner, "_launch", lambda *a, **k: (0, ""))
@@ -182,7 +184,7 @@ def test_run_batch_quotes_spec_tokens(tmp_path, monkeypatch):
     line = (tmp_path / "runs" / "scan.spec.txt").read_text(encoding="utf-8").splitlines()[0]
     assert '"has space"' in line
     assert '"a#b"' in line
-    assert _split_args(line) == [*args, "-headless", "--output", "type", "npy"]
+    assert split_args(line) == [*args, "-headless", "--output", "type", "npy"]
 
 
 def _completed_run(root, name, index, line):
@@ -313,10 +315,10 @@ def test_run_batch_reruns_changed_lines(tmp_path, monkeypatch):
 
 
 def test_batch_line_parser():
-    parsed = runner._batch_line("?  | [ 3/75] C:\\tmp\\runs\\scan_002/  (skipped)\n")
+    parsed = _batch_line("?  | [ 3/75] C:\\tmp\\runs\\scan_002/  (skipped)\n")
     assert parsed == (3, 75, "scan_002", True)
-    assert runner._batch_line("no banner here") is None
-    plain = runner._batch_line("\x1b[90m|\x1b[0m [1/2] /tmp/runs/scan_000/")
+    assert _batch_line("no banner here") is None
+    plain = _batch_line("\x1b[90m|\x1b[0m [1/2] /tmp/runs/scan_000/")
     assert plain is not None and plain[:3] == (1, 2, "scan_000")
 
 

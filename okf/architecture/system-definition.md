@@ -91,7 +91,9 @@ kernel blocks; the per-section declaration parsers are in
 attribute and value helpers in `parser_attributes.cpp`, and the guard and formula
 tokenizer and readers in `parser_expression.cpp`. They share the private header
 `include/system/definition/detail/parser_internal.hpp`
-(`PHOENIX::System::detail`), which is not part of the public parsing API.
+(`PHOENIX::System::detail`), which is not part of the public parsing API. The
+line scanner (`Str::Line`, `Str::splitLines`) is in `include/misc/source_lines.hpp`,
+shared with the [DSL kernel parser](/architecture/dsl.md).
 
 `Parser::run()` splits the text into physical lines and walks them once:
 

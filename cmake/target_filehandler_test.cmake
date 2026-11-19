@@ -6,6 +6,8 @@ add_executable(PHOENIX_filehandler_test
     "${PROJECT_SOURCE_DIR}/tests/system/filehandler_test.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/filehandler.cpp"
     "${PROJECT_SOURCE_DIR}/source/misc/print.cpp"
+    "${PROJECT_SOURCE_DIR}/source/misc/print_progress.cpp"
+    "${PROJECT_SOURCE_DIR}/source/misc/print_text.cpp"
     "${PROJECT_SOURCE_DIR}/source/misc/commandline_io.cpp"
 )
 

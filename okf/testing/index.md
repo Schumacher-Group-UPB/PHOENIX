@@ -40,7 +40,7 @@ need `-DPHOENIX_BACKEND_CUDA=ON`, the Vulkan targets need
 
 | Executable | Covers |
 | --- | --- |
-| `PHOENIX_dsl_parser_test` | The DSL parser and skeleton round-trip: metadata, precision resolution and demotion floors, substitution safety, bake-literal validation, binding indices, emitted-source structure, the `Arguments` parameter model, plus device round-trips through slangc and NVRTC for the scalar, summation and datatype cases. |
+| `PHOENIX_dsl_parser_test` | The DSL parser and skeleton round-trip: metadata, precision resolution and demotion floors, substitution safety, bake-literal validation, binding indices, emitted-source structure, the `Arguments` parameter model, plus device round-trips through slangc and NVRTC for the scalar, summation and datatype cases. Sources under `tests/dsl/parser/`: `parser_test_main.cpp` (driver and shared check counter), `parser_unit_tests.cpp` (host-only), `parser_roundtrip_tests.cpp`, `parser_halo_tests.cpp` and `parser_fused_tests.cpp` (device), over `test_device.hpp`. |
 | `PHOENIX_dsl_prelude_test` | The Slang prelude (`complex.slang`, `spectral.slang`, `philox.slang`) compiled to CUDA and executed; also builds the SPIR-V check target `PHOENIX_dsl_spirv_check`. CUDA only. |
 | `PHOENIX_dsl_nvrtc_spike` | The original NVRTC spike: baked and unbaked scalar variants on several grid sizes, compared against an ahead-of-time reference body. CUDA only. |
 | `PHOENIX_envelope_emitter_test` | The envelope emitter: the generated helper, the body rewrite, the input/scalar surgery, and that an empty slot list leaves the emitted source untouched. |

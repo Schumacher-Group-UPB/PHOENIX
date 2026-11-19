@@ -68,6 +68,14 @@ exchange as row spans `{dir, src_off, dst_off, len}` and `buildHaloCopies()`
 expands them to one entry per copied element with the target subgrid, which is the
 list the `halo_sync` kernel consumes.
 
+`DeviceMatrix<T>` is declared and documented in `include/solver/device_matrix.hpp`;
+its out-of-class definitions are grouped by concern in `include/solver/detail/`:
+`device_matrix_mirror.inl` (allocation, memory accounting, host/device syncs,
+`construct()`), `device_matrix_convert.inl` (host/device element conversion),
+`device_matrix_halo.inl` (subgrid/full-grid transfer and pointer tables),
+`device_matrix_reduce.inl` (norm, extrema, mean, stats, sum) and
+`device_matrix_extract.inl` (region, point and line extraction).
+
 The halo depth is set by the iterator, not by the user:
 
 ```

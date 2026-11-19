@@ -137,7 +137,7 @@ slots). Each parser is a `SystemParameters` member declared in
 | 4 | `--L`, `--N`, `--imagTime` | `system_initialization.cpp` |
 | 5 | `--initRandom`, `--noise` | `parse_random.cpp` |
 | 6 | `--boundary` | `parse_boundary.cpp` |
-| 7 | envelope slots (`parseEnvelopeSlots`) | `source/system/envelope.cpp` |
+| 7 | envelope slots (`parseEnvelopeSlots`) | `source/system/system_registry.cpp` |
 | 8 | `--trackPoint`, `--trackCut`, `--matrixStats`, `--trackTopology`, `--trackMode` | `parse_analysis.cpp` |
 | 9 | `--benchmark` | `parse_benchmark.cpp` |
 | 10 | `--jit`, `--autotune` | `parse_jit.cpp` |

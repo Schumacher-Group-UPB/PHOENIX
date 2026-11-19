@@ -10,6 +10,8 @@ add_executable(PHOENIX_vulkan_kernel_test
     "${PROJECT_SOURCE_DIR}/source/backend/vulkan/vk_kernel_layout.cpp"
     "${PROJECT_SOURCE_DIR}/source/misc/commandline_io.cpp"
     "${PROJECT_SOURCE_DIR}/source/misc/print.cpp"
+    "${PROJECT_SOURCE_DIR}/source/misc/print_progress.cpp"
+    "${PROJECT_SOURCE_DIR}/source/misc/print_text.cpp"
 )
 
 target_sources(PHOENIX_vulkan_kernel_test PRIVATE

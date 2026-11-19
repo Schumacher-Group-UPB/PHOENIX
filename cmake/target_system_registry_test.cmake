@@ -17,6 +17,8 @@ add_executable(PHOENIX_system_registry_test
     "${PROJECT_SOURCE_DIR}/source/system/definition/active_system.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/definition/system_catalog.cpp"
     "${PROJECT_SOURCE_DIR}/source/misc/print.cpp"
+    "${PROJECT_SOURCE_DIR}/source/misc/print_progress.cpp"
+    "${PROJECT_SOURCE_DIR}/source/misc/print_text.cpp"
 )
 
 target_include_directories(PHOENIX_system_registry_test PRIVATE
