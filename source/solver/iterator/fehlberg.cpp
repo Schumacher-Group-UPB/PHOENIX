@@ -32,8 +32,8 @@ REGISTER_SOLVER( "Fehlberg2", Fehlberg2, true, "Fehlberg 2(1) order method for t
 Fehlberg5::Fehlberg5( SystemParameters& system ) : Solver( system ) {
     k_max_ = 6;
     halo_size_ = 6;
-    name_ = "Fehlberg 2(1)";
-    description_ = "Fehlberg 2(1) order method for time integration.";
+    name_ = "Fehlberg 5(4)";
+    description_ = "Fehlberg 5(4) order method for time integration.";
 
     SchemeSpec spec;
     spec.tableau.order = 5;
@@ -49,7 +49,7 @@ Fehlberg5::Fehlberg5( SystemParameters& system ) : Solver( system ) {
         { -8.0 / 27.0, 2.0, -3544.0 / 2565.0, 1859.0 / 4104.0, -11.0 / 40.0 },
     };
     spec.tableau.b = { 16.0 / 135.0, 0.0, 6656.0 / 12825.0, 28561.0 / 56430.0, -9.0 / 50.0, 2.0 / 55.0 };
-    spec.tableau.b_hat = { 25.0 / 216.0, 0.0, 1408.0 / 2565.0, 2197.0 / 4104.0, 1.0 / 5.0, 0.0 };
+    spec.tableau.b_hat = { 25.0 / 216.0, 0.0, 1408.0 / 2565.0, 2197.0 / 4104.0, -1.0 / 5.0, 0.0 };
     spec.shape = EmbeddedShape::NoExtraStage;
     spec.adaptive = true;
     spec.adaptive_power = 1.0 / 4.0;
