@@ -186,78 +186,114 @@ void Dispatcher::ensureReduceScratch( size_t bytes ) {
     reduce_scratch_bytes_ = bytes;
 }
 
-void Dispatcher::runReducePasses( const Reduce::Plan& plan, void* base, Type::uint32 count ) {
-    ensureReduceScratch( Reduce::scratchBytes( count ) );
-    void* partials = reinterpret_cast<void*>( reduce_scratch_->deviceAddress() );
+void Dispatcher::runReducePasses( const Reduce::Plan& plan, void* base, Type::uint32 count,
+                                  Type::uint32 regions, std::uint64_t region_bytes ) {
+    const size_t slice = Reduce::scratchBytes( count );
+    ensureReduceScratch( slice * regions );
+    const std::uint64_t scratch = reduce_scratch_->deviceAddress();
 
-    KernelRuntime::MatrixBindings mb;
-    mb.emplace( "data", DSL::SlangBuffer{ base, count } );
-    mb.emplace( "partials", DSL::SlangBuffer{ partials, plan.partial_count } );
-    kernels_->launch( plan.blocks, mb, 0, plan.pass1, "reduce", 0, nullptr );
+    for ( Type::uint32 r = 0; r < regions; ++r ) {
+        void* region = reinterpret_cast<void*>( reinterpret_cast<std::uint64_t>( base ) + r * region_bytes );
+        void* partials = reinterpret_cast<void*>( scratch + r * slice );
 
-    KernelRuntime::MatrixBindings fm;
-    fm.emplace( "partials", DSL::SlangBuffer{ partials, plan.partial_count } );
-    fm.emplace( "out", DSL::SlangBuffer{ partials, plan.partial_count } );
-    kernels_->launch( plan.finish, fm, 0, plan.pass2, "reduce", 0, nullptr );
+        KernelRuntime::MatrixBindings mb;
+        mb.emplace( "data", DSL::SlangBuffer{ region, count } );
+        mb.emplace( "partials", DSL::SlangBuffer{ partials, plan.partial_count } );
+        kernels_->launch( plan.blocks, mb, 0, plan.pass1, "reduce", 0, nullptr );
+
+        KernelRuntime::MatrixBindings fm;
+        fm.emplace( "partials", DSL::SlangBuffer{ partials, plan.partial_count } );
+        fm.emplace( "out", DSL::SlangBuffer{ partials, plan.partial_count } );
+        kernels_->launch( plan.finish, fm, 0, plan.pass2, "reduce", 0, nullptr );
+    }
+}
+
+std::vector<std::uint8_t> Dispatcher::readReduceRegions( Type::uint32 count, Type::uint32 regions, size_t result_bytes ) {
+    std::vector<std::uint8_t> bytes( size_t( regions - 1 ) * Reduce::scratchBytes( count ) + result_bytes );
+    reduce_scratch_->copyOut( 0, bytes.size(), bytes.data() );
+    return bytes;
 }
 
 Type::real Dispatcher::reduceNorm( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset,
-                                   Type::uint32 cols, Type::uint32 row_stride ) {
-    if ( count == 0 ) return Type::real( 0 );
-    void* base = reinterpret_cast<void*>( buffer.deviceAddress() + static_cast<std::uint64_t>( offset ) * DSL::vectorTypeSize( elem ) );
-    runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Norm, cols, row_stride ), base, count );
+                                   Type::uint32 cols, Type::uint32 row_stride, Type::uint32 regions, Type::uint32 region_stride ) {
+    if ( count == 0 || regions == 0 ) return Type::real( 0 );
+    const size_t elem_size = DSL::vectorTypeSize( elem );
+    void* base = reinterpret_cast<void*>( buffer.deviceAddress() + static_cast<std::uint64_t>( offset ) * elem_size );
+    runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Norm, cols, row_stride ), base, count,
+                     regions, std::uint64_t( region_stride ) * elem_size );
 
     const DSL::VectorType acc = Reduce::realOf( elem );
-    std::vector<std::uint8_t> bytes( DSL::vectorTypeSize( acc ) );
-    reduce_scratch_->copyOut( 0, bytes.size(), bytes.data() );
-    return Type::real( Reduce::decodeReal( bytes.data(), acc ) );
+    const std::vector<std::uint8_t> bytes = readReduceRegions( count, regions, DSL::vectorTypeSize( acc ) );
+    Type::real total = Type::real( 0 );
+    for ( Type::uint32 r = 0; r < regions; ++r )
+        total += Type::real( Reduce::decodeReal( bytes.data() + r * Reduce::scratchBytes( count ), acc ) );
+    return total;
 }
 
 std::pair<Type::real, Type::real> Dispatcher::reduceExtrema( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset,
-                                                             Type::uint32 cols, Type::uint32 row_stride, KernelRuntime::ReduceMap map ) {
-    if ( count == 0 )
+                                                             Type::uint32 cols, Type::uint32 row_stride, KernelRuntime::ReduceMap map,
+                                                             Type::uint32 regions, Type::uint32 region_stride ) {
+    if ( count == 0 || regions == 0 )
         return { std::numeric_limits<Type::real>::max(), std::numeric_limits<Type::real>::lowest() };
     if ( map == KernelRuntime::ReduceMap::Sum ) map = KernelRuntime::ReduceMap::Abs2;
-    void* base = reinterpret_cast<void*>( buffer.deviceAddress() + static_cast<std::uint64_t>( offset ) * DSL::vectorTypeSize( elem ) );
-    runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Extrema, cols, row_stride, map ), base, count );
+    const size_t elem_size = DSL::vectorTypeSize( elem );
+    void* base = reinterpret_cast<void*>( buffer.deviceAddress() + static_cast<std::uint64_t>( offset ) * elem_size );
+    runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Extrema, cols, row_stride, map ), base, count,
+                     regions, std::uint64_t( region_stride ) * elem_size );
 
     const DSL::VectorType acc = Reduce::realOf( elem );
     const size_t sz = DSL::vectorTypeSize( acc );
-    std::vector<std::uint8_t> bytes( 2 * sz );
-    reduce_scratch_->copyOut( 0, bytes.size(), bytes.data() );
-    return { Type::real( Reduce::decodeReal( bytes.data(), acc ) ), Type::real( Reduce::decodeReal( bytes.data() + sz, acc ) ) };
+    const std::vector<std::uint8_t> bytes = readReduceRegions( count, regions, 2 * sz );
+    Type::real lo = std::numeric_limits<Type::real>::max();
+    Type::real hi = std::numeric_limits<Type::real>::lowest();
+    for ( Type::uint32 r = 0; r < regions; ++r ) {
+        const std::uint8_t* region = bytes.data() + r * Reduce::scratchBytes( count );
+        lo = Math::min( lo, Type::real( Reduce::decodeReal( region, acc ) ) );
+        hi = Math::max( hi, Type::real( Reduce::decodeReal( region + sz, acc ) ) );
+    }
+    return { lo, hi };
 }
 
 Type::real Dispatcher::reduceAbs( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset,
-                                  Type::uint32 cols, Type::uint32 row_stride ) {
-    if ( count == 0 ) return Type::real( 0 );
-    void* base = reinterpret_cast<void*>( buffer.deviceAddress() + static_cast<std::uint64_t>( offset ) * DSL::vectorTypeSize( elem ) );
-    runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Abs, cols, row_stride ), base, count );
+                                  Type::uint32 cols, Type::uint32 row_stride, Type::uint32 regions, Type::uint32 region_stride ) {
+    if ( count == 0 || regions == 0 ) return Type::real( 0 );
+    const size_t elem_size = DSL::vectorTypeSize( elem );
+    void* base = reinterpret_cast<void*>( buffer.deviceAddress() + static_cast<std::uint64_t>( offset ) * elem_size );
+    runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Abs, cols, row_stride ), base, count,
+                     regions, std::uint64_t( region_stride ) * elem_size );
 
     const DSL::VectorType acc = Reduce::realOf( elem );
-    std::vector<std::uint8_t> bytes( DSL::vectorTypeSize( acc ) );
-    reduce_scratch_->copyOut( 0, bytes.size(), bytes.data() );
-    return Type::real( Reduce::decodeReal( bytes.data(), acc ) );
+    const std::vector<std::uint8_t> bytes = readReduceRegions( count, regions, DSL::vectorTypeSize( acc ) );
+    Type::real total = Type::real( 0 );
+    for ( Type::uint32 r = 0; r < regions; ++r )
+        total += Type::real( Reduce::decodeReal( bytes.data() + r * Reduce::scratchBytes( count ), acc ) );
+    return total;
 }
 
 Reduce::Stats Dispatcher::reduceStats( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset,
-                                       Type::uint32 cols, Type::uint32 row_stride ) {
+                                       Type::uint32 cols, Type::uint32 row_stride, Type::uint32 regions, Type::uint32 region_stride ) {
     Reduce::Stats stats;
-    if ( count == 0 ) return stats;
-    void* base = reinterpret_cast<void*>( buffer.deviceAddress() + static_cast<std::uint64_t>( offset ) * DSL::vectorTypeSize( elem ) );
-    runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Stats, cols, row_stride ), base, count );
+    if ( count == 0 || regions == 0 ) return stats;
+    const size_t elem_size = DSL::vectorTypeSize( elem );
+    void* base = reinterpret_cast<void*>( buffer.deviceAddress() + static_cast<std::uint64_t>( offset ) * elem_size );
+    runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Stats, cols, row_stride ), base, count,
+                     regions, std::uint64_t( region_stride ) * elem_size );
 
     const DSL::VectorType acc = Reduce::realOf( elem );
     const size_t sz = DSL::vectorTypeSize( acc );
-    std::vector<std::uint8_t> bytes( Reduce::kStatsChannelCount * sz );
-    reduce_scratch_->copyOut( 0, bytes.size(), bytes.data() );
-    stats.abs2_min = Reduce::decodeReal( bytes.data() + 0 * sz, acc );
-    stats.abs2_max = Reduce::decodeReal( bytes.data() + 1 * sz, acc );
-    stats.re_min   = Reduce::decodeReal( bytes.data() + 2 * sz, acc );
-    stats.re_max   = Reduce::decodeReal( bytes.data() + 3 * sz, acc );
-    stats.im_min   = Reduce::decodeReal( bytes.data() + 4 * sz, acc );
-    stats.im_max   = Reduce::decodeReal( bytes.data() + 5 * sz, acc );
-    stats.abs_sum  = Reduce::decodeReal( bytes.data() + 6 * sz, acc );
+    const std::vector<std::uint8_t> bytes = readReduceRegions( count, regions, Reduce::kStatsChannelCount * sz );
+    for ( Type::uint32 r = 0; r < regions; ++r ) {
+        const std::uint8_t* region = bytes.data() + r * Reduce::scratchBytes( count );
+        Reduce::Stats part;
+        part.abs2_min = Reduce::decodeReal( region + 0 * sz, acc );
+        part.abs2_max = Reduce::decodeReal( region + 1 * sz, acc );
+        part.re_min   = Reduce::decodeReal( region + 2 * sz, acc );
+        part.re_max   = Reduce::decodeReal( region + 3 * sz, acc );
+        part.im_min   = Reduce::decodeReal( region + 4 * sz, acc );
+        part.im_max   = Reduce::decodeReal( region + 5 * sz, acc );
+        part.abs_sum  = Reduce::decodeReal( region + 6 * sz, acc );
+        stats.merge( part );
+    }
     return stats;
 }
 
@@ -318,19 +354,25 @@ void Dispatcher::gatherSamples( std::vector<GatherRequest>& requests, std::vecto
 }
 
 Type::complex Dispatcher::reduceSum( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset,
-                                     Type::uint32 cols, Type::uint32 row_stride ) {
-    if ( count == 0 ) return Type::complex( 0, 0 );
-    void* base = reinterpret_cast<void*>( buffer.deviceAddress() + static_cast<std::uint64_t>( offset ) * DSL::vectorTypeSize( elem ) );
-    runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Sum, cols, row_stride ), base, count );
+                                     Type::uint32 cols, Type::uint32 row_stride, Type::uint32 regions, Type::uint32 region_stride ) {
+    if ( count == 0 || regions == 0 ) return Type::complex( 0, 0 );
+    const size_t elem_size = DSL::vectorTypeSize( elem );
+    void* base = reinterpret_cast<void*>( buffer.deviceAddress() + static_cast<std::uint64_t>( offset ) * elem_size );
+    runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Sum, cols, row_stride ), base, count,
+                     regions, std::uint64_t( region_stride ) * elem_size );
 
     const bool is_complex = Reduce::elemFamily( elem ) == KernelRuntime::Elem::Complex;
     const DSL::VectorType acc = Reduce::realOf( elem );
     const size_t sz = DSL::vectorTypeSize( acc );
-    std::vector<std::uint8_t> bytes( ( is_complex ? 2 : 1 ) * sz );
-    reduce_scratch_->copyOut( 0, bytes.size(), bytes.data() );
-    const double re = Reduce::decodeReal( bytes.data(), acc );
-    const double im = is_complex ? Reduce::decodeReal( bytes.data() + sz, acc ) : 0.0;
-    return Type::complex( Type::real( re ), Type::real( im ) );
+    const std::vector<std::uint8_t> bytes = readReduceRegions( count, regions, ( is_complex ? 2 : 1 ) * sz );
+    Type::complex total( 0, 0 );
+    for ( Type::uint32 r = 0; r < regions; ++r ) {
+        const std::uint8_t* region = bytes.data() + r * Reduce::scratchBytes( count );
+        const double re = Reduce::decodeReal( region, acc );
+        const double im = is_complex ? Reduce::decodeReal( region + sz, acc ) : 0.0;
+        total += Type::complex( Type::real( re ), Type::real( im ) );
+    }
+    return total;
 }
 
 }

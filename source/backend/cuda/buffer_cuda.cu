@@ -5,6 +5,7 @@
 
 #include "backend/cuda/buffer_cuda.hpp"
 
+#include <cstring>
 #include <string>
 
 #include "backend/cuda/cuda_error.hpp"
@@ -16,6 +17,7 @@ BufferCUDA::BufferCUDA( size_t bytes, BufferPersistence flags, const std::string
 }
 
 BufferCUDA::~BufferCUDA() {
+    releaseStaging();
     try {
         freeDevice();
     } catch ( const std::exception& ) {
@@ -38,7 +40,38 @@ void* BufferCUDA::devicePtr() {
 void BufferCUDA::copyIn( size_t offset, size_t bytes, const void* src ) {
     if ( bytes == 0 ) return;
     void* d = devicePtr();
-    checkCudaError( cudaMemcpy( static_cast<unsigned char*>( d ) + offset, src, bytes, cudaMemcpyHostToDevice ), "BufferCUDA '" + name_ + "': cudaMemcpy (copyIn, host->device)" );
+    unsigned char* dst = static_cast<unsigned char*>( d ) + offset;
+    if ( bytes_ <= kStagingMaxBytes && copy_in_count_++ > 0 ) {
+        copyInStaged( dst, bytes, src );
+        return;
+    }
+    checkCudaError( cudaMemcpy( dst, src, bytes, cudaMemcpyHostToDevice ), "BufferCUDA '" + name_ + "': cudaMemcpy (copyIn, host->device)" );
+}
+
+void BufferCUDA::copyInStaged( void* dst, size_t bytes, const void* src ) {
+    if ( !staging_[0].host ) {
+        for ( StagingSlot& slot : staging_ ) {
+            checkCudaError( cudaMallocHost( &slot.host, bytes_ ), "BufferCUDA '" + name_ + "': cudaMallocHost (staging)" );
+            checkCudaError( cudaEventCreateWithFlags( &slot.done, cudaEventDisableTiming ), "BufferCUDA '" + name_ + "': cudaEventCreate (staging)" );
+        }
+    }
+    StagingSlot& slot = staging_[staging_next_];
+    staging_next_ = ( staging_next_ + 1 ) % kStagingSlots;
+    if ( slot.busy )
+        checkCudaError( cudaEventSynchronize( slot.done ), "BufferCUDA '" + name_ + "': cudaEventSynchronize (staging)" );
+    std::memcpy( slot.host, src, bytes );
+    checkCudaError( cudaMemcpyAsync( dst, slot.host, bytes, cudaMemcpyHostToDevice, nullptr ), "BufferCUDA '" + name_ + "': cudaMemcpyAsync (copyIn, host->device)" );
+    checkCudaError( cudaEventRecord( slot.done, nullptr ), "BufferCUDA '" + name_ + "': cudaEventRecord (staging)" );
+    slot.busy = true;
+}
+
+void BufferCUDA::releaseStaging() noexcept {
+    for ( StagingSlot& slot : staging_ ) {
+        if ( slot.busy ) cudaEventSynchronize( slot.done );
+        if ( slot.done ) cudaEventDestroy( slot.done );
+        if ( slot.host ) cudaFreeHost( slot.host );
+        slot = StagingSlot{};
+    }
 }
 
 void BufferCUDA::copyOut( size_t offset, size_t bytes, void* dst ) {

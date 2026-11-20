@@ -275,12 +275,17 @@ class Dispatcher {
      * skip halo padding, so each cell is counted exactly once.
      * @param[in] row_stride [Type::uint32] Interior of a strided domain (0/0 = contiguous); together they
      * skip halo padding, so each cell is counted exactly once.
-     * @return [Type::real] The norm as a real.
+     * @param[in] regions [Type::uint32] Number of equally sized regions to reduce; each is reduced by its own
+     * two-pass launch pair and all are read back together, so a matrix with several subgrids pays one
+     * device sync, not one per subgrid. The per-region results are combined on the host in region order.
+     * @param[in] region_stride [Type::uint32] Element distance between the starts of consecutive regions.
+     * @return [Type::real] The norm as a real, summed over the regions in order.
      * @note Non-virtual: the plan, both launches and the readback are backend-neutral, and the
      * scratch partials come from getBuffer(), so a backend supplies nothing reduction-specific.
      */
     Type::real reduceNorm( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0,
-                           Type::uint32 cols = 0, Type::uint32 row_stride = 0 );
+                           Type::uint32 cols = 0, Type::uint32 row_stride = 0,
+                           Type::uint32 regions = 1, Type::uint32 region_stride = 0 );
 
     /**
      * @brief Minimum and maximum of the selected map over @p count elements.
@@ -291,11 +296,16 @@ class Dispatcher {
      * @param[in] cols [Type::uint32] Interior width of a strided domain; 0 for contiguous.
      * @param[in] row_stride [Type::uint32] Padded row length of a strided domain; 0 for contiguous.
      * @param[in] map [KernelRuntime::ReduceMap] Abs2 (default), Abs, Re or Im; Sum is not meaningful here and falls back to Abs2.
+     * @param[in] regions [Type::uint32] Number of equally sized regions to reduce; each is reduced by its own
+     * two-pass launch pair and all are read back together, so a matrix with several subgrids pays one
+     * device sync, not one per subgrid. The per-region results are combined on the host in region order.
+     * @param[in] region_stride [Type::uint32] Element distance between the starts of consecutive regions.
      * @return [std::pair<Type::real, Type::real>] {min, max} of the mapped scalar, both real. The other parameters match reduceNorm().
      */
     std::pair<Type::real, Type::real> reduceExtrema( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0,
                                                      Type::uint32 cols = 0, Type::uint32 row_stride = 0,
-                                                     KernelRuntime::ReduceMap map = KernelRuntime::ReduceMap::Abs2 );
+                                                     KernelRuntime::ReduceMap map = KernelRuntime::ReduceMap::Abs2,
+                                                     Type::uint32 regions = 1, Type::uint32 region_stride = 0 );
 
     /**
      * @brief Absolute sum of a strided range as a real.
@@ -305,10 +315,15 @@ class Dispatcher {
      * @param[in] offset [Type::uint32] Element offset into the device side.
      * @param[in] cols [Type::uint32] Interior width of a strided domain; 0 for contiguous.
      * @param[in] row_stride [Type::uint32] Padded row length of a strided domain; 0 for contiguous.
+     * @param[in] regions [Type::uint32] Number of equally sized regions to reduce; each is reduced by its own
+     * two-pass launch pair and all are read back together, so a matrix with several subgrids pays one
+     * device sync, not one per subgrid. The per-region results are combined on the host in region order.
+     * @param[in] region_stride [Type::uint32] Element distance between the starts of consecutive regions.
      * @return [Type::real] The sum as a real; the parameters match reduceNorm().
      */
     Type::real reduceAbs( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0,
-                          Type::uint32 cols = 0, Type::uint32 row_stride = 0 );
+                          Type::uint32 cols = 0, Type::uint32 row_stride = 0,
+                          Type::uint32 regions = 1, Type::uint32 region_stride = 0 );
 
     /**
      * @brief The fused per-matrix stats set in one reduction and one readback.
@@ -320,11 +335,16 @@ class Dispatcher {
      * @param[in] offset [Type::uint32] Element offset into the device side.
      * @param[in] cols [Type::uint32] Interior width of a strided domain; 0 for contiguous.
      * @param[in] row_stride [Type::uint32] Padded row length of a strided domain; 0 for contiguous.
+     * @param[in] regions [Type::uint32] Number of equally sized regions to reduce; each is reduced by its own
+     * two-pass launch pair and all are read back together, so a matrix with several subgrids pays one
+     * device sync, not one per subgrid. The per-region results are combined on the host in region order.
+     * @param[in] region_stride [Type::uint32] Element distance between the starts of consecutive regions.
      * @return [Reduce::Stats] {abs2 min/max, Re min/max, Im min/max, sum|z|}; the parameters match reduceNorm().
      * @note Callers that cannot rely on the fused family should gate on supportsFusedStats().
      */
     Reduce::Stats reduceStats( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0,
-                               Type::uint32 cols = 0, Type::uint32 row_stride = 0 );
+                               Type::uint32 cols = 0, Type::uint32 row_stride = 0,
+                               Type::uint32 regions = 1, Type::uint32 region_stride = 0 );
 
     /**
      * @brief Whether this backend implements the fused stats reduction.
@@ -384,10 +404,15 @@ class Dispatcher {
      * @param[in] offset [Type::uint32] Element offset into the device side.
      * @param[in] cols [Type::uint32] Interior width of a strided domain; 0 for contiguous.
      * @param[in] row_stride [Type::uint32] Padded row length of a strided domain; 0 for contiguous.
+     * @param[in] regions [Type::uint32] Number of equally sized regions to reduce; each is reduced by its own
+     * two-pass launch pair and all are read back together, so a matrix with several subgrids pays one
+     * device sync, not one per subgrid. The per-region results are combined on the host in region order.
+     * @param[in] region_stride [Type::uint32] Element distance between the starts of consecutive regions.
      * @return [Type::complex] The sum of the elements; the parameters match reduceNorm().
      */
     Type::complex reduceSum( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0,
-                             Type::uint32 cols = 0, Type::uint32 row_stride = 0 );
+                             Type::uint32 cols = 0, Type::uint32 row_stride = 0,
+                             Type::uint32 regions = 1, Type::uint32 region_stride = 0 );
     /**
      * @}
      */
@@ -539,11 +564,25 @@ class Dispatcher {
      * decoded result always starts at offset 0 of the scratch, whatever the partial count.
      * @param[in] plan [const Reduce::Plan&] From Reduce::makePlan: families, launch shapes, block count.
      * @param[in,out] base [void*] Device base address of the reduced data.
-     * @param[in] count [Type::uint32] Number of elements pass 1 reduces.
+     * @param[in] count [Type::uint32] Number of elements pass 1 reduces per region.
+     * @param[in] regions [Type::uint32] Number of regions; region r reduces @p count elements starting
+     * `r * region_bytes` past @p base and folds into its own slice of the scratch.
+     * @param[in] region_bytes [std::uint64_t] Byte distance between the starts of consecutive regions.
      * @note Eager rather than recorded: reductions are host-serialized and read back
-     * immediately. The partials are left in the scratch buffer for the caller to decode.
+     * immediately. Region r's result sits at byte `r * Reduce::scratchBytes( count )` of the scratch.
      */
-    void runReducePasses( const Reduce::Plan& plan, void* base, Type::uint32 count );
+    void runReducePasses( const Reduce::Plan& plan, void* base, Type::uint32 count,
+                          Type::uint32 regions = 1, std::uint64_t region_bytes = 0 );
+
+    /**
+     * @brief Reads back the per-region results that runReducePasses() left in the scratch.
+     * @param[in] count [Type::uint32] Element count per region the passes were run with.
+     * @param[in] regions [Type::uint32] Number of regions.
+     * @param[in] result_bytes [size_t] Bytes of one region's result.
+     * @return [std::vector<std::uint8_t>] Raw scratch bytes covering all regions; region r's result starts
+     * at offset `r * Reduce::scratchBytes( count )`.
+     */
+    std::vector<std::uint8_t> readReduceRegions( Type::uint32 count, Type::uint32 regions, size_t result_bytes );
 
     /**
      * @brief Grows the reduction scratch buffer, reallocating only when it is too small.

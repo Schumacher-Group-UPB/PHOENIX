@@ -80,7 +80,12 @@ pointers so one argument layout serves both backends.
 The reduction family is the clearest illustration of the rule: `Reduce::makePlan`
 (`include/backend/reduce_plan.hpp`) derives the block count, both launch shapes,
 the partials size and the two `KernelRuntime::Key`s; `Dispatcher::runReducePasses`
-launches them; a backend contributes nothing reduction-specific.
+launches them; a backend contributes nothing reduction-specific. Every verb takes
+`regions` and `region_stride`: a matrix with several subgrids reduces each
+interior with its own launch pair into its own scratch slice, reads all slices
+back with one `copyOut`, and combines them on the host in subgrid order — the
+same arithmetic as one call per subgrid, with one device sync instead of one per
+subgrid.
 
 ## The step verbs
 
@@ -110,10 +115,16 @@ when inactive). `bindSummationHookInputs` adds every state component as
 results are then cached as an argument list, so there is no per-launch string
 lookup on the hot path.
 
-`launchFusedRK` first snapshots each component's `current` into its `buffer`
-through the `BandwidthProbe` copy kernel, then launches the tiled kernel reading
-`buffer` and writing `current`; the pair must not alias because neighbouring
-tiles overlap by the halo. It returns false — once, latched in
+`launchFusedRK` launches the tiled kernel on a read buffer and a write buffer
+that must not alias, because neighbouring tiles overlap by the halo. An
+un-batched plan first snapshots each component's `current` into its `buffer`
+through the `BandwidthProbe` copy kernel and reads `buffer`, writing `current`.
+A batched plan (`plan_batch_steps_ > 1`, which only happens with one subgrid and
+a halo that is fixed for the whole plan, so both buffers hold the same halo
+ring) ping-pongs instead: even steps read `current` and write `buffer`, odd
+steps the reverse, with no copy. The ping-pong run has even length so the
+newest state ends in `current`; an odd batch takes the snapshot path for its
+first step and ping-pongs the rest. It returns false — once, latched in
 `fused_unavailable_` — when the plan is adaptive or no tile fits
 `fusedSharedMemoryBudget()`, and the strategy falls back to the sequential path.
 
@@ -152,7 +163,13 @@ exists once; a backend supplies only `devicePtr`, `deviceAddress`,
 `copyIn`/`copyOut`, `zeroDevice`, `freeDevice` and `deviceAllocated`.
 
 - `BufferCUDA` owns one `cudaMalloc` region; `deviceAddress()` *is* the device
-  pointer.
+  pointer. `copyIn` is a blocking `cudaMemcpy` except for repeated copies into a
+  buffer of at most 64 KiB (the per-step parameter and envelope-amplitude
+  uploads): from the second copy on they go through a ring of four pinned host
+  slots with `cudaMemcpyAsync` on the default stream, so the host does not wait
+  for the running graph. The plan stream is a blocking stream, which is what
+  orders those copies, the eager reductions and `copyOut` against the graph; it
+  must not be created non-blocking while any of them uses the default stream.
 - `BufferVulkan` owns one VMA allocation. Allocations at or below
   `kMappedThreshold = 64 KiB` request host-visible device-local memory and stay
   permanently mapped, so `copyIn` is a memcpy plus flush; larger ones stage

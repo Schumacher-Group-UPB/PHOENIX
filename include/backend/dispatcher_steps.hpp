@@ -322,11 +322,16 @@ inline void Dispatcher::errorK( const std::vector<double>& weights ) {
 }
 
 /**
- * @brief Runs the fused snapshot-and-step pair for @p plan.
- * The state is snapshotted into the component step buffers before the fused launch: the
- * kernel reads that stable copy while writing the current state, and binding both to the
- * live state would race where neighbouring tiles overlap by the halo. The capability gate
- * (fixed-step plans, a tile that fits groupshared memory) is settled once and cached.
+ * @brief Runs one fused step for @p plan, reading and writing distinct buffers.
+ * The kernel must not read the buffer it writes, because neighbouring tiles overlap by the halo.
+ * An un-batched plan snapshots the state into the component step buffers first and reads that
+ * copy while writing the current state. A batched plan (plan_batch_steps_ > 1, which implies one
+ * subgrid and halos fixed for the whole plan, so both buffers carry the same halo ring) instead
+ * ping-pongs: even-numbered steps read `current` and write `buffer`, odd-numbered steps the
+ * reverse, so no copy is needed. The ping-pong run must have even length for the newest state to
+ * land in `current`; with an odd batch the first step takes the snapshot path and the rest
+ * ping-pong. The capability gate (fixed-step plans, a tile that fits groupshared memory) is
+ * settled once and cached.
  * @param[in] plan [const StepPlan&] Fixed-step plan whose fused tile and counts are launched.
  * @return [bool] false when the fused path is unavailable, so the caller falls back to the
  * global-intermediate plan.
@@ -366,7 +371,13 @@ inline bool Dispatcher::launchFusedRK( const StepPlan& plan ) {
     const Type::uint32 subgrid = current_subgrid_;
     const size_t stage_stride = system.p.subgrid_N2_with_halo;
 
-    {
+    const Type::uint32 batch = plan_batch_steps_;
+    const Type::uint32 step_in_batch = Type::uint32( solver_.batch_index_ );
+    const Type::uint32 first_pingpong = batch & 1u;
+    const bool snapshot = batch <= 1 || step_in_batch < first_pingpong;
+    const bool write_buffer = !snapshot && ( ( step_in_batch - first_pingpong ) & 1u ) == 0;
+
+    if ( snapshot ) {
         KernelRuntime::Key copy;
         copy.family = KernelRuntime::Family::BandwidthProbe;
         copy.elem = KernelRuntime::Elem::Complex;
@@ -392,8 +403,10 @@ inline bool Dispatcher::launchFusedRK( const StepPlan& plan ) {
         if ( c ) {
             DeviceMatrix<Type::complex>& cur = *c->current;
             DeviceMatrix<Type::complex>& buf = *c->buffer;
-            m.emplace( StateBindings::in( n ), buf.binding( buf.getDevicePtr( subgrid ), stage_stride ) );
-            m.emplace( StateBindings::out( n ), cur.binding( cur.getDevicePtr( subgrid ), stage_stride ) );
+            DeviceMatrix<Type::complex>& src = write_buffer ? cur : buf;
+            DeviceMatrix<Type::complex>& dst = write_buffer ? buf : cur;
+            m.emplace( StateBindings::in( n ), src.binding( src.getDevicePtr( subgrid ), stage_stride ) );
+            m.emplace( StateBindings::out( n ), dst.binding( dst.getDevicePtr( subgrid ), stage_stride ) );
         } else {
             m.emplace( StateBindings::in( n ), DSL::SlangBuffer{ nullptr, stage_stride } );
             m.emplace( StateBindings::out( n ), DSL::SlangBuffer{ nullptr, stage_stride } );

@@ -556,8 +556,6 @@ bool Solver::adaptTimeStep( const Type::real power, bool use_discrete_update_ste
     }
     system.p.dt = new_dt;
 
-    updateKernelTime();
-
     if ( error <= system.tolerance ) {
         return true;
     }
@@ -575,6 +573,7 @@ bool Solver::adaptTimeStep( const Type::real power, bool use_discrete_update_ste
     }
 
     ++adaptive_rejected_steps_;
+    updateKernelTime();
     return false;
 }
 

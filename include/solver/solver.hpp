@@ -607,7 +607,8 @@ class Solver : public PHOENIX::Bench::Sink {
      * taken over every non-excluded state component; a non-positive or NaN denominator becomes 1.
      * The step is accepted when `err <= tolerance`, and dt is scaled by
      * `0.9 * (tolerance / err)^power`, with the factor clamped to [0.2, 5] and the result to
-     * [dt_min, dt_max]. The new dt is pushed to the device before returning.
+     * [dt_min, dt_max]. When the step is rejected the new dt is pushed to the device before returning,
+     * because the retry runs without an iterate(); an accepted step leaves the upload to the next iterate().
      *
      * A non-finite error means the step diverged: it is treated as a maximal error with the
      * smallest factor (0.2), rejected, and reported once with a warning. A step attempted at the dt
