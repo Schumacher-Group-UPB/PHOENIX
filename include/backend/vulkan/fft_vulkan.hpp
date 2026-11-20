@@ -18,7 +18,7 @@ namespace PHOENIX {
  */
 /**
  * @brief VkFFT backend of the device-FFT abstraction.
- * One VkFFTApplication per transform shape, created lazily and destroyed with the backend. Both
+ * One VkFFTApplication per transform shape (and, for recorded transforms, per destination buffer), created lazily and destroyed with the backend. Both
  * directions stay unnormalised as in cuFFT and FFTW, so a round trip scales by N, which the SSFM
  * and the FFT filter already compensate for; the plan precision follows the ceiling. All VkFFT
  * state lives behind a pimpl.
@@ -62,9 +62,21 @@ class FFTVulkan final : public Compute::Device::FFT {
      * @param[in] n0 [Type::uint32] Extent of the slow (row) dimension.
      * @param[in] n1 [Type::uint32] Extent of the fast (column) dimension.
      * @param[in] dir [Direction] Transform direction.
+     * @param[in] stream [StreamHandle] null to submit and wait; otherwise the plan's VkCommandBuffer, into
+     * which the transform is recorded with its own barriers and no submission. A recorded transform
+     * uses a plan private to its destination buffer.
      * @throws std::runtime_error when an allocation holds fewer bytes than the transform needs.
      */
-    void transform_2d( void* in, void* out, Type::uint32 n0, Type::uint32 n1, Direction dir ) override;
+    void transform_2d( void* in, void* out, Type::uint32 n0, Type::uint32 n1, Direction dir,
+                       StreamHandle stream = nullptr ) override;
+    /**
+     * @brief Builds the recorded-transform plan for @p out ahead of the recording.
+     * @param[in,out] in [void*] Unused: the plan is keyed on the destination only.
+     * @param[in,out] out [void*] Device address of the destination, resolved to its buffer.
+     * @param[in] n0 [Type::uint32] Extent of the slow (row) dimension.
+     * @param[in] n1 [Type::uint32] Extent of the fast (column) dimension.
+     */
+    void prepare_2d( void* in, void* out, Type::uint32 n0, Type::uint32 n1 ) override;
 
     /**
      * @brief Number of live cached plans; for the standalone plan-reuse test.

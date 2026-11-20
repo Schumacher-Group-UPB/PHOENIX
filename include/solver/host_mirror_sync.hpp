@@ -84,15 +84,6 @@ class HostMirrorSync {
         display_generation_ = generation;
     }
 
-    /**
-     * @brief Exchange this state with @p other.
-     * @param[in,out] other [HostMirrorSync&] State exchanged with this one.
-     */
-    void swap( HostMirrorSync& other ) noexcept {
-        synced_.swap( other.synced_ );
-        std::swap( display_generation_, other.display_generation_ );
-    }
-
    private:
     std::vector<std::uint64_t> synced_;                  ///< per chained matrix
     std::uint64_t display_generation_ = kNeverSynced;    ///< aggregate generation

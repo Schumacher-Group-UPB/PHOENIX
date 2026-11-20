@@ -604,7 +604,8 @@ class Solver : public PHOENIX::Bench::Sink {
     /**
      * @brief Scales dt from the embedded error estimate and reports whether the step is accepted.
      * The error is the relative RMS `err = sqrt(sum |e|^2 / sum |psi|^2)`, with the squared sums
-     * taken over every non-excluded state component; a non-positive or NaN denominator becomes 1.
+     * taken over every non-excluded state component and read back from the reductions the
+     * adaptive plan recorded (Dispatcher::fetchErrorNorms); a non-positive or NaN denominator becomes 1.
      * The step is accepted when `err <= tolerance`, and dt is scaled by
      * `0.9 * (tolerance / err)^power`, with the factor clamped to [0.2, 5] and the result to
      * [dt_min, dt_max]. When the step is rejected the new dt is pushed to the device before returning,
@@ -620,11 +621,6 @@ class Solver : public PHOENIX::Bench::Sink {
      * @return [bool] true when the step may be committed; false asks the caller to retry with the new dt.
      */
     bool adaptTimeStep( const Type::real power, bool use_discrete_update_steps = true );
-
-    /**
-     * @brief Swap the current and buffer wavefunction/reservoir matrices as a pointer swap, not a copy.
-     */
-    void swapBuffers();
 
     /**
      * @brief Derive the launch geometry for an execution range from system.block_size.
@@ -646,18 +642,24 @@ class Solver : public PHOENIX::Bench::Sink {
      *
      * The plan is dispatched inside the solverSequence content lambda, which runs only while the
      * sequence records. On replay the recorded graph runs instead, so no per-iteration plan work or
-     * strategy dispatch happens. The adaptive loop re-submits the same plan and commits the result
-     * with swapBuffers() only when adaptTimeStep() accepts the step.
+     * strategy dispatch happens. The adaptive attempt records the stages, the embedded error and the
+     * two error reductions as one plan; the loop replays it and copies the candidate over the current
+     * state (Dispatcher::commitCandidate) only when adaptTimeStep() accepts the step. A rejected
+     * attempt leaves the current state untouched, because the stages write only the step buffer.
+     * A run with adaptive stepping on always replays the adaptive plan, so a step forced to the current
+     * `dt` (an exact output boundary) needs no re-record: it takes one attempt and commits it without
+     * the accept test, leaving `dt` untouched.
      * @param[in] variable_time_step [bool] true when the caller wants the adaptive path (error estimate and
-     * adaptTimeStep retry loop). Fixed-step schemes ignore it.
+     * adaptTimeStep retry loop); false forces one fixed-`dt` step. Fixed-step schemes ignore it.
      */
     virtual void step( bool variable_time_step );
 
     /**
      * @brief Whether `step()` executes the recorded plan's folded batch steps.
      * @return [bool] `true` when step() runs the plan's folded batch steps.
-     * @note A scheme with a hand-written step body that launches kernels directly (SSFM) runs one
-     * step per call and must return false, or `t` would advance batch_steps_ * dt per dt of state.
+     * @note A scheme whose step() runs one step per call regardless of the recorded batch must return
+     * false, or `t` would advance batch_steps_ * dt per dt of state. step() must therefore execute its
+     * content through Dispatcher::solverSequence, which repeats it for every folded step.
      */
     virtual bool batchesFixedSteps() const { return true; }
 
@@ -743,6 +745,7 @@ class Solver : public PHOENIX::Bench::Sink {
 
    protected:
     bool is_adaptive_{ false }; ///< If true, the solver .iterate() function provides adaptive time stepping.
+    bool recorded_adaptive_{ false }; ///< Whether the recorded plan holds the adaptive sequence rather than the fixed one; step() re-records when the requested mode differs.
     std::string name_;            ///< --solver scheme key, set by the concrete iterator's constructor
     std::string description_;     ///< human-readable scheme description
     std::string butcher_tableau_; ///< pre-rendered tableau for the startup banner

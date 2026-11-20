@@ -106,7 +106,9 @@ struct Plan {
  * Precision and the addressable byte span are part of the key because both are baked
  * into the compiled shaders: `doublePrecision` selects the kernel type and
  * `bufferSize` fixes the descriptor range. The span is `offset + transform bytes`, so
- * a transform at offset 0 yields exactly one plan per shape.
+ * a transform at offset 0 yields exactly one plan per shape. A transform recorded into the plan
+ * command buffer additionally keys on its destination buffer: VkFFT rewrites the plan's descriptor
+ * set when the bound buffer changes, which would invalidate every recorded command that uses it.
  */
 struct PlanKey {
     int rank = 1; ///< Transform dimensionality, 1 or 2.
@@ -114,6 +116,7 @@ struct PlanKey {
     Type::uint32 n1 = 0; ///< Extent of the fast (column) dimension; 0 for rank 1.
     int double_precision = 0; ///< 1 for double precision, 0 for single.
     std::uint64_t buffer_bytes = 0; ///< Addressable byte span of the bound buffer, offset included.
+    VkBuffer target = VK_NULL_HANDLE; ///< Destination buffer of a recorded transform; null for an eager one.
 
     /**
      * @brief Orders keys for the plan map.
@@ -121,8 +124,8 @@ struct PlanKey {
      * @return [bool] true when this key sorts before @p other.
      */
     bool operator<( const PlanKey& other ) const {
-        return std::tie( rank, n0, n1, double_precision, buffer_bytes ) <
-               std::tie( other.rank, other.n0, other.n1, other.double_precision, other.buffer_bytes );
+        return std::tie( rank, n0, n1, double_precision, buffer_bytes, target ) <
+               std::tie( other.rank, other.n0, other.n1, other.double_precision, other.buffer_bytes, other.target );
     }
 };
 
@@ -167,8 +170,10 @@ struct FFTVulkan::Impl {
 
     std::map<PlanKey, std::unique_ptr<Plan>> plans; ///< plans are heap-held so their addresses stay fixed
 
-    Plan& getPlan( int rank, Type::uint32 n0, Type::uint32 n1, std::uint64_t buffer_bytes );
-    void run( VkFFTApplication& app, const VK::BufferSlice& in, const VK::BufferSlice& out, std::size_t transform_bytes, Plan& plan,
+    Plan& getPlan( int rank, Type::uint32 n0, Type::uint32 n1, std::uint64_t buffer_bytes, VkBuffer target = VK_NULL_HANDLE );
+    void append( VkCommandBuffer command, const VK::BufferSlice& in, const VK::BufferSlice& out, std::size_t transform_bytes, Plan& plan,
+                 Compute::Device::FFT::Direction dir, bool recorded );
+    void run( const VK::BufferSlice& in, const VK::BufferSlice& out, std::size_t transform_bytes, Plan& plan,
               Compute::Device::FFT::Direction dir );
 };
 
@@ -185,11 +190,13 @@ struct FFTVulkan::Impl {
  * @param[in] n0 [Type::uint32] Extent of the slow (row) dimension; the length for rank 1.
  * @param[in] n1 [Type::uint32] Extent of the fast (column) dimension; unused for rank 1.
  * @param[in] buffer_bytes [std::uint64_t] Addressable byte span of the bound buffer, offset included.
+ * @param[in] target [VkBuffer] Destination buffer for a plan that is recorded into a command buffer, which
+ * then gets a private plan; null for the shared eager plan.
  * @return [Plan&] Cached or newly built plan; the reference stays valid for the Impl's lifetime.
  */
-Plan& FFTVulkan::Impl::getPlan( int rank, Type::uint32 n0, Type::uint32 n1, std::uint64_t buffer_bytes ) {
+Plan& FFTVulkan::Impl::getPlan( int rank, Type::uint32 n0, Type::uint32 n1, std::uint64_t buffer_bytes, VkBuffer target ) {
     const int double_precision = ( ceiling == DSL::PrecisionCeiling::FP64 ) ? 1 : 0;
-    const PlanKey key{ rank, n0, n1, double_precision, buffer_bytes };
+    const PlanKey key{ rank, n0, n1, double_precision, buffer_bytes, target };
 
     if ( const auto it = plans.find( key ); it != plans.end() )
         return *it->second;
@@ -228,22 +235,22 @@ Plan& FFTVulkan::Impl::getPlan( int rank, Type::uint32 n0, Type::uint32 n1, std:
 }
 
 /**
- * @brief Records and submits one transform, blocking until it retires.
- * The submit is blocking so the call sites see the same completion semantics as FFTCUDA
- * on the default stream; none of them carries a stream or event to wait on. Rebinding
- * happens only when the buffer changed, keeping the pointer identity stable otherwise.
- * VkFFT transforms in place, so an out-of-place call copies the input into the
- * destination first and then transforms it: the input stays untouched, at the cost of
- * one device-side copy that the plan cache is not duplicated for.
- * @param[in,out] app [VkFFTApplication&] VkFFT application of @p plan.
+ * @brief Appends one transform to @p command.
+ * VkFFT transforms in place, so an out-of-place call copies the input into the destination first and
+ * then transforms it: the input stays untouched, at the cost of one device-side copy that the plan
+ * cache is not duplicated for. Rebinding happens only when the buffer changed, keeping the pointer
+ * identity stable otherwise. A recorded transform is not alone in its command buffer, so it opens
+ * with the dependency on the preceding launches; the barrier after it is the next launch's own.
+ * @param[in] command [VkCommandBuffer] Command buffer in the recording state.
  * @param[in] in [const VK::BufferSlice&] Source allocation slice.
  * @param[in] out [const VK::BufferSlice&] Destination allocation slice; the transform result lands here.
  * @param[in] transform_bytes [std::size_t] Bytes of one transform, used for the out-of-place copy.
  * @param[in,out] plan [Plan&] Plan whose buffer slots are rebound when @p out changed.
  * @param[in] dir [Compute::Device::FFT::Direction] Transform direction.
+ * @param[in] recorded [bool] true when @p command is the long-lived plan buffer, so the leading barrier is needed.
  */
-void FFTVulkan::Impl::run( VkFFTApplication& app, const VK::BufferSlice& in, const VK::BufferSlice& out, std::size_t transform_bytes, Plan& plan,
-                           Compute::Device::FFT::Direction dir ) {
+void FFTVulkan::Impl::append( VkCommandBuffer command, const VK::BufferSlice& in, const VK::BufferSlice& out, std::size_t transform_bytes,
+                              Plan& plan, Compute::Device::FFT::Direction dir, bool recorded ) {
     const bool out_of_place = ( in.buffer != out.buffer ) or ( in.offset != out.offset );
 
     if ( out.buffer != plan.bound_buffer ) {
@@ -252,24 +259,48 @@ void FFTVulkan::Impl::run( VkFFTApplication& app, const VK::BufferSlice& in, con
         plan.bound_buffer = out.buffer;
     }
 
+    const vk::CommandBuffer cmd( command );
+    const auto barrier = [&]( vk::PipelineStageFlagBits2 src_stage, vk::AccessFlags2 src_access, vk::PipelineStageFlagBits2 dst_stage,
+                              vk::AccessFlags2 dst_access ) {
+        const vk::MemoryBarrier2 memory{ .srcStageMask = src_stage, .srcAccessMask = src_access, .dstStageMask = dst_stage, .dstAccessMask = dst_access };
+        cmd.pipelineBarrier2( vk::DependencyInfo{ .memoryBarrierCount = 1, .pMemoryBarriers = &memory } );
+    };
+
+    if ( out_of_place ) {
+        if ( recorded )
+            barrier( vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderWrite, vk::PipelineStageFlagBits2::eCopy,
+                     vk::AccessFlagBits2::eTransferRead | vk::AccessFlagBits2::eTransferWrite );
+        const vk::BufferCopy region{ .srcOffset = in.offset, .dstOffset = out.offset, .size = transform_bytes };
+        cmd.copyBuffer( in.buffer, out.buffer, region );
+        barrier( vk::PipelineStageFlagBits2::eCopy, vk::AccessFlagBits2::eTransferWrite, vk::PipelineStageFlagBits2::eComputeShader,
+                 vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eShaderWrite );
+    } else if ( recorded ) {
+        barrier( vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderWrite, vk::PipelineStageFlagBits2::eComputeShader,
+                 vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eShaderWrite );
+    }
+
+    VkFFTLaunchParams launch = {};
+    launch.commandBuffer = &command;
+    launch.buffer = &plan.buffer_slots[plan.active_slot];
+    launch.bufferOffset = (pfUINT)out.offset;
+
+    checkVkFFT( VkFFTAppend( &plan.app, vkfftInverseFlag( dir ), &launch ), "Vulkan FFT Exec" );
+}
+
+/**
+ * @brief Records and submits one eager transform, blocking until it retires.
+ * The submit is blocking so the call sites see the same completion semantics as FFTCUDA on the
+ * default stream; none of them carries a stream or event to wait on.
+ * @param[in] in [const VK::BufferSlice&] Source allocation slice.
+ * @param[in] out [const VK::BufferSlice&] Destination allocation slice; the transform result lands here.
+ * @param[in] transform_bytes [std::size_t] Bytes of one transform, used for the out-of-place copy.
+ * @param[in,out] plan [Plan&] Plan whose buffer slots are rebound when @p out changed.
+ * @param[in] dir [Compute::Device::FFT::Direction] Transform direction.
+ */
+void FFTVulkan::Impl::run( const VK::BufferSlice& in, const VK::BufferSlice& out, std::size_t transform_bytes, Plan& plan,
+                           Compute::Device::FFT::Direction dir ) {
     context.oneTimeSubmit( [&]( const vk::raii::CommandBuffer& command_buffer ) {
-        VkCommandBuffer raw = *command_buffer;
-
-        if ( out_of_place ) {
-            const vk::BufferCopy region{ .srcOffset = in.offset, .dstOffset = out.offset, .size = transform_bytes };
-            command_buffer.copyBuffer( in.buffer, out.buffer, region );
-
-            const vk::MemoryBarrier barrier{ .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
-                                             .dstAccessMask = vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eShaderWrite };
-            command_buffer.pipelineBarrier( vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eComputeShader, {}, barrier, {}, {} );
-        }
-
-        VkFFTLaunchParams launch = {};
-        launch.commandBuffer = &raw;
-        launch.buffer = &plan.buffer_slots[plan.active_slot];
-        launch.bufferOffset = (pfUINT)out.offset;
-
-        checkVkFFT( VkFFTAppend( &app, vkfftInverseFlag( dir ), &launch ), "Vulkan FFT Exec" );
+        append( *command_buffer, in, out, transform_bytes, plan, dir, false );
     } );
 }
 
@@ -292,10 +323,10 @@ void FFTVulkan::transform_1d( void* data, Type::uint32 n, Direction dir ) {
         throw std::runtime_error( "Vulkan FFT (1D): the allocation holds fewer bytes than the transform needs." );
 
     Plan& plan = impl_->getPlan( 1, n, 0, slice.offset + transform_bytes );
-    impl_->run( plan.app, slice, slice, transform_bytes, plan, dir );
+    impl_->run( slice, slice, transform_bytes, plan, dir );
 }
 
-void FFTVulkan::transform_2d( void* in, void* out, Type::uint32 n0, Type::uint32 n1, Direction dir ) {
+void FFTVulkan::transform_2d( void* in, void* out, Type::uint32 n0, Type::uint32 n1, Direction dir, StreamHandle stream ) {
     auto& registry = VK::AllocationRegistry::instance();
     const VK::BufferSlice in_slice = registry.resolve( (vk::DeviceAddress)reinterpret_cast<std::uintptr_t>( in ), "Vulkan FFT (2D input)" );
     const VK::BufferSlice out_slice = registry.resolve( (vk::DeviceAddress)reinterpret_cast<std::uintptr_t>( out ), "Vulkan FFT (2D output)" );
@@ -304,8 +335,20 @@ void FFTVulkan::transform_2d( void* in, void* out, Type::uint32 n0, Type::uint32
     if ( in_slice.remaining < transform_bytes or out_slice.remaining < transform_bytes )
         throw std::runtime_error( "Vulkan FFT (2D): an allocation holds fewer bytes than the transform needs." );
 
-    Plan& plan = impl_->getPlan( 2, n0, n1, out_slice.offset + transform_bytes );
-    impl_->run( plan.app, in_slice, out_slice, transform_bytes, plan, dir );
+    const std::uint64_t span = out_slice.offset + transform_bytes;
+    if ( stream ) {
+        Plan& plan = impl_->getPlan( 2, n0, n1, span, out_slice.buffer );
+        impl_->append( static_cast<VkCommandBuffer>( stream ), in_slice, out_slice, transform_bytes, plan, dir, true );
+        return;
+    }
+    Plan& plan = impl_->getPlan( 2, n0, n1, span );
+    impl_->run( in_slice, out_slice, transform_bytes, plan, dir );
+}
+
+void FFTVulkan::prepare_2d( void*, void* out, Type::uint32 n0, Type::uint32 n1 ) {
+    const VK::BufferSlice out_slice =
+        VK::AllocationRegistry::instance().resolve( (vk::DeviceAddress)reinterpret_cast<std::uintptr_t>( out ), "Vulkan FFT (2D output)" );
+    impl_->getPlan( 2, n0, n1, out_slice.offset + (std::size_t)n0 * (std::size_t)n1 * complexSize( impl_->ceiling ), out_slice.buffer );
 }
 
 }

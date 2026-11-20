@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <optional>
+#include "backend/dispatcher_steps.hpp"
 #include "core/types.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
@@ -61,24 +62,34 @@ void Solver::resolveSchemeTimestep() {
 }
 
 void Solver::step( bool variable_time_step ) {
-    const bool adaptive = variable_time_step && is_adaptive_;
+    const bool adaptive = system.use_adaptive_timestep && is_adaptive_;
 
     if ( !adaptive ) {
-        dispatcher().solverSequence( true, [this] {
+        if ( recorded_adaptive_ ) {
+            recorded_adaptive_ = false;
+            parameters_are_dirty.store( true );
+        }
+        dispatcher().solverSequence( [this] {
             execution_strategy_->executeStep( fixed_plan_, false );
         } );
         return;
     }
 
+    if ( !recorded_adaptive_ ) {
+        recorded_adaptive_ = true;
+        parameters_are_dirty.store( true );
+    }
+
     bool accept = false;
     do {
-        dispatcher().solverSequence( false, [this] {
+        dispatcher().solverSequence( [this] {
             execution_strategy_->executeStep( adaptive_plan_, true );
+            dispatcher().reduceErrorNorms();
         } );
 
-        accept = adaptTimeStep( adaptive_power_, false );
+        accept = !variable_time_step || adaptTimeStep( adaptive_power_, false );
         if ( accept )
-            swapBuffers();
+            dispatcher().commitCandidate();
     } while ( !accept );
 }
 

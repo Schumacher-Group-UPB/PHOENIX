@@ -104,11 +104,15 @@ cufftHandle getOrCreatePlan( std::map<Key, cufftHandle>& cache, const Key& key, 
  * @param[in,out] out [void*] Device output buffer; may equal @p in.
  * @param[in] sign [int] CUFFT_FORWARD or CUFFT_INVERSE.
  * @param[in] ceiling [DSL::PrecisionCeiling] Precision ceiling selecting the exec function.
+ * @param[in] stream [cudaStream_t] Stream the transform is enqueued on; 0 is the default stream.
+ * @note The stream is set on every call because plans are cached per shape and shared between the
+ * eager path and the graph-captured one.
  */
 void execute( cufftHandle plan, void* in, void* out, int sign,
-              DSL::PrecisionCeiling ceiling ) {
+              DSL::PrecisionCeiling ceiling, cudaStream_t stream ) {
     if ( plan == 0 )
         return;
+    checkCufft( cufftSetStream( plan, stream ), "FFT SetStream" );
     if ( ceiling == DSL::PrecisionCeiling::FP64 )
         checkCufft( cufftExecZ2Z( plan, reinterpret_cast<cufftDoubleComplex*>( in ), reinterpret_cast<cufftDoubleComplex*>( out ), sign ), "FFT Exec" );
     else
@@ -127,14 +131,18 @@ FFTCUDA::~FFTCUDA() {
 void FFTCUDA::transform_1d( void* data, Type::uint32 n, Direction dir ) {
     const int size = static_cast<int>( n );
     const cufftHandle plan = getPlan1D( size );
-    execute( plan, data, data, cufftSign( dir ), ceiling_ );
+    execute( plan, data, data, cufftSign( dir ), ceiling_, 0 );
 }
 
-void FFTCUDA::transform_2d( void* in, void* out, Type::uint32 n0, Type::uint32 n1, Direction dir ) {
+void FFTCUDA::transform_2d( void* in, void* out, Type::uint32 n0, Type::uint32 n1, Direction dir, StreamHandle stream ) {
     const int size0 = static_cast<int>( n0 );
     const int size1 = static_cast<int>( n1 );
     const cufftHandle plan = getPlan2D( size0, size1 );
-    execute( plan, in, out, cufftSign( dir ), ceiling_ );
+    execute( plan, in, out, cufftSign( dir ), ceiling_, static_cast<cudaStream_t>( stream ) );
+}
+
+void FFTCUDA::prepare_2d( void*, void*, Type::uint32 n0, Type::uint32 n1 ) {
+    getPlan2D( static_cast<int>( n0 ), static_cast<int>( n1 ) );
 }
 
 cufftHandle FFTCUDA::getPlan1D( int n ) {

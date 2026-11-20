@@ -74,13 +74,12 @@ KernelTiming::Sample Dispatcher::timeBatched( const std::function<void( StreamHa
     return sample;
 }
 
-void Dispatcher::solverSequence( bool with_graph, const SequenceContent& content ) {
+void Dispatcher::solverSequence( const SequenceContent& content ) {
     auto& system = solver_.system;
-    const bool eff_with_graph = with_graph;
 
     kernels_->installReadyKernels();
 
-    if ( not planRecorded() or not eff_with_graph or solver_.parameters_are_dirty.load() ) {
+    if ( not planRecorded() or solver_.parameters_are_dirty.load() ) {
         kernels_->clearPlanKernels();
         if ( planRecorded() and solver_.parameters_are_dirty.load() )
             teardownPlan();
@@ -97,24 +96,21 @@ void Dispatcher::solverSequence( bool with_graph, const SequenceContent& content
             }
         };
 
-        if ( eff_with_graph ) {
-            kernels_->beginPrepare();
-            kernels_->beginPrefetch();
-            for ( Type::uint32 subgrid = 0; subgrid < num_subgrids; subgrid++ ) {
-                current_subgrid_ = subgrid;
-                content();
-            }
-            kernels_->endPrefetch();
-            kernels_->endPrepare();
-            kernels_->waitAllCompiles();
-
-            kernels_->beginPrepare();
-            runContent();
-            kernels_->endPrepare();
+        kernels_->beginPrepare();
+        kernels_->beginPrefetch();
+        for ( Type::uint32 subgrid = 0; subgrid < num_subgrids; subgrid++ ) {
+            current_subgrid_ = subgrid;
+            content();
         }
+        kernels_->endPrefetch();
+        kernels_->endPrepare();
+        kernels_->waitAllCompiles();
 
-        if ( eff_with_graph )
-            beginPlanRecord();
+        kernels_->beginPrepare();
+        runContent();
+        kernels_->endPrepare();
+
+        beginPlanRecord();
 
         if ( system.benchmarkingActive() )
             resetTimestamps();
@@ -130,13 +126,25 @@ void Dispatcher::solverSequence( bool with_graph, const SequenceContent& content
 
         runContent();
 
-        if ( eff_with_graph )
-            endPlanRecord();
+        endPlanRecord();
     }
-    if ( eff_with_graph ) {
-        kernels_->syncPlanKernelScalars();
-        replayPlan();
+    kernels_->syncPlanKernelScalars();
+    replayPlan();
+}
+
+void Dispatcher::launchInPlan( const KernelRuntime::Key& key, const KernelRuntime::MatrixBindings& matrices, Type::uint32 subgrid,
+                               LaunchShape shape, const char* label ) {
+    kernels_->launch( key, matrices, subgrid, shape, label, 0, planStream() );
+}
+
+void Dispatcher::transformFFT( Compute::Device::FFT& fft, void* in, void* out, Type::uint32 n0, Type::uint32 n1,
+                               Compute::Device::FFT::Direction dir ) {
+    if ( kernels_->prefetching() ) return;
+    if ( kernels_->preparing() ) {
+        fft.prepare_2d( in, out, n0, n1 );
+        return;
     }
+    fft.transform_2d( in, out, n0, n1, dir, planStream() );
 }
 
 DeviceArguments& Dispatcher::parameters() {
@@ -190,22 +198,81 @@ void Dispatcher::runReducePasses( const Reduce::Plan& plan, void* base, Type::ui
                                   Type::uint32 regions, std::uint64_t region_bytes ) {
     const size_t slice = Reduce::scratchBytes( count );
     ensureReduceScratch( slice * regions );
-    const std::uint64_t scratch = reduce_scratch_->deviceAddress();
+    runReducePasses( plan, base, count, regions, region_bytes, reduce_scratch_->deviceAddress(), slice, nullptr );
+}
 
+void Dispatcher::runReducePasses( const Reduce::Plan& plan, void* base, Type::uint32 count, Type::uint32 regions,
+                                  std::uint64_t region_bytes, std::uint64_t scratch, std::uint64_t slice_bytes,
+                                  StreamHandle stream ) {
     for ( Type::uint32 r = 0; r < regions; ++r ) {
         void* region = reinterpret_cast<void*>( reinterpret_cast<std::uint64_t>( base ) + r * region_bytes );
-        void* partials = reinterpret_cast<void*>( scratch + r * slice );
+        void* partials = reinterpret_cast<void*>( scratch + r * slice_bytes );
 
         KernelRuntime::MatrixBindings mb;
         mb.emplace( "data", DSL::SlangBuffer{ region, count } );
         mb.emplace( "partials", DSL::SlangBuffer{ partials, plan.partial_count } );
-        kernels_->launch( plan.blocks, mb, 0, plan.pass1, "reduce", 0, nullptr );
+        kernels_->launch( plan.blocks, mb, 0, plan.pass1, "reduce", 0, stream );
 
         KernelRuntime::MatrixBindings fm;
         fm.emplace( "partials", DSL::SlangBuffer{ partials, plan.partial_count } );
         fm.emplace( "out", DSL::SlangBuffer{ partials, plan.partial_count } );
-        kernels_->launch( plan.finish, fm, 0, plan.pass2, "reduce", 0, nullptr );
+        kernels_->launch( plan.finish, fm, 0, plan.pass2, "reduce", 0, stream );
     }
+}
+
+namespace {
+
+/**
+ * @brief Bytes between the partials of consecutive regions of @p job: the real partials of one reduction, padded to 256 bytes.
+ * @param[in] job [const Reduce::Job&] A norm, abs or real-sum reduction.
+ * @return [std::uint64_t] Slice size in bytes.
+ */
+std::uint64_t jobSliceBytes( const Reduce::Job& job ) {
+    const Reduce::Plan plan = Reduce::makePlan( job.elem, job.count, job.kind, job.cols, job.row_stride );
+    const std::uint64_t bytes = std::uint64_t( plan.partial_count ) * DSL::vectorTypeSize( Reduce::realOf( job.elem ) );
+    return ( bytes + 255 ) / 256 * 256;
+}
+
+}
+
+void Dispatcher::recordErrorJobs() {
+    std::uint64_t total = 0;
+    for ( const Reduce::Job& job : error_jobs_ )
+        total += jobSliceBytes( job ) * job.regions;
+    if ( !error_scratch_ || error_scratch_bytes_ < total ) {
+        error_scratch_ = getBuffer( total, BufferPersistence::PersistentDevice, "error_scratch" );
+        error_scratch_bytes_ = total;
+    }
+
+    std::uint64_t at = error_scratch_->deviceAddress();
+    for ( const Reduce::Job& job : error_jobs_ ) {
+        const size_t elem_size = DSL::vectorTypeSize( job.elem );
+        void* base = reinterpret_cast<void*>( job.buffer->deviceAddress() + std::uint64_t( job.offset ) * elem_size );
+        const std::uint64_t slice = jobSliceBytes( job );
+        runReducePasses( Reduce::makePlan( job.elem, job.count, job.kind, job.cols, job.row_stride ), base, job.count, job.regions,
+                         std::uint64_t( job.region_stride ) * elem_size, at, slice, planStream() );
+        at += slice * job.regions;
+    }
+}
+
+std::pair<Type::real, Type::real> Dispatcher::fetchErrorNorms() {
+    std::vector<std::uint8_t> bytes( error_scratch_bytes_ );
+    error_scratch_->copyOut( 0, bytes.size(), bytes.data() );
+
+    Type::real norm = Type::real( 0 );
+    Type::real error = Type::real( 0 );
+    size_t at = 0;
+    for ( size_t j = 0; j < error_jobs_.size(); ++j ) {
+        const Reduce::Job& job = error_jobs_[j];
+        const DSL::VectorType acc = Reduce::realOf( job.elem );
+        const size_t slice = size_t( jobSliceBytes( job ) );
+        Type::real total = Type::real( 0 );
+        for ( Type::uint32 r = 0; r < job.regions; ++r )
+            total += Type::real( Reduce::decodeReal( bytes.data() + at + r * slice, acc ) );
+        at += slice * job.regions;
+        ( j + 1 == error_jobs_.size() ? error : norm ) += total;
+    }
+    return { norm, error };
 }
 
 std::vector<std::uint8_t> Dispatcher::readReduceRegions( Type::uint32 count, Type::uint32 regions, size_t result_bytes ) {

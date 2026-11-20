@@ -21,24 +21,27 @@ class SSFM : public Solver {
     SSFM( SystemParameters& system );
 
     /**
-     * @brief Runs one full SSFM step: linear half-step, nonlinear full step, linear half-step, then
-     * the independent pulse/stochastic step and the reservoir swap.
-     * The three physics kernels are DSL-generated full-grid kernels that bind `in_<component>` /
-     * `out_<component>` over the declared state list; only the 2D FFT stays a library call. A
-     * component with FFT scratch reads its spectrum and writes its spatial state, while a reservoir
-     * component reads and writes the role pair of the stage: nonlinear advances Current into Buffer,
-     * independent consumes that Buffer and writes Current back. The bindings are built per launch
-     * because the roles differ per stage.
+     * @brief Runs one full SSFM step through the dispatcher's recorded plan: forward FFT, linear
+     * half-step, inverse FFT, nonlinear full step, a second linear half-step with its FFT pair, then
+     * the independent pulse/stochastic step.
+     * The sequence is recorded once and replayed, including the FFTs (a graph node on CUDA, VkFFT
+     * commands in the command buffer on Vulkan), and a batch of fixed steps folds into one replay.
      * @param[in] variable_time_step [bool] Ignored; SSFM always takes one fixed step.
      */
     void step( bool variable_time_step ) override;
 
+   private:
     /**
-     * @brief False: SSFM launches its kernels directly, so one step() call is one step.
-     * @return [bool] Always `false`.
-     * @note Returning true would advance `t` by batch_steps_ * dt while the state advances dt.
+     * @brief The step's action sequence, executed by the dispatcher once per recording pass and never on replay.
+     * The three physics kernels are DSL-generated full-grid kernels that bind `in_<component>` /
+     * `out_<component>` over the declared state list; only the 2D FFT is a library call. A
+     * component with FFT scratch reads its spectrum and writes its spatial state, while a reservoir
+     * component reads and writes the role pair of the stage: nonlinear advances Current into Buffer,
+     * independent consumes that Buffer and writes Current back. The bindings are built once per pass
+     * because the roles differ per stage, and re-read `batch_index_` so folded steps pick their own
+     * envelope amplitudes.
      */
-    bool batchesFixedSteps() const override { return false; }
+    void recordStep();
 };
 
 }

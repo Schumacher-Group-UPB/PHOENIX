@@ -16,8 +16,9 @@ namespace PHOENIX {
 
 /**
  * @brief cuFFT backend of the device-FFT abstraction.
- * One lazily created plan per shape, destroyed with the backend. Transforms run on the default
- * stream. The plan type follows the precision ceiling: complex32 maps to CUFFT_C2C and complex64
+ * One lazily created plan per shape, destroyed with the backend. An eager transform runs on the
+ * default stream; a transform handed the plan stream is captured into the graph, which is legal
+ * because a cuFFT plan owns its work area from creation on. The plan type follows the precision ceiling: complex32 maps to CUFFT_C2C and complex64
  * to CUFFT_Z2Z; an fp16 ceiling also uses C2C, since Complex has no fp16 DSL type.
  */
 class FFTCUDA final : public Compute::Device::FFT {
@@ -46,8 +47,18 @@ class FFTCUDA final : public Compute::Device::FFT {
      * @param[in] n0 [Type::uint32] Extent of the slow (row) dimension.
      * @param[in] n1 [Type::uint32] Extent of the fast (column) dimension.
      * @param[in] dir [Direction] Transform direction.
+     * @param[in] stream [StreamHandle] A cudaStream_t, or null for the default stream.
      */
-    void transform_2d( void* in, void* out, Type::uint32 n0, Type::uint32 n1, Direction dir ) override;
+    void transform_2d( void* in, void* out, Type::uint32 n0, Type::uint32 n1, Direction dir,
+                       StreamHandle stream = nullptr ) override;
+    /**
+     * @brief Creates the 2-D plan of shape n0 x n1 ahead of a capture.
+     * @param[in,out] in [void*] Unused: cuFFT plans are not tied to a buffer.
+     * @param[in,out] out [void*] Unused.
+     * @param[in] n0 [Type::uint32] Extent of the slow (row) dimension.
+     * @param[in] n1 [Type::uint32] Extent of the fast (column) dimension.
+     */
+    void prepare_2d( void* in, void* out, Type::uint32 n0, Type::uint32 n1 ) override;
 
    private:
     DSL::PrecisionCeiling ceiling_ = DSL::PrecisionCeiling::FP32; ///< runtime precision ceiling

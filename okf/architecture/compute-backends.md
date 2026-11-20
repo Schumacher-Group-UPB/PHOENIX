@@ -61,7 +61,9 @@ pointers so one argument layout serves both backends.
 
 | Member | Kind | Backend supplies |
 | --- | --- | --- |
-| `solverSequence(with_graph, content)` | neutral | nothing — records, or replays |
+| `solverSequence(content)` | neutral | nothing — records, or replays |
+| `launchInPlan(key, bindings, subgrid, shape, label)`, `transformFFT(fft, in, out, n0, n1, dir)` | neutral | nothing — the step verbs for an iterator with no RK stages (SSFM) |
+| `reduceErrorNorms()`, `fetchErrorNorms()`, `commitCandidate()` | neutral | nothing — the adaptive controller's reductions, readback and accept copy |
 | `setPlanBatchSteps(k)` / `planBatchSteps()` | neutral | nothing |
 | `invalidate()` | virtual | mark dirty so the next sequence re-records |
 | `getBuffer(bytes, flags, name)` | virtual | `BufferCUDA` / `BufferVulkan` |
@@ -76,6 +78,23 @@ pointers so one argument layout serves both backends.
 | step verbs, `synchronizeHalos`, `launchFusedRK` | neutral, in `dispatcher_steps.hpp` | nothing |
 | `timeBatched`, `recordTimestamp`, `resolveTimestampPairs` | neutral + virtual | timestamps inside the plan |
 | `synchronizeDevice()` | virtual | `cudaDeviceSynchronize` / `queue.waitIdle` |
+
+`transformFFT` takes the same three passes as a kernel launch: the prefetch sweep
+returns, the prepare pass calls `FFT::prepare_2d` (plan creation allocates, which a
+capture forbids), and the recording or an eager call runs `FFT::transform_2d` with
+`planStream()`. On CUDA that sets the stream on the cached cuFFT plan, so the
+transform is a graph node; on Vulkan it appends VkFFT's dispatches to the plan
+command buffer behind its own barriers (compute-to-compute, or
+compute-to-transfer-to-compute around the out-of-place copy VkFFT needs) and does not
+submit.
+
+`reduceErrorNorms` shows the reduction family recorded rather than run eagerly:
+it enqueues the norm of every counted component's candidate and the sum of
+`rk_error` (one `Reduce::Job` each, built by `DeviceMatrix::reduceJob()`) into the
+plan, into a dedicated `error_scratch_` — the shared reduction scratch can be
+reallocated by an unrelated reduction while the graph still addresses it — and
+`fetchErrorNorms` reads all slices with one `copyOut` and combines them in the
+same subgrid-then-component order as the eager verbs.
 
 The reduction family is the clearest illustration of the rule: `Reduce::makePlan`
 (`include/backend/reduce_plan.hpp`) derives the block count, both launch shapes,
@@ -215,10 +234,17 @@ conservative 48 KiB floor when the probe returns 0.
 
 `Compute::Device::FFT` is three methods (`transform_1d`, `transform_2d`, both
 directions); the backend owns its plan cache and destroys its own plans.
-`FFTCUDA` keys `cufftHandle`s per shape; `FFTVulkan` keys `Plan` objects on
-`{rank, n0, n1, double_precision, buffer_bytes}` and keeps two alternating buffer
+`transform_2d` takes an optional `StreamHandle` (null: eager and blocking; the plan
+stream: enqueue only) and `prepare_2d` builds the plan without transforming.
+`FFTCUDA` keys `cufftHandle`s per shape and calls `cufftSetStream` on every
+transform, because the plan is shared between the eager path and the captured one;
+`FFTVulkan` keys `Plan` objects on
+`{rank, n0, n1, double_precision, buffer_bytes, target}` and keeps two alternating buffer
 slots, because `VkFFTCheckUpdateBufferSet` compares the launch-parameter
-*pointer*, not the handle behind it. Both use the forward convention
+*pointer*, not the handle behind it. `target` is the destination `VkBuffer` for a
+recorded transform and null for an eager one: VkFFT rewrites a plan's descriptor
+set when the bound buffer changes, which would invalidate every recorded command
+that uses it, so a recorded transform owns a plan bound to one buffer for good. Both use the forward convention
 `exp(-i…)`, which is why no conjugation is needed to keep them interchangeable.
 
 `Compute::Device::RNG` exists in two flavours. `RngPhilox`

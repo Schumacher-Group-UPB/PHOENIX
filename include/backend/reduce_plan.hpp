@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "backend/buffer.hpp"
 #include "backend/kernel_runtime.hpp"
 #include "backend/launch_types.hpp"
 #include "backend/reduce_types.hpp"
@@ -186,6 +187,23 @@ inline Plan makePlan( DSL::VectorType elem, Type::uint32 count, Kind kind,
     plan.finish.n = int( plan.num_blocks );
     return plan;
 }
+
+/**
+ * @brief One reduction of a strided range, as the arguments of reduceNorm() name it.
+ * @note Describes the work without running it, so several reductions can be recorded into one
+ * plan and read back together.
+ */
+struct Job {
+    Kind kind = Kind::Norm;               ///< what is reduced
+    Buffer* buffer = nullptr;             ///< device buffer holding the data
+    Type::uint32 count = 0;               ///< elements reduced per region
+    DSL::VectorType elem = DSL::VectorType::Complex32; ///< element type stored in the buffer
+    Type::uint32 offset = 0;              ///< element offset of the first region
+    Type::uint32 cols = 0;                ///< interior width of a strided domain; 0 for contiguous
+    Type::uint32 row_stride = 0;          ///< padded row length of a strided domain; 0 for contiguous
+    Type::uint32 regions = 1;             ///< number of equally sized regions, each folded into its own scratch slice
+    Type::uint32 region_stride = 0;       ///< element distance between the starts of consecutive regions
+};
 
 /**
  * @brief Scratch bytes the partials need, sized for the widest kind so one buffer serves

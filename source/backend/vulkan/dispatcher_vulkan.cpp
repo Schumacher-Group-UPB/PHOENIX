@@ -116,6 +116,7 @@ DispatcherVulkan::~DispatcherVulkan() {
     kernels_.reset();
     params_.reset();
     reduce_scratch_.reset();
+    error_scratch_.reset();
     gather_staging_.reset();
     impl_->context.setPlanFence( nullptr );
     impl_.reset();

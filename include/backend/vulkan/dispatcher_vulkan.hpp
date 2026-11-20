@@ -35,7 +35,7 @@ class DispatcherVulkan final : public Dispatcher {
      * allocator, is destroyed before the base class's `kernels_`, leaving the kernel runtime
      * to free pipelines, descriptor pools and scalar buffers against a device that no longer
      * exists. Everything that allocates from the context is therefore released first, in
-     * reverse dependency order, and `params_` / `reduce_scratch_` / `gather_staging_` are
+     * reverse dependency order, and `params_` / `reduce_scratch_` / `error_scratch_` / `gather_staging_` are
      * Buffers living on the base class, so they are reset here as well.
      */
     ~DispatcherVulkan() override;

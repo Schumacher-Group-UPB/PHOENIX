@@ -103,8 +103,6 @@ class Dispatcher {
      * then a prepare pass that allocates outside the capture. Recording does not execute, so a freshly
      * recorded plan is replayed at the end; that also means the plan kernels' scalars must be synced
      * first, since a replay skips launch() and a per-step change would otherwise never arrive.
-     * @param[in] with_graph [bool] false forces direct submission without a recorded plan, as benchmarking
-     * needs since a graph hides the individual launches.
      * @param[in] content [const SequenceContent&] The step body; see SequenceContent for when it runs.
      * @note A re-record tears down the previous plan and re-runs @p content once per subgrid,
      * so raise the dirty flag on real parameter changes only, never once per iteration.
@@ -113,7 +111,7 @@ class Dispatcher {
      * initialization and is skipped here on purpose — re-exchanging it was the most expensive kernel
      * of such a step.
      */
-    void solverSequence( bool with_graph, const SequenceContent& content );
+    void solverSequence( const SequenceContent& content );
 
     /**
      * @brief Sets how many fixed steps the next recorded plan folds in.
@@ -159,6 +157,34 @@ class Dispatcher {
      * keeps exactly one for SSFM and the FFT filter.
      */
     virtual std::unique_ptr<Compute::Device::FFT> getFFT() = 0;
+
+    /**
+     * @brief Launches one kernel as an action of the step sequence.
+     * For iterators whose body is not a Runge-Kutta stage, so they have no step verb of their own: the
+     * launch lands in the recording plan while one records, and runs eagerly otherwise.
+     * @param[in] key [const KernelRuntime::Key&] Kernel variant to launch.
+     * @param[in] matrices [const KernelRuntime::MatrixBindings&] Matrix bindings of the launch.
+     * @param[in] subgrid [Type::uint32] Subgrid whose argument list is used.
+     * @param[in] shape [LaunchShape] Launch geometry.
+     * @param[in] label [const char*] Name under which the launch is timed and costed.
+     */
+    void launchInPlan( const KernelRuntime::Key& key, const KernelRuntime::MatrixBindings& matrices, Type::uint32 subgrid,
+                       LaunchShape shape, const char* label );
+
+    /**
+     * @brief Runs a 2-D device FFT as one action of the step sequence.
+     * Takes the same three-pass path as a kernel launch: the prefetch sweep skips it, the prepare pass
+     * only builds the plan (allocation is illegal inside a recording), and the recording or an eager
+     * call transforms, enqueued into the plan stream when one is recording.
+     * @param[in,out] fft [Compute::Device::FFT&] The backend FFT, normally Solver's.
+     * @param[in,out] in [void*] Device input buffer of `n0 * n1` complex samples.
+     * @param[in,out] out [void*] Device output buffer of the same size; may equal @p in.
+     * @param[in] n0 [Type::uint32] Extent of the slow (row) dimension.
+     * @param[in] n1 [Type::uint32] Extent of the fast (column) dimension.
+     * @param[in] dir [Compute::Device::FFT::Direction] Transform direction.
+     */
+    void transformFFT( Compute::Device::FFT& fft, void* in, void* out, Type::uint32 n0, Type::uint32 n1,
+                       Compute::Device::FFT::Direction dir );
 
     /**
      * @brief Creates the backend's launch-shape autotuner.
@@ -355,6 +381,47 @@ class Dispatcher {
     virtual bool supportsFusedStats() const {
         return true;
     }
+
+    /**
+     * @name Adaptive error estimate
+     * The step-size controller needs the relative RMS error `sqrt(sum|e|^2 / sum|psi|^2)`. Both sums are
+     * reduced on the device inside the recorded attempt, so one replay plus one readback replaces a
+     * reduction and a device sync per sum, and the accept/reject decision itself stays on the host.
+     * @{
+     */
+
+    /**
+     * @brief Records the two squared sums into the plan: |candidate|^2 for every component that counts toward
+     * the error, and the accumulated `rk_error`.
+     * @note A step verb: call it from the sequence content after the plan's stages. Only the last
+     * subgrid's call records anything, because each reduction spans every subgrid of its matrix.
+     * The results land in a scratch buffer of their own, never the shared reduction scratch, so a
+     * later reduction that grows that one cannot free memory the recorded plan still addresses.
+     * Defined in dispatcher_steps.hpp.
+     */
+    void reduceErrorNorms();
+
+    /**
+     * @brief Reads back the sums recorded by reduceErrorNorms() with one device sync.
+     * @return [std::pair<Type::real, Type::real>] {sum over components of |candidate|^2, sum of rk_error}; each is
+     * summed over subgrids and then over components in order, exactly as the separate reductions did.
+     * @pre The plan that recorded reduceErrorNorms() has run.
+     */
+    std::pair<Type::real, Type::real> fetchErrorNorms();
+
+    /**
+     * @brief Makes the accepted candidate the current state, with the same result as swapping each component's `current` and `buffer`.
+     * @note Copies rather than swaps pointers: a recorded plan addresses its buffers by device
+     * address, so the two roles must keep their storage. Where the ghost ring of a single subgrid
+     * is derived from the interior at the head of each attempt (an absorbing boundary), the step
+     * buffer's ring depends on what the buffer holds, so the previous state is moved into it through
+     * the K stage storage; elsewhere the buffer is overwritten at once and one copy suffices.
+     * Launched eagerly, after the replay. Defined in dispatcher_steps.hpp.
+     */
+    void commitCandidate();
+    /**
+     * @}
+     */
 
     /**
      * @brief Gathers a compact region, point or line out of a full-grid device buffer.
@@ -575,6 +642,28 @@ class Dispatcher {
                           Type::uint32 regions = 1, std::uint64_t region_bytes = 0 );
 
     /**
+     * @brief Launches a reduction plan's two passes into a caller-chosen scratch, optionally recording them.
+     * @param[in] plan [const Reduce::Plan&] From Reduce::makePlan.
+     * @param[in,out] base [void*] Device base address of the reduced data.
+     * @param[in] count [Type::uint32] Number of elements pass 1 reduces per region.
+     * @param[in] regions [Type::uint32] Number of regions.
+     * @param[in] region_bytes [std::uint64_t] Byte distance between the starts of consecutive regions.
+     * @param[in] scratch [std::uint64_t] Device address of region 0's partials; the caller sized the scratch.
+     * @param[in] slice_bytes [std::uint64_t] Byte distance between the partials of consecutive regions.
+     * @param[in] stream [StreamHandle] The recorded-plan stream to enqueue into the plan, or null for eager launches.
+     */
+    void runReducePasses( const Reduce::Plan& plan, void* base, Type::uint32 count, Type::uint32 regions,
+                          std::uint64_t region_bytes, std::uint64_t scratch, std::uint64_t slice_bytes, StreamHandle stream );
+
+    /**
+     * @brief Enqueues every job of error_jobs_ into the recording plan, each into its own slices of error_scratch_.
+     * @note Grows error_scratch_ first, which allocates, so it must run in the prepare pass as well as the
+     * recording; the launches then reuse the arguments the prepare pass built. The jobs are real-valued
+     * (a norm, or the sum of a real matrix), so a slice holds the real partials of one region.
+     */
+    void recordErrorJobs();
+
+    /**
      * @brief Reads back the per-region results that runReducePasses() left in the scratch.
      * @param[in] count [Type::uint32] Element count per region the passes were run with.
      * @param[in] regions [Type::uint32] Number of regions.
@@ -772,6 +861,10 @@ class Dispatcher {
 
     std::unique_ptr<Buffer> reduce_scratch_; ///< Reusable device scratch for the two-pass reduction partials. @warning On a backend whose Buffer holds a device reference (Vulkan), a subclass destructor must reset this before tearing that device down.
     size_t reduce_scratch_bytes_ = 0; ///< size of reduce_scratch_ in bytes
+
+    std::vector<Reduce::Job> error_jobs_; ///< The reductions reduceErrorNorms() recorded: the counted components' norms, then `rk_error`'s sum. @note Only the sizes are read after the replay.
+    std::unique_ptr<Buffer> error_scratch_; ///< Partials and results of error_jobs_, one aligned slice run per job. @note Separate from reduce_scratch_ because the recorded plan addresses it. @warning As with reduce_scratch_: reset it before tearing the device down.
+    size_t error_scratch_bytes_ = 0; ///< size of error_scratch_ in bytes
 
     std::unique_ptr<Buffer> gather_staging_; ///< Reusable device scratch for the batched sample gather. @warning As with reduce_scratch_: reset it before tearing the device down.
     size_t gather_staging_bytes_ = 0; ///< size of gather_staging_ in bytes

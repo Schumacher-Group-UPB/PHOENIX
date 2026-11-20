@@ -313,46 +313,6 @@ void DeviceMatrix<T>::calculateSizes() {
 }
 
 template <typename T>
-void DeviceMatrix<T>::swap( DeviceMatrix& other ) noexcept {
-    using std::swap;
-
-    swap( static_cast<DeviceMatrixBase&>( *this ), static_cast<DeviceMatrixBase&>( other ) );
-
-    swap( rows, other.rows );
-    swap( cols, other.cols );
-    swap( subgrid_rows, other.subgrid_rows );
-    swap( subgrid_cols, other.subgrid_cols );
-    swap( subgrid_rows_with_halo, other.subgrid_rows_with_halo );
-    swap( subgrid_cols_with_halo, other.subgrid_cols_with_halo );
-    swap( total_size_host, other.total_size_host );
-    swap( total_size_device, other.total_size_device );
-    swap( subgrids_columns, other.subgrids_columns );
-    swap( subgrids_rows, other.subgrids_rows );
-    swap( total_num_subgrids, other.total_num_subgrids );
-    swap( subgrid_size, other.subgrid_size );
-    swap( subgrid_size_with_halo, other.subgrid_size_with_halo );
-    swap( halo_size, other.halo_size );
-    swap( num_matrices, other.num_matrices );
-    swap( name, other.name );
-    swap( persistence_, other.persistence_ );
-    swap( dispatcher_, other.dispatcher_ );
-    swap( device_elem_, other.device_elem_ );
-    swap( device_buffer_, other.device_buffer_ );
-    swap( subgrid_bytes_, other.subgrid_bytes_ );
-    swap( device_base_, other.device_base_ );
-    swap( subgrid_pointers_device, other.subgrid_pointers_device );
-    swap( host_data, other.host_data );
-    swap( display_data, other.display_data );
-    host_sync_.swap( other.host_sync_ );
-    swap( size_in_mb_host, other.size_in_mb_host );
-    swap( size_in_mb_device, other.size_in_mb_device );
-    swap( host_allocated_, other.host_allocated_ );
-    swap( device_allocated_, other.device_allocated_ );
-    swap( host_is_ahead, other.host_is_ahead );
-    swap( is_constructed, other.is_constructed );
-}
-
-template <typename T>
 template <typename Func>
 DeviceMatrix<T>& DeviceMatrix<T>::transform( Func func, size_t matrix ) {
     ensureHostCurrent( (Type::uint32)matrix );

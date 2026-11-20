@@ -130,23 +130,45 @@ tableau scheme:
 
 ```cpp
 if ( !adaptive ) {
-    dispatcher().solverSequence( true, [this] {
+    dispatcher().solverSequence( [this] {
         execution_strategy_->executeStep( fixed_plan_, false );
     } );
     return;
 }
 bool accept = false;
 do {
-    dispatcher().solverSequence( false, [this] {
+    dispatcher().solverSequence( [this] {
         execution_strategy_->executeStep( adaptive_plan_, true );
+        dispatcher().reduceErrorNorms();
     } );
-    accept = adaptTimeStep( adaptive_power_, false );
-    if ( accept ) swapBuffers();
+    accept = !variable_time_step || adaptTimeStep( adaptive_power_, false );
+    if ( accept ) dispatcher().commitCandidate();
 } while ( !accept );
 ```
 
-`adaptive` is `variable_time_step && is_adaptive_`, so a fixed-step run of an
-embedded pair still takes the plain branch. `adaptTimeStep()` forms the relative
+`adaptive` is `use_adaptive_timestep && is_adaptive_`, so a fixed-step run of an
+embedded pair still takes the plain branch. When adaptive stepping is on but the
+caller forces a fixed step (an exact output boundary, `variable_time_step == false`),
+the adaptive plan is replayed once at the current `dt` and committed without the
+accept test, so no re-record happens at a boundary. The two branches share the one
+recorded plan, so `step()` raises `parameters_are_dirty` when the run switches
+between them (`recorded_adaptive_`) and the next `solverSequence` re-records. One adaptive attempt is therefore one replay: the stage kernels
+(sequential, never fused), the embedded error accumulation into `rk_error`, and two
+reductions recorded by `Dispatcher::reduceErrorNorms()` — `sum |candidate|^2` per
+counted component and `sum rk_error` — followed by one readback
+(`fetchErrorNorms()`). The accept/reject decision and the new `dt` stay on the host;
+`dt` reaches the device through the per-step parameter upload, which is why a retry
+needs no re-record. A rejected attempt leaves `current` untouched because the plan
+writes only the step `buffer`, so the retry starts from the pre-step state. An
+accepted one is committed by `commitCandidate()`, which copies `buffer` over
+`current` in eager launches after the replay; the recorded plan addresses its
+buffers by device address, so the old pointer swap is gone. For one subgrid with an
+absorbing boundary, whose ghost ring is rebuilt from the interior at the head of
+every attempt, the commit exchanges the two states through the K-stage storage so
+the step buffer keeps the previous state exactly as the swap did. Reduction order
+and kernels are those of `DeviceMatrix::norm()` / `sum()`, so results are bit-identical
+to the eager implementation.
+`adaptTimeStep()` forms the relative
 RMS error `err = sqrt(sum |e|^2 / sum |psi|^2)` from `rk_error` and the state norm,
 accepts the step when `err <= tol`, rescales `dt` by `0.9 (tol/err)^power` with
 the factor clamped to `[0.2, 5]` and `dt` to `[dt_min, dt_max]`, and pushes the new
@@ -215,8 +237,12 @@ knowing.
 
 ## SSFM
 
-`SSFM::step()` (`source/solver/iterator/split_step_fourier_method.cpp`) does not
-use a plan at all. It takes launch parameters for the full grid and, per step:
+`SSFM::step()` (`source/solver/iterator/split_step_fourier_method.cpp`) has no
+`StepPlan`, but it records its own sequence through the same
+`solverSequence( content )` as the tableau schemes, so the step is a replayed
+graph or command buffer rather than a sequence of eager launches. `recordStep()`
+runs once per recording pass (it builds the kernel keys and bindings there and
+nowhere else) and, per step:
 
 1. forward-FFT every declared state component that has an FFT scratch buffer;
 2. launch the `LinearFourier` kernel (the exact half step in k space);
@@ -227,9 +253,16 @@ use a plan at all. It takes launch parameters for the full grid and, per step:
    buffer → current).
 
 The three bodies come from the system document's `-- Kernel SSFM * --` blocks and
-are bound per component as `in_<name>` / `out_<name>`. `k_max_` and `halo_size_`
-are 0, `batchesFixedSteps()` returns false, and the banner reads "Not a
-Runge-Kutta method".
+are bound per component as `in_<name>` / `out_<name>`. The kernels launch through
+`Dispatcher::launchInPlan()` and the FFTs through `Dispatcher::transformFFT()`, which
+the prefetch sweep skips, the prepare pass turns into plan creation
+(`FFT::prepare_2d`, since cuFFT and VkFFT allocate) and the recording enqueues into
+the plan stream: a cuFFT call captured into the CUDA graph, VkFFT commands appended
+to the plan command buffer. `k_max_` and `halo_size_` are 0, `batchesFixedSteps()` is
+the default `true`, so a batch of fixed steps folds into one replay under the same
+rules as the tableau schemes, and the banner reads "Not a Runge-Kutta method". Each
+`recordStep()` pass re-reads `batch_index_`, so folded steps bind their own envelope
+amplitudes.
 
 ## Selection
 

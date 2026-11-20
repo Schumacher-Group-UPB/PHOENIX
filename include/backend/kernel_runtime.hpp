@@ -246,6 +246,21 @@ class KernelRuntime {
     void endPrepare();
 
     /**
+     * @brief Whether the dispatcher's prepare pass is running.
+     * @return [bool] true between beginPrepare() and endPrepare().
+     */
+    bool preparing() const {
+        return preparing_;
+    }
+    /**
+     * @brief Whether the dispatcher's prefetch sweep is running.
+     * @return [bool] true between beginPrefetch() and endPrefetch().
+     */
+    bool prefetching() const {
+        return prefetch_;
+    }
+
+    /**
      * @brief Capture brackets: with `capturing_` set, launch() skips the scalar-buffer
      * fill (already done by the prepare pass) — a synchronous H2D copy is
      * illegal inside stream capture. Set around the stream capture begin and end.

@@ -523,13 +523,8 @@ bool Solver::adaptTimeStep( const Type::real power, bool use_discrete_update_ste
     constexpr Type::real min_factor   = 0.2;
     constexpr Type::real max_factor   = 5.0;
 
-    Type::real normalization_factor = 0.0;
-    for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
-        if ( c.error_exclude ) continue;
-        normalization_factor += c.buffer->norm();
-    }
+    auto [normalization_factor, integrated_error] = dispatcher().fetchErrorNorms();
     if ( normalization_factor <= Type::real( 0 ) ) normalization_factor = Type::real( 1 );
-    const Type::real integrated_error = matrix.rk_error.sum();
 
     Type::real error = std::sqrt( std::abs( integrated_error / normalization_factor ) );
     Type::real dh;
@@ -639,11 +634,6 @@ bool Solver::migrateBackend( const std::string& target_backend ) {
     dispatcher().invalidate();
     restoreMatricesFromHost();
     return true;
-}
-
-void Solver::swapBuffers() {
-    for ( const MatrixContainer::StateComponent& c : matrix.components() )
-        c.current->swap( *c.buffer );
 }
 
 }

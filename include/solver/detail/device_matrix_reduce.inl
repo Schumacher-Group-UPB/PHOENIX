@@ -20,6 +20,22 @@ Type::real DeviceMatrix<T>::norm( size_t matrix ) {
 }
 
 template <typename T>
+Reduce::Job DeviceMatrix<T>::reduceJob( Reduce::Kind kind, size_t matrix ) {
+    ensureDevice();
+    Reduce::Job job;
+    job.kind = kind;
+    job.buffer = device_buffer_.get();
+    job.count = subgrid_rows * subgrid_cols;
+    job.elem = device_elem_;
+    job.offset = (Type::uint32)matrix * subgrid_size_with_halo + halo_size * subgrid_cols_with_halo + halo_size;
+    job.cols = subgrid_cols;
+    job.row_stride = subgrid_cols_with_halo;
+    job.regions = (Type::uint32)total_num_subgrids;
+    job.region_stride = (Type::uint32)subgrid_size_with_halo;
+    return job;
+}
+
+template <typename T>
 std::pair<Type::real, Type::real> DeviceMatrix<T>::minmax( KernelRuntime::ReduceMap map, size_t matrix ) {
     if ( not is_constructed or num_matrices == 0 or !device_buffer_ )
         return { std::numeric_limits<Type::real>::max(), std::numeric_limits<Type::real>::lowest() };

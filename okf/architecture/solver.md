@@ -135,13 +135,14 @@ mirrors: `Solver::outputMatrices()` gathers the requested region **on device**
 14. `benchFlush()`;
 15. one `state_generation` increment.
 
-Adaptive retries live inside `step()`: it records the adaptive plan, calls
-`adaptTimeStep(power, false)`, and repeats until the error estimate is accepted,
-swapping current/buffer only on acceptance. The error metric, step factor and the
+Adaptive retries live inside `step()`: it records the adaptive plan (stages, error
+accumulation and the two error reductions), replays it, calls
+`adaptTimeStep(power, false)` on the one readback, and repeats until the error
+estimate is accepted, copying buffer over current only on acceptance. The error metric, step factor and the
 scheme-aware default `dt` / `dt_max` are in
 [integrators](/architecture/integrators.md#stability-and-the-default-timestep).
 
-The recorded sequence is `dispatcher().solverSequence(with_graph, content)`. While
+The recorded sequence is `dispatcher().solverSequence(content)`. While
 the plan **records**, `content` runs once per subgrid; afterwards the recorded
 graph or command buffer is replayed and `content` is never called. That is the
 rule that keeps per-iteration host work cheap — and the reason anything that must
@@ -154,8 +155,8 @@ outside the lambda.
 plan, so one submission advances the state `k` steps and amortizes the per-submit
 driver latency. The default is `batch auto`. `computeBatchSteps()` returns 1 (and warns once if the user asked
 for a fixed size) for every case where folding would be wrong: adaptive stepping
-actually engaged, a scheme that does not fold (`batchesFixedSteps() == false`,
-i.e. SSFM), a non-positive `dt`, imaginary time, stochastic noise, benchmarking, a
+actually engaged, a scheme that does not fold (`batchesFixedSteps() == false`; none
+of the shipped schemes), a non-positive `dt`, imaginary time, stochastic noise, benchmarking, a
 `dt` schedule, more than one subgrid (halos are exchanged once per plan), a
 periodic or absorbing boundary, a kernel body that references `t`, an inline
 (moving) envelope, or a chained envelope.

@@ -23,28 +23,24 @@ SSFM::SSFM( SystemParameters& system ) : Solver( system ) {
 }
 
 void SSFM::step( bool variable_time_step ) {
+    dispatcher().solverSequence( [this] { recordStep(); } );
+}
+
+void SSFM::recordStep() {
+    Dispatcher& dsp = dispatcher();
     const LaunchShape shape = getLaunchParameters( system.p.N_c, system.p.N_r );
-    auto& jit = dispatcher().jit();
     const size_t full = size_t( system.p.N_c ) * system.p.N_r;
 
-    auto linearKey = [&]() {
+    auto keyFor = [&]( KernelRuntime::Family family ) {
         KernelRuntime::Key key;
-        key.family = KernelRuntime::Family::LinearFourier;
+        key.family = family;
         key.components = int( matrix.declaredStateComponents().size() );
         return key;
     };
-    auto nonlinearKey = [&]() {
-        KernelRuntime::Key key;
-        key.family = KernelRuntime::Family::Nonlinear;
-        key.components = int( matrix.declaredStateComponents().size() );
-        return key;
-    };
-    auto independentKey = [&]() {
-        KernelRuntime::Key key;
-        key.family = KernelRuntime::Family::Independent;
-        key.components = int( matrix.declaredStateComponents().size() );
-        return key;
-    };
+    const KernelRuntime::Key linear_key = keyFor( KernelRuntime::Family::LinearFourier );
+    const KernelRuntime::Key nonlinear_key = keyFor( KernelRuntime::Family::Nonlinear );
+    const KernelRuntime::Key independent_key = keyFor( KernelRuntime::Family::Independent );
+
     auto ssfmBindings = [&]( BufferRole in_role, BufferRole out_role ) {
         KernelRuntime::MatrixBindings m;
         for ( const std::string& n : matrix.declaredStateComponents() ) {
@@ -67,28 +63,28 @@ void SSFM::step( bool variable_time_step ) {
         bindEnvelopeInputs( m, *this, matrix, 0, full );
         return m;
     };
-    auto linearBindings = [&]() { return ssfmBindings( BufferRole::Current, BufferRole::Current ); };
-    auto nonlinearBindings = [&]() { return ssfmBindings( BufferRole::Current, BufferRole::Buffer ); };
-    auto independentBindings = [&]() { return ssfmBindings( BufferRole::Buffer, BufferRole::Current ); };
+    const auto linear_bindings = ssfmBindings( BufferRole::Current, BufferRole::Current );
+    const auto nonlinear_bindings = ssfmBindings( BufferRole::Current, BufferRole::Buffer );
+    const auto independent_bindings = ssfmBindings( BufferRole::Buffer, BufferRole::Current );
 
     auto transformSpectra = [&]( FFTDirection dir ) {
         for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
             if ( !c.has_fft ) continue;
-            fft_->transform_2d( c.current->getDevicePtr( 0 ), c.fft->devicePtr(), system.p.N_c, system.p.N_r, dir );
+            dsp.transformFFT( *fft_, c.current->getDevicePtr( 0 ), c.fft->devicePtr(), system.p.N_c, system.p.N_r, dir );
         }
     };
 
     transformSpectra( FFTDirection::forward );
-    jit.launch( linearKey(), linearBindings(), 0, shape, "linear_half_step", 0, 0 );
+    dsp.launchInPlan( linear_key, linear_bindings, 0, shape, "linear_half_step" );
     transformSpectra( FFTDirection::inverse );
 
-    jit.launch( nonlinearKey(), nonlinearBindings(), 0, shape, "nonlinear_full_step", 0, 0 );
+    dsp.launchInPlan( nonlinear_key, nonlinear_bindings, 0, shape, "nonlinear_full_step" );
 
     transformSpectra( FFTDirection::forward );
-    jit.launch( linearKey(), linearBindings(), 0, shape, "linear_half_step", 0, 0 );
+    dsp.launchInPlan( linear_key, linear_bindings, 0, shape, "linear_half_step" );
     transformSpectra( FFTDirection::inverse );
 
-    jit.launch( independentKey(), independentBindings(), 0, shape, "independent", 0, 0 );
+    dsp.launchInPlan( independent_key, independent_bindings, 0, shape, "independent" );
 }
 
 REGISTER_SOLVER( "SSFM", SSFM, false, "Split Step Fourier Method" );

@@ -114,8 +114,8 @@ class SnapshotManager {
      * reverting it would make every kernel read garbage. Envelope matrices are
      * rebuilt into existing storage, because initializeMatricesFromSystem() would
      * invalidate the GUI's raw DeviceMatrix pointers and free memory the recorded
-     * plan references. The state goes into both the current and the step buffer, or
-     * the next swapBuffers() would bring stale propagated data back.
+     * plan references. The state goes into both the current and the step buffer, so
+     * neither keeps stale propagated data.
      * @param[in,out] solver [Solver&] Solver the snapshot is written into.
      * @param[in] reset_flags [int] SystemParameters::ResetFlag bitmask controlling whether a
      * restore also rebuilds parameters (ResetParams) and envelopes (ResetEnvelopes).
@@ -135,8 +135,8 @@ class SnapshotManager {
      * Definitions are restored before the matrices they feed. The scratch buffers
      * are zeroed first because after an inf/NaN blow-up stale values there re-infect
      * the first step, while the envelope fields are step inputs and must not be
-     * zeroed. The state goes into both the current and the buffer matrix, or the
-     * next swapBuffers() would restore stale propagated data.
+     * zeroed. The state goes into both the current and the buffer matrix, so
+     * neither keeps stale propagated data.
      * @param[in,out] solver [Solver&] Solver being reset.
      * @param[in] reset_flags [int] SystemParameters::ResetFlag bitmask selecting what reverts.
      * @p reset_flags (see SystemParameters::ResetFlag).

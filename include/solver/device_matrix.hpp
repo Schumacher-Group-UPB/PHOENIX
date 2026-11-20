@@ -619,14 +619,6 @@ class DeviceMatrix : DeviceMatrixBase {
     }
 
     /**
-     * @brief Swap this matrix's contents with @p other.
-     *
-     * The static full-grid staging map is deliberately not swapped.
-     * @param[in,out] other [DeviceMatrix&] the matrix to swap with.
-     */
-    void swap( DeviceMatrix& other ) noexcept;
-
-    /**
      * @brief Transforms the data in the matrix using a lambda function. The transform
      * runs over the host mirror (pulled from the device if it is ahead), then
      * the result is pushed back to the device.
@@ -646,6 +638,15 @@ class DeviceMatrix : DeviceMatrixBase {
      * halo-inclusive sum would double-count.
      */
     Type::real norm( size_t matrix = 0 );
+
+    /**
+     * @brief Describes a reduction of this matrix's subgrid interiors without running it.
+     * @param[in] kind [Reduce::Kind] What to reduce.
+     * @param[in] matrix [size_t] Which chained matrix/group to reduce.
+     * @return [Reduce::Job] The arguments norm() would pass the Dispatcher, for a caller that records
+     * several reductions into one plan.
+     */
+    Reduce::Job reduceJob( Reduce::Kind kind, size_t matrix = 0 );
 
     /**
      * @brief The minimum and maximum magnitudes (sqrt of the min/max |element|^2).

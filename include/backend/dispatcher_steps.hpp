@@ -321,6 +321,49 @@ inline void Dispatcher::errorK( const std::vector<double>& weights ) {
     }
 }
 
+inline void Dispatcher::reduceErrorNorms() {
+    auto& matrix = solver_.matrix;
+    const SystemParameters& system = solver_.system;
+    if ( current_subgrid_ + 1 != system.p.subgrids_columns * system.p.subgrids_rows ) return;
+
+    error_jobs_.clear();
+    for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
+        if ( c.error_exclude ) continue;
+        error_jobs_.push_back( c.buffer->reduceJob( Reduce::Kind::Norm ) );
+    }
+    error_jobs_.push_back( matrix.rk_error.reduceJob( Reduce::Kind::Sum ) );
+    recordErrorJobs();
+}
+
+inline void Dispatcher::commitCandidate() {
+    auto& system = solver_.system;
+    auto& matrix = solver_.matrix;
+
+    const size_t total = size_t( system.p.subgrid_N2_with_halo ) * system.p.subgrids_columns * system.p.subgrids_rows;
+    KernelRuntime::Key copy;
+    copy.family = KernelRuntime::Family::BandwidthProbe;
+    copy.elem = KernelRuntime::Elem::Complex;
+    copy.n = int( total );
+    const LaunchShape shape = defaultLaunchShape( system.block_size, Type::uint32( total ) );
+    const auto copyOver = [&]( DeviceMatrix<Type::complex>& from, DeviceMatrix<Type::complex>& to ) {
+        KernelRuntime::MatrixBindings cm;
+        cm.emplace( "in", from.binding( from.getDevicePtr( 0 ), total ) );
+        cm.emplace( "out", to.binding( to.getDevicePtr( 0 ), total ) );
+        kernels_->launch( copy, cm, 0, shape, "Commit step", 0, nullptr );
+    };
+
+    const bool keep_previous = fixedGhostHalos( system ) && !staticGhostHalos( system );
+    for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
+        if ( keep_previous ) {
+            copyOver( *c.current, *c.kstage );
+            copyOver( *c.buffer, *c.current );
+            copyOver( *c.kstage, *c.buffer );
+        } else {
+            copyOver( *c.buffer, *c.current );
+        }
+    }
+}
+
 /**
  * @brief Runs one fused step for @p plan, reading and writing distinct buffers.
  * The kernel must not read the buffer it writes, because neighbouring tiles overlap by the halo.
