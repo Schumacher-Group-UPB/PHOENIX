@@ -18,12 +18,32 @@ using PHOENIX::cli::isBlockSeparator;
 namespace {
 
 /**
- * @brief Parses one boundary condition: `zero`, `periodic` or `absorber <coefficient>`.
+ * @brief Reads the token at @p at as a finite number and advances past it.
+ * @param[in] argc [int] Argument count.
+ * @param[in] argv [char**] Argument vector.
+ * @param[in,out] at [int&] Index of the candidate token; advanced only on success.
+ * @param[out] out [double&] The parsed number.
+ * @return [bool] true when the token exists and is entirely a finite number; a keyword or a `--flag` is not.
+ */
+bool takeNumber( int argc, char** argv, int& at, double& out ) {
+    if ( at >= argc ) return false;
+    char* endp = nullptr;
+    const double v = std::strtod( argv[at], &endp );
+    if ( endp == argv[at] || *endp != '\0' || !std::isfinite( v ) ) return false;
+    out = v;
+    ++at;
+    return true;
+}
+
+/**
+ * @brief Parses one boundary condition: `zero`, `periodic`, `absorber <coefficient>`, `dirichlet <value>`
+ * or `neumann [<flux>]`.
  * @param[in] argc [int] Argument count.
  * @param[in] argv [char**] Argument vector.
  * @param[in,out] at [int&] Index of the condition keyword; advanced past the tokens consumed.
  * @return [PHOENIX::BoundarySpec] The parsed condition.
- * @throws std::runtime_error on an unknown keyword or an absorber coefficient outside [0, 1].
+ * @throws std::runtime_error on an unknown keyword, an absorber coefficient outside [0, 1] or a
+ * `dirichlet` without a value. A `neumann` without a number is the zero-flux wall.
  */
 PHOENIX::BoundarySpec parseBoundarySpec( int argc, char** argv, int& at ) {
     using namespace PHOENIX;
@@ -49,8 +69,21 @@ PHOENIX::BoundarySpec parseBoundarySpec( int argc, char** argv, int& at ) {
             throw std::runtime_error( "--boundary absorber coefficient must be in [0, 1], got " + std::to_string( (double)c ) + "." );
         s.absorber = c;
         ++at;
+    } else if ( kind == "dirichlet" ) {
+        s.kind = BoundaryKind::Dirichlet;
+        ++at;
+        double v = 0.0;
+        if ( !takeNumber( argc, argv, at, v ) )
+            throw std::runtime_error( "--boundary dirichlet needs the wall value (e.g. `--boundary dirichlet 0.5 zero`)." );
+        s.value = (Type::real)v;
+    } else if ( kind == "neumann" ) {
+        s.kind = BoundaryKind::Neumann;
+        ++at;
+        double v = 0.0;
+        takeNumber( argc, argv, at, v );
+        s.value = (Type::real)v;
     } else {
-        throw std::runtime_error( "Unknown boundary condition '" + kind + "' (expected zero, periodic, or absorber <coefficient>)." );
+        throw std::runtime_error( "Unknown boundary condition '" + kind + "' (expected zero, periodic, absorber <coefficient>, dirichlet <value> or neumann [<flux>])." );
     }
     return s;
 }
@@ -70,7 +103,7 @@ void PHOENIX::SystemParameters::parseBoundaryClause( int argc, char** argv ) {
             specs.push_back( parseBoundarySpec( argc, argv, index ) );
         }
         if ( specs.empty() )
-            throw std::runtime_error( "--boundary needs at least one condition (zero, periodic, or absorber <coefficient>)." );
+            throw std::runtime_error( "--boundary needs at least one condition (zero, periodic, absorber <coefficient>, dirichlet <value> or neumann [<flux>])." );
         p.boundary_x = specs[0];
         p.boundary_y = specs.size() > 1 ? specs[1] : specs[0];
     }

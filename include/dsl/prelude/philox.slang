@@ -58,7 +58,7 @@ namespace Rng
         const float u0 = float((w0 >> 8) + 1u) / float(16777216.0);
         const float u1 = float((w1 >> 8) + 1u) / float(16777216.0);
         const float r = sqrt(-2.0f * log(u0));
-        const float t = 6.283185307179586476925286766559f * u1;
+        const float t = 2.0f * phx_pi<float>() * u1;
         return complex<float>(r * cos(t) * real_amp, r * sin(t) * imag_amp);
     }
 
@@ -66,9 +66,9 @@ namespace Rng
     {
         const double u0 = double((w0 >> 8) + 1u) / double(16777216.0);
         const double u1 = double((w1 >> 8) + 1u) / double(16777216.0);
-        const double r = sqrt(-2.0 * log(u0));
-        const double t = 6.283185307179586476925286766559 * u1;
-        return complex<double>(r * cos(t) * real_amp, r * sin(t) * imag_amp);
+        const double r = sqrt(-2.0 * phx_log(u0));
+        const double t = 2.0 * phx_pi<double>() * u1;
+        return complex<double>(r * phx_cos(t) * real_amp, r * phx_sin(t) * imag_amp);
     }
 
     // Uniform in [-amp, +amp] per channel (parity with philox.hpp's
@@ -110,7 +110,7 @@ namespace Rng
 
     double gaussianKernelWeight(double sigma, int k)
     {
-        return exp(-0.5 * double(k) * double(k) / (sigma * sigma));
+        return phx_exp(-0.5 * double(k) * double(k) / (sigma * sigma));
     }
 
     // Analytic RMS gain of the normalized separable kernel (per channel).

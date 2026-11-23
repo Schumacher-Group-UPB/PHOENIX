@@ -31,7 +31,7 @@ T ssfm_kx<T>(int idx, int row_stride, T dx) where T : IFloat
     const int c = idx % row_stride;
     const T cc = T(c);
     const T n = T(row_stride);
-    return T(2.0) * T(3.1415926535) * (cc <= T(row_stride / 2) ? cc : -n + cc) / (n * dx);
+    return T(2.0) * phx_pi<T>() * (cc <= T(row_stride / 2) ? cc : -n + cc) / (n * dx);
 }
 
 T ssfm_ky<T>(int idx, int row_stride, int stage_stride, T dy) where T : IFloat
@@ -40,5 +40,5 @@ T ssfm_ky<T>(int idx, int row_stride, int stage_stride, T dy) where T : IFloat
     const int r = idx / row_stride;
     const T rr = T(r);
     const T n = T(rows);
-    return T(2.0) * T(3.1415926535) * (rr <= T(rows / 2) ? rr : -n + rr) / (n * dy);
+    return T(2.0) * phx_pi<T>() * (rr <= T(rows / 2) ? rr : -n + rr) / (n * dy);
 }

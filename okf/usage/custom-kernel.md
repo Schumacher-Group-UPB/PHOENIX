@@ -297,13 +297,20 @@ var k_x = ssfm_kx(i, row_stride, dx);
 var k_y = ssfm_ky(i, row_stride, stage_stride, dy);
 var linear = h_bar_s / 2.0 / m_eff * (k_x * k_x + k_y * k_y);
 var phase = cdiv_scalar(cmul_scalar(cmul_scalar(minus_i, linear), dt), 2.0);
-out(psi)[i] = cmul(cdiv_scalar(in(psi)[i], float(stage_stride)), cexp(phase));
+out(psi)[i] = cmul(cdiv_scalar(in(psi)[i], stage_stride), cexp(phase));
 ```
 
+The grid size is passed as the integer `stage_stride`: `cdiv_scalar` converts it to the
+working precision, whereas an explicit `float(...)` cast pins the divisor to fp32
+(inexact above 2^24 grid cells under `--precision fp64`).
+
 The wave numbers are those of the periodic length `N * dx`, not `L`, matching
-what the FFT actually transforms. Splitting is therefore **periodic**: the
-spectral step does not apply `--boundary zero` or `absorber` (the factory warns),
-so use `--boundary periodic` or an RK/adaptive scheme when the run needs a wall.
+what the FFT actually transforms. For `--boundary zero` or `neumann` the solver
+reflects the grid first, so `N` in `ssfm_kx` / `ssfm_ky` and `stage_stride` is the
+*extended* length (`2 (n + 1)` or `2 n`) and the same body is the DST-I / DCT symbol
+with no change. `absorber`, a non-zero `dirichlet` value and a non-zero `neumann`
+flux are rejected for SSFM; use an RK/adaptive scheme for them
+(see [Walls in SSFM](/architecture/integrators.md#walls-in-ssfm)).
 
 The nonlinear block may be derived from the compute body:
 

@@ -335,9 +335,9 @@ int Solver::computeBatchSteps( bool force_fixed_time_step ) {
     if ( system.benchmarkingActive() ) return refuse( "benchmarking is active" );
     if ( !system.dt_schedule.empty() ) return refuse( "a dt schedule is in use" );
     if ( system.p.subgrids_columns * system.p.subgrids_rows > 1 ) return refuse( "the run uses more than one subgrid" );
-    if ( system.p.periodic_boundary_x || system.p.periodic_boundary_y ) return refuse( "periodic boundaries are in use" );
-    if ( system.p.boundary_x.isAbsorber() || system.p.boundary_y.isAbsorber() )
-        return refuse( "an absorbing boundary must be applied every step" );
+    if ( halo_size_ > 0 ) {
+        if ( system.p.periodic_boundary_x || system.p.periodic_boundary_y ) return refuse( "periodic boundaries are in use" );
+    }
     if ( documentReferencesTime() ) return refuse( "the kernel body references t" );
     if ( anyEnvelopeInline() ) return refuse( "an inline (moving) envelope is active" );
     if ( anyEnvelopeChain() ) return refuse( "a chained envelope is active" );

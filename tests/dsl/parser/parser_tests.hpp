@@ -25,22 +25,31 @@ void unitSsfmAuto();
 void unitDocumentKernel();
 void unitFusedEmitter();
 
-#ifdef PHOENIX_BACKEND_CUDA
-void roundTripGpScalar( const Device& dev, const PHOENIX::DSL::DslKernel& k_unbaked,
-                        const PHOENIX::DSL::DslKernel& k_baked, int n );
-void roundTripGpScalarCh( const Device& dev, int n, int halo );
-void roundTripSummationAot( const Device& dev, int n, int halo );
-void roundTripSummationStageOffset( const Device& dev, int n );
-void roundTripSummation( const Device& dev, int n );
-void roundTripSummationVectorized( const Device& dev, int n );
-void roundTripDatatypeSmoke( const Device& dev );
-void roundTripDeviceArguments( const Device& dev );
-void emitCompileUtilityKernels( const Device& dev );
-void roundTripStridedReduce( const Device& dev );
-void roundTripFusedStats( const Device& dev );
 void unitHaloMapSpans();
-void roundTripHalo( const Device& dev );
-void compileDocumentKernels( const Device& dev );
-void compileFusedKernels( const Device& dev );
-void roundTripStencils( const Device& dev );
+
+void roundTripGpScalarHost( TestDevice& dev, int n, int halo );
+void roundTripSummationStageOffset( TestDevice& dev, int n );
+void roundTripSummation( TestDevice& dev, int n );
+void roundTripSummationVectorized( TestDevice& dev, int n );
+void roundTripDatatypeSmoke( TestDevice& dev );
+void roundTripDeviceArguments( TestDevice& dev );
+void emitCompileUtilityKernels( TestDevice& dev );
+void roundTripStridedReduce( TestDevice& dev );
+void roundTripFusedStats( TestDevice& dev );
+void roundTripHalo( TestDevice& dev );
+void roundTripHaloWalls( TestDevice& dev );
+void roundTripSpectralExtend( TestDevice& dev );
+void compileDocumentKernels( TestDevice& dev );
+void compileFusedKernels( TestDevice& dev );
+void roundTripStencils( TestDevice& dev );
+void devicePreludeComplex( TestDevice& dev );
+void devicePreludeSpectral( TestDevice& dev );
+void devicePreludeMath( TestDevice& dev );
+void devicePreludeRng( TestDevice& dev );
+
+#ifdef PHOENIX_BACKEND_CUDA
+void roundTripGpScalar( CudaTestDevice& dev, const PHOENIX::DSL::DslKernel& k_unbaked,
+                        const PHOENIX::DSL::DslKernel& k_baked, int n );
+void roundTripGpScalarCh( CudaTestDevice& dev, int n, int halo );
+void roundTripSummationAot( CudaTestDevice& dev, int n, int halo );
 #endif

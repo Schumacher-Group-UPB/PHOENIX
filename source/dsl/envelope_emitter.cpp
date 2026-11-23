@@ -9,6 +9,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <numbers>
 #include <sstream>
 #include <stdexcept>
 #include "misc/string_util.hpp"
@@ -172,17 +173,18 @@ std::string emitLayerBody( const EnvLayerSpec& layer, const EnvGeometry& geo,
         o << "            const " << R << " ef = " << R << "(0.5) * r2;\n";
         o << "            const " << R << " r = sqrt(r2);\n";
         const std::string p = R + "(" + num( term.exponent ) + ")";
+        const std::string pi = "phx_pi<" + R + ">()";
         o << "            " << R << " exf = " << R << "(1.0);\n";
         switch ( term.shape ) {
             case 1: o << "            exf = pow(" << R << "(1.0) / cosh(r), " << p << ");\n"; break;
             case 2: o << "            exf = pow(" << R << "(1.0) / (" << R << "(1.0) + r2), " << p << ");\n"; break;
             case 3: o << "            exf = (r <= " << R << "(1.0)) ? " << R << "(1.0) : " << R << "(0.0);\n"; break;
             case 4: o << "            exf = pow(max(" << R << "(0.0), " << R << "(1.0) - r2), " << p << ");\n"; break;
-            case 5: o << "            exf = pow(abs(sin(" << R << "(3.1415) * max(r, " << R << "(1e-12))) / ("
-                      << R << "(3.1415) * max(r, " << R << "(1e-12)))), " << p << ");\n"; break;
+            case 5: o << "            exf = pow(abs(sin(" << pi << " * max(r, " << R << "(1e-12))) / ("
+                      << pi << " * max(r, " << R << "(1e-12)))), " << p << ");\n"; break;
             case 6: o << "            exf = pow(exp(-r), " << p << ");\n"; break;
-            case 7: o << "            exf = cos(" << R << "(2.0) * " << R << "(3.1415) * rx / wxi) * cos("
-                      << R << "(2.0) * " << R << "(3.1415) * ry / wyi);\n"; break;
+            case 7: o << "            exf = cos(" << R << "(2.0) * " << pi << " * rx / wxi) * cos("
+                      << R << "(2.0) * " << pi << " * ry / wyi);\n"; break;
             case 8: o << "            exf = pow(exp(-(abs(rx / wxi) + abs(ry / wyi))), " << p << ");\n"; break;
             default:
                 if ( term.outer_exponent )
@@ -197,7 +199,7 @@ std::string emitLayerBody( const EnvLayerSpec& layer, const EnvGeometry& geo,
           << ";\n";
         o << "            " << C << " ampl = " << C << "(" << R << "(" << num( term.amp ) << "));\n";
         if ( term.normalize ) {
-            const double denom = std::sqrt( 2.0 * 3.1415 * term.width_x * term.width_y );
+            const double denom = std::sqrt( 2.0 * std::numbers::pi * term.width_x * term.width_y );
             o << "            ampl = cdiv_scalar(ampl, " << R << "(" << num( denom ) << "));\n";
         }
         if ( ( term.behavior & 8 ) && !first )

@@ -16,7 +16,7 @@ void PHOENIX::Solver::applyFFTFilter( bool apply_mask ) {
     for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
         if ( !c.has_fft ) continue;
         c.current->toFull( c.fft->devicePtr() );
-        fft_->transform_2d( c.fft->devicePtr(), c.fft->devicePtr(), system.p.N_c, system.p.N_r, FFTDirection::forward );
+        fft_->transform_2d( c.fft->devicePtr(), c.fft->devicePtr(), system.p.N_r, system.p.N_c, FFTDirection::forward );
     }
 
     if ( not apply_mask )
@@ -35,7 +35,7 @@ void PHOENIX::Solver::applyFFTFilter( bool apply_mask ) {
         if ( !c.has_fft || !c.fft_mask ) continue;
         const std::string label = "FFT Mask " + c.name;
         mask( label.c_str(), c.fft->devicePtr(), c.fft_mask->devicePtr() );
-        fft_->transform_2d( c.fft->devicePtr(), c.current->fullMatrixPointer(), system.p.N_c, system.p.N_r, FFTDirection::inverse );
+        fft_->transform_2d( c.fft->devicePtr(), c.current->fullMatrixPointer(), system.p.N_r, system.p.N_c, FFTDirection::inverse );
         c.current->toSubgrids();
     }
 }

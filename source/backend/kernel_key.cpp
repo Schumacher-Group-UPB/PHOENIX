@@ -69,6 +69,7 @@ const char* kernelFamilyName( KernelFamily family ) {
         case KernelFamily::FusedRK: return "fused_rk";
         case KernelFamily::Gather: return "gather";
         case KernelFamily::EnvelopeFill: return "envelope_fill";
+        case KernelFamily::SpectralExtend: return "spectral_extend";
     }
     return "kernel";
 }
@@ -77,6 +78,12 @@ std::string kernelLiteral( double value ) {
     char buf[64];
     std::snprintf( buf, sizeof( buf ), "%.17g", value );
     return buf;
+}
+
+std::string kernelWideLiteral( double value ) {
+    std::string s = kernelLiteral( value );
+    if ( s.find_first_of( ".eEn" ) == std::string::npos ) s += ".0";
+    return s + "lf";
 }
 
 const char* kernelFlagText( bool value ) {

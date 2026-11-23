@@ -208,6 +208,10 @@ void Solver::initializeMatricesFromSystem() {
         for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() ) env_names.push_back( s.name );
         matrix.buildEnvelopeBindings( env_names );
     }
+    if ( is_ssfm ) {
+        const SpectralGrid grid = spectralGrid( system.p.boundary_x, system.p.boundary_y, system.p.N_c, system.p.N_r );
+        if ( grid.extended() ) matrix.constructSpectralScratch( size_t( grid.cols ) * grid.rows );
+    }
 
     for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
         PHOENIX::print::debug( "State component '" + c.name + "'" + ( c.normalize ? " [normalize]" : "" ) +

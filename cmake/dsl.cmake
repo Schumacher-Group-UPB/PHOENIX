@@ -138,7 +138,17 @@ function(phoenix_embed_dsl_prelude gen_header)
         get_filename_component(_name "${_f}" NAME_WE)
         file(READ "${_f}" _txt)
         string(REPLACE "\r" "" _txt "${_txt}")
-        string(APPEND _content "constexpr const char* kDslPrelude_${_name} = R\"DSL(${_txt})DSL\";\n")
+        # MSVC caps one string-literal token at 16380 bytes, so the text goes in as
+        # adjacent raw literals of at most 8000 characters, which the compiler concatenates.
+        string(LENGTH "${_txt}" _total)
+        set(_literal "")
+        set(_pos 0)
+        while(_pos LESS _total)
+            string(SUBSTRING "${_txt}" ${_pos} 8000 _piece)
+            string(APPEND _literal "R\"DSL(${_piece})DSL\"\n")
+            math(EXPR _pos "${_pos} + 8000")
+        endwhile()
+        string(APPEND _content "constexpr const char* kDslPrelude_${_name} =\n${_literal};\n")
     endforeach()
     file(GENERATE OUTPUT "${gen_header}" CONTENT "${_content}")
 endfunction()
@@ -160,6 +170,7 @@ phoenix_embed_dsl_sources(
     "${PROJECT_SOURCE_DIR}/kernels/dsl/noise_scale.dsl"
     "${PROJECT_SOURCE_DIR}/kernels/dsl/bandwidth_probe.dsl"
     "${PROJECT_SOURCE_DIR}/kernels/dsl/gather_region.dsl"
+    "${PROJECT_SOURCE_DIR}/kernels/dsl/spectral_extend.dsl"
     "${PROJECT_SOURCE_DIR}/kernels/dsl/reduce_blocks_real.dsl"
     "${PROJECT_SOURCE_DIR}/kernels/dsl/reduce_blocks_sum_complex.dsl"
     "${PROJECT_SOURCE_DIR}/kernels/dsl/reduce_blocks_abs2_complex.dsl"

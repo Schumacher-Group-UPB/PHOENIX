@@ -244,7 +244,8 @@ graph or command buffer rather than a sequence of eager launches. `recordStep()`
 runs once per recording pass (it builds the kernel keys and bindings there and
 nowhere else) and, per step:
 
-1. forward-FFT every declared state component that has an FFT scratch buffer;
+1. forward-FFT every declared state component that has an FFT scratch buffer (a wall
+   axis first reflects it into the extended grid, see [Walls in SSFM](#walls-in-ssfm));
 2. launch the `LinearFourier` kernel (the exact half step in k space);
 3. inverse-FFT;
 4. launch the `Nonlinear` kernel (full step, current → buffer);
@@ -262,7 +263,61 @@ to the plan command buffer. `k_max_` and `halo_size_` are 0, `batchesFixedSteps(
 the default `true`, so a batch of fixed steps folds into one replay under the same
 rules as the tableau schemes, and the banner reads "Not a Runge-Kutta method". Each
 `recordStep()` pass re-reads `batch_index_`, so folded steps bind their own envelope
-amplitudes.
+amplitudes. Batching does not depend on the boundary: no halo is exchanged, and the
+refusal for periodic boundaries applies to schemes with `halo_size_ > 0` (see [the solver](/architecture/solver.md#batching)).
+
+### Walls in SSFM
+
+A periodic axis is transformed as it is. A `zero` (Dirichlet) or `neumann 0` axis is
+realised by transforming a **reflected copy** of the grid, which keeps the whole
+transform inside the existing `FFT::transform_2d`, so CUDA and Vulkan share one path
+that records into the plan like the periodic one:
+
+| Axis | Extension of `n` cells | Length | The FFT of the extension is | Wave numbers |
+| --- | --- | --- | --- | --- |
+| periodic | none | `n` | the DFT | `2 pi m / (n dx)` |
+| `zero` | odd about the wall nodes: `ext[0] = ext[n+1] = 0`, `ext[e] = f[e-1]`, `ext[e] = -f[2n+1-e]` beyond | `2 (n + 1)` | the DST-I of `f` | `pi m / ((n + 1) dx)` |
+| `neumann 0` | even about the wall faces: `ext[e] = f[2n-1-e]` beyond `n` | `2 n` | the half-sample DCT of `f` | `pi m / (n dx)` |
+
+The geometry follows the RK halo fill. The zero wall of the RK schemes is a ghost
+cell held at 0, so the wall node sits one cell outside the interior, `n + 1` cells
+between nodes, exactly the odd extension; the zero-flux ghost is the mirror image of
+the interior cell across the wall face (`ghost[-d] = f[d-1]`), exactly the even
+extension. Both are periodic boxes of the extended length, so the existing
+`ssfm_kx` / `ssfm_ky` (`2 pi n / (N dx)` of the *extended* length `N`) and the
+`/ stage_stride` normalisation of the linear block give the right DST/DCT symbol with
+no change to a system file. The two axes are independent, so `--boundary zero
+periodic` extends only x.
+
+A reflected run adds three launches per FFT pair around the unchanged FFTs
+(`recordStep()` in `split_step_fourier_method.cpp`):
+
+1. `SpectralExtend` (`kernels/dsl/spectral_extend.dsl`) writes the component, reflected
+   per axis, into the first of two complex ping-pong buffers
+   (`StateComponent::spectral`, allocated by `MatrixContainer::constructSpectralScratch()`
+   at `2 (n + 1)` x `2 (m + 1)` samples);
+2. the FFT runs out of place into the second buffer, the linear kernel runs over the
+   extended grid (`LinearFourier` geometry from `spectralGrid()`) back into the first,
+   and the inverse FFT returns to the second;
+3. a `Gather` (the same kernel the sampling path uses) copies the interior, at the odd
+   axis' offset of one, into the compact `& fft` scratch the nonlinear and independent
+   kernels already read.
+
+The extended grid is up to four times the field, and `2 (n + 1)` is rarely a friendly
+FFT size (400 gives 802 = 2 * 401), so a wall costs several times a periodic step.
+That prime factor also costs single-precision accuracy: cuFFT and VkFFT transform
+such lengths through a Bluestein-type algorithm whose round-off is biased, and an fp32
+run at `n = 400` loses about `8e-7` (CUDA) or `2e-7` (Vulkan) of its norm per step,
+against `2e-8` for a periodic or smooth length (`n = 404` gives 810 = 2 * 3^4 * 5).
+fp64 conserves the norm to rounding. Pick `n + 1` with small prime factors, or
+`--precision fp64`, for long wall runs. `SolverFactory::create()` warns for an fp32
+wall whose extended length has a prime factor above 7 and prints the nearest smaller
+and larger even `n` with a smooth length. An
+absorber, a non-zero `dirichlet` value or a non-zero `neumann` flux has no FFT
+diagonalisation, so `SolverFactory::create()` throws for them instead of ignoring them.
+The 4th-order stencil reads two ghost cells, which the RK zero wall holds at 0 (an
+even continuation, not the odd one), so SSFM and RK agree to the stencil's own error
+there rather than to rounding.
 
 ## Selection
 
@@ -283,8 +338,11 @@ code can list schemes without device headers.
   when the mode was explicitly `fused` (`auto` resolves silently);
 - `--solver SSFM` throws when the active document's `hasSsfm()` is false, listing
   the available keys;
-- `--solver SSFM` with a non-periodic boundary warns that the spectral step wraps
-  and ignores the wall.
+- `--solver SSFM` throws for an axis that is not periodic, `zero` or zero-flux
+  (an absorber, a non-zero `dirichlet` value or `neumann` flux), see
+  [Walls in SSFM](#walls-in-ssfm); a Dirichlet or Neumann wall forces
+  `sequential` only next to a periodic or absorber axis or on several subgrids,
+  where the fused kernel has no wall rule.
 
 `available_solvers()` is the same registry minus an unavailable `SSFM`, and is
 what the start-up banner and `--help` enumerate.

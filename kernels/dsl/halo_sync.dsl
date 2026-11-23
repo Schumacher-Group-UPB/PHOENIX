@@ -55,12 +55,23 @@ halo_map : int32 & matrix
     #else
         const bool py = false;
     #endif
-    // Absorber: the ghost is (1 - coefficient) times the adjacent interior
-    // value. `PHOENIX_ABSORBER_*_PCT` is the coefficient in permille (integer so
-    // it can drive #if); `PHOENIX_ABSORBER_*` / `PHOENIX_ONE_*` are the same
-    // values spelled in the element's own scalar type (0.5f vs 0.5), because the
-    // generic complex operators only match an exactly-typed scalar.
-    #if PHOENIX_ABSORBER_X_PCT > 0 || PHOENIX_ABSORBER_Y_PCT > 0
+    #ifndef PHOENIX_WALL_X
+        #define PHOENIX_WALL_X 0
+    #endif
+    #ifndef PHOENIX_WALL_Y
+        #define PHOENIX_WALL_Y 0
+    #endif
+    // Wall rules. `PHOENIX_WALL_{X,Y}` selects the rule of a non-periodic axis:
+    //   0 zero       exact zero (also an absorber with coefficient 0)
+    //   2 absorber   (1 - coefficient) times the boundary-adjacent interior value
+    //   3 Dirichlet  the constant `PHOENIX_WALL_*_VALUE`
+    //   4 Neumann    the mirror image of the interior value plus the flux term
+    //                `PHOENIX_WALL_*_SLOPE * (2 depth - 1)`, depth = 1 at the first ghost
+    // `PHOENIX_ABSORBER_*` / `PHOENIX_ONE_*` / `PHOENIX_WALL_*_VALUE` /
+    // `PHOENIX_WALL_*_SLOPE` are scalars spelled in the element's own scalar
+    // type (0.5f vs 0.5), because the generic complex operators only match an
+    // exactly-typed scalar. The integer flux multiplier promotes to that type.
+    #if PHOENIX_WALL_X != 0 || PHOENIX_WALL_Y != 0
         // Geometry needed to find the cell ADJACENT to a boundary span (the halo
         // map's `src_off` points at the periodic wrap source, which is the wrong
         // side for a non-periodic wall).
@@ -68,28 +79,42 @@ halo_map : int32 & matrix
         var dst_row = dst_off / width;
         var dst_col = dst_off % width;
     #endif
-    #if PHOENIX_ABSORBER_X_PCT > 0
+    #if PHOENIX_WALL_X == 2
         var keep_x = PHOENIX_ONE_X - PHOENIX_ABSORBER_X;
     #endif
-    #if PHOENIX_ABSORBER_Y_PCT > 0
+    #if PHOENIX_WALL_Y == 2
         var keep_y = PHOENIX_ONE_Y - PHOENIX_ABSORBER_Y;
     #endif
     // True when this span's column neighbour lies outside the subgrid layout,
-    // i.e. the X direction is a WALL here (zero or absorber). An interior
+    // i.e. the X direction is a WALL here (any non-periodic rule). An interior
     // subgrid boundary is a copy, exactly like a periodic wrap.
     var x_is_wall = !px && (C + dc < 0 || C + dc >= PHOENIX_GEOM_SUBGRIDS_COLUMNS);
     if (x_is_wall)
     {
-        #if PHOENIX_ABSORBER_X_PCT > 0
-            // Nearest interior row/column, i.e. the boundary-adjacent cell. The
-            // ghost is a constant (1-coefficient) extension of it (a Robin /
-            // impedance wall), held fixed for the whole step. Both indices are
-            // INTERIOR, so this branch never reads a cell another thread writes.
+        #if PHOENIX_WALL_X != 0
+            // Nearest interior row. Every rule reads or writes INTERIOR cells and
+            // ghosts only, so this branch never reads a cell another thread
+            // writes. Corner spans sample the row of the nearest interior cell.
             var row_t = dr < 0 ? PHOENIX_GEOM_SUBGRID_HALO
                        : (dr > 0 ? PHOENIX_GEOM_SUBGRID_N_R + PHOENIX_GEOM_SUBGRID_HALO - 1 : dst_row);
+        #endif
+        #if PHOENIX_WALL_X == 2
+            // The ghost is a constant (1-coefficient) extension of the nearest
+            // interior column (a Robin / impedance wall), held fixed for the step.
             var col_t = dc < 0 ? PHOENIX_GEOM_SUBGRID_HALO : PHOENIX_GEOM_SUBGRID_N_C + PHOENIX_GEOM_SUBGRID_HALO - 1;
-            var src_idx = row_t * width + col_t;
-            dst_ptr[dst_off] = dst_ptr[src_idx] * keep_x;
+            dst_ptr[dst_off] = dst_ptr[row_t * width + col_t] * keep_x;
+        #elif PHOENIX_WALL_X == 3
+            var adj_x = dc < 0 ? PHOENIX_GEOM_SUBGRID_HALO : PHOENIX_GEOM_SUBGRID_N_C + PHOENIX_GEOM_SUBGRID_HALO - 1;
+            var ref_x = dst_ptr[row_t * width + adj_x];
+            dst_ptr[dst_off] = (ref_x - ref_x) + PHOENIX_WALL_X_VALUE;
+        #elif PHOENIX_WALL_X == 4
+            // Mirror column about the wall face, then the flux term: the ghost at
+            // depth d lies 2 d - 1 half-cells beyond its mirror image.
+            var col_m = dc < 0 ? 2 * PHOENIX_GEOM_SUBGRID_HALO - 1 - dst_col
+                       : 2 * (PHOENIX_GEOM_SUBGRID_N_C + PHOENIX_GEOM_SUBGRID_HALO) - 1 - dst_col;
+            var depth_x = dc < 0 ? PHOENIX_GEOM_SUBGRID_HALO - dst_col
+                         : dst_col - (PHOENIX_GEOM_SUBGRID_N_C + PHOENIX_GEOM_SUBGRID_HALO) + 1;
+            dst_ptr[dst_off] = dst_ptr[row_t * width + col_m] + PHOENIX_WALL_X_SLOPE * (2 * depth_x - 1);
         #else
             // Exact zero of the element type (self-subtraction, the codebase's
             // established pattern — `= 0` does not convert to complex in Slang).
@@ -98,41 +123,32 @@ halo_map : int32 & matrix
     }
     else if (!py && (R + dr < 0 || R + dr >= PHOENIX_GEOM_SUBGRIDS_ROWS))
     {
-        #if PHOENIX_ABSORBER_Y_PCT > 0
-            var row_ty = dr < 0 ? PHOENIX_GEOM_SUBGRID_HALO : PHOENIX_GEOM_SUBGRID_N_R + PHOENIX_GEOM_SUBGRID_HALO - 1;
-            if (dc == 0)
-            {
-                // Column is interior already: the sample is unambiguous.
-                dst_ptr[dst_off] = dst_ptr[row_ty * width + dst_col] * keep_y;
-            }
-            else
-            {
-                // CORNER of a corner span. The sample column must NOT be the
-                // ghost column of this subgrid: that cell is written by the
-                // X-direction work of this same launch, so reading it would make
-                // the corner's value depend on thread scheduling. Compose the two
-                // rules instead — take the row from the Y wall and the column
-                // from whatever the X direction puts there:
-                //   X is a copy (internal boundary or periodic wrap) -> that
-                //       neighbour's INTERIOR column,
-                //   absorber X -> the adjacent interior column, scaled by keep_x,
-                //   zero X     -> an exact zero (a double wall reflects nothing).
-                if (!x_is_wall)
-                {
-                    var c_new_xy = uint(C + dc) % uint(PHOENIX_GEOM_SUBGRIDS_COLUMNS);
-                    var src_sgx = R * PHOENIX_GEOM_SUBGRIDS_COLUMNS + c_new_xy;
-                    dst_ptr[dst_off] = subgrids[src_sgx][row_ty * width + (src_off % width)] * keep_y;
-                }
-                else
-                {
-                    #if PHOENIX_ABSORBER_X_PCT > 0
-                        var col_tc = dc < 0 ? PHOENIX_GEOM_SUBGRID_HALO : PHOENIX_GEOM_SUBGRID_N_C + PHOENIX_GEOM_SUBGRID_HALO - 1;
-                        dst_ptr[dst_off] = dst_ptr[row_ty * width + col_tc] * keep_x * keep_y;
-                    #else
-                        dst_ptr[dst_off] = dst_ptr[dst_off] - dst_ptr[dst_off];
-                    #endif
-                }
-            }
+        #if PHOENIX_WALL_Y != 0
+            // Row feeding the ghost: the boundary-adjacent row, or its mirror image
+            // about the wall face for a Neumann wall.
+            #if PHOENIX_WALL_Y == 4
+                var row_ty = dr < 0 ? 2 * PHOENIX_GEOM_SUBGRID_HALO - 1 - dst_row
+                            : 2 * (PHOENIX_GEOM_SUBGRID_N_R + PHOENIX_GEOM_SUBGRID_HALO) - 1 - dst_row;
+                var depth_y = dr < 0 ? PHOENIX_GEOM_SUBGRID_HALO - dst_row
+                             : dst_row - (PHOENIX_GEOM_SUBGRID_N_R + PHOENIX_GEOM_SUBGRID_HALO) + 1;
+            #else
+                var row_ty = dr < 0 ? PHOENIX_GEOM_SUBGRID_HALO : PHOENIX_GEOM_SUBGRID_N_R + PHOENIX_GEOM_SUBGRID_HALO - 1;
+            #endif
+            // The sample column must NOT be a ghost column of this subgrid: that
+            // cell is written by the X-direction work of this same launch, so
+            // reading it would make a corner's value depend on thread scheduling.
+            // dc == 0 is an interior column already; a corner span takes the
+            // INTERIOR column of the X neighbour (this branch is only reached
+            // when X is a copy, an X wall is handled above).
+            var src_sgy = dc == 0 ? sg : R * PHOENIX_GEOM_SUBGRIDS_COLUMNS + int(uint(C + dc) % uint(PHOENIX_GEOM_SUBGRIDS_COLUMNS));
+            var src_y = subgrids[src_sgy][row_ty * width + (dc == 0 ? dst_col : src_off % width)];
+            #if PHOENIX_WALL_Y == 2
+                dst_ptr[dst_off] = src_y * keep_y;
+            #elif PHOENIX_WALL_Y == 3
+                dst_ptr[dst_off] = (src_y - src_y) + PHOENIX_WALL_Y_VALUE;
+            #else
+                dst_ptr[dst_off] = src_y + PHOENIX_WALL_Y_SLOPE * (2 * depth_y - 1);
+            #endif
         #else
             dst_ptr[dst_off] = dst_ptr[dst_off] - dst_ptr[dst_off];
         #endif

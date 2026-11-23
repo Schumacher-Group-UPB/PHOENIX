@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "backend/kernel_key.hpp"
 #include "dsl/emitter.hpp"
 #include "dsl/fused_emitter.hpp"
 #include "dsl/jit_cache.hpp"
@@ -139,6 +140,19 @@ void unitBakeLiterals() {
     CHECK( !isValidBakedLiteral( "\"1\"" ), "string breakout" );
     CHECK( !isValidBakedLiteral( "1#2" ), "hash breakout" );
     CHECK( !isValidBakedLiteral( "" ), "empty literal" );
+
+    const auto is_float_literal_body = []( const std::string& lit ) {
+        return lit.size() > 2 && lit.compare( lit.size() - 2, 2, "lf" ) == 0 &&
+               lit.find_first_of( ".eE" ) != std::string::npos;
+    };
+    for ( const double v : { 0.0, 5.0, -3.0, 1e5, 0.15, 1e-300, 1.7976931348623157e308 } ) {
+        const std::string lit = PHOENIX::kernelWideLiteral( v );
+        CHECK( is_float_literal_body( lit ), "wide literal is a floating literal with the lf suffix" );
+        CHECK( isValidBakedLiteral( lit ), "wide literal passes the bake validator" );
+    }
+    CHECK( PHOENIX::kernelWideLiteral( 5.0 ) == "5.0lf", "integer-valued double gains a decimal point before lf" );
+    CHECK( PHOENIX::kernelWideLiteral( 0.0 ) == "0.0lf", "zero gains a decimal point before lf" );
+    CHECK( std::strtod( PHOENIX::kernelWideLiteral( 0.1 ).c_str(), nullptr ) == 0.1, "wide literal round-trips the value" );
 }
 
 /**

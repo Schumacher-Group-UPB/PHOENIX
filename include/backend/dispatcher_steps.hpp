@@ -30,7 +30,7 @@ namespace PHOENIX {
  * @note True for a single subgrid with no periodic axis, where every stage launches over the
  * interior only and the halo filled at plan head stays untouched. `zero` fills it with 0
  * (Dirichlet); `absorber c` fills it with (1 - c) times the adjacent interior value
- * (0 = Neumann mirror, 1 = Dirichlet mirror, between = lossy).
+ * (0 = zero wall, 1 = mirror of the adjacent cell, between = lossy).
  */
 inline bool fixedGhostHalos( const SystemParameters& system ) {
     const auto& p = system.p;
@@ -53,6 +53,20 @@ inline bool staticGhostHalos( const SystemParameters& system ) {
     if ( p.boundary_x.isPeriodic() || p.boundary_y.isPeriodic() ) return false;
     if ( p.boundary_x.isAbsorber() || p.boundary_y.isAbsorber() ) return false;
     return p.boundary_x.isZero() && p.boundary_y.isZero();
+}
+
+/**
+ * @brief Whether a stage's input state needs its ghost cells recomputed before the stencil reads them.
+ * @param[in] system [const SystemParameters&] System whose boundary types and subgrid layout are inspected.
+ * @return [bool] true on the fixed-ghost path with a Neumann axis.
+ * @note A Neumann ghost is the mirror image of the interior, so a stage input that differs from the state
+ * the plan began with (every stage after the first) needs its own ghosts, or the wall would see the
+ * start-of-step interior and stop conserving the norm. Dirichlet ghosts are constants and an absorber
+ * ghost is deliberately held for the whole step.
+ */
+inline bool stageGhostsFollowInterior( const SystemParameters& system ) {
+    const auto& p = system.p;
+    return fixedGhostHalos( system ) && ( p.boundary_x.isNeumann() || p.boundary_y.isNeumann() );
 }
 
 /**
@@ -197,6 +211,7 @@ template <Type::uint32 Index>
  * @brief Launches the SumToInput kernel for every declared state component.
  * @tparam Index Compile-time stage index, 1-based.
  * @param[in] weights [const std::vector<double>&] Tableau row, positional from K1.
+ * With a Neumann axis (stageGhostsFollowInterior()) the ghost cells of the new stage input are then refilled.
  * @p weights is a tableau row, positional from K1: weight n multiplies K[n+1]
  * (`k[i + n*stage_stride]`), and `k` is bound at stage 0 with `weights.size()` stages in
  * view. A single weight for a later stage must be zero-padded ({0, 0, 1}, not {1});
@@ -238,6 +253,10 @@ void Dispatcher::intermediateSumK( const std::vector<double>& weights ) {
         bindSummationHookInputs( m, solver_, matrix, subgrid, stage_stride );
         sum( std::move( m ), c.name );
     }
+
+    if ( stageGhostsFollowInterior( system ) )
+        for ( const MatrixContainer::StateComponent& c : matrix.components() )
+            synchronizeHalos( planStream(), c.buffer->getSubgridDevicePtrs(), c.buffer->deviceElemType() );
 }
 
 template <Type::uint32 Index>

@@ -89,6 +89,33 @@ halo, which is the only check that catches an iterator whose `k_max_`/`halo_size
 do not cover what its plan dispatches. SSFM has `halo_size_ == 0` and no RK
 stages.
 
+The ghost values of a non-periodic axis are filled by `halo_sync` (one rule per axis,
+`BoundarySpec` in `include/system/boundary.hpp`, baked as `PHOENIX_WALL_{X,Y}` by
+`KernelEmitter::bakeBoundary()`); a wall axis is a copy of the neighbouring subgrid
+only at interior seams:
+
+| Spelling | Ghost cell at depth `d` (1 = next to the interior) |
+| --- | --- |
+| `zero` | `0` |
+| `absorber c` | `(1 - c) *` the adjacent interior cell (`c = 0` behaves as `zero`) |
+| `dirichlet v` | `v` |
+| `neumann g` | the interior cell `d - 1` cells inside the wall (its mirror image across the wall face) `+ g * h * (2 d - 1)`, `h` the cell size on that axis |
+
+Dirichlet and Neumann use the same fixed-ghost path as the absorber: the ghost is
+written at the head of every step (`staticGhostHalos()` stays false). A batched plan
+records that refill again before each folded step (`Dispatcher::solverSequence()`), so
+batching is allowed and bit-identical to `batch nobatch` whenever the output landing is aligned (the two can otherwise land one step apart). The absorber and Dirichlet
+ghosts are then held for the whole step; a Neumann ghost is the mirror image of the interior, so
+`Dispatcher::intermediateSumK()` refills the ghosts of every stage input
+(`stageGhostsFollowInterior()`), which is what keeps a zero-flux wall conserving the
+norm (without it RK4 lost 0.17 % over 20 000 steps). The fused kernel applies the same
+rules to its stage inputs (`wallFill()` in `source/dsl/fused_emitter.cpp`, after each
+stage input is formed and before the stencil reads it), so a wall run with both axes
+zero, Dirichlet or Neumann on one subgrid stays fused; next to a periodic or absorber
+axis, or on several subgrids, `SolverFactory::create()` falls back to sequential. The value applies to every state
+component, so a reservoir sees the same `v`. A corner ghost where both axes are walls
+takes the x rule with the nearest interior row; only 9-point stencils read corners.
+
 `subgridLayoutError()` is shared by the CLI and the GUI validator, so an invalid
 `--solver subgrid` fails identically in both. Fused and `auto` execution tile
 internally and default to `1×1`, with the layout used only to keep the halo map
@@ -158,8 +185,10 @@ for a fixed size) for every case where folding would be wrong: adaptive stepping
 actually engaged, a scheme that does not fold (`batchesFixedSteps() == false`; none
 of the shipped schemes), a non-positive `dt`, imaginary time, stochastic noise, benchmarking, a
 `dt` schedule, more than one subgrid (halos are exchanged once per plan), a
-periodic or absorbing boundary, a kernel body that references `t`, an inline
-(moving) envelope, or a chained envelope.
+periodic boundary on a scheme that carries halo rings (the wrap is realised by the
+halo exchange; SSFM has no halos and realises its walls inside the FFT step, so it
+batches under any boundary), a kernel body that references `t`,
+an inline (moving) envelope, or a chained envelope.
 
 Otherwise it takes the nearest boundary in steps — `t_max`, the next output or
 analysis boundary set by the caller via `setNextBoundaryTime()` /

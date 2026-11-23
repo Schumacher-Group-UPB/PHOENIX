@@ -291,11 +291,11 @@ void KernelRuntime::bakeScalars( const DSL::DslSource& src, DSL::EmitConfig& cfg
         const ScalarValue v = scalarValue( s.name );
         const DSL::VectorType sel = DSL::resolveType( s.types, cfg.ceiling, s.name );
         const bool wide = sel == DSL::VectorType::Float64 || sel == DSL::VectorType::Complex64;
-        const std::string suffix = wide ? "lf" : "";
+        const auto lit = [wide]( double x ) { return wide ? kernelWideLiteral( x ) : kernelLiteral( x ); };
         if ( sel == DSL::VectorType::Complex32 || sel == DSL::VectorType::Complex64 )
-            cfg.bake_set[s.name] = kernelLiteral( v.re ) + suffix + ", " + kernelLiteral( v.im ) + suffix;
+            cfg.bake_set[s.name] = lit( v.re ) + ", " + lit( v.im );
         else
-            cfg.bake_set[s.name] = kernelLiteral( v.re ) + suffix;
+            cfg.bake_set[s.name] = lit( v.re );
     }
 }
 

@@ -8,6 +8,8 @@
  * one named by system.iterator.
  */
 
+#include <cmath>
+#include <limits>
 #include "system/system_parameters.hpp"
 #include "system/definition/active_system.hpp"
 #include "misc/print.hpp"
@@ -28,6 +30,8 @@
 #include "solver/iterator/dormand_prince.cuh"
 
 #include <unordered_map>
+#include <cmath>
+#include <limits>
 #include <memory>
 #include <functional>
 #include <string>
@@ -86,15 +90,75 @@ class SolverFactory {
     }
 
     /**
+     * @brief Rejects a Dirichlet value or Neumann flux the working precision cannot hold.
+     * The wall constants are baked into the kernels as literals of the working type, so a value (or flux times
+     * cell size) beyond the type's range would overflow to infinity and fail late in kernel emission.
+     * @param[in] system [const SystemParameters&] Boundaries, spacings and precision.
+     * @throws std::invalid_argument naming the axis and the offending quantity.
+     */
+    static void checkWallValuesFinite( const SystemParameters& system ) {
+        const double limit = system.precision == DSL::PrecisionCeiling::FP64 ? std::numeric_limits<double>::max()
+                                                                              : (double)std::numeric_limits<float>::max();
+        const auto check = [&]( const BoundarySpec& b, double spacing, const char* axis ) {
+            const double v = b.isDirichlet() ? (double)b.value : ( b.isNeumann() ? (double)b.value * spacing : 0.0 );
+            if ( std::isfinite( v ) && std::abs( v ) <= limit ) return;
+            throw std::invalid_argument( std::string( "--boundary " ) + boundaryKindName( b.kind ) + " value " + boundaryValueText( (double)b.value ) +
+                                         " on the " + axis + " axis is out of range for the working precision (" +
+                                         ( b.isNeumann() ? "flux times cell size must stay below " : "magnitude must stay below " ) +
+                                         boundaryValueText( limit ) + ")." );
+        };
+        check( system.p.boundary_x, (double)system.p.dx, "x" );
+        check( system.p.boundary_y, (double)system.p.dy, "y" );
+    }
+
+    /**
+     * @brief Warns when the reflected FFT length has a prime factor above 7; identical messages for both axes are printed once.
+     * Such lengths run through a Bluestein-type FFT whose fp32 round-off is biased, so the norm drifts.
+     * @param[in] p [const SystemParameters::Params&] Grid and boundaries; only reflected axes are examined.
+     * @note The message names the nearest smaller and larger interior size whose extended length is smooth.
+     */
+    template <typename Params>
+    static void warnRoughSpectralLength( const Params& p ) {
+        const auto largestPrime = []( Type::uint32 v ) {
+            Type::uint32 big = 1;
+            for ( Type::uint32 q = 2; q * q <= v; ++q )
+                for ( ; v % q == 0; v /= q ) big = q;
+            return v > 1 ? v : big;
+        };
+        std::string last;
+        const auto check = [&]( const BoundarySpec& b, Type::uint32 n, const char* axis ) {
+            SpectralExtension e;
+            if ( !b.spectralExtension( e ) || e == SpectralExtension::Periodic ) return;
+            if ( largestPrime( spectralLength( e, n ) ) <= 7 ) return;
+            const auto smooth = [&]( Type::uint32 m ) { return largestPrime( spectralLength( e, m ) ) <= 7; };
+            Type::uint32 lo = n - n % 2, hi = n + n % 2;
+            while ( lo > 2 && !smooth( lo ) ) lo -= 2;
+            while ( !smooth( hi ) ) hi += 2;
+            const std::string text =
+                std::string( "SSFM wall on the " ) + axis + " axis: the reflected FFT length " + std::to_string( spectralLength( e, n ) ) +
+                " has a prime factor above 7, so fp32 round-off drifts the norm (about 1e-6 per step). Use --precision fp64, or a nearby even N "
+                "with a smooth extended length: " + std::to_string( lo ) + " or " + std::to_string( hi ) + ".";
+            if ( text.substr( text.find( "reflected" ) ) != last ) PHOENIX::print::warn( text );
+            last = text.substr( text.find( "reflected" ) );
+        };
+        check( p.boundary_x, p.N_c, "x" );
+        check( p.boundary_y, p.N_r, "y" );
+    }
+
+    /**
      * @brief Instantiate the scheme named by system.iterator.
      * Fused execution is fixed-step only, so SSFM and a scheme that actually uses adaptive
      * stepping fall back to sequential here; a fixed-step run of an adaptive tableau keeps the
      * fused path. FusedTiledStrategy gates this again at runtime for a directly constructed solver.
      * @param[in,out] system [SystemParameters&] The run's parameters.
-     * @throws std::invalid_argument When the key names SSFM but the active system declares no SSFM kernel blocks, or when no scheme is registered under the key.
+     * @throws std::invalid_argument When the key names SSFM but the active system declares no SSFM kernel blocks or
+     * a boundary axis that no FFT diagonalises (an absorber, a non-zero Dirichlet value or Neumann flux), or when no
+     * scheme is registered under the key.
      * @return [std::unique_ptr<Solver>] The constructed scheme.
-     * @note SSFM propagates through the FFT, i.e. in a periodic box, so a wall or absorber
-     * boundary is silently periodic for it, which is why it warns.
+     * @note SSFM propagates through the FFT of a reflected copy of the grid, which realises a periodic, zero or
+     * zero-flux axis, see SpectralExtension. The fused kernel realises a Dirichlet or Neumann wall by rewriting each
+     * stage input's ghost cells from its interior (single subgrid, both axes zero, Dirichlet or Neumann); next to a
+     * periodic or absorber axis, or on several subgrids, such a wall falls back to the sequential path.
      */
     static std::unique_ptr<Solver> create( SystemParameters& system ) {
         const auto& key = system.iterator;
@@ -102,11 +166,17 @@ class SolverFactory {
         if ( system.execution_mode == ExecutionMode::Fused || system.execution_mode == ExecutionMode::Auto ) {
             const auto info = registry_.find( key );
             const bool adaptive_scheme = info != registry_.end() && info->second.info.is_adaptive;
-            if ( key == "SSFM" || ( adaptive_scheme && system.use_adaptive_timestep ) ) {
+            const bool value_wall = ( system.p.boundary_x.isDirichlet() || system.p.boundary_x.isNeumann() ||
+                                      system.p.boundary_y.isDirichlet() || system.p.boundary_y.isNeumann() ) &&
+                                    !( BoundarySpec::fusedValueWalls( system.p.boundary_x, system.p.boundary_y ) &&
+                                       system.p.subgrids_columns * system.p.subgrids_rows == 1 );
+            if ( key == "SSFM" || ( adaptive_scheme && system.use_adaptive_timestep ) || value_wall ) {
                 if ( system.execution_mode == ExecutionMode::Fused )
                     PHOENIX::print::info(
                         std::string( "Execution: sequential path (" ) +
-                        ( key == "SSFM" ? "SSFM is a global spectral method" : "adaptive stepping is variable-step" ) +
+                        ( key == "SSFM" ? "SSFM is a global spectral method"
+                          : value_wall   ? "a Dirichlet or Neumann wall next to a periodic or absorber axis, or on several subgrids, is not implemented in the fused kernel"
+                                         : "adaptive stepping is variable-step" ) +
                         "; fused needs a fixed-step plan)." );
                 system.execution_mode = ExecutionMode::Sequential;
             }
@@ -122,13 +192,16 @@ class SolverFactory {
                 "Iterator 'SSFM' is unavailable for system '" + System::activeDocument().name
                 + "': it declares no SSFM kernel blocks. Available iterators: " + available );
         }
-        if ( key == "SSFM" && !( system.p.boundary_x.isPeriodic() && system.p.boundary_y.isPeriodic() ) )
-            PHOENIX::print::warn(
-                "SSFM is a spectral method in a periodic box: the requested '" +
-                std::string( boundaryKindName( system.p.boundary_x.kind ) ) + "'/'" +
-                boundaryKindName( system.p.boundary_y.kind ) +
-                "' boundary is not applied (the FFT wraps). Use --boundary periodic for this run, or an "
-                "RK/adaptive scheme for a wall/absorber." );
+        checkWallValuesFinite( system );
+        SpectralExtension unused_extension;
+        if ( key == "SSFM" && !( system.p.boundary_x.spectralExtension( unused_extension ) &&
+                                 system.p.boundary_y.spectralExtension( unused_extension ) ) )
+            throw std::invalid_argument(
+                "SSFM supports periodic, zero (dirichlet 0) and zero-flux (neumann 0) boundaries; the requested '" +
+                formatBoundarySpec( system.p.boundary_x ) + "'/'" + formatBoundarySpec( system.p.boundary_y ) +
+                "' boundary has no FFT diagonalisation. Use an RK/adaptive scheme for an absorber or a non-zero "
+                "Dirichlet value or Neumann flux." );
+        if ( key == "SSFM" && system.precision != DSL::PrecisionCeiling::FP64 ) warnRoughSpectralLength( system.p );
         auto it = registry_.find( key );
         if ( it != registry_.end() ) {
             return it->second.creator( system );

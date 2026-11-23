@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <numbers>
 #include <vector>
 #include "core/types.hpp"
 #include "system/envelope.hpp"
@@ -81,13 +82,13 @@ inline PHOENIX::Type::real radialProfile( Env::EnvType T, PHOENIX::Type::real rx
     } else if ( T & Env::EnvType::Parabola ) {
         base_shape = std::pow( std::max( PHOENIX::Type::real( 0.0 ), 1.0 - r2 ), p );
     } else if ( T & Env::EnvType::Sinc ) {
-        const PHOENIX::Type::real s = ( r < 1e-12 ) ? 1.0 : std::sin( 3.1415 * r ) / ( 3.1415 * r );
+        const PHOENIX::Type::real s = ( r < 1e-12 ) ? 1.0 : std::sin( std::numbers::pi * r ) / ( std::numbers::pi * r );
         base_shape = std::pow( std::abs( s ), p );
     } else if ( T & Env::EnvType::Exp ) {
         base_shape = std::pow( std::exp( -r ), p );
     } else if ( T & Env::EnvType::Lattice ) {
-        base_shape = std::cos( 2.0 * 3.1415 * rx / wx )
-                   * std::cos( 2.0 * 3.1415 * ry / wy );
+        base_shape = std::cos( 2.0 * std::numbers::pi * rx / wx )
+                   * std::cos( 2.0 * std::numbers::pi * ry / wy );
     } else if ( T & Env::EnvType::Cross ) {
         base_shape = std::pow( std::exp( -( std::abs( rx / wx ) + std::abs( ry / wy ) ) ), p );
     } else {
@@ -193,7 +194,7 @@ void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int gro
                     charge = Math::exp( PHOENIX::Type::complex( 0.0, m[c] * std::atan2( rx, ry ) ) );
 
                     if ( T & PHOENIX::Envelope::EnvType::Normalize )
-                        amplitude = amplitude / Math::sqrt<PHOENIX::Type::real>( 2 * 3.1415 * width_x[c] * width_y[c] );
+                        amplitude = amplitude / Math::sqrt<PHOENIX::Type::real>( 2 * std::numbers::pi * width_x[c] * width_y[c] );
                 }
 
                 PHOENIX::Type::complex momentum_phase = Math::exp( PHOENIX::Type::complex( 0.0, k0_x[c] * rx + k0_y[c] * ry ) );

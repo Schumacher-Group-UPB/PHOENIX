@@ -562,12 +562,14 @@ class SystemParameters {
     void parseSolverClause( int argc, char** argv );
     /**
      * @brief Parses the last `--initRandom <amplitude> [seed] [noise type] [corr <length>]` clause.
+     * Block-separator tokens (blank or whitespace-only) between the arguments are skipped.
      * @param[in] argc [int] Argument count.
      * @param[in,out] argv [char**] Argument vector.
      */
     void parseInitRandomClause( int argc, char** argv );
     /**
      * @brief Parses the last `--noise <type> [corr <length>] [engine <name>]` clause.
+     * Block-separator tokens (blank or whitespace-only) between the arguments are skipped.
      * @param[in] argc [int] Argument count.
      * @param[in,out] argv [char**] Argument vector.
      * @note Must run after the backend is known, since the available RNG engines depend on it.
@@ -932,7 +934,7 @@ class SystemParameters {
 /**
  * @brief Serializes, re-parses into a fresh SystemParameters and diffs the two.
  * @param[in] system [const SystemParameters&] Configuration to serialise and re-parse.
- * @return [int] Process exit code, 0 when the round trip is a fixed point.
+ * @return [int] Process exit code, 0 when the round trip is a fixed point and the re-parse raised no warning.
  * @note toRunstring() is the only way a run is rebuilt, so serialise, re-parse and serialise
  * must reproduce the identical string. This reports the differing lines when it does not, but
  * cannot catch a value that is never emitted at all. Runs no simulation and needs no device.

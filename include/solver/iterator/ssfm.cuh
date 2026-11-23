@@ -26,6 +26,7 @@ class SSFM : public Solver {
      * the independent pulse/stochastic step.
      * The sequence is recorded once and replayed, including the FFTs (a graph node on CUDA, VkFFT
      * commands in the command buffer on Vulkan), and a batch of fixed steps folds into one replay.
+     * A zero or zero-flux axis is realised by transforming a reflected copy of the grid, see recordStep().
      * @param[in] variable_time_step [bool] Ignored; SSFM always takes one fixed step.
      */
     void step( bool variable_time_step ) override;
@@ -40,6 +41,14 @@ class SSFM : public Solver {
      * independent consumes that Buffer and writes Current back. The bindings are built once per pass
      * because the roles differ per stage, and re-read `batch_index_` so folded steps pick their own
      * envelope amplitudes.
+     *
+     * With a periodic box the FFT runs on the field itself. When an axis is a zero wall (DST-I) or a
+     * zero-flux wall (DCT, half-sample), each FFT pair is wrapped in a reflection: SpectralExtend copies
+     * the component into the first of its two spectral buffers, mirrored oddly or evenly per axis,
+     * the FFT of that periodic extension is the sine or cosine transform of the field, the linear
+     * kernel runs over the extended grid (its `ssfm_kx` wave numbers are then pi m / ((n + 1) dx) for
+     * the odd axis and pi m / (n dx) for the even one) and a Gather copies the interior of the inverse
+     * transform back into the compact scratch the nonlinear and independent kernels read.
      */
     void recordStep();
 };

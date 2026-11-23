@@ -14,7 +14,8 @@ cmake --build build -j8 --config Release
 `-DARCH=none` is enough for every host-only test; the CUDA-specific targets
 (`PHOENIX_dsl_prelude_test`, `PHOENIX_dsl_nvrtc_spike`) compile device code and
 need `-DPHOENIX_BACKEND_CUDA=ON`, the Vulkan targets need
-`-DPHOENIX_BACKEND_VULKAN=ON`. Binaries land in `bin/<group>/` under
+`-DPHOENIX_BACKEND_VULKAN=ON`. `PHOENIX_dsl_parser_test` runs its device groups
+on each backend the build enables. Binaries land in `bin/<group>/` under
 `RUNTIME_DIR`.
 
 ## What each covers
@@ -29,6 +30,7 @@ need `-DPHOENIX_BACKEND_CUDA=ON`, the Vulkan targets need
 | `PHOENIX_matrix_init_test` | The layered init chain (`envelope`, `file`, `copy`, `random`, `empty`), deterministic random init, and file loading with grid interpolation for npy/ash/txt. |
 | `PHOENIX_matrix_io_test` | The shared matrix I/O hub: txt/npy/ash round-trips for real and complex data, binary-mode file integrity, header probing, and rejection of the retired MATLAB container. |
 | `PHOENIX_units_test` | The SI unit grammar and scaling, and the `-- Units --` section. |
+| `PHOENIX_boundary_test` | The boundary value types (header only): the `--boundary` spelling of every kind and its round-trip text, which axes the SSFM can realise, the extended grid sizes, and that a sine / cosine mode of a wall box is exactly one FFT bin of the odd / even extension, i.e. the wave numbers the linear step uses. The parser and the `toRunstring()` round-trip of `dirichlet` / `neumann` are exercised with `--test-runstring-roundtrip`. |
 | `PHOENIX_guard_eval_test` | The guard evaluator: parameter comparisons, envelope emptiness, matrix presence, `and`/`or`/`not`, guard-to-guard references, and the built-in systems' own guards. |
 | `PHOENIX_envelope_registry_test` | One slot per `& envelope` matrix, own-matrix targets, the synthesized amplitude set, and the parse error for `& envelope` on a state. |
 | `PHOENIX_envelope_move_test` | The envelope `move` and `compute` grammar, the `auto` resolution rule, and the host-side movement math. |
@@ -40,8 +42,8 @@ need `-DPHOENIX_BACKEND_CUDA=ON`, the Vulkan targets need
 
 | Executable | Covers |
 | --- | --- |
-| `PHOENIX_dsl_parser_test` | The DSL parser and skeleton round-trip: metadata, precision resolution and demotion floors, substitution safety, bake-literal validation, binding indices, emitted-source structure, the `Arguments` parameter model, plus device round-trips through slangc and NVRTC for the scalar, summation and datatype cases. Sources under `tests/dsl/parser/`: `parser_test_main.cpp` (driver and shared check counter), `parser_unit_tests.cpp` (host-only), `parser_roundtrip_tests.cpp`, `parser_halo_tests.cpp` and `parser_fused_tests.cpp` (device), over `test_device.hpp`. |
-| `PHOENIX_dsl_prelude_test` | The Slang prelude (`complex.slang`, `spectral.slang`, `philox.slang`) compiled to CUDA and executed; also builds the SPIR-V check target `PHOENIX_dsl_spirv_check`. CUDA only. |
+| `PHOENIX_dsl_parser_test` | The DSL parser and skeleton round-trip: metadata, precision resolution and demotion floors, substitution safety, bake-literal validation (including `kernelWideLiteral()`, which must give an integer-valued double a decimal point before the `lf` suffix), binding indices, emitted-source structure, the `Arguments` parameter model, plus device round-trips on **every backend present** (see below). Sources under `tests/dsl/parser/`: `parser_test_main.cpp` (driver and shared check counter), `parser_unit_tests.cpp` (host-only), `parser_roundtrip_tests.cpp`, `parser_halo_tests.cpp` (the halo copy, the `halo_sync` wall rules against a host evaluation and closed-form ghost values, and `spectral_extend` against the odd / even symmetry), `parser_fused_tests.cpp` and `parser_prelude_tests.cpp` (device), over `test_device.hpp` / `test_device.cpp`. |
+| `PHOENIX_dsl_prelude_test` | The complex prelude compiled to CUDA and compared with `thrust::complex`, with a launch-timing table (reports agreement, gates nothing); also builds the SPIR-V check target `PHOENIX_dsl_spirv_check`. CUDA only, because thrust has no Vulkan counterpart; the gated device checks of the prelude run on both backends inside `PHOENIX_dsl_parser_test`. |
 | `PHOENIX_dsl_nvrtc_spike` | The original NVRTC spike: baked and unbaked scalar variants on several grid sizes, compared against an ahead-of-time reference body. CUDA only. |
 | `PHOENIX_envelope_emitter_test` | The envelope emitter: the generated helper, the body rewrite, the input/scalar surgery, and that an empty slot list leaves the emitted source untouched. |
 
@@ -60,10 +62,39 @@ need `-DPHOENIX_BACKEND_CUDA=ON`, the Vulkan targets need
 | --- | --- |
 | `PHOENIX_vulkan_test` | The capability probe without a Vulkan SDK, bringing up a headless compute device, and a buffer round-trip with a real device address. |
 | `PHOENIX_vulkan_fft_test` | `FFTVulkan` (VkFFT) element-wise against the host FFTW reference — the convention, not just a round-trip — for 1-D and a non-square 2-D shape, fp32 and (where supported) fp64, in-place and out-of-place, and the plan cache. |
-| `PHOENIX_vulkan_kernel_test` | A DSL kernel actually executing on Vulkan: emit, `slangc -target spirv`, shader module and descriptor layout from reflection, dispatch, read-back against the host computation. |
+| `PHOENIX_vulkan_kernel_test` | A DSL kernel actually executing on Vulkan: emit, `slangc -target spirv`, shader module and descriptor layout from reflection, dispatch, read-back against the host computation, plus the portable fp64 `sin`, `cos`, `tan`, `exp`, `log`, `cosh`, `pow` and `atan2` (all quadrants, `sin` up to 1e5) against the host libm to a few 1e-16. |
 
 The Vulkan tests exit with code **2** when the machine has no Vulkan device —
-"nothing to test", which is not a failure of the code.
+"nothing to test", which is not a failure of the code. `PHOENIX_dsl_parser_test`
+instead skips the Vulkan (or CUDA) device groups with a note and still exits 0 on
+the strength of the host checks and the other backend.
+
+### Device groups of `PHOENIX_dsl_parser_test` on both backends
+
+`TestDevice` (`tests/dsl/parser/test_device.hpp`, implemented in `test_device.cpp`)
+is the backend seam: it compiles an emitted kernel (CUDA: slangc to CUDA C++ and
+NVRTC; Vulkan: slangc to SPIR-V and a compute pipeline), allocates `PHOENIX::Buffer`s
+(`cudaMalloc` or `BufferVulkan`, bound by device address) and launches. Every group
+below is written once against it and runs on each backend the build has and the
+machine offers; a failure is reported as `FAIL [cuda]` or `FAIL [vulkan]`. Run
+`PHOENIX_dsl_parser_test vulkan` (or `cuda`) to restrict the device groups to one
+backend; a full run takes ten minutes or more per backend, mostly slangc.
+
+| Group | Checked against |
+| --- | --- |
+| gp_scalar at every stage halo, runtime and baked parameters | the formula evaluated on the host in double; cells outside the written region must keep their poison |
+| summation: RK4 fp32 / fp64 / complex-dt / error mode, vectorized, stage selection by leading zeros | host sum |
+| `int64` and `float16` scalar arguments; `DeviceArguments` driving a kernel, including a live parameter update | host values |
+| strided interior reduce, fused statistics, extrema and abs reductions | host reduction |
+| halo to-subgrid, sync (periodic and not) and to-full | host reference, bit-exact |
+| all built-in stencils (fp64) at every stage | analytic derivative of a polynomial |
+| prelude complex ops (19 ops, fp32 and fp64, including `exp`, `sqrt`, `arg`), `ssfm_kx` / `ssfm_ky`, Philox `rng_uniform` / `rng_gaussian`, Gaussian-kernel weight and gain | `std::complex` / the formulas / the host Philox core in `include/kernel/philox.hpp` |
+| emit and compile of every utility kernel, document kernel and fused-RK kernel | compiles; on CUDA each utility kernel is additionally taken to SPIR-V, on Vulkan the pipeline is built |
+
+Three groups compare against hand-written CUDA and stay CUDA only
+(`roundTripGpScalar` against the spike reference, `roundTripGpScalarCh` and
+`roundTripSummationAot` against AOT-exact kernels); the Vulkan equivalents of the
+same kernels are the host-referenced groups above.
 
 ### `bin/print/` — terminal rendering
 

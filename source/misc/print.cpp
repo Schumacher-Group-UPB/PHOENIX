@@ -383,10 +383,18 @@ QuietScope::~QuietScope() {
         debug( "Suppressed " + std::to_string( suppressed ) + " verbose log line(s) during integration" );
 }
 
+std::uint64_t warningCount() {
+    Controller& c = ctl();
+    std::lock_guard<std::mutex> lk( c.mutex );
+    return c.warning_count;
+}
+
 void line( Level level, const std::string& message, Style style ) {
     Controller& c = ctl();
     std::lock_guard<std::mutex> lk( c.mutex );
     ensureInit( c );
+
+    if ( level == Level::Warning ) ++c.warning_count;
 
     if ( level != Level::Plain && levelRank( level ) > (int)c.config.loglevel ) return;
 

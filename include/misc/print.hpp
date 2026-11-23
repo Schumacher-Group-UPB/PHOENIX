@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -129,6 +130,14 @@ std::string format( Level level, const std::string& message, Style style = Style
  * @param[in] style [Style] Formatting modifiers applied to the text.
  */
 void line( Level level, const std::string& message, Style style = Style::None );
+
+/**
+ * @brief Number of warning-level lines submitted so far.
+ * Counts every warning passed to line(), including those the verbosity filter hides, so a test
+ * can assert that a code path warned about nothing.
+ * @return [std::uint64_t] Running total since process start.
+ */
+std::uint64_t warningCount();
 
 /**
  * @brief Emit an info-severity line.

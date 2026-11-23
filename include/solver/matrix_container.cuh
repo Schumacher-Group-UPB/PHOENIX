@@ -64,6 +64,7 @@ struct MatrixContainer {
         bool has_fft = false; ///< Optional FFT filter scratch, from an `& fft` / `& fft mask` slot bound to this component.
         TaggedDeviceBuffer* fft = nullptr;      ///< spectrum scratch buffer
         TaggedDeviceBuffer* fft_mask = nullptr; ///< filter mask buffer (null when no mask)
+        TaggedDeviceBuffer* spectral[2] = { nullptr, nullptr }; ///< SSFM ping-pong buffers of the reflected spectral domain; null unless constructSpectralScratch() ran for an `& fft` component.
 
         DeviceMatrix<Type::complex>* current = nullptr; ///< Current/buffer/k-stage storage and the initial-condition host vector.
         DeviceMatrix<Type::complex>* buffer = nullptr; ///< Stage buffer matrix used as the scratch state of the integrator.
@@ -257,6 +258,24 @@ struct MatrixContainer {
     ~MatrixContainer() = default;
 
     /**
+     * @brief Allocates the two complex ping-pong buffers the SSFM keeps in its reflected spectral domain.
+     * Each `& fft` state component gets a pair of @p count samples, bound to StateComponent::spectral.
+     * @param[in] count [size_t] Samples of the reflected domain, `cols * rows` of the SpectralGrid.
+     * @note Call after constructAll(), outside plan recording: the allocation is device memory.
+     */
+    void constructSpectralScratch( size_t count ) {
+        for ( StateComponent& c : state_components_ ) {
+            if ( !c.has_fft ) continue;
+            for ( int k = 0; k < 2; ++k ) {
+                const std::string name = c.name + "#spectral" + std::to_string( k );
+                auto& t = spectral_mats_[name];
+                t.construct( *dispatcher_, complex_elem_, count, name, compute_ );
+                c.spectral[k] = &t;
+            }
+        }
+    }
+
+    /**
      * @brief Allocate every active matrix the active system document declares.
      * @param[in,out] dispatcher [Dispatcher&] The active backend's buffer factory.
      * @param[in] precision [DSL::PrecisionCeiling] The runtime device-precision ceiling.
@@ -302,6 +321,7 @@ struct MatrixContainer {
         complex_mats_.clear();
         real_mats_.clear();
         tagged_mats_.clear();
+        spectral_mats_.clear();
         initial_host_.clear();
         regen_fields_.clear();
         envelope_bindings_.clear();
@@ -399,6 +419,7 @@ struct MatrixContainer {
     std::map<std::string, PHOENIX::DeviceMatrix<Type::complex>> complex_mats_; ///< Named grid storage (complex family). Keyed by declared name.
     std::map<std::string, PHOENIX::DeviceMatrix<Type::real>> real_mats_; ///< Named grid storage (real family). Keyed by declared name.
     std::map<std::string, PHOENIX::TaggedDeviceBuffer> tagged_mats_; ///< Full-grid tagged buffers (FFT spectrum/mask), keyed by declared name.
+    std::map<std::string, PHOENIX::TaggedDeviceBuffer> spectral_mats_; ///< Reflected-domain SSFM buffers, keyed by `<component>#spectral<0|1>`.
     std::map<std::string, PHOENIX::Type::host_vector<Type::complex>> initial_host_; ///< State initial-condition host vectors, keyed by component name.
 
     std::vector<RegenField> regen_fields_; ///< Regen noise fields (grid + full staging).

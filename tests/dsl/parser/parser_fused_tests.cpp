@@ -749,14 +749,13 @@ void unitFusedEmitter() {
     }
 }
 
-#ifdef PHOENIX_BACKEND_CUDA
 /**
  * @brief Emits and compiles every document kernel family for the built-in systems.
  * This is the per-family compile gate with every feature flag on, so a body or
  * accessor-resolution change fails here rather than at run time.
- * @param[in] dev [const Device&] Initialised CUDA device and context the kernels are compiled and launched on.
+ * @param[in] dev [TestDevice&] Device the kernels are compiled and launched on.
  */
-void compileDocumentKernels( const Device& dev ) {
+void compileDocumentKernels( TestDevice& dev ) {
     std::printf( "-- device: system-document kernel emit + compile --\n" );
     using namespace PHOENIX;
     using namespace PHOENIX::System;
@@ -788,6 +787,7 @@ void compileDocumentKernels( const Device& dev ) {
                                                        DSL::PrecisionCeiling::FP64 };
             for ( const DSL::PrecisionCeiling ceiling : ceilings ) {
                 DSL::EmitConfig cfg;
+                cfg.target = dev.target();
                 cfg.kernel_name = std::string( sys.name ) + "_" + kind_names[ki];
                 cfg.ceiling = ceiling;
                 cfg.geometry = ssfm ? PHOENIX::DSL::GridGeometry{ 96, 96, 0, 0, 96 }
@@ -801,7 +801,7 @@ void compileDocumentKernels( const Device& dev ) {
                 const std::string label = std::string( "doc " ) + sys.name + " " + kind_names[ki] + precision;
                 try {
                     const DSL::DslKernel k = DSL::emitKernel( src, cfg );
-                    (void)compileKernel( dev, k, "doc_" + std::string( sys.name ) + "_" + kind_names[ki] + precision );
+                    (void)dev.compile( k, "doc_" + std::string( sys.name ) + "_" + kind_names[ki] + precision );
                     CHECK( true, ( label + " emits + compiles" ).c_str() );
                 } catch ( const std::exception& e ) {
                     CHECK( false, ( label + ": " + e.what() ).c_str() );
@@ -825,6 +825,7 @@ void compileDocumentKernels( const Device& dev ) {
                 opts.elements_per_thread = DSL::kSummationElementsPerThread;
                 applySummationHook( r.document, cat, guards, m.name, opts );
                 DSL::EmitConfig cfg;
+                cfg.target = dev.target();
                 cfg.kernel_name = "doc_" + std::string( sys.name ) + "_sum_hook_" + std::to_string( combo );
                 cfg.ceiling = DSL::PrecisionCeiling::FP32;
                 cfg.geometry = { 96, 96, 1, 1, 98 };
@@ -835,7 +836,7 @@ void compileDocumentKernels( const Device& dev ) {
                                         + " combo" + std::to_string( combo );
                 try {
                     const DSL::DslKernel k = DSL::emitKernel( DSL::emitSummationSource( opts ).source, cfg );
-                    (void)compileKernel( dev, k, "doc_" + std::string( sys.name ) + "_sumhook_"
+                    (void)dev.compile( k, "doc_" + std::string( sys.name ) + "_sumhook_"
                                                      + m.name + "_" + std::to_string( combo ) );
                     CHECK( true, ( label + " emits + compiles" ).c_str() );
                 } catch ( const std::exception& e ) {
@@ -850,9 +851,9 @@ void compileDocumentKernels( const Device& dev ) {
  * @brief Emits and compiles the fused-RK kernel for every supported stage count.
  * An oversized scheme (13 stages) must report the shared-memory fallback instead of
  * emitting an unbuildable kernel.
- * @param[in] dev [const Device&] Initialised CUDA device and context the kernels are compiled and launched on.
+ * @param[in] dev [TestDevice&] Device the kernels are compiled and launched on.
  */
-void compileFusedKernels( const Device& dev ) {
+void compileFusedKernels( TestDevice& dev ) {
     std::printf( "-- device: fused-RK kernel emit + compile --\n" );
     using namespace PHOENIX;
     using namespace PHOENIX::System;
@@ -908,6 +909,7 @@ void compileFusedKernels( const Device& dev ) {
                 const DSL::FusedSpec f = DSL::emitFusedSource( o );
                 CHECK( f.geometry.fits, ( label + " fits the shared budget" ).c_str() );
                 DSL::EmitConfig cfg;
+                cfg.target = dev.target();
                 cfg.kernel_name = "fused_" + std::string( sys.name ) + "_" + std::to_string( s );
                 cfg.ceiling = DSL::PrecisionCeiling::FP32;
                 cfg.geometry = { 32, 32, o.halo, 0, 32 + 2 * o.halo };
@@ -919,7 +921,7 @@ void compileFusedKernels( const Device& dev ) {
                 cfg.fused_stages = f.geometry.stages;
                 cfg.flag_defines = flags;
                 const DSL::DslKernel k = DSL::emitKernel( f.source, cfg );
-                (void)compileKernel( dev, k, cfg.kernel_name );
+                (void)dev.compile( k, cfg.kernel_name );
                 CHECK( true, ( label + " emits + compiles" ).c_str() );
             } catch ( const std::exception& e ) {
                 CHECK( false, ( label + ": " + e.what() ).c_str() );
@@ -975,6 +977,7 @@ void compileFusedKernels( const Device& dev ) {
                 try {
                     const DSL::FusedSpec f = DSL::emitFusedSource( o );
                     DSL::EmitConfig cfg;
+                    cfg.target = dev.target();
                     cfg.kernel_name = "fused_stencil_r2_dev";
                     cfg.ceiling = DSL::PrecisionCeiling::FP32;
                     cfg.geometry = { 32, 32, 8, 0, 32 + 2 * 8 };
@@ -986,7 +989,7 @@ void compileFusedKernels( const Device& dev ) {
                     cfg.fused_stages = f.geometry.stages;
                     cfg.flag_defines = flags;
                     const DSL::DslKernel k = DSL::emitKernel( f.source, cfg );
-                    (void)compileKernel( dev, k, "fused_stencil_r2_dev" );
+                    (void)dev.compile( k, "fused_stencil_r2_dev" );
                     CHECK( true, "radius-2 fused stencil emits + compiles" );
                 } catch ( const std::exception& e ) {
                     CHECK( false, ( std::string( "radius-2 fused stencil: " ) + e.what() ).c_str() );
@@ -1001,9 +1004,9 @@ void compileFusedKernels( const Device& dev ) {
  * The polynomial is continued into the halo, so border cells only match when the
  * kernel reads the correct halo cells. Baked fp64 constants carry the @c lf suffix
  * because Slang's default float literal is fp32.
- * @param[in] dev [const Device&] Initialised CUDA device and context the kernels are compiled and launched on.
+ * @param[in] dev [TestDevice&] Device the kernels are compiled and launched on.
  */
-void roundTripStencils( const Device& dev ) {
+void roundTripStencils( TestDevice& dev ) {
     std::printf( "-- device: built-in stencil cell/halo round-trip --\n" );
     using namespace PHOENIX;
     using namespace PHOENIX::System;
@@ -1079,6 +1082,7 @@ void roundTripStencils( const Device& dev ) {
             const int ch = H - stage * c.radius;
 
             DSL::EmitConfig cfg;
+            cfg.target = dev.target();
             cfg.kernel_name = std::string( "stencil_" ) + c.name + "_s" + std::to_string( stage );
             cfg.ceiling = DSL::PrecisionCeiling::FP64;
             cfg.geometry = { n, n, H, ch, row_offset };
@@ -1089,7 +1093,6 @@ void roundTripStencils( const Device& dev ) {
                              { "dy", dbl( dy ) },
                              { "pref", dbl( pref ) } };
             const DSL::DslKernel k = DSL::emitKernel( src, cfg );
-            const CompiledKernel ck = compileKernel( dev, k, cfg.kernel_name );
 
             std::vector<D2> host_in( padded );
             for ( int row = 0; row < row_offset; ++row ) {
@@ -1104,24 +1107,12 @@ void roundTripStencils( const Device& dev ) {
                 }
             }
 
-            void* in_dev = nullptr;
-            void* out_dev = nullptr;
-            cudaCheck( cudaMalloc( &in_dev, padded * sizeof( D2 ) ), "malloc stencil in" );
-            cudaCheck( cudaMalloc( &out_dev, padded * sizeof( D2 ) ), "malloc stencil out" );
-            cudaCheck( cudaMemset( out_dev, 0x5A, padded * sizeof( D2 ) ), "poison stencil out" );
-            cudaCheck( cudaMemcpy( in_dev, host_in.data(), padded * sizeof( D2 ), cudaMemcpyHostToDevice ),
-                       "copy stencil in" );
-
-            OwnedArgVectors owned;
-            auto plan = makeLaunchPlan( k, { { "in_psi", in_dev }, { "out_psi", out_dev } }, padded, {}, owned );
+            DeviceBuffer in_dev( dev, host_in, "stencil in" ), out_dev( dev, padded * sizeof( D2 ), "stencil out" );
+            out_dev.fill( 0x5A );
             const int domain = n + 2 * ch;
             const int grid = ( domain * domain + 255 ) / 256;
-            launch( ck.module, ck.entry.c_str(), grid, plan.pointers() );
-            cudaCheck( cudaDeviceSynchronize(), "sync stencil" );
-
-            std::vector<D2> host_out( padded );
-            cudaCheck( cudaMemcpy( host_out.data(), out_dev, padded * sizeof( D2 ), cudaMemcpyDeviceToHost ),
-                       "pull stencil out" );
+            runKernel( dev, k, cfg.kernel_name, { { "in_psi", in_dev.ptr() }, { "out_psi", out_dev.ptr() } }, padded, {}, grid );
+            const std::vector<D2> host_out = out_dev.download<D2>( padded );
 
             int mismatches = 0;
             double worst = 0.0;
@@ -1161,10 +1152,6 @@ void roundTripStencils( const Device& dev ) {
                    ( std::string( "stencil " ) + c.name + " stage " + std::to_string( stage ) +
                      " matches the analytic derivative (interior borders + halo)" ).c_str() );
 
-            cudaFree( in_dev );
-            cudaFree( out_dev );
         }
     }
 }
-
-#endif

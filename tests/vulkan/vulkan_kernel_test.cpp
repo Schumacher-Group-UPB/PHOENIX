@@ -233,6 +233,100 @@ out : float32 & matrix
         check( max_err < 1e-4, "pointer-array kernel: device addresses reach the shader through push constants" );
     }
 
+    {
+        const char* source = R"DSL(
+-- Input --
+x : float64 & matrix
+y : float64 & matrix
+-- Output --
+o_sin : float64 & matrix
+o_cos : float64 & matrix
+o_tan : float64 & matrix
+o_exp : float64 & matrix
+o_log : float64 & matrix
+o_cosh : float64 & matrix
+o_pow : float64 & matrix
+o_atan2 : float64 & matrix
+o_sinbig : float64 & matrix
+-- Kernel --
+    o_sin[i] = sin(x[i]);
+    o_cos[i] = cos(x[i]);
+    o_tan[i] = tan(x[i]);
+    o_exp[i] = exp(x[i] * 0.5);
+    o_log[i] = log(abs(x[i]) + 0.0009765625);
+    o_cosh[i] = cosh(x[i] * 0.25);
+    o_pow[i] = pow(abs(x[i]) + 0.125, 1.75);
+    o_atan2[i] = atan2(x[i], y[i]);
+    o_sinbig[i] = sin(x[i] * 2500.0);
+)DSL";
+
+        PHOENIX::DSL::EmitConfig cfg;
+        cfg.kernel_name = "vk_fp64_math";
+        cfg.target = PHOENIX::DSL::DslTarget::Vulkan;
+        cfg.ceiling = PHOENIX::DSL::PrecisionCeiling::FP64;
+        cfg.geometry = { n, 1, 0, 0, n };
+        cfg.block_size = 256;
+
+        const PHOENIX::DSL::DslKernel meta = PHOENIX::DSL::emitKernel( source, "vk_fp64_math", cfg );
+        std::unique_ptr<PHOENIX::KernelProgram> program = PHOENIX::compileVulkanKernel( context, meta, tool );
+        check( program != nullptr, "fp64 math kernel: compiles to SPIR-V and builds a pipeline" );
+
+        const auto pack = [n]( const std::vector<double>& v ) {
+            std::vector<float> raw( 2 * std::size_t( n ) );
+            std::memcpy( raw.data(), v.data(), v.size() * sizeof( double ) );
+            return raw;
+        };
+        std::vector<double> hx( n ), hy( n );
+        for ( int i = 0; i < n; i++ ) {
+            hx[i] = -40.0 + 80.0 * double( i ) / double( n ) + 0.0123;
+            hy[i] = 7.0 * std::sin( 0.37 * double( i ) ) + 0.01;
+        }
+        DeviceVector dx( context, pack( hx ), "vk_fp64_x" );
+        DeviceVector dy( context, pack( hy ), "vk_fp64_y" );
+        const char* names[] = { "o_sin", "o_cos", "o_tan", "o_exp", "o_log", "o_cosh", "o_pow", "o_atan2", "o_sinbig" };
+        std::vector<std::unique_ptr<DeviceVector>> outs;
+        std::map<std::string, PHOENIX::DSL::SlangBuffer> matrices;
+        const auto binding = [n]( DeviceVector& v ) {
+            return PHOENIX::DSL::SlangBuffer{ reinterpret_cast<const void*>( v.address() ), std::size_t( n ), sizeof( double ) };
+        };
+        matrices["x"] = binding( dx );
+        matrices["y"] = binding( dy );
+        for ( const char* name : names ) {
+            outs.push_back( std::make_unique<DeviceVector>( context, std::vector<float>( 2 * std::size_t( n ), 0.0f ), name ) );
+            matrices[name] = binding( *outs.back() );
+        }
+        PHOENIX::DSL::KernelArgList args = makeArgs( meta, matrices, {} );
+        program->launch( PHOENIX::defaultLaunchShape( 256, n ), args, nullptr );
+
+        const auto fetch = [&]( std::size_t k ) {
+            const std::vector<float> raw = outs[k]->read();
+            std::vector<double> v( n );
+            std::memcpy( v.data(), raw.data(), v.size() * sizeof( double ) );
+            return v;
+        };
+        const auto worst = [&]( std::size_t k, bool relative, const auto& reference ) {
+            const std::vector<double> got = fetch( k );
+            double e = 0.0;
+            for ( int i = 0; i < n; i++ ) {
+                const double want = reference( hx[i], hy[i] );
+                const double d = std::abs( got[i] - want );
+                e = std::max( e, relative ? d / std::max( std::abs( want ), 1e-300 ) : d );
+                if ( !std::isfinite( got[i] ) ) return 1e300;
+            }
+            std::cout << "  " << names[k] << " worst " << ( relative ? "relative" : "absolute" ) << " error: " << e << std::endl;
+            return e;
+        };
+        check( worst( 0, false, []( double x, double ) { return std::sin( x ); } ) < 5e-16, "fp64 sin (|x| <= 41)" );
+        check( worst( 1, false, []( double x, double ) { return std::cos( x ); } ) < 5e-16, "fp64 cos (|x| <= 41)" );
+        check( worst( 2, true, []( double x, double ) { return std::tan( x ); } ) < 2e-15, "fp64 tan" );
+        check( worst( 3, true, []( double x, double ) { return std::exp( x * 0.5 ); } ) < 3e-15, "fp64 exp" );
+        check( worst( 4, false, []( double x, double ) { return std::log( std::abs( x ) + 0.0009765625 ); } ) < 2e-15, "fp64 log" );
+        check( worst( 5, true, []( double x, double ) { return std::cosh( x * 0.25 ); } ) < 3e-15, "fp64 cosh" );
+        check( worst( 6, true, []( double x, double ) { return std::pow( std::abs( x ) + 0.125, 1.75 ); } ) < 6e-15, "fp64 pow" );
+        check( worst( 7, false, []( double x, double y ) { return std::atan2( x, y ); } ) < 2e-15, "fp64 atan2 (all quadrants)" );
+        check( worst( 8, false, []( double x, double ) { return std::sin( x * 2500.0 ); } ) < 5e-16, "fp64 sin (|x| up to 1e5)" );
+    }
+
     std::cout << ( failures == 0 ? "ALL CHECKS PASSED" : "FAILURES: " + std::to_string( failures ) ) << std::endl;
     return failures == 0 ? 0 : 1;
 }

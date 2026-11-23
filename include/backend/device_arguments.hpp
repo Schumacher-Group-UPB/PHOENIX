@@ -159,6 +159,17 @@ class DeviceArguments {
     }
 
     /**
+     * @brief Device address of a type's vector, or 0 when it is not allocated.
+     * @param[in] type [DSL::VectorType] Vector type to query.
+     * @return [DeviceAddress] Device address a kernel argument list carries; valid on every backend, unlike devicePtr().
+     * @note Call syncToDevice() before launching.
+     */
+    DeviceAddress deviceAddress( DSL::VectorType type ) const {
+        const Store& store = storeFor( type );
+        return store.buffer ? store.buffer->deviceAddress() : 0;
+    }
+
+    /**
      * @brief Number of slots of a type.
      * @param[in] type [DSL::VectorType] Vector type to query.
      * @return [std::size_t] Slot count.

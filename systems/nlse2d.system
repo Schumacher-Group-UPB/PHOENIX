@@ -66,7 +66,7 @@ initial_state : complex64 | complex32 = 0.0 & input & envelope
     var linear = (k_x * k_x + k_y * k_y) / (2.0 * m);
 
     var phase = cdiv_scalar(cmul_scalar(cmul_scalar(minus_i, linear), dt), 2.0);
-    out(psi)[i] = cmul(cdiv_scalar(in(psi)[i], float(N2)), cexp(phase));
+    out(psi)[i] = cmul(cdiv_scalar(in(psi)[i], N2), cexp(phase));
 
 -- Kernel SSFM Nonlinear --
 auto

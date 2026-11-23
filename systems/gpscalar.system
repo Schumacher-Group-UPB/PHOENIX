@@ -143,7 +143,7 @@ PHOENIX_USE_STOCHASTIC : stochastic_amplitude > 0.0
     var linear = h_bar_s / 2.0 / m_eff * (k_x * k_x + k_y * k_y);
 
     var phase = cdiv_scalar(cmul_scalar(cmul_scalar(minus_i, linear), dt), 2.0);
-    out(psi)[i] = cmul(cdiv_scalar(in(psi)[i], float(N2)), cexp(phase));
+    out(psi)[i] = cmul(cdiv_scalar(in(psi)[i], N2), cexp(phase));
 
 -- Kernel SSFM Nonlinear --
     // The nonlinear step is the space-diagonal part of the RHS: an exponential

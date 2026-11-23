@@ -240,7 +240,7 @@ void emitOutputSelection( const SystemParameters& sys, std::ostringstream& ss ) 
  * @param[in,out] ss [std::ostringstream&] Runstring under construction.
  */
 void emitInputs( const SystemParameters& sys, std::ostringstream& ss ) {
-    if ( sys.p.boundary_x.kind == sys.p.boundary_y.kind && sys.p.boundary_x.absorber == sys.p.boundary_y.absorber ) {
+    if ( sys.p.boundary_x == sys.p.boundary_y ) {
         ss << "--boundary " << formatBoundarySpec( sys.p.boundary_x ) << "\n";
     } else {
         ss << "--boundary " << formatBoundarySpec( sys.p.boundary_x ) << " "
@@ -432,7 +432,9 @@ int runstringRoundtripTest( const SystemParameters& system ) {
     argv.reserve( tokens.size() );
     for ( auto& t : tokens ) argv.push_back( t.data() );
 
+    const std::uint64_t warnings_before = PHOENIX::print::warningCount();
     SystemParameters reparsed( (int)argv.size(), argv.data() );
+    const std::uint64_t reparse_warnings = PHOENIX::print::warningCount() - warnings_before;
     const std::string b = reparsed.toRunstring();
 
     PHOENIX::print::info( "--------------------------- Runstring Round Trip (B) -----------------------------", PHOENIX::print::Style::Bold );
@@ -456,6 +458,11 @@ int runstringRoundtripTest( const SystemParameters& system ) {
             diffs.push_back( "line " + std::to_string( i + 1 ) + ":  A: '" + x + "'  B: '" + y + "'" );
     }
 
+    if ( reparse_warnings > 0 ) {
+        PHOENIX::print::error( "Runstring round trip FAIL: re-parsing the emitted runstring raised "
+                               + std::to_string( reparse_warnings ) + " warning(s)", PHOENIX::print::Style::ColorText );
+        return 1;
+    }
     if ( diffs.empty() ) {
         PHOENIX::print::success( "Runstring round trip PASS (" + std::to_string( la.size() ) + " lines, A == B)", PHOENIX::print::Style::ColorText );
         return 0;

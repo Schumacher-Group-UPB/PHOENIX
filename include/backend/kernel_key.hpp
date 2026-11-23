@@ -46,6 +46,7 @@ enum class KernelFamily {
     FusedRK,        ///< whole fixed-step stage sequence in one tiled kernel
     Gather,         ///< full grid -> compact region/point/line gather
     EnvelopeFill,   ///< device-side envelope fill: matrix = phx_env_<slot>(...)
+    SpectralExtend, ///< SSFM: compact field -> reflected spectral domain, odd or even per axis
 };
 
 /**
@@ -120,6 +121,15 @@ const char* kernelFamilyName( KernelFamily family );
  * @return [std::string] The value in `%.17g` form.
  */
 std::string kernelLiteral( double value );
+
+/**
+ * @brief Slang fp64 literal for a baked scalar.
+ * Slang's double suffix `lf` is only valid on a floating literal, so an integer-valued
+ * `%.17g` result (`0`, `5`) gets a `.0` before the suffix.
+ * @param[in] value [double] The value to format.
+ * @return [std::string] `%.17g` form that always contains a decimal point or exponent, followed by `lf`.
+ */
+std::string kernelWideLiteral( double value );
 
 /**
  * @brief "1" or "0", the form the emitted `#define`s expect.

@@ -31,6 +31,8 @@ add_executable(PHOENIX_dsl_parser_test
     "${PROJECT_SOURCE_DIR}/tests/dsl/parser/parser_roundtrip_tests.cpp"
     "${PROJECT_SOURCE_DIR}/tests/dsl/parser/parser_halo_tests.cpp"
     "${PROJECT_SOURCE_DIR}/tests/dsl/parser/parser_fused_tests.cpp"
+    "${PROJECT_SOURCE_DIR}/tests/dsl/parser/parser_prelude_tests.cpp"
+    "${PROJECT_SOURCE_DIR}/tests/dsl/parser/test_device.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/definition/system_parser.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/definition/system_parser_declarations.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/definition/system_parser_validate.cpp"
@@ -39,6 +41,7 @@ add_executable(PHOENIX_dsl_parser_test
     "${PROJECT_SOURCE_DIR}/source/system/definition/parser_attributes.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/definition/builtin_scalars.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/definition/kernel_binding.cpp"
+    "${PROJECT_SOURCE_DIR}/source/backend/kernel_key.cpp"
     "${PROJECT_SOURCE_DIR}/source/misc/print.cpp"
     "${PROJECT_SOURCE_DIR}/source/misc/print_progress.cpp"
     "${PROJECT_SOURCE_DIR}/source/misc/print_text.cpp"
@@ -82,6 +85,28 @@ if(PHOENIX_BACKEND_CUDA)
         CUDA::cuda_driver
         CUDA::nvrtc
     )
+endif()
+
+if(PHOENIX_BACKEND_VULKAN)
+    target_sources(PHOENIX_dsl_parser_test PRIVATE
+        "${PROJECT_SOURCE_DIR}/source/backend/vulkan/vk_context.cpp"
+        "${PROJECT_SOURCE_DIR}/source/backend/vulkan/vk_vma_impl.cpp"
+        "${PROJECT_SOURCE_DIR}/source/backend/vulkan/vk_allocation_registry.cpp"
+        "${PROJECT_SOURCE_DIR}/source/backend/vulkan/buffer_vulkan.cpp"
+        "${PROJECT_SOURCE_DIR}/source/backend/vulkan/vk_kernel_layout.cpp"
+        "${PROJECT_SOURCE_DIR}/source/backend/vulkan/vk_kernel_program.cpp"
+        "${PROJECT_SOURCE_DIR}/source/backend/buffer.cpp"
+        "${PROJECT_SOURCE_DIR}/source/misc/commandline_io.cpp"
+    )
+    target_link_libraries(PHOENIX_dsl_parser_test PRIVATE
+        PHOENIX::vulkan_deps
+        nlohmann_json::nlohmann_json
+    )
+    add_prettycmd_definitions(PHOENIX_dsl_parser_test)
+    add_dependencies(PHOENIX_dsl_parser_test slangc)
+    if(MSVC)
+        target_compile_options(PHOENIX_dsl_parser_test PRIVATE /EHsc /Zc:preprocessor)
+    endif()
 endif()
 
 add_dependencies(PHOENIX_dsl_parser_test PHOENIX_dsl_parser_ref_emit)

@@ -74,7 +74,7 @@ undeclared slot name is an error.
 | --- | --- |
 | `--N <Nx> <Ny>` | Grid **points** per axis (default `400 400`). Points span `-L/2 .. +L/2` inclusively, so `dx = L/(N-1)`. |
 | `--L <Lx> <Ly>` | System size in the system's length unit (default `100 100` µm). |
-| `--boundary <spec> [<spec>]` | `zero` (reflecting wall, default), `periodic`, or `absorber <c>` with `0 <= c <= 1`. One spec applies to both axes, two specs apply x then y. |
+| `--boundary <spec> [<spec>]` | `zero` (reflecting wall, default), `periodic`, `absorber <c>` with `0 <= c <= 1`, `dirichlet <v>` (wall held at the constant `v`) or `neumann [<g>]` (outward normal derivative `g`, default 0: a zero-flux wall). One spec applies to both axes, two specs apply x then y. `dirichlet` and `neumann` refresh the halo every step (batched steps included) and run fused when both axes are walls on one subgrid; next to a `periodic` or `absorber` axis fused falls back to sequential. SSFM supports `periodic`, `zero` (`dirichlet 0`) and `neumann 0` per axis and rejects the rest. |
 
 ## Time
 

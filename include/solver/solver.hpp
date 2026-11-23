@@ -185,8 +185,12 @@ class Solver : public PHOENIX::Bench::Sink {
      * @brief Batch length for the next iterate: min(kMaxBatchSteps, steps to the nearest boundary), or 1.
      * Boundaries are t_max, the FFT-filter cadence, the caller's output boundary and the next
      * timeline event. Batching is also refused for adaptive stepping, imaginary time, stochastic
-     * noise, an active benchmark, a dt schedule, multiple subgrids, periodic or absorbing
-     * boundaries, a kernel body referencing `t`, and an inline envelope.
+     * noise, an active benchmark, a dt schedule, multiple subgrids, a kernel body referencing `t`,
+     * and an inline envelope. A periodic boundary also refuses it, but only for a scheme that carries
+     * halo rings (`halo_size_ > 0`): the wrap is realised by the halo exchange, which runs once per
+     * plan. An absorber, Dirichlet or Neumann wall batches: Dispatcher::solverSequence() records the
+     * ghost refill at the head of every folded step, so a batched run is bit-identical to an
+     * unbatched one. A halo-free scheme such as SSFM realises its walls inside the FFT step.
      *
      * Every refusal names its reason, but the warning is only emitted for an explicit
      * `--solver batch N` and only once, so a forced fixed step stays silent. A boundary closer than

@@ -117,6 +117,32 @@ The prelude is *baked into* the emitted source rather than `#include`d, so a
 kernel text is self-contained: the disk cache keys on the emitted source alone and
 needs no include path to reproduce it.
 
+Two precision rules the emitters follow. A baked fp64 scalar is written with Slang's
+`lf` suffix, which is only valid on a floating literal, so `kernelWideLiteral()`
+guarantees a decimal point (`5` becomes `5.0lf`; a bare `5lf` is an
+"invalid suffix 'lf' on integer literal" error). And GLSL.std.450 defines `Sin`, `Cos`, `Tan`, `Exp`, `Log`, `Pow`, `Cosh`, `Atan2` and the
+other transcendental instructions for 16/32-bit floats only, yet Slang lowers a double
+argument to them on the SPIR-V target: the driver then returns undefined values (garbage
+phases, NaN in fp64 SSFM) or crashes creating the pipeline. The top of `complex.slang`
+therefore carries portable `phx_sin`, `phx_cos`, `phx_tan`, `phx_exp`, `phx_log`, `phx_pow`,
+`phx_cosh` and `phx_atan2` overloads. The double ones branch with `__target_switch`: on
+SPIR-V they run software implementations (Cody-Waite reduction with a four-part pi/2 built
+from explicit `fma` steps, so the driver cannot fold the parts back into one rounded
+constant; Taylor and atanh/atan series; `exp`/`log` split through the exponent bits), and
+every other target keeps the native call. The float overloads call the native function.
+`emitSkeleton()` appends `#define sin phx_sin` and the matching lines after the prelude for
+the Vulkan target only, so kernel bodies, envelope functions and user `.system`
+expressions reach the portable versions without being rewritten; the prelude's own double
+code (`cexp`, `carg`, the Philox Gaussian) calls the `phx_` names directly. Accuracy is a few
+1e-16 (`PHOENIX_vulkan_kernel_test` pins it); `sin`/`cos`/`tan` need `|x| < 1.6e6`, `exp`
+saturates outside [-745, 709.78], and `pow` is `exp(y log|x|)`, so it needs an integer
+exponent for a negative base. Constants follow the working precision through `phx_pi<T>()`
+(used by `ssfm_kx`/`ssfm_ky` and the Philox Gaussian): a bare decimal literal is an fp32 literal in
+Slang, and `IFloat` converts only from `float`, so `T(3.14159...lf)` would round through fp32 too;
+`phx_pi` is the exact sum of three float terms instead. Prelude code never spells a transcendental
+constant as a bare literal. The generated prelude header cuts each prelude file into
+8000-character raw literals because MSVC limits one string literal to 16380 bytes.
+
 ## The emitters
 
 Four generators build a `DslSource` for `emitKernel` to finish; none of them

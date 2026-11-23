@@ -375,6 +375,58 @@ std::string regionGuard( int lo, int tw, int th, const char* r0, const char* c0 
     return g;
 }
 
+/**
+ * @brief Slang that rewrites the ghost cells of every stage input at the domain edge from its interior.
+ * Mirrors the halo_sync wall rules cell for cell: an x ghost (corners included) is written from the nearest
+ * interior row and its own axis' rule, a y ghost from its column; only interior cells are read, so the pass
+ * needs no ordering among its threads. It runs after the stage input is formed and before the stencil reads it,
+ * so the walls sit where the sequential path puts them and the wider ring the fused kernel evolves is overwritten.
+ * @param[in] opts [const FusedOptions&] Wall rules and subgrid size.
+ * @param[in] geo [const FusedGeometry&] Tile geometry; the halo is the ghost depth.
+ * @param[in] names [const std::vector<std::string>&] Active state components, whose `x_<name>` tiles are filled.
+ * @param[in] real_type [const std::string&] Slang scalar type the wall constants are spelled in.
+ * @return [std::string] The fill loop followed by a barrier.
+ */
+std::string wallFill( const FusedOptions& opts, const FusedGeometry& geo, const std::vector<std::string>& names,
+                      const std::string& real_type ) {
+    const std::string H = std::to_string( geo.halo );
+    const std::string NC = std::to_string( opts.subgrid_N_c );
+    const std::string NR = std::to_string( opts.subgrid_N_r );
+    const auto lit = [&]( double v ) { return real_type + "(" + weightLiteral( v ) + ")"; };
+    const auto assign = [&]( const FusedWall& w, const std::string& x, const std::string& src ) {
+        const std::string ref = "              var phx_ref = " + src + ";\n";
+        if ( w.rule == 4 ) return ref + "              " + x + "[phx_cell] = phx_ref + " + lit( w.slope ) + " * (2 * phx_d - 1);\n";
+        if ( w.rule == 3 ) return ref + "              " + x + "[phx_cell] = (phx_ref - phx_ref) + " + lit( w.value ) + ";\n";
+        return ref + "              " + x + "[phx_cell] = phx_ref - phx_ref;\n";
+    };
+    std::string s;
+    s += "for (int phx_cell = phx_tid; phx_cell < phx_elems; phx_cell += PHOENIX_BLOCK_SIZE)\n{\n";
+    s += "    const int phx_gr = phx_r0 + phx_cell / phx_TW;\n";
+    s += "    const int phx_gc = phx_c0 + phx_cell % phx_TW;\n";
+    s += "    if (phx_gr < phx_P_r && phx_gc < phx_P_c)\n    {\n";
+    s += "        const bool phx_xl = phx_gc < " + H + ";\n";
+    s += "        const bool phx_xr = phx_gc >= " + H + " + " + NC + ";\n";
+    s += "        const bool phx_yt = phx_gr < " + H + ";\n";
+    s += "        const bool phx_yb = phx_gr >= " + H + " + " + NR + ";\n";
+    s += "        if (phx_xl || phx_xr)\n        {\n";
+    s += "            const int phx_rt = phx_yt ? " + H + " : (phx_yb ? " + H + " + " + NR + " - 1 : phx_gr);\n";
+    s += std::string( "            const int phx_cm = " ) +
+         ( opts.wall_x.rule == 4 ? "phx_xl ? 2 * " + H + " - 1 - phx_gc : 2 * (" + H + " + " + NC + ") - 1 - phx_gc"
+                                 : "phx_xl ? " + H + " : " + H + " + " + NC + " - 1" ) + ";\n";
+    s += "            const int phx_d = phx_xl ? " + H + " - phx_gc : phx_gc - (" + H + " + " + NC + ") + 1;\n";
+    for ( const std::string& n : names )
+        s += "            {\n" + assign( opts.wall_x, "x_" + n, "x_" + n + "[(phx_rt - phx_r0) * phx_TW + (phx_cm - phx_c0)]" ) + "            }\n";
+    s += "        }\n        else if (phx_yt || phx_yb)\n        {\n";
+    s += std::string( "            const int phx_rm = " ) +
+         ( opts.wall_y.rule == 4 ? "phx_yt ? 2 * " + H + " - 1 - phx_gr : 2 * (" + H + " + " + NR + ") - 1 - phx_gr"
+                                 : "phx_yt ? " + H + " : " + H + " + " + NR + " - 1" ) + ";\n";
+    s += "            const int phx_d = phx_yt ? " + H + " - phx_gr : phx_gr - (" + H + " + " + NR + ") + 1;\n";
+    for ( const std::string& n : names )
+        s += "            {\n" + assign( opts.wall_y, "x_" + n, "x_" + n + "[(phx_rm - phx_r0) * phx_TW + (phx_gc - phx_c0)]" ) + "            }\n";
+    s += "        }\n    }\n}\nGroupMemoryBarrierWithGroupSync();\n";
+    return s;
+}
+
 }
 
 FusedSpec emitFusedSource( const FusedOptions& opts ) {
@@ -552,6 +604,9 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
             }
             body += "    }\n}\nGroupMemoryBarrierWithGroupSync();\n";
         }
+
+        if ( st >= 2 && opts.wall_x.rule >= 0 && opts.wall_y.rule >= 0 )
+            body += wallFill( opts, geo, comp_names, real_type );
 
         const std::string rewritten = rewriteStateAccessors( opts.physics.body, st, comp_names );
         body += "for (int phx_cell = phx_tid; phx_cell < phx_elems; phx_cell += PHOENIX_BLOCK_SIZE)\n{\n";

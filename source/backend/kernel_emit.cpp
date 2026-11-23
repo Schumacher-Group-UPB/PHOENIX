@@ -223,6 +223,7 @@ DSL::DslKernel KernelEmitter::emitFamily() {
         case KernelFamily::FftShift:
         case KernelFamily::BandwidthProbe:
         case KernelFamily::Gather:
+        case KernelFamily::SpectralExtend:
         case KernelFamily::RngGaussian:
         case KernelFamily::RngUniform:
         case KernelFamily::NoiseConvolve:
@@ -282,6 +283,8 @@ DSL::DslKernel KernelEmitter::emitSsfm() {
     mergeGuardDefines( cfg_.flag_defines, system_.guard_defines );
     switch ( key_.family ) {
         case KernelFamily::LinearFourier: {
+            const SpectralGrid grid = spectralGrid( system_.p.boundary_x, system_.p.boundary_y, system_.p.N_c, system_.p.N_r );
+            cfg_.geometry = { int( grid.cols ), int( grid.rows ), 0, 0, int( grid.cols ) };
             const DSL::DslSource src = documentSource( system_, System::KernelKind::SsfmLinear, "SSFM linear" );
             runtime_.bakeScalars( src, cfg_ );
             return DSL::emitKernel( src, cfg_ );
@@ -344,6 +347,17 @@ DSL::DslKernel KernelEmitter::emitFused() {
     fo.tile_c = key_.fused_tile_c;
     fo.tile_r = key_.fused_tile_r;
     fo.complex_dt = key_.complex_dt;
+    if ( BoundarySpec::fusedValueWalls( system_.p.boundary_x, system_.p.boundary_y ) ) {
+        const auto wall = [&]( const BoundarySpec& b, double spacing ) {
+            DSL::FusedWall w;
+            w.rule = b.fusedWallRule();
+            w.value = b.isDirichlet() ? (double)b.value : 0.0;
+            w.slope = b.isNeumann() ? (double)b.value * spacing : 0.0;
+            return w;
+        };
+        fo.wall_x = wall( system_.p.boundary_x, (double)system_.p.dx );
+        fo.wall_y = wall( system_.p.boundary_y, (double)system_.p.dy );
+    }
     fo.ceiling = runtime_.ceiling();
     fo.max_shared_bytes = runtime_.dispatcher_.fusedSharedMemoryBudget();
     for ( int mi : doc.stateMatrices() ) {
@@ -372,10 +386,6 @@ DSL::DslKernel KernelEmitter::emitFused() {
 }
 
 void KernelEmitter::bakeBoundary() {
-    const auto pct = []( Type::real c ) {
-        const long v = std::lround( (double)c * 1000.0 );
-        return std::to_string( v < 0 ? 0 : ( v > 1000 ? 1000 : v ) );
-    };
     const bool dbl = ( runtime_.ceiling() == DSL::PrecisionCeiling::FP64 );
     const auto lit = [&]( Type::real c ) {
         std::ostringstream os;
@@ -384,12 +394,29 @@ void KernelEmitter::bakeBoundary() {
     };
     cfg_.flag_defines = { { "PHOENIX_PERIODIC_X", kernelFlagText( system_.p.periodic_boundary_x ) },
                           { "PHOENIX_PERIODIC_Y", kernelFlagText( system_.p.periodic_boundary_y ) } };
-    cfg_.flag_defines["PHOENIX_ABSORBER_X_PCT"] = pct( system_.p.boundary_x.absorber );
-    cfg_.flag_defines["PHOENIX_ABSORBER_Y_PCT"] = pct( system_.p.boundary_y.absorber );
     cfg_.flag_defines["PHOENIX_ABSORBER_X"] = lit( system_.p.boundary_x.absorber );
     cfg_.flag_defines["PHOENIX_ABSORBER_Y"] = lit( system_.p.boundary_y.absorber );
     cfg_.flag_defines["PHOENIX_ONE_X"] = dbl ? "1.0" : "1.0f";
     cfg_.flag_defines["PHOENIX_ONE_Y"] = dbl ? "1.0" : "1.0f";
+
+    const auto exact = [&]( double v ) {
+        if ( dbl ) return kernelWideLiteral( v );
+        std::string t = kernelLiteral( (double)(float)v );
+        if ( t.find_first_of( ".en" ) == std::string::npos ) t += ".0";
+        return t + "f";
+    };
+    const auto wallRule = [&]( const BoundarySpec& b ) {
+        if ( b.isPeriodic() ) return 0;
+        if ( b.isAbsorber() ) return std::lround( (double)b.absorber * 1000.0 ) > 0 ? 2 : 0;
+        return b.isDirichlet() ? 3 : ( b.isNeumann() ? 4 : 0 );
+    };
+    const auto bakeWall = [&]( const std::string& axis, const BoundarySpec& b, double spacing ) {
+        cfg_.flag_defines["PHOENIX_WALL_" + axis] = std::to_string( wallRule( b ) );
+        cfg_.flag_defines["PHOENIX_WALL_" + axis + "_VALUE"] = exact( b.isDirichlet() ? (double)b.value : 0.0 );
+        cfg_.flag_defines["PHOENIX_WALL_" + axis + "_SLOPE"] = exact( b.isNeumann() ? (double)b.value * spacing : 0.0 );
+    };
+    bakeWall( "X", system_.p.boundary_x, (double)system_.p.dx );
+    bakeWall( "Y", system_.p.boundary_y, (double)system_.p.dy );
 }
 
 DSL::DslKernel KernelEmitter::emitHalo() {
@@ -468,6 +495,18 @@ DSL::DslKernel KernelEmitter::emitUtility() {
         case KernelFamily::BandwidthProbe:
             setLinearGeometry();
             return DSL::emitKernel( kDslSource_bandwidth_probe, cfg_.kernel_name, cfg_ );
+        case KernelFamily::SpectralExtend: {
+            const SpectralGrid grid = spectralGrid( system_.p.boundary_x, system_.p.boundary_y, system_.p.N_c, system_.p.N_r );
+            cfg_.kind = DSL::SkeletonKind::Linear;
+            cfg_.block_size = 256;
+            setLinearGeometry();
+            cfg_.bake_set["ext_c"]  = std::to_string( grid.cols );
+            cfg_.bake_set["n_c"]    = std::to_string( grid.n_c );
+            cfg_.bake_set["n_r"]    = std::to_string( grid.n_r );
+            cfg_.bake_set["mode_x"] = std::to_string( int( grid.x ) );
+            cfg_.bake_set["mode_y"] = std::to_string( int( grid.y ) );
+            return DSL::emitKernel( kDslSource_spectral_extend, cfg_.kernel_name, cfg_ );
+        }
         case KernelFamily::Gather:
             cfg_.kind = DSL::SkeletonKind::Linear;
             cfg_.block_size = 256;
@@ -583,6 +622,9 @@ std::string KernelRuntime::emitContextFingerprint( const Key& ) const {
     fp += kernelFlagText( p.periodic_boundary_x );
     fp += kernelFlagText( p.periodic_boundary_y );
     fp += "|ab" + std::to_string( (double)p.boundary_x.absorber ) + ',' + std::to_string( (double)p.boundary_y.absorber );
+    fp += "|bc" + std::to_string( int( p.boundary_x.kind ) ) + ',' + std::to_string( int( p.boundary_y.kind ) ) + ','
+                + kernelLiteral( (double)p.boundary_x.value ) + ',' + kernelLiteral( (double)p.boundary_y.value ) + ','
+                + kernelLiteral( (double)p.dx ) + ',' + kernelLiteral( (double)p.dy );
     fp += "|hm" + std::to_string( solverHaloMapSize( solver_ ) );
     fp += "|env" + envSpecSignature( System::inlineEnvelopeSpecs( system, &solverForcedCachedLayers( solver_ ) ) );
     return fp;

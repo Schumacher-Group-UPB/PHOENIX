@@ -255,7 +255,7 @@ PHOENIX_USE_STOCHASTIC : stochastic_amplitude > 0.0
     var kinetic = h_bar_s / 2.0 / m_eff * k2;
     var cross = cmake(-(k_x * k_x - k_y * k_y), 2.0 * k_x * k_y);
 
-    var e_kin = cdiv_scalar(cexp(cdiv_scalar(cmul_scalar(cmul_scalar(minus_i, kinetic), dt), 2.0)), float(N2));
+    var e_kin = cdiv_scalar(cexp(cdiv_scalar(cmul_scalar(cmul_scalar(minus_i, kinetic), dt), 2.0)), N2);
     var theta = 0.5 * dt * delta_LT * one_over_h_bar_s;
     var angle = theta * k2;
     var inv_k2 = k2 > 0.0 ? 1.0 / k2 : 0.0;

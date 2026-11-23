@@ -247,6 +247,17 @@ set when the bound buffer changes, which would invalidate every recorded command
 that uses it, so a recorded transform owns a plan bound to one buffer for good. Both use the forward convention
 `exp(-i…)`, which is why no conjugation is needed to keep them interchangeable.
 
+The interface has no DST or DCT entry. cuFFT has none, and VkFFT's `performDST` /
+`performDCT` run on a real buffer with one transform kind on every axis, so they
+cannot take the complex field or a grid that is periodic in one axis and walled in the
+other. A zero or zero-flux wall is therefore realised **above** the FFT: the SSFM
+reflects the field into a periodic box of length `2 (n + 1)` (odd) or `2 n` (even)
+with a DSL kernel, runs the ordinary complex `transform_2d` on that shape, and
+restricts the result with a second kernel, so CUDA and Vulkan execute the same code
+and agree to rounding (see [Walls in SSFM](/architecture/integrators.md#walls-in-ssfm)).
+A transform of the extended shape is just another cached plan; on Vulkan the two
+spectral buffers each get their own recorded plan.
+
 `Compute::Device::RNG` exists in two flavours. `RngPhilox`
 (`include/backend/rng_philox.hpp`) is expressed entirely in DSL kernels and is
 available on every backend; a `(seed, step)` pair fully determines the stream, so

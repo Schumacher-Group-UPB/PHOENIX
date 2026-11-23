@@ -210,7 +210,10 @@ text and relaunches, and `launch_directive` rows are hidden entirely.
 Because a relaunch serializes the configuration with
 `SystemParameters::toRunstring()` and re-parses it, the registry's `default_fn`
 for a composite flag (`--time`, `--solver`, `--fft`) is what keeps the emitted
-text a faithful description of what ran.
+text a faithful description of what ran. `--test-runstring-roundtrip` checks this: it
+serialises, re-parses, serialises again, and fails on a differing line or on any
+warning the re-parse raised (`print::warningCount()`), so a clause parser that does
+not skip the block-separator tokens of an emitted runstring is caught.
 
 # Why
 

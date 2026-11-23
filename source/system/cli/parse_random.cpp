@@ -10,12 +10,16 @@
 #include "backend/backend.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
+#include "system/cli_clause_helpers.hpp"
+
+using PHOENIX::cli::isBlockSeparator;
 
 void PHOENIX::SystemParameters::parseInitRandomClause( int argc, char** argv ) {
     int index = 0;
     if ( ( index = PHOENIX::CLIO::findInArgvLast( { "initRandom", "iR" }, argc, argv, "--" ) ) != -1 ) {
         randomly_initialize_system = true;
         ++index;
+        while ( index < argc && isBlockSeparator( argv[index] ) ) ++index;
         if ( index < argc && std::string( argv[index] )[0] != '-' ) {
             random_system_amplitude = PHOENIX::CLIO::getNextInput( argv, argc, "random_system_amplitude", index );
         } else {
@@ -33,8 +37,9 @@ void PHOENIX::SystemParameters::parseInitRandomClause( int argc, char** argv ) {
             return true;
         };
         while ( index < argc ) {
-            const std::string tok = argv[index] ? argv[index] : "";
-            if ( tok.empty() || tok[0] == '-' ) break;
+            if ( isBlockSeparator( argv[index] ) ) { ++index; continue; }
+            const std::string tok = argv[index];
+            if ( tok[0] == '-' ) break;
             if ( tok == "random" ) {
                 ++index;
                 continue;
@@ -78,6 +83,7 @@ void PHOENIX::SystemParameters::parseNoiseClause( int argc, char** argv ) {
     int index = 0;
     if ( ( index = PHOENIX::CLIO::findInArgvLast( "--noise", argc, argv ) ) != -1 ) {
         ++index;
+        while ( index < argc && isBlockSeparator( argv[index] ) ) ++index;
         if ( index < argc && argv[index] && argv[index][0] != '-' ) {
             const std::string t = argv[index++];
             if ( t == "gauss" || t == "random" || t == "perlin" )
@@ -87,7 +93,8 @@ void PHOENIX::SystemParameters::parseNoiseClause( int argc, char** argv ) {
         } else {
             PHOENIX::print::warn( "--noise needs a type (gauss|random|perlin); ignored." );
         }
-        while ( index < argc && argv[index] && argv[index][0] != '-' ) {
+        while ( index < argc && argv[index] && ( isBlockSeparator( argv[index] ) || argv[index][0] != '-' ) ) {
+            if ( isBlockSeparator( argv[index] ) ) { ++index; continue; }
             const std::string kw = argv[index];
             if ( kw == "corr" ) {
                 if ( index + 1 < argc && argv[index + 1] && argv[index + 1][0] != '-' ) {

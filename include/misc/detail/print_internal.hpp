@@ -57,6 +57,7 @@ struct Controller {
 
     int    quiet_depth = 0;           ///< active QuietScope nesting
     size_t quiet_suppressed = 0;      ///< Debug/Trace lines dropped while quiet
+    std::uint64_t warning_count = 0;  ///< Warning-level lines submitted, whether or not the verbosity filter showed them
 
     int  lines_drawn = 0; ///< Height of the status block currently on screen, 0 when none.
     int  last_decile = -1; ///< Last progress decile emitted, -1 before the first record.

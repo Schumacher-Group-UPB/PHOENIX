@@ -119,6 +119,17 @@ const char* kFusedPrologue = R"SLANG(
     const int stage_stride = phx_row * phx_P_r;
 )SLANG"; ///< The prologue for fused stencil kernels, where a block covers one tile. The generated body loops over the tile and derives both the tile-local index `phx_li` and the global padded index `i` per cell: the aux envelope matrices are indexed by the global index and the groupshared state tiles by `phx_li`. `row_stride` and `stage_stride` keep the global values the aux matrices were laid out with, and no `i` is declared or thread early-returned here.
 
+const char* const kVulkanMathRemap = R"SLANG(
+#define sin phx_sin
+#define cos phx_cos
+#define tan phx_tan
+#define exp phx_exp
+#define log phx_log
+#define pow phx_pow
+#define cosh phx_cosh
+#define atan2 phx_atan2
+)SLANG"; ///< Routes the elementary functions of every kernel body, envelope function and user expression to the prelude's phx_* overloads on the SPIR-V target, where a double argument to the native GLSL.std.450 instruction is undefined. Float arguments resolve to the native call inside the overload, so fp32 results are unchanged.
+
 /**
  * @brief Selects the prologue for @p kind and @p elements_per_thread.
  * @param[in] kind [SkeletonKind] Addressing prologue shape.
@@ -151,6 +162,8 @@ SkeletonOutput emitSkeleton( SkeletonBackend backend, const std::string& kernel_
     src += "\n";
     src += kDslPrelude_spectral;
     src += "\n";
+    if ( cfg.target == DslTarget::Vulkan )
+        src += kVulkanMathRemap;
 
     out.defines["PHOENIX_GEOM_N_C"] = std::to_string( cfg.geometry.N_c );
     out.defines["PHOENIX_GEOM_N_R"] = std::to_string( cfg.geometry.N_r );
