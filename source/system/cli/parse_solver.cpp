@@ -7,6 +7,8 @@
 #include <string>
 #include "system/system_parameters.hpp"
 #include "dsl/stencil_emitter.hpp"
+#include "solver/iterator_info.hpp"
+#include "misc/string_util.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
 
@@ -22,6 +24,24 @@ namespace {
 bool isValueToken( const char* t ) {
     const std::string s( t ? t : "" );
     return !s.empty() && s[0] != '-' && s.find_first_not_of( " \t" ) != std::string::npos;
+}
+
+/**
+ * @brief Resolves a scheme name to its registered spelling, ignoring case.
+ * @param[in] name [const std::string&] Scheme name as typed, e.g. `rk4`.
+ * @return [std::string] The registered key, e.g. `RK4`.
+ * @throws std::runtime_error Listing the registered schemes when @p name matches none of them.
+ */
+std::string canonicalSchemeName( const std::string& name ) {
+    const auto& schemes = IteratorInfoRegistry::registry();
+    const std::string wanted = Str::toLower( name );
+    std::string available;
+    for ( const auto& [key, info] : schemes ) {
+        if ( Str::toLower( key ) == wanted ) return key;
+        available += ( available.empty() ? "" : ", " ) + key;
+    }
+    if ( schemes.empty() ) return name;
+    throw std::runtime_error( "Unknown solver '" + name + "'. Available schemes: " + available + "." );
 }
 
 /**
@@ -65,8 +85,9 @@ public:
     /**
      * @brief Parses the clause that starts at `--solver`.
      * Resets the execution mode and the adaptive flag first, so a later `--solver` replaces an
-     * earlier choice instead of merging with it.
+     * earlier choice instead of merging with it. The scheme name is matched case-insensitively.
      * @param[in] solver_idx [int] Index of the `--solver` token.
+     * @throws std::runtime_error When the scheme name is not registered.
      */
     void parse( int solver_idx ) {
         sys.execution_mode          = ExecutionMode::Fused;
@@ -74,7 +95,7 @@ public:
         sys.use_adaptive_timestep   = false;
 
         if ( solver_idx + 1 < argc && isValueToken( argv[solver_idx + 1] ) )
-            sys.iterator = argv[solver_idx + 1];
+            sys.iterator = canonicalSchemeName( argv[solver_idx + 1] );
         else
             PHOENIX::print::warn( "--solver given without a scheme; keeping '" + sys.iterator + "'." );
 

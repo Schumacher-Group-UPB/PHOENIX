@@ -12,6 +12,10 @@ void PHOENIX::Solver::finalize() {
     bench_plan_labels_.clear();
     bench_extra_labels_.clear();
     PHOENIX::print::trace( "Solver::finalize begin" );
+    if ( dt_before_nonlinear_ )
+        PHOENIX::print::info( "Default dt lowered from " + CLIO::to_str( *dt_before_nonlinear_ ) + " to "
+                              + CLIO::to_str( system.base_dt ) + " during the run: the nonlinear term reached omega = "
+                              + CLIO::to_str( nonlinear_omega_ ) + " (stability_omega)." );
     PHOENIX::print::info( "Outputting asynchronously... " );
     filehandler.waitForCompletion();
     if ( system.finalOutputEnabled() )

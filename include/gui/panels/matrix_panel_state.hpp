@@ -55,7 +55,7 @@ struct MatrixPanel {
 
     PixelImage  image;        ///< colorized panel texture.
     bool        open = true;  ///< whether the panel window is open.
-    std::string title;        ///< ImGui window ID: "Label##view_N"
+    std::string title;        ///< ImGui window ID: "Label###view_N"; the visible part is renumbered by PanelManager::disambiguateTitles()
 
     std::deque<float> hist_max, hist_min; ///< min/max history for the embedded mini-plot
     static constexpr int kMaxHist = 512;  ///< history ring-buffer capacity.
@@ -155,6 +155,9 @@ struct MatrixPanel {
 
     bool frozen = false; ///< Freeze: stop updating this panel while others continue. Disabled for result panels, and that stays true: a result panel owns a retained buffer with no solver attached, so it is frozen for good by construction.
 
+    std::vector<Type::complex> scratch_complex; ///< Host copy of the displayed matrix taken under the display lock, so the colourising runs outside it.
+    std::vector<Type::real>    scratch_real;    ///< Real-matrix counterpart of scratch_complex.
+    bool visible = true; ///< Whether the window body was drawn last frame; false while collapsed or in a hidden dock tab. PanelManager skips the live blit of an invisible panel and marks it for redraw instead.
     bool needs_redraw = false; ///< One-shot re-blit request for a live panel. The frame loop only calls PanelManager::updateAll() while the solver runs, so a source or colorize change made while paused would never refresh the texture. The toolbar sets this on such a change and the frame loop consumes it through PanelManager::updateDirty().
 
     bool  is_result  = false; ///< Result panel: the run this panel showed has been stopped. Set by GuiApp::onSessionStopped(). The panel is frozen for good, its registry binding is cleared (selected = -1, so nothing dereferences a detached descriptor) and it renders only from state it owns: its PixelImage, its hist_max/hist_min, the retained source buffer below and the physical extent captured with it. That is what lets a result panel outlive a relaunch at a different --N: nothing on its render path reads the live grid, the registry or live SystemParameters.

@@ -102,50 +102,12 @@ void RunSummaryWindow::capture( GuiContext& ctx, const std::vector<int>& frozen_
     data_ = RunSummaryData{};
 
     auto& sys = ctx.system();
-    data_.valid = true;
-
-    if ( ctx.session ) {
-        data_.failed = ctx.session->state() == SimulationSession::State::Failed;
-        data_.error  = ctx.session->error();
-    }
-
-    const double tol = std::max( 1e-9, 1e-6 * std::fabs( (double)sys.t_max ) );
-    data_.completed  = sys.t_max > 0.0 && (double)sys.p.t + tol >= (double)sys.t_max;
-
-    data_.t_reached  = (double)sys.p.t;
-    data_.t_max      = (double)sys.t_max;
-    data_.dt         = (double)sys.p.dt;
-    data_.iterations = (std::uint64_t)sys.iteration;
-
-    data_.preparation_s = PHOENIX::TimeIt::preparationSeconds();
-    data_.wall_s        = PHOENIX::TimeIt::wallElapsed();
-    data_.steady_sim_s  = std::max( 0.0, (double)sys.p.t - PHOENIX::TimeIt::wallStartSim() );
-
-    const std::uint64_t steady_start = (std::uint64_t)PHOENIX::TimeIt::wallStartIter();
-    data_.steady_iters = data_.iterations > steady_start ? data_.iterations - steady_start : 0;
-
-    data_.N_c        = (int)sys.p.N_c;
-    data_.N_r        = (int)sys.p.N_r;
-    data_.subgrid_c  = (int)sys.p.subgrids_columns;
-    data_.subgrid_r  = (int)sys.p.subgrids_rows;
-    data_.L_x        = (double)sys.p.L_x;
-    data_.L_y        = (double)sys.p.L_y;
-    data_.device_mb  = DeviceMatrixBase::global_total_device_mb_max;
-    data_.host_mb    = DeviceMatrixBase::global_total_host_mb_max;
+    static_cast<PHOENIX::RunSummary&>( data_ ) = PHOENIX::captureRunSummary(
+        sys, ctx.session && ctx.session->state() == SimulationSession::State::Failed,
+        ctx.session ? ctx.session->error() : std::string() );
     data_.retained_bytes = ctx.panels.retainedResultBytes();
 
-    data_.backend     = sys.backend;
-    data_.precision   = DSL::precisionCeilingName( sys.precision );
-    data_.rng_engine  = sys.rng_engine;
-    data_.random_seed = std::to_string( (unsigned)sys.random_seed );
-    data_.output_path = sys.filehandler.outputPath;
-
     data_.related_panels = frozen_panels;
-
-    const int device_idx = Compute::Device::selected( sys.backend, sys.cuda_device );
-    data_.device_name    = device_idx >= 0
-                               ? Compute::Device::info( sys.backend, device_idx ).name
-                               : std::string( "n/a" );
 
     auto lock = ctx.solver_ctl.displayLock();
     for ( int i = 0; i < ctx.matrices.count(); ++i ) {
@@ -175,7 +137,7 @@ void RunSummaryWindow::capture( GuiContext& ctx, const std::vector<int>& frozen_
                     else
                         row.real_data.assign( v.rdata, v.rdata + v.size );
                 }
-                data_.matrices.push_back( std::move( row ) );
+                data_.rows.push_back( std::move( row ) );
             }
         }
     }
@@ -198,7 +160,7 @@ void RunSummaryWindow::renderRow( const char* label, const std::string& value, c
 }
 
 void RunSummaryWindow::renderMatrices( GuiContext& ctx ) {
-    if ( data_.matrices.empty() ) {
+    if ( data_.rows.empty() ) {
         ImGui::TextDisabled( "No matrices were available at the end of the run." );
         return;
     }
@@ -221,8 +183,8 @@ void RunSummaryWindow::renderMatrices( GuiContext& ctx ) {
         ImGui::TableSetupColumn( "View", ImGuiTableColumnFlags_WidthFixed, 64.f );
         ImGui::TableHeadersRow();
 
-        for ( std::size_t i = 0; i < data_.matrices.size(); ++i ) {
-            auto& row = data_.matrices[i];
+        for ( std::size_t i = 0; i < data_.rows.size(); ++i ) {
+            auto& row = data_.rows[i];
 
             if ( matrix_filter_[0] != '\0' ) {
                 if ( Str::toLower( row.label ).find( Str::toLower( matrix_filter_ ) ) == std::string::npos ) continue;
@@ -330,7 +292,7 @@ std::string RunSummaryWindow::toText() const {
     s += "seed / RNG: " + data_.random_seed + " / " + data_.rng_engine + "\n";
     s += "output: " + data_.output_path + "\n";
     s += "\nMatrices:\n";
-    for ( const auto& row : data_.matrices ) {
+    for ( const auto& row : data_.rows ) {
         s += "  " + row.label + ( row.is_complex ? " [C]" : " [R]" )
              + "  peak=" + fmtSci( row.stats.max_abs )
              + "  mean=" + fmtSci( row.stats.mean_abs )

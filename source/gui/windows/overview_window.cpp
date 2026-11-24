@@ -8,6 +8,7 @@
 #include "gui/windows/overview_window.hpp"
 
 #include <algorithm>
+#include <optional>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -240,88 +241,51 @@ void MatrixStatsSeries::rebuild( GuiContext& ctx ) {
     auto* eng = ctx.analysisEngine();
 
     registered_ = ( eng && ctx.windows.overview.open );
+    std::optional<ScopedSolverPause> pause;
+    std::unique_lock<std::mutex> lock;
     if ( registered_ ) {
-        ScopedSolverPause pause( ctx.solver_ctl );
-        auto              lk = ctx.solver_ctl.displayLock();
-        for ( int i = 0; i < ctx.matrices.count(); i++ ) {
-            MatrixStatsEntry e;
-            e.label = ctx.matrices[i].label;
-            if ( eng->canStats( ctx.matrices[i].name ) ) {
-                PHOENIX::Analysis::MatrixStatsSpec spec;
-                spec.matrix = ctx.matrices[i].name;
-                spec.tag    = e.label;
-                spec.every  = 1;
-                e.engine_idx = eng->addStats( spec );
-            }
-            entries.push_back( std::move( e ) );
-        }
-        return;
+        pause.emplace( ctx.solver_ctl );
+        lock = ctx.solver_ctl.displayLock();
     }
-
     for ( int i = 0; i < ctx.matrices.count(); i++ ) {
         MatrixStatsEntry e;
         e.label = ctx.matrices[i].label;
+        if ( registered_ ) {
+            PHOENIX::Analysis::MatrixStatsSpec spec;
+            spec.matrix  = ctx.matrices[i].name;
+            spec.tag     = e.label;
+            spec.every   = 1;
+            e.engine_idx = eng->addStats( spec );
+        }
         entries.push_back( std::move( e ) );
     }
 }
 
 void MatrixStatsSeries::sample( GuiContext& ctx ) {
-    if ( entries.empty() ) return;
-    if ( !ctx.windows.overview.open ) return;
-    if ( !registered_ && ctx.analysisEngine() ) rebuild( ctx );
+    if ( entries.empty() || !ctx.windows.overview.open ) return;
+    auto* eng = ctx.analysisEngine();
+    if ( !eng ) return;
+    if ( !registered_ ) rebuild( ctx );
 
     std::unique_lock<std::mutex> lock;
     if ( !ctx.solver_ctl.lockDisplay( lock ) ) return;
-    auto* eng  = ctx.analysisEngine();
-    const float t = (float)ctx.system().p.t;
-    const bool mirror_scan = ( ++counter_ % kSampleEvery == 0 );
 
     const int n = std::min( (int)entries.size(), ctx.matrices.count() );
     for ( int i = 0; i < n; i++ ) {
         auto& e = entries[i];
-
-        if ( eng && e.engine_idx >= 0 ) {
-            if ( const PHOENIX::Analysis::MatrixStatsSeries* s = eng->statsAt( e.engine_idx ) ) {
-                if ( !s->times.empty() ) {
-                    const std::uint64_t v = eng->statsVersion( e.engine_idx );
-                    if ( v == e.engine_version ) continue;
-                    e.engine_version = v;
-                    e.times = s->times; e.max_abs = s->max_abs; e.max_abs2 = s->max_abs2;
-                    e.min_re = s->min_re; e.max_re = s->max_re; e.min_im = s->min_im;
-                    e.max_im = s->max_im; e.mean_abs = s->mean_abs;
-                    const auto trim = []( std::deque<float>& q ) {
-                        while ( q.size() > MatrixStatsEntry::kMaxHist ) q.pop_front();
-                    };
-                    trim( e.times ); trim( e.max_abs ); trim( e.max_abs2 ); trim( e.min_re );
-                    trim( e.max_re ); trim( e.min_im ); trim( e.max_im ); trim( e.mean_abs );
-                    continue;
-                }
-            }
-        }
-
-        if ( !mirror_scan ) continue;
-        const auto& desc = ctx.matrices[i];
-        if ( !desc.available ) continue;
-
-        PHOENIX::Analysis::MatrixStatsFrame f;
-        const DisplayView v = desc.displayView();
-        if ( !v || !PHOENIX::Analysis::scanMatrixStats( v.cdata, v.rdata, v.size, f ) ) continue;
-
-        e.times.push_back( t );
-        e.max_abs.push_back( (float)f.max_abs );
-        e.max_abs2.push_back( (float)f.max_abs2 );
-        e.min_re.push_back( (float)f.min_re );
-        e.max_re.push_back( (float)f.max_re );
-        e.min_im.push_back( (float)f.min_im );
-        e.max_im.push_back( (float)f.max_im );
-        e.mean_abs.push_back( (float)f.mean_abs );
-
+        const PHOENIX::Analysis::MatrixStatsSeries* s = eng->statsAt( e.engine_idx );
+        if ( !s || s->times.empty() ) continue;
+        const std::uint64_t v = eng->statsVersion( e.engine_idx );
+        if ( v == e.engine_version ) continue;
+        e.engine_version = v;
+        e.times = s->times; e.max_abs = s->max_abs; e.max_abs2 = s->max_abs2;
+        e.min_re = s->min_re; e.max_re = s->max_re; e.min_im = s->min_im;
+        e.max_im = s->max_im; e.mean_abs = s->mean_abs;
         const auto trim = []( std::deque<float>& q ) {
             while ( q.size() > MatrixStatsEntry::kMaxHist ) q.pop_front();
         };
-        trim( e.times );    trim( e.max_abs );   trim( e.max_abs2 );
-        trim( e.min_re );   trim( e.max_re );    trim( e.min_im );
-        trim( e.max_im );   trim( e.mean_abs );
+        trim( e.times ); trim( e.max_abs ); trim( e.max_abs2 ); trim( e.min_re );
+        trim( e.max_re ); trim( e.min_im ); trim( e.max_im ); trim( e.mean_abs );
     }
 }
 
@@ -441,54 +405,56 @@ void OverviewWindow::renderEnvelopes( GuiContext& ctx ) {
         return;
     }
 
-    struct EnvCard {
-        const EnvelopeHistory* h = nullptr;
-        std::vector<float>     t, abs_v, re_v, im_v;
-        double lo = 0.0, hi = 1.0;
-        float  last_abs = 0.f, mean_abs = 0.f;
-        int    total = 0;
-    };
-    std::vector<EnvCard> cards;
-    cards.reserve( histories.size() );
+    auto& cards = env_cards_;
+    std::string key = std::to_string( win ) + ( env_normalize_ ? "n" : "-" ) + std::to_string( env_mask_ ) + env_filter_;
+    for ( const auto& h : histories )
+        key += "|" + std::to_string( h.values.size() ) + ":" +
+               std::to_string( h.times.empty() ? 0.f : h.times.back() ) + ":" +
+               std::to_string( (std::uintptr_t)&h );
+    if ( key != env_cards_key_ ) {
+        env_cards_key_ = key;
+        cards.clear();
+        cards.reserve( histories.size() );
 
-    for ( const auto& h : histories ) {
-        if ( h.values.empty() ) continue;
-        if ( !labelMatches( env_filter_, h.label ) ) continue;
+        for ( const auto& h : histories ) {
+            if ( h.values.empty() ) continue;
+            if ( !labelMatches( env_filter_, h.label ) ) continue;
 
-        EnvCard c;
-        c.h     = &h;
-        c.total = (int)h.values.size();
-        const int n_win = std::min( win, c.total );
-        const int off   = c.total - n_win;
-        c.abs_v.assign( h.values.begin()    + off, h.values.end()    );
-        c.re_v.assign(  h.values_re.begin() + off, h.values_re.end() );
-        c.im_v.assign(  h.values_im.begin() + off, h.values_im.end() );
-        c.t.assign(     h.times.begin()     + off, h.times.end()     );
+            EnvCard c;
+            c.h     = &h;
+            c.total = (int)h.values.size();
+            const int n_win = std::min( win, c.total );
+            const int off   = c.total - n_win;
+            c.abs_v.assign( h.values.begin()    + off, h.values.end()    );
+            c.re_v.assign(  h.values_re.begin() + off, h.values_re.end() );
+            c.im_v.assign(  h.values_im.begin() + off, h.values_im.end() );
+            c.t.assign(     h.times.begin()     + off, h.times.end()     );
 
-        if ( env_normalize_ ) {
-            const float m = std::max( 1e-30f, *std::max_element( c.abs_v.begin(), c.abs_v.end() ) );
-            for ( float& v : c.abs_v ) v /= m;
-            for ( float& v : c.re_v )  v /= m;
-            for ( float& v : c.im_v )  v /= m;
+            if ( env_normalize_ ) {
+                const float m = std::max( 1e-30f, *std::max_element( c.abs_v.begin(), c.abs_v.end() ) );
+                for ( float& v : c.abs_v ) v /= m;
+                for ( float& v : c.re_v )  v /= m;
+                for ( float& v : c.im_v )  v /= m;
+            }
+
+            double lo = 1e30, hi = -1e30;
+            const auto acc = [&]( const std::vector<float>& v ) {
+                for ( float x : v ) { lo = std::min( lo, (double)x ); hi = std::max( hi, (double)x ); }
+            };
+            if ( show_abs ) acc( c.abs_v );
+            if ( show_re )  acc( c.re_v );
+            if ( show_im )  acc( c.im_v );
+            if ( lo > hi ) { lo = 0.0; hi = 1.0; }
+            padValueRange( lo, hi );
+            c.lo = lo;
+            c.hi = hi;
+
+            c.last_abs = c.abs_v.empty() ? 0.f : c.abs_v.back();
+            double sum = 0.0;
+            for ( float x : c.abs_v ) sum += (double)x;
+            c.mean_abs = c.abs_v.empty() ? 0.f : (float)( sum / (double)c.abs_v.size() );
+            cards.push_back( std::move( c ) );
         }
-
-        double lo = 1e30, hi = -1e30;
-        const auto acc = [&]( const std::vector<float>& v ) {
-            for ( float x : v ) { lo = std::min( lo, (double)x ); hi = std::max( hi, (double)x ); }
-        };
-        if ( show_abs ) acc( c.abs_v );
-        if ( show_re )  acc( c.re_v );
-        if ( show_im )  acc( c.im_v );
-        if ( lo > hi ) { lo = 0.0; hi = 1.0; }
-        padValueRange( lo, hi );
-        c.lo = lo;
-        c.hi = hi;
-
-        c.last_abs = c.abs_v.empty() ? 0.f : c.abs_v.back();
-        double sum = 0.0;
-        for ( float x : c.abs_v ) sum += (double)x;
-        c.mean_abs = c.abs_v.empty() ? 0.f : (float)( sum / (double)c.abs_v.size() );
-        cards.push_back( std::move( c ) );
     }
 
     if ( cards.empty() ) {

@@ -51,6 +51,13 @@ void EnvelopeEditorManager::rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel
         if ( comp.is_noise_layer ) { any_noise = true; break; }
 
     Envelope tmp = buildEnvelopeFromPanel( p );
+    {
+        std::string file_error;
+        if ( !loadEnvelopeFiles( tmp, sys.filehandler, dim, file_error ) ) {
+            p.last_apply_status = "Error: " + file_error;
+            return;
+        }
+    }
 
     const bool      time_mode  = p.preview_time_mode;
     const Type::real preview_t = (Type::real)( p.preview_follow_sim ? sys.p.t : p.preview_time );
@@ -182,6 +189,13 @@ void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel&
         sys.p.L_x, sys.p.L_y, sys.p.dx, sys.p.dy
     };
 
+    {
+        std::string file_error;
+        if ( !loadEnvelopeFiles( tmp, sys.filehandler, dim, file_error ) ) {
+            p.last_apply_status = "Error: " + file_error;
+            return;
+        }
+    }
     const size_t W = (size_t)sys.p.N_c, H = (size_t)sys.p.N_r;
     const size_t N_apply = W * H;
 
@@ -252,6 +266,7 @@ void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel&
         desc.source_env->finalizeLayers( std::string(), false );
         desc.source_env->compute_mode = static_cast<Envelope::ComputeMode>(
             std::max( 0, std::min( 2, p.compute_mode_idx ) ) );
+        desc.source_env->cache_after_steps = p.cache_after;
         desc.source_env->normalizeComputeMode( desc.label, true );
         p.compute_mode_idx = static_cast<int>( desc.source_env->compute_mode );
         if ( desc.source_env->resolvedComputeMode() != mode_before ) {
@@ -333,6 +348,13 @@ bool EnvelopeEditorManager::buildPanelMatrixData( GuiContext& ctx, EnvelopeEdito
         if ( comp.is_noise_layer ) resolveNoiseSeed( comp.noise );
 
     Envelope tmp = buildEnvelopeFromPanel( p );
+    {
+        std::string file_error;
+        if ( !loadEnvelopeFiles( tmp, sys.filehandler, dim, file_error ) ) {
+            p.last_apply_status = "Error: " + file_error;
+            return false;
+        }
+    }
 
     const bool      time_mode  = p.preview_time_mode;
     const Type::real preview_t = (Type::real)( p.preview_follow_sim ? sys.p.t : p.preview_time );

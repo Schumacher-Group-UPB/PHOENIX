@@ -9,15 +9,19 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <future>
+#include <iomanip>
 #include <sstream>
-#include <thread>
 #include "solver/solver.hpp"
 #include "misc/commandline_io.hpp"
+#include "misc/matrix_io.hpp"
 #include "misc/print.hpp"
+#include "system/filehandler.hpp"
 #include "system/parameter_registry.hpp"
 #include "system/definition/active_system.hpp"
 #include "system/phoenix_project.hpp"
@@ -158,61 +162,29 @@ std::string snapshotStem( const std::string& label, const std::string& component
 }
 
 /**
- * @brief Writes one complex matrix in the PHOENIX txt format.
- * The header and the real-then-imaginary row layout match
- * FileHandler::outputMatrixToFile, so loadMatrixFromFile round-trips the file.
- * @param[in] path [const std::string&] Destination file; failure to open it is reported through print::error and nothing is written.
+ * @brief Writes one complex matrix through the shared matrix writer.
+ * The txt header carries the grid extents, spacing and time exactly like the
+ * solver's own matrix output, and the values are written at full round-trip
+ * precision, so loadMatrixFromFile and probeMatrixFile read the file back.
+ * @param[in] path [const std::string&] Destination file; failure is reported through print::error.
  * @param[in] data [const Type::host_vector<Type::complex>&] Matrix values.
  * @param[in] N_c [Type::uint32] Grid width in cells.
  * @param[in] N_r [Type::uint32] Grid height in cells.
- * @param[in] t [double] Simulation time in picoseconds written to the header.
+ * @param[in] header [const FileHandler::Header&] Geometry and time written to the header line.
  */
 void writeSnapshotFile( const std::string& path, const Type::host_vector<Type::complex>& data,
-                        Type::uint32 N_c, Type::uint32 N_r, double t ) {
-    std::ofstream out( path, std::ios::out );
-    if ( !out.is_open() ) {
-        PHOENIX::print::error( "Unable to open snapshot file '" + path + "'" );
-        return;
-    }
-    out << "# SIZE " << N_c << " " << N_r << " LX 0 LY 0 DX 0 DY 0 TIME " << t << " :: PHOENIX_ MATRIX\n";
-    std::stringstream ss;
-    for ( size_t i = 0; i < data.size(); i++ ) ss << Math::real( data[i] ) << " ";
-    ss << "\n";
-    for ( size_t i = 0; i < data.size(); i++ ) ss << Math::imag( data[i] ) << " ";
-    ss << "\n";
-    out << ss.str();
-    out.flush();
-    out.close();
-}
+                        Type::uint32 N_c, Type::uint32 N_r, const FileHandler::Header& header ) {
+    PHOENIX::Output::MatrixData m;
+    m.complex = true;
+    m.rows    = N_r;
+    m.cols    = N_c;
+    m.cdata.assign( data.begin(), data.end() );
 
-/**
- * @brief Writes every non-empty state component to its own file on a detached thread.
- * The vectors are copied before the thread starts, so the GUI thread never
- * blocks on disk I/O. The returned path map is keyed exactly like the state map.
- * @param[in] dir [const std::string&] Output directory.
- * @param[in] label [const std::string&] Snapshot label used for the file stems.
- * @param[in] data [std::map<std::string, Type::host_vector<Type::complex>>] State components keyed by name, taken by value so the thread owns its copy.
- * @param[in] N_c [Type::uint32] Grid width in cells.
- * @param[in] N_r [Type::uint32] Grid height in cells.
- * @param[in] t [double] Simulation time in picoseconds written to each header.
- * @return [std::map<std::string, std::string>] File path per non-empty component, keyed like `data`.
- */
-std::map<std::string, std::string> saveSnapshotAsync(
-        const std::string& dir, const std::string& label,
-        std::map<std::string, Type::host_vector<Type::complex>> data,
-        Type::uint32 N_c, Type::uint32 N_r, double t ) {
-    std::map<std::string, std::string> paths;
-    for ( const auto& [name, v] : data ) {
-        if ( v.empty() ) continue;
-        paths[name] = dir + "/" + snapshotStem( label, name ) + ".txt";
-    }
-    std::thread( [=]() {
-        for ( const auto& [name, v] : data ) {
-            const auto it = paths.find( name );
-            if ( it != paths.end() && !v.empty() ) writeSnapshotFile( it->second, v, N_c, N_r, t );
-        }
-    } ).detach();
-    return paths;
+    std::ostringstream geometry;
+    geometry << std::setprecision( 17 ) << header;
+    std::string error;
+    if ( !PHOENIX::Output::writeMatrixFile( path, PHOENIX::Output::MatrixFormat::Txt, m, -1, geometry.str(), error ) )
+        PHOENIX::print::error( "Unable to write snapshot file '" + path + "': " + error );
 }
 
 /**
@@ -224,6 +196,33 @@ void removeSnapshotFiles( const SnapshotManager::Snapshot& s ) {
         if ( !path.empty() ) std::filesystem::remove( path );
 }
 
+}
+
+std::map<std::string, std::string> SnapshotManager::saveAsync(
+        const std::string& dir, const std::string& label,
+        std::map<std::string, Type::host_vector<Type::complex>> data,
+        Type::uint32 N_c, Type::uint32 N_r, const FileHandler::Header& header ) {
+    std::map<std::string, std::string> paths;
+    for ( const auto& [name, v] : data ) {
+        if ( v.empty() ) continue;
+        paths[name] = dir + "/" + snapshotStem( label, name ) + ".txt";
+    }
+    pending_writes_.erase( std::remove_if( pending_writes_.begin(), pending_writes_.end(),
+                               []( std::future<void>& f ) {
+                                   return f.wait_for( std::chrono::seconds( 0 ) ) == std::future_status::ready;
+                               } ),
+                           pending_writes_.end() );
+    pending_writes_.push_back( std::async( std::launch::async, [=]() {
+        for ( const auto& [name, v] : data ) {
+            const auto it = paths.find( name );
+            if ( it != paths.end() && !v.empty() ) writeSnapshotFile( it->second, v, N_c, N_r, header );
+        }
+    } ) );
+    return paths;
+}
+
+void SnapshotManager::finishWrites() {
+    pending_writes_.clear();
 }
 
 void SnapshotManager::take( Solver& solver ) {
@@ -257,8 +256,9 @@ void SnapshotManager::take( Solver& solver ) {
 
     if ( storage_mode == SnapshotStorage::Disk || storage_mode == SnapshotStorage::Both ) {
         std::filesystem::create_directories( sys.filehandler.outputPath + "snapshots" );
-        s.state_paths = saveSnapshotAsync( sys.filehandler.outputPath + "snapshots", s.label,
-                                           s.states, sys.p.N_c, sys.p.N_r, s.time );
+        s.state_paths = saveAsync( sys.filehandler.outputPath + "snapshots", s.label, s.states,
+                                   sys.p.N_c, sys.p.N_r,
+                                   FileHandler::Header( sys.p.L_x, sys.p.L_y, sys.p.dx, sys.p.dy, s.time, 0, 0, 0 ) );
     }
     if ( storage_mode == SnapshotStorage::Disk ) s.states.clear();
 
@@ -267,6 +267,7 @@ void SnapshotManager::take( Solver& solver ) {
 
     if ( max_snapshots < 1 ) max_snapshots = 1;
     if ( (int)snapshots.size() > max_snapshots ) {
+        finishWrites();
         while ( (int)snapshots.size() > max_snapshots ) {
             removeSnapshotFiles( snapshots.front() );
             snapshots.erase( snapshots.begin() );
@@ -302,6 +303,7 @@ SnapshotManager::Snapshot SnapshotManager::captureLive( Solver& solver ) {
 
 void SnapshotManager::removeSelected( Solver& ) {
     if ( !hasSelection() ) return;
+    finishWrites();
     removeSnapshotFiles( snapshots[selected] );
     snapshots.erase( snapshots.begin() + selected );
     if ( selected >= (int)snapshots.size() )
@@ -430,21 +432,11 @@ void SnapshotManager::loadToRam( Solver& solver, Snapshot& s ) {
 
     auto loadIfExists = [&]( const std::string& path, Type::host_vector<Type::complex>& out ) {
         if ( path.empty() || !std::filesystem::exists( path ) ) return;
-        {
-            std::ifstream f( path );
-            std::string line;
-            if ( !f.is_open() || !std::getline( f, line ) ) return;
-            std::istringstream iss( line );
-            std::string word;
-            std::vector<std::string> tok;
-            while ( iss >> word ) tok.push_back( word );
-            if ( tok.size() < 4 || tok[0] != "#" || tok[1] != "SIZE" ) return;
-            const size_t Nc = (size_t)std::atoll( tok[2].c_str() );
-            const size_t Nr = (size_t)std::atoll( tok[3].c_str() );
-            if ( Nc == 0 || Nr == 0 || Nc != (size_t)solver.system.p.N_c ||
-                 Nr != (size_t)solver.system.p.N_r )
-                return;
-        }
+        PHOENIX::Output::MatrixProbe probe;
+        std::string                  error;
+        if ( !PHOENIX::Output::probeMatrixFile( path, probe, error ) ||
+             probe.cols != (size_t)solver.system.p.N_c || probe.rows != (size_t)solver.system.p.N_r )
+            return;
         out.resize( N );
         fh.loadMatrixFromFile( path, out.data() );
     };

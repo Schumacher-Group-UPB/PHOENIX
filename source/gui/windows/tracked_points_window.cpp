@@ -8,6 +8,8 @@
 #include "gui/windows/tracked_points_window.hpp"
 
 #include <algorithm>
+#include "imgui.h"
+#include "misc/cpp/imgui_stdlib.h"
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -40,7 +42,7 @@ constexpr unsigned kTsMaskAll = CompAbs | CompAbs2 | CompRe | CompIm | CompArg; 
 /**
  * @brief Total footprint, in bytes, of every array a point stores.
  * @param[in] points [const std::vector<TrackedPoint>&] Tracked points whose stored series are summed.
- * @return [std::size_t] Size in bytes of the samples, peak tracks and scatter series of all points.
+ * @return [std::size_t] Size in bytes of the mirrored samples of all points.
  */
 std::size_t trackedBytes( const std::vector<TrackedPoint>& points ) {
     std::size_t n = 0;
@@ -51,11 +53,6 @@ std::size_t trackedBytes( const std::vector<TrackedPoint>& points ) {
         n += tp.values_re.size() * kF;
         n += tp.values_im.size() * kF;
         n += tp.values_arg.size() * kF;
-        for ( const auto& tr : tp.peak_tracks )
-            n += ( tr.t.size() + tr.freq.size() + tr.amp.size() + tr.fwhm.size() +
-                   tr.q.size() + tr.rel_power.size() ) * kF;
-        n += ( tp.scat_t.size() + tp.scat_freq.size() + tp.scat_amp.size() +
-               tp.scat_fwhm.size() + tp.scat_q.size() + tp.scat_rel_power.size() ) * kF;
     }
     return n;
 }
@@ -102,26 +99,13 @@ void TrackedPointsWindow::trimHistoryLocked( GuiContext& ctx, int cap ) {
         trimFront( tp.values_re, c );
         trimFront( tp.values_im, c );
         trimFront( tp.values_arg, c );
-        for ( auto& tr : tp.peak_tracks ) {
-            trimFront( tr.t, c );
-            trimFront( tr.freq, c );
-            trimFront( tr.amp, c );
-            trimFront( tr.fwhm, c );
-            trimFront( tr.q, c );
-            trimFront( tr.rel_power, c );
-        }
-        trimFront( tp.scat_t, c );
-        trimFront( tp.scat_freq, c );
-        trimFront( tp.scat_amp, c );
-        trimFront( tp.scat_fwhm, c );
-        trimFront( tp.scat_q, c );
-        trimFront( tp.scat_rel_power, c );
     }
 }
 
 void TrackedPointsWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
 
+    syncSpectral( ctx );
     ImGui::SetNextWindowSize( ImVec2( 720, 580 ), ImGuiCond_FirstUseEver );
     beginWindow( ctx, kTimeEvolutionWindowId, &open );
 
@@ -148,18 +132,13 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
         if ( ghostButton( "Clear history##tev_clrh" ) ) {
             auto lock = ctx.solver_ctl.displayLock();
             for ( auto& tp : points ) {
+                if ( auto* eng = ctx.analysisEngine() ) eng->clearPointHistory( tp.engine_idx );
                 tp.times.clear();
                 tp.values_abs.clear();
                 tp.values_re.clear();
                 tp.values_im.clear();
                 tp.values_arg.clear();
-                for ( auto& tr : tp.peak_tracks ) {
-                    tr.t.clear(); tr.freq.clear(); tr.amp.clear();
-                    tr.fwhm.clear(); tr.q.clear(); tr.rel_power.clear();
-                    tr.gap = 0; tr.dropped = false;
-                }
-                tp.scat_t.clear(); tp.scat_freq.clear(); tp.scat_amp.clear();
-                tp.scat_fwhm.clear(); tp.scat_q.clear(); tp.scat_rel_power.clear();
+                tp.engine_version = 0;
             }
             fft_ui_.cache.clear();
         }
@@ -179,14 +158,17 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
     auto body_export = [&]() {
         if ( ghostButton( ICON_DOWNLOAD "  Export CSV##tev_exp" ) && !points.empty() ) {
             const std::string dir = exportDir( ctx.system(), ExportKind::Csv );
-            const std::string path = uniqueExportPath( dir,
-                exportFileName( "Time Evolution", "tracked", (double)ctx.system().p.t, "series", "csv" ) );
             ScopedSolverPause pause( ctx.solver_ctl );
+            auto lock = ctx.solver_ctl.displayLock();
+            int written = 0;
+            if ( auto* eng = ctx.analysisEngine() )
+                for ( const auto& tp : points )
+                    if ( tp.enabled && !eng->writePointFile( tp.engine_idx, PointFile::Series, dir ).empty() ) ++written;
             last_export_age_ = 0.f;
-            last_export_ = exportCsv( ctx, path ) ? ( "Saved: " + path )
-                                                  : ( "ERROR: could not write " + path );
+            last_export_ = written > 0 ? ( "Saved " + std::to_string( written ) + " file(s) to " + dir )
+                                       : ( "ERROR: nothing written to " + dir );
         }
-        attachTooltip( "Write all enabled point time series to CSV" );
+        attachTooltip( "Write each enabled point's time series to its own CSV (the engine's _series file)" );
         exportStatusLine( last_export_, last_export_age_ );
     };
 
@@ -195,11 +177,22 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
         const int old_max = max_hist;
         if ( historyWindowRow( "##tev_win", h, 220.f ) ) {
             hist_window_ = h.window;
+            markSpectralEdited( false );
             ctx.tracked_points.setMaxHist( ctx, h.max );
             if ( h.max < old_max )
                 trimHistoryLocked( ctx, h.max );
             autoscale_ts_.x = autoscale_ts_.y = true;
         }
+        auto& ns = ctx.tracked_points.new_spec;
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted( "New points" );
+        ImGui::SameLine();
+        (void)trackComponentCombo( "##tev_new_comp", ns.comp );
+        attachTooltip( "`comp`: the component of the next tracked point that its spectrum is taken from." );
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth( 90.f );
+        (void)ImGui::InputTextWithHint( "##tev_new_out", "out", &ns.out_suffix );
+        attachTooltip( "`out`: file-name suffix of the next tracked point's CSVs." );
     };
 
     toolbarBubbleBarBegin( ToolbarExpandMode::InlineOriginal );
@@ -271,7 +264,8 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
 
         std::vector<float> wfn_prev;
         if ( smooth_preview_ && n > 0 )
-            buildWindowFn( wfn_prev, n, window_fn_type_, window_fn_sigma_, window_fn_power_ );
+            buildWindowFn( wfn_prev, n, spectral_cfg_.window_fn_type, spectral_cfg_.window_fn_sigma,
+                           spectral_cfg_.window_fn_power );
         auto applyWin = [&]( std::vector<float>& v ) {
             for ( int i = 0; i < (int)v.size() && i < (int)wfn_prev.size(); ++i ) v[i] *= wfn_prev[i];
         };
@@ -339,50 +333,6 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
     }
 
     endWindow();
-}
-
-bool TrackedPointsWindow::exportCsv( GuiContext& ctx, const std::string& path ) {
-    auto& points = ctx.tracked_points.points;
-
-    auto fmt = []( double v ) {
-        char b[48];
-        std::snprintf( b, sizeof( b ), "%g", v );
-        return std::string( b );
-    };
-
-    std::vector<std::string> header{ "time_ps" };
-    for ( auto& tp : points )
-        if ( tp.enabled ) {
-            header.push_back( tp.label + "_abs" );
-            header.push_back( tp.label + "_re" );
-            header.push_back( tp.label + "_im" );
-            header.push_back( tp.label + "_arg" );
-        }
-
-    size_t min_len = 0;
-    for ( auto& tp : points )
-        if ( tp.enabled && !tp.times.empty() )
-            min_len = ( min_len == 0 ) ? tp.times.size()
-                                       : std::min( min_len, tp.times.size() );
-    const TrackedPoint* ref = nullptr;
-    for ( auto& tp : points ) if ( tp.enabled && !tp.times.empty() ) { ref = &tp; break; }
-
-    std::vector<std::vector<std::string>> rows;
-    rows.reserve( min_len );
-    for ( size_t i = 0; i < min_len; ++i ) {
-        std::vector<std::string> row{ fmt( ref ? (double)ref->times[i] : (double)i ) };
-        for ( auto& tp : points ) {
-            if ( !tp.enabled ) continue;
-            if ( i < tp.times.size() ) {
-                row.push_back( fmt( (double)tp.values_abs[i] ) );
-                row.push_back( fmt( (double)tp.values_re[i] ) );
-                row.push_back( fmt( (double)tp.values_im[i] ) );
-                row.push_back( fmt( (double)tp.values_arg[i] ) );
-            }
-        }
-        rows.push_back( std::move( row ) );
-    }
-    return writeCsvFile( path, header, rows );
 }
 
 void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
@@ -563,8 +513,17 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
         if ( tp.flash_frames > 0 ) --tp.flash_frames;
         ImGui::PopID();
     }
-    if ( to_delete >= 0 )
+    if ( to_delete >= 0 ) {
+        const int removed_idx = points[(std::size_t)to_delete].engine_idx;
+        if ( auto* eng = ctx.analysisEngine() ) {
+            ScopedSolverPause pause( ctx.solver_ctl );
+            auto              lk = ctx.solver_ctl.displayLock();
+            if ( eng->removePoint( removed_idx ) )
+                for ( auto& tp : points )
+                    if ( tp.engine_idx > removed_idx ) --tp.engine_idx;
+        }
         points.erase( points.begin() + to_delete );
+    }
 
     ctx.tracked_points.focus_point_request = -1;
 

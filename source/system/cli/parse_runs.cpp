@@ -4,6 +4,7 @@
  */
 
 #include <cstdlib>
+#include <stdexcept>
 #include <string>
 #include "system/system_parameters.hpp"
 #include "misc/commandline_io.hpp"
@@ -96,4 +97,27 @@ void PHOENIX::SystemParameters::parseRunsClause( int argc, char** argv ) {
                                   ( runs.continue_on_error ? "  continue-on-error" : "" ) + gui_text );
         }
     }
+}
+
+void PHOENIX::SystemParameters::parseCompareClause( int argc, char** argv ) {
+    const int flag_idx = PHOENIX::CLIO::findInArgvLast( std::vector<std::string>{ "-compare", "--compare" }, argc, argv );
+    if ( flag_idx == -1 ) return;
+    const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, flag_idx + 1 );
+    int i = flag_idx + 1;
+    if ( i < block_end ) compare.a = argv[i++];
+    if ( i < block_end ) compare.b = argv[i++];
+    while ( i < block_end ) {
+        const int before = i;
+        if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "delta", compare.delta, "compare" ) ) continue;
+        if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "out", compare.name, "compare" ) ) continue;
+        if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "normalize", compare.normalize ) ) continue;
+        if ( i == before ) {
+            PHOENIX::print::warn( "Unknown --compare keyword '" + std::string( argv[i] ) + "' ignored" );
+            i++;
+        }
+    }
+    if ( compare.a.empty() || compare.b.empty() )
+        throw std::runtime_error( "--compare needs two matrix files: --compare <A> <B> [delta diff|abs|phase|abs2] [normalize] [out <name>]" );
+    if ( compare.delta != "diff" && compare.delta != "abs" && compare.delta != "phase" && compare.delta != "abs2" )
+        throw std::runtime_error( "--compare delta must be diff, abs, phase or abs2 (got '" + compare.delta + "')" );
 }

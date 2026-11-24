@@ -207,6 +207,19 @@ class FatalError : public std::runtime_error {
 };
 
 /**
+ * @brief Thrown for a rejected command line (unknown flag, malformed value) that the user has to fix.
+ * @note A distinct type so main() can map it to exit status 2, the conventional usage-error code.
+ */
+class UsageError : public std::runtime_error {
+   public:
+    /**
+     * @brief Constructs from the user-facing description.
+     * @param[in] what [const std::string&] Description, also reported by what().
+     */
+    explicit UsageError( const std::string& what ) : std::runtime_error( what ) {}
+};
+
+/**
  * @brief Reports an unrecoverable device or API failure and aborts the run.
  * @param[in] message [const std::string&] Failure description, printed through print::error before throwing.
  * @throws FatalError Always, after printing @p message.

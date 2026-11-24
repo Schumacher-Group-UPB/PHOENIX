@@ -50,6 +50,14 @@ SimulationSession& PhoenixGUI::activeSession() {
 #endif
 }
 
+int PhoenixGUI::exitCode() const {
+#ifdef SFML_RENDER
+    return impl_ ? impl_->exitCode() : 0;
+#else
+    return 0;
+#endif
+}
+
 bool PhoenixGUI::is_paused() const {
 #ifdef SFML_RENDER
     return impl_ ? impl_->paused() : false;

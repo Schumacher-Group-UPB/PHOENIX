@@ -119,6 +119,12 @@ void SystemParameters::init( int argc, char** argv ) {
     if ( PHOENIX::CLIO::findInArgv( "--test-backend-migration", argc, argv ) != -1 )
         test_backend_migration = true;
 
+    if ( PHOENIX::CLIO::findInArgv( "--validate", argc, argv ) != -1 )
+        validate_only = true;
+
+    if ( PHOENIX::CLIO::findInArgv( "--test-parse-only", argc, argv ) != -1 )
+        test_parse_only = true;
+
     if ( PHOENIX::CLIO::findInArgv( "--test-runstring-roundtrip", argc, argv ) != -1 )
         test_runstring_roundtrip = true;
 
@@ -154,8 +160,10 @@ void SystemParameters::init( int argc, char** argv ) {
     parseJitClause( argc, argv );
     parseAutotuneClause( argc, argv );
     parseFilehandlerClause( argc, argv );
+    screenshot = cli::parseScreenshotClause( argc, argv );
     parseHarnessClause( argc, argv );
     parseRunsClause( argc, argv );
+    parseCompareClause( argc, argv );
     parseTimelineClause( argc, argv );
 #if defined(PHOENIX_BACKEND_CUDA) && defined(PHOENIX_BACKEND_VULKAN)
     if ( !backend_explicit && backend == "cuda" && !PHOENIX::CUDA::runtimeAvailable() ) {

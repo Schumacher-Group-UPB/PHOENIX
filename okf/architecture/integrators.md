@@ -107,8 +107,9 @@ without a device.
 
 The kinetic term of the GP equation has purely imaginary eigenvalues up to
 `omega_max = |m_eff_scaled| * one_over_h_bar_s * 4 (1/dx^2 + 1/dy^2)`
-(`SystemParameters::kineticOmegaMax()`, times 4/3 for the `9cell4th` stencil;
-potentials and nonlinear terms are not counted). A step is stable for
+(`SystemParameters::kineticOmegaMax()`, times 4/3 for the `9cell4th` stencil). The
+nonlinear phase rotation `g |psi|^2 / hbar` adds to it where the field is strong; a
+system declares that term as `stability_omega` (see below). A step is stable for
 `dt * omega_max` below the scheme's `y_lim`. The magic step `0.5 dx dy` gives
 `dt * omega_max` of about 2.3 for the built-in systems, below RK4's 2.83 but above
 every embedded 5(4) pair, which therefore diverged to NaN at the default.
@@ -120,8 +121,65 @@ level, and `base_dt` and any dt-schedule entry equal to the old `base_dt` follow
 explicit `step` is honoured and only draws a warning when `dt * omega_max` exceeds
 `y_lim`. Unless `--solver ... max` was given, `dt_max` becomes the smaller of its
 default and `0.85 y_lim / omega_max`. A system that declares no `m_eff_scaled` /
-`one_over_h_bar_s` (`nlse2d`) keeps the magic step; a debug line says so. SSFM has no
-tableau and is skipped.
+`one_over_h_bar_s` (`nlse2d`) uses the nonlinear frequency alone when it declares
+`stability_omega`, and keeps the magic step otherwise (a debug line says so). SSFM has
+no tableau and is skipped.
+
+### The nonlinear frequency
+
+The kinetic bound alone leaves about 15 % margin and ignores `g |psi|^2 / hbar`
+(about 2.6 / ps at `|psi|` = 24 for `gpscalar`), a term that does not shrink with the
+grid. Because `dt` scales as `dx^2`, the product `dt * omega_nl` is negligible on
+fine grids and fatal on coarse ones: `gpscalar` pulse at N=128 and `gptetm` at N=256
+diverged at the default step. A system therefore declares the term as a key of its `-- System --` header section, in the
+same `key : value` form as `name` and `title`:
+
+```
+stability_omega : (g_c * abs2(in(psi)) + g_r * abs(in(n))) * one_over_h_bar_s
+```
+
+It is a pointwise expression in the observable grammar
+([custom kernel](/usage/custom-kernel.md#observables)) giving the local nonlinear
+angular frequency in 1/ps; the solver takes its largest magnitude over the grid and
+uses `omega = omega_kin + omega_nl` in `Solver::limitTimestep()`, which applies
+`dt_stable = RKTableau::stableTimestep( omega, 0.85 )` exactly as above. A matrix the
+expression names that is inactive (`n` without a reservoir) reads as zero; a system
+without the line behaves as before. The expression is evaluated on the host over the
+current state by `Analysis::reduceExpression()` (the evaluator behind
+`-- Observables --`). A grid above 32 x 32 cells is first reduced to the block
+maximum of each matrix's magnitude, so a narrow peak still counts; write the
+expression so that it grows with those magnitudes. An expression that names no
+matrix is constant and is applied once.
+
+`Solver::checkStability()` re-evaluates it during the run, but only on the `stability`
+output channel (`--output stability every <X>`; default every `t_end / 10` ps of simulation
+time, so ten ticks per run however fast it is, independent of the global cadence) and once at
+the end of the run. `initialize()` evaluates the host initial
+conditions once, without touching the device, so the default dt is capped before the
+first step. There is no per-iteration check and no extra batching boundary; with
+`--output stability never` a run has only the initial evaluation and the final check.
+A tick costs one host download of the state plus one pass over a reduced grid, so ten of them
+are far below the noise of a run. Only increases of `omega_nl` act, so the bound tightens
+monotonically. A default dt (`do_overwrite_dt`) is lowered silently while the run
+develops and `finalize()` logs the net change once (`Default dt lowered from ... to ...`);
+an adaptive run also clamps `dt_max`; an explicit `--time ... step` is never changed and
+draws a warning that names the stable step.
+
+The field a pump or pulse has not yet built up is invisible to the start-time
+evaluation, and a blow-up that takes a handful of steps can pass between two ticks, so
+the default step is a bound, not a guarantee.
+
+### Non-finite guard
+
+On each `stability` tick, and once more when the run reaches `t_max`, `checkStability()`
+sums the squared magnitudes of each state component's host mirror (the download another
+channel already made in the same state generation is reused). A non-finite result stops the run: `Solver::divergence()` records the time of
+the failing check, the last passing check and the iteration, and the session reports
+`state became non-finite at t = ... ps (iteration ..., last finite check at t = ...
+ps); the step dt = ... is too large for this run. Reduce it with --time <END> step
+<DT>`, where `<DT>` is the smaller of half the current dt and the stable step for the
+largest frequency seen (`Solver::suggestedTimestep()`). The headless run exits with status 3; see [the CLI](/usage/cli.md#exit-status)
+and [the GUI](/architecture/gui.md#launch-and-stop).
 
 ## Executing a plan
 

@@ -12,6 +12,7 @@
 #include <limits>
 #include <numbers>
 #include <utility>
+#include <vector>
 #include "core/types.hpp"
 
 namespace PHOENIX::Gui {
@@ -58,6 +59,43 @@ inline double displayValue( double raw, bool log_scale, bool is_phase ) {
     if ( log_scale && !is_phase )
         return std::log10( std::max( raw, 1e-30 ) );
     return raw;
+}
+
+/**
+ * @brief Sign-preserving log10(1 + |v|) display transform for signed data such as Re and Im parts.
+ * @param[in] v [double] Raw signed value.
+ * @return [double] copysign( log10( 1 + |v| ), v ).
+ */
+inline double signedLogValue( double v ) {
+    return std::copysign( std::log10( 1.0 + std::abs( v ) ), v );
+}
+
+/**
+ * @brief Makes heatmap input safe for ImPlot, which indexes its colormap table with the normalised value.
+ * A non-finite sample or colour bound (a diverged run) would turn that index into garbage and abort
+ * inside ImPlot. Non-finite samples are replaced by the lower bound, a non-finite bound by the
+ * matching finite extent of the data, and an empty range is widened to 1e-30.
+ * Call it when the data is built (not per frame) and pass NaN bounds for an automatic range.
+ * @param[in,out] data [std::vector<float>&] Row-major heatmap values; non-finite entries are overwritten.
+ * @param[in,out] vmin [double&] Lower colour bound; a non-finite value is replaced by the data minimum.
+ * @param[in,out] vmax [double&] Upper colour bound; a non-finite value is replaced by the data maximum.
+ */
+inline void sanitizeHeatmap( std::vector<float>& data, double& vmin, double& vmax ) {
+    bool   all_finite = true;
+    double lo = 0.0, hi = 0.0;
+    bool   seen = false;
+    for ( float x : data ) {
+        if ( !std::isfinite( x ) ) { all_finite = false; continue; }
+        lo = seen ? std::min( lo, (double)x ) : (double)x;
+        hi = seen ? std::max( hi, (double)x ) : (double)x;
+        seen = true;
+    }
+    if ( !std::isfinite( vmin ) ) vmin = lo;
+    if ( !std::isfinite( vmax ) ) vmax = hi;
+    if ( vmax - vmin < 1e-30 ) vmax = vmin + 1e-30;
+    if ( all_finite ) return;
+    for ( float& x : data )
+        if ( !std::isfinite( x ) ) x = (float)vmin;
 }
 
 /**

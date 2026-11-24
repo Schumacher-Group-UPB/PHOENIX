@@ -14,6 +14,7 @@ namespace PHOENIX {
 
 class SystemParameters;
 class Solver;
+struct RunSummary;
 
 namespace RunManifest {
 
@@ -25,10 +26,11 @@ namespace RunManifest {
  * @param[in] dir [const std::string&] Output directory that receives the manifest file.
  * @param[in] final [bool] false writes the init identity; true writes the finish state after the
  * outputs exist.
+ * @param[in] summary [const RunSummary*] End-of-run figures written as the `summary` object of the final manifest; ignored for the init identity and when null.
  * @return [bool] false on an unwritable path; the write is best-effort and non-fatal.
  */
 bool writeRunManifest( const SystemParameters& system, const Solver* solver,
-                       const std::string& dir, bool final );
+                       const std::string& dir, bool final, const RunSummary* summary = nullptr );
 
 }
 

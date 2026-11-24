@@ -24,7 +24,7 @@ struct GuiContext;
  * data lives in the project files.
  */
 struct PanelLayoutState {
-    int    panel_id = 0; ///< stable per-panel id — the "##view_<id>" suffix
+    int    panel_id = 0; ///< stable per-panel id — the "###view_<id>" suffix
 
     std::string matrix_label;     ///< registry label, resolved to an index on load
     int         view_mode    = 0; ///< MatrixPanel::ViewMode
@@ -217,6 +217,14 @@ std::string pickProjectOpenPath( const std::string& default_dir );
  * @return [std::string] Chosen path, or an empty string when cancelled.
  */
 std::string pickSystemOpenPath( const std::string& default_dir );
+
+/**
+ * @brief Native file-dialog helper for opening a plain-text file: a launch config or a temporal envelope table.
+ * Returns "" when cancelled.
+ * @param[in] default_dir [const std::string&] Directory the dialog opens in.
+ * @return [std::string] Chosen path, or an empty string when cancelled.
+ */
+std::string pickTextOpenPath( const std::string& default_dir );
 
 /**
  * @brief Native file-dialog helper for opening a PHOENIX matrix (.npy/.ash/.txt). Returns "" when cancelled.

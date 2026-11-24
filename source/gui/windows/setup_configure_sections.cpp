@@ -9,7 +9,10 @@
 #include "gui/windows/detail/setup_form.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <sstream>
 #include <string>
@@ -20,6 +23,7 @@
 #include "backend/backend.hpp"
 #include "compute/device.hpp"
 #include "session/simulation_session.hpp"
+#include "system/boundary.hpp"
 #include "system/definition/system_catalog.hpp"
 #include "system/system_parameters.hpp"
 
@@ -65,55 +69,58 @@ void splitPair( const std::string& v, std::string& a, std::string& b ) {
 }
 
 /**
- * @brief Draws two integer inputs backing one two-value staged flag.
- * @param[in] label [const char*] Row label.
- * @param[in] unit [const char*] Appended to the label when non-empty.
- * @param[in] key [const char*] Staged flag name, also the ImGui id suffix.
- * @param[in] hint [const char*] Tooltip text, or null for none.
+ * @brief Draws two numeric inputs backing one two-value staged flag.
+ * Label, unit and tooltip come from the flag's registry descriptor.
+ * @param[in] key [const char*] CLI key of the staged flag, also the ImGui id suffix.
  * @param[in,out] staged [std::map<std::string, std::string>&] Staged flag values; the entry for @p key is edited.
  * @param[in,out] link [bool&] When true, editing one axis mirrors the value onto the other.
- * @param[in] omit_if_zero [bool] Emits an empty staged value for a 0 0 pair instead of "0 0".
+ * @param[in] integer [bool] True for whole-number fields; false keeps the full precision of a real value.
  * @return [bool] true when either input changed.
  */
-bool stagedInt2Row( const char* label, const char* unit, const char* key, const char* hint,
-                    std::map<std::string, std::string>& staged, bool& link,
-                    bool omit_if_zero ) {
+bool stagedNum2Row( const char* key, std::map<std::string, std::string>& staged, bool& link, bool integer ) {
+    const ParameterDescriptor* d = ParameterRegistry::findParameter( key );
+    const char* label = ( d && d->display_name ) ? d->display_name : key;
+    const char* unit  = d ? d->unit : nullptr;
+    const char* hint  = d ? d->tooltip : nullptr;
+
     std::string& value = staged[key];
     std::string a_s, b_s;
     splitPair( value, a_s, b_s );
-    int a = 0, b = 0;
-    try { a = std::stoi( a_s ); } catch ( ... ) {}
-    try { b = std::stoi( b_s ); } catch ( ... ) {}
+    double a = std::strtod( a_s.c_str(), nullptr );
+    double b = std::strtod( b_s.c_str(), nullptr );
 
     ImGui::AlignTextToFramePadding();
-    if ( unit && unit[0] ) ImGui::Text( "%s (%s)", label, unit );
+    if ( unit && unit[0] ) ImGui::Text( "%s (%s)", label, PHOENIX::Units::displayUnit( unit ).c_str() );
     else                   ImGui::TextUnformatted( label );
     ImGui::SameLine( 150.f );
 
     const std::string base = std::string( "##setup_" ) + key;
+    const auto        field = [&]( const char* axis, double& v ) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted( axis );
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth( 90.f );
+        const std::string id = base + ( axis[0] == 'X' ? "_x" : "_y" );
+        if ( integer ) {
+            int iv = (int)v;
+            if ( !dragOrEditInt( id.c_str(), &iv, 1.f, 1, 1000000 ) ) return false;
+            v = iv;
+            return true;
+        }
+        return dragOrEditDouble( id.c_str(), &v, 0.1f, 1e-9, 1e9, "%.6g" );
+    };
 
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted( "X" );
+    const bool a_changed = field( "X", a );
     ImGui::SameLine();
-    ImGui::SetNextItemWidth( 90.f );
-    const bool a_changed = dragOrEditInt( ( base + "_x" ).c_str(), &a, 1.f, 1, 1000000 );
-
-    ImGui::SameLine();
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted( "Y" );
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth( 90.f );
-    const bool b_changed = dragOrEditInt( ( base + "_y" ).c_str(), &b, 1.f, 1, 1000000 );
+    const bool b_changed = field( "Y", b );
     if ( hint ) attachTooltip( "%s", hint );
 
-    bool changed = a_changed || b_changed;
-    if ( a_changed || b_changed ) {
+    const bool changed = a_changed || b_changed;
+    if ( changed ) {
         if ( link && a_changed && !b_changed )      b = a;
         else if ( link && b_changed && !a_changed ) a = b;
-        if ( omit_if_zero && a == 0 && b == 0 )
-            value.clear();
-        else
-            value = std::to_string( a ) + " " + std::to_string( b );
+        value = integer ? std::to_string( (long long)a ) + " " + std::to_string( (long long)b )
+                        : formatRealShort( a ) + " " + formatRealShort( b );
     }
 
     ImGui::SameLine();
@@ -124,46 +131,79 @@ bool stagedInt2Row( const char* label, const char* unit, const char* key, const 
 }
 
 /**
- * @brief Two combos backing one two-value staged flag (--boundary).
- * The per-option tooltip is set on each segment rather than on the row: a single
- * row hint would only ever show for the last-drawn segment.
- * @param[in] label [const char*] Row label.
- * @param[in] key [const char*] Staged flag name, also the ImGui id suffix.
- * @param[in] hint [const char*] Unused; the tooltip is fixed.
- * @param[in,out] staged [std::map<std::string, std::string>&] Staged flag values; the entry for @p key is edited.
+ * @brief Draws one axis of `--boundary`: the condition kind and, where the kind has one, its value.
+ * @param[in] axis [const char*] Axis name, "X" or "Y"; used in the label and the ImGui ids.
+ * @param[in,out] spec [BoundarySpec&] Condition of the axis; edited in place.
+ * @param[in] tooltip [const char*] Tooltip of the row, or null for none.
+ * @return [bool] true when the kind or the value changed.
+ */
+bool boundaryAxisRow( const char* axis, BoundarySpec& spec, const char* tooltip ) {
+    static const BoundaryKind kKinds[] = { BoundaryKind::Zero, BoundaryKind::Periodic, BoundaryKind::Absorber,
+                                           BoundaryKind::Dirichlet, BoundaryKind::Neumann };
+    const std::string label = std::string( "Boundary " ) + axis;
+    const std::string id    = std::string( "##setup_boundary_" ) + axis;
+
+    formLabel( label.c_str() );
+    int cur = 0;
+    for ( int i = 0; i < 5; ++i )
+        if ( kKinds[i] == spec.kind ) cur = i;
+
+    bool changed = false;
+    ImGui::SetNextItemWidth( 110.f );
+    if ( ImGui::BeginCombo( ( id + "_kind" ).c_str(), boundaryKindName( kKinds[cur] ) ) ) {
+        for ( int i = 0; i < 5; ++i )
+            if ( ImGui::Selectable( boundaryKindName( kKinds[i] ), i == cur ) && i != cur ) {
+                spec.kind = kKinds[i];
+                changed   = true;
+            }
+        ImGui::EndCombo();
+    }
+    if ( tooltip ) attachTooltip( "%s", tooltip );
+
+    if ( spec.kind == BoundaryKind::Absorber ) {
+        double c = (double)spec.absorber;
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth( 90.f );
+        if ( dragOrEditDouble( ( id + "_c" ).c_str(), &c, 0.005f, 0.0, 1.0, "%.3f" ) ) {
+            spec.absorber = (Type::real)c;
+            changed       = true;
+        }
+        attachTooltip( "Absorber coefficient in [0, 1]: 0 is the zero wall, 1 a lossless mirror, about 0.25 absorbs most." );
+    } else if ( spec.kind == BoundaryKind::Dirichlet || spec.kind == BoundaryKind::Neumann ) {
+        double v = (double)spec.value;
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth( 90.f );
+        if ( dragOrEditDouble( ( id + "_v" ).c_str(), &v, 0.01f, -1e9, 1e9, "%.4g" ) ) {
+            spec.value = (Type::real)v;
+            changed    = true;
+        }
+        attachTooltip( spec.kind == BoundaryKind::Dirichlet ? "Wall value held by every ghost cell."
+                                                            : "Outward normal derivative; 0 is a zero-flux wall." );
+    }
+    return changed;
+}
+
+/**
+ * @brief Draws the per-axis `--boundary` rows and writes the staged text back through the CLI serialiser.
+ * @param[in,out] staged [std::map<std::string, std::string>&] Staged flag values; the `--boundary` entry is edited.
  * @return [bool] true when either axis changed.
  */
-bool stagedCombo2Row( const char* label, const char* key, const char* hint,
-                      std::map<std::string, std::string>& staged ) {
-    static const char* kNames[] = { "zero", "periodic" };
-    std::string& value = staged[key];
-    std::string a_s, b_s;
-    splitPair( value, a_s, b_s );
-    int a = ( a_s == "periodic" ) ? 1 : 0;
-    int b = ( b_s == "periodic" ) ? 1 : 0;
+bool stagedBoundaryRows( std::map<std::string, std::string>& staged ) {
+    static ClauseDraft draft;
 
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted( label );
-    ImGui::SameLine( 150.f );
-    const std::string id_a = std::string( "##setup_" ) + key + "_a";
-    const std::string id_b = std::string( "##setup_" ) + key + "_b";
-    (void)hint;
-    const SegmentItem items[] = { { "zero", Theme::accent(), "Zero (fixed) boundary on this axis." },
-                                  { "periodic", Theme::accent(), "Periodic boundary: opposite edges wrap." } };
-    bool changed = false;
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted( "X" );
-    ImGui::SameLine();
-    if ( segmentedSingle( id_a.c_str(), items, 2, a ) ) changed = true;
-    ImGui::SameLine();
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted( "Y" );
-    ImGui::SameLine();
-    if ( segmentedSingle( id_b.c_str(), items, 2, b ) ) changed = true;
-    if ( changed )
-        value = std::string( kNames[a] ) + " " + std::string( kNames[b] );
-    attachTooltip( "zero = reflecting wall, periodic = wrap. `absorber <coefficient>` is a CLI/parameter-file option; "
-                   "editing these two toggles rewrites the condition as zero/periodic." );
+    const ParameterDescriptor* d = ParameterRegistry::findParameter( "--boundary" );
+    std::string&               value = staged["--boundary"];
+    SystemParameters&          s = stagedClauseDraft( draft, "--boundary", value, &SystemParameters::parseBoundaryClause );
+
+    bool changed = boundaryAxisRow( "X", s.p.boundary_x, d ? d->tooltip : nullptr );
+    if ( boundaryAxisRow( "Y", s.p.boundary_y, d ? d->tooltip : nullptr ) ) changed = true;
+
+    if ( changed ) {
+        value = s.p.boundary_x == s.p.boundary_y
+                    ? formatBoundarySpec( s.p.boundary_x )
+                    : formatBoundarySpec( s.p.boundary_x ) + " " + formatBoundarySpec( s.p.boundary_y );
+        draft.text = value;
+    }
     return changed;
 }
 
@@ -289,11 +329,9 @@ void SetupWindow::renderGridSection( GuiContext& ctx ) {
 
     const float content_right = formLeft() + ImGui::GetContentRegionAvail().x;
 
-    stagedInt2Row( "Grid size", nullptr, "--N", "Grid points Nx Ny, e.g. 400 400.", staged,
-                   grid_link_, false );
-    stagedInt2Row( "System size", "\xC2\xB5m", "--L", "Physical size Lx Ly in micrometres, e.g. 40 40.",
-                   staged, system_link_, false );
-    stagedCombo2Row( "Boundary", "--boundary", "x and y: zero or periodic.", staged );
+    stagedNum2Row( "--N", staged, grid_link_, true );
+    stagedNum2Row( "--L", staged, system_link_, false );
+    stagedBoundaryRows( staged );
 
     const float bw = ImGui::CalcTextSize( ICON_ROTATE_LEFT ).x + 2.f * ImGui::GetStyle().FramePadding.x;
     ImGui::SameLine();
@@ -308,19 +346,22 @@ void SetupWindow::renderDeviceSection( GuiContext& ctx ) {
 
     {
         const ParameterDescriptor* d = ParameterRegistry::findParameter( "--precision" );
-        static const char* kPrec[]    = { "fp16", "fp32", "fp64" };
-        const char*        ptip       = ( d && d->tooltip ) ? d->tooltip : nullptr;
-        const SegmentItem  items[]    = { { kPrec[0], Theme::accent(), ptip },
-                                          { kPrec[1], Theme::accent(), ptip },
-                                          { kPrec[2], Theme::accent(), ptip } };
-        const std::string  cur        = DSL::precisionCeilingName( sys.precision );
-        int                sel        = 1;
-        for ( int i = 0; i < 3; ++i )
-            if ( cur == kPrec[i] ) { sel = i; break; }
+        std::vector<std::string> precisions;
+        if ( d && d->choices ) {
+            std::istringstream names( d->choices );
+            for ( std::string n; names >> n; ) precisions.push_back( n );
+        }
+        const char*              ptip = ( d && d->tooltip ) ? d->tooltip : nullptr;
+        std::vector<SegmentItem> items;
+        for ( const auto& n : precisions ) items.push_back( SegmentItem{ n.c_str(), Theme::accent(), ptip } );
+        const std::string cur = DSL::precisionCeilingName( sys.precision );
+        int               sel = 0;
+        for ( int i = 0; i < (int)precisions.size(); ++i )
+            if ( cur == precisions[(std::size_t)i] ) { sel = i; break; }
 
         formLabel( "Precision" );
-        if ( segmentedSingle( "##setup_precision", items, 3, sel ) && d )
-            setInSetup( sys, *d, ParamValue{ std::string( kPrec[sel] ) } );
+        if ( !items.empty() && segmentedSingle( "##setup_precision", items.data(), (int)items.size(), sel ) && d )
+            setInSetup( sys, *d, ParamValue{ precisions[(std::size_t)sel] } );
         formRowEnd();
     }
 
@@ -463,6 +504,21 @@ void SetupWindow::renderLaunchSection( GuiContext& ctx ) {
     ImGui::SameLine();
     if ( ghostButton( "Save as Config...##setup_save" ) )
         ctx.windows.projects.openSaveConfig( effective );
+    ImGui::SameLine();
+    if ( ghostButton( "Load Config...##setup_load" ) ) {
+        const std::string picked = pickTextOpenPath( sys.filehandler.workspacePath );
+        std::ifstream     in( picked );
+        if ( !picked.empty() && in ) {
+            const std::string text( ( std::istreambuf_iterator<char>( in ) ), std::istreambuf_iterator<char>() );
+            LaunchCandidate   check = prepareLaunch( text );
+            if ( check.ok() ) ctx.setup.staged = seedStagedStructural( *check.system );
+            setLaunchReport( check.ok(), std::move( check.errors ), std::move( check.warnings ) );
+            runstring_dirty_ = true;
+            syncRunstring( text );
+        }
+    }
+    attachTooltip( "Replace the runstring with a saved config file (the equivalent of `--config <file>`).\n"
+                   "The grid, size, boundary and solver rows are re-read from it; the text itself is what Launch runs." );
     ImGui::SameLine();
     if ( ghostButton( "Parameters##setup_params" ) )
         ctx.windows.parameters.open = true;

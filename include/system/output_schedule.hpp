@@ -5,7 +5,9 @@
  * @brief Per-channel output/measurement cadences.
  *
  * A leading `--output every <X>` clause sets the global default; a clause naming a channel
- * overrides that one channel and leaves the rest inheriting the global cadence.
+ * overrides that one channel and leaves the rest inheriting the global cadence. The
+ * `stability` channel is the exception: it does not inherit the global cadence but runs
+ * ten times per run (`t_max / 10` ps) until it is set.
  */
 
 #include <array>
@@ -19,7 +21,7 @@ namespace PHOENIX {
 /**
  * @brief The independent output/measurement channels.
  */
-enum class OutputChannel { Gui, Points, Cuts, Stats, History, Series, Count };
+enum class OutputChannel { Gui, Points, Cuts, Stats, History, Series, Stability, Count };
 
 inline constexpr int kOutputChannelCount = static_cast<int>( OutputChannel::Count ); ///< Number of OutputChannel values.
 
@@ -36,6 +38,7 @@ inline const char* outputChannelName( OutputChannel c ) {
         case OutputChannel::Stats:   return "stats";
         case OutputChannel::History: return "history";
         case OutputChannel::Series:  return "series";
+        case OutputChannel::Stability: return "stability";
         case OutputChannel::Count:   break;
     }
     return "all";
@@ -54,6 +57,7 @@ inline bool parseOutputChannel( const std::string& s, OutputChannel& out ) {
     if ( s == "stats" || s == "matrixstats" || s == "minmax" ) { out = OutputChannel::Stats; return true; }
     if ( s == "history" || s == "hist" ) { out = OutputChannel::History; return true; }
     if ( s == "series" || s == "matrix" ) { out = OutputChannel::Series; return true; }
+    if ( s == "stability" ) { out = OutputChannel::Stability; return true; }
     return false;
 }
 
@@ -76,16 +80,18 @@ struct OutputSchedule {
     Cadence global{ 0.5, CadenceUnit::Seconds, true };            ///< `--output every X UNIT` default
     std::array<Cadence, kOutputChannelCount> channel{};           ///< per-channel override cadences
     std::array<bool, kOutputChannelCount> overridden{};           ///< whether channel[i] is used
+    Cadence stability_default{ 0.0, CadenceUnit::Picoseconds, false }; ///< Cadence of the `stability` channel while it is not overridden: `t_max / 10` ps, set by SystemParameters::resolveTimestep(); disabled until then.
 
     /**
-     * @brief The cadence a channel actually runs at (override or global).
+     * @brief The cadence a channel actually runs at (override or default).
      * @param[in] c [OutputChannel] Channel to query.
-     * @return [const Cadence&] Override cadence when set, otherwise the global cadence.
+     * @return [const Cadence&] Override cadence when set, otherwise the global cadence, or
+     * `stability_default` for the `stability` channel.
      */
     const Cadence& effective( OutputChannel c ) const {
         const int i = static_cast<int>( c );
-        return overridden[static_cast<std::size_t>( i )] ? channel[static_cast<std::size_t>( i )]
-                                                          : global;
+        if ( overridden[static_cast<std::size_t>( i )] ) return channel[static_cast<std::size_t>( i )];
+        return c == OutputChannel::Stability ? stability_default : global;
     }
     /**
      * @brief Whether a channel has an explicit override.

@@ -11,17 +11,40 @@
 #include <string>
 #include <vector>
 #include "system/envelope.hpp"
+#include "system/filehandler.hpp"
 #include "compute/host/rng.hpp"
 #include "gui/envelope/envelope_edit_state.hpp"
 #include "gui/envelope/envelope_registry.hpp"
 
 namespace PHOENIX::Gui {
 
-extern const char* const kShapeNames[9];        ///< Name tables matching the index conventions of the edit structs.
-extern const char* const kBehaviorNames[14];    ///< combine operators + common combinations
-extern const char* const kTemporalNames[4];     ///< constant, gauss, iexp, cos
-extern const char* const kMoveNames[5];         ///< none, linear, orbit, oscillate, rotate
-extern const char* const kComputeModeNames[3];  ///< auto, cached, device
+/**
+ * @brief Spatial shape names of the editor's shape combo, in Envelope::EnvType value order.
+ * Read from the parser's keyword table, so the editor offers exactly the shapes `type <t>` accepts.
+ * @return [const std::vector<const char*>&] `gauss, sech, lorentz, disk, parabola, sinc, exp, lattice, cross`; the storage lives for the process.
+ */
+const std::vector<const char*>& shapeNames();
+/**
+ * @brief Combine behaviours of the editor's behaviour combo: the operators, then the combinations the CLI spells as separate flags, then the unary modifiers.
+ * Every token comes from `Envelope::BehaviorFromString`.
+ * @return [const std::vector<const char*>&] Entries such as `add`, `add+complex`, `conjugate`.
+ */
+const std::vector<const char*>& behaviorNames();
+/**
+ * @brief Temporal type names in the editor's index order (constant, gauss, iexp, cos), read from `Envelope::TemporalFromString`.
+ * @return [const std::vector<const char*>&] The four names.
+ */
+const std::vector<const char*>& temporalNames();
+/**
+ * @brief Movement kinds the editor offers (none, linear, orbit, oscillate, rotate), read from `Envelope::MoveFromString`; `custom` has its own editor.
+ * @return [const std::vector<const char*>&] The five names in Envelope::Move value order.
+ */
+const std::vector<const char*>& moveNames();
+/**
+ * @brief Compute-mode names (auto, cached, device) read from `Envelope::ComputeModeFromString`.
+ * @return [const std::vector<const char*>&] The three names in Envelope::ComputeMode value order.
+ */
+const std::vector<const char*>& computeModeNames();
 
 /**
  * @brief Parameter arity of a movement kind index (0=none .. 4=rotate).
@@ -45,7 +68,9 @@ std::string envTypeString( const SpatialComponentEdit& c );
  * comp.temporals when the caller collapses all components into one fallback group.
  * Shared with the matrix write-back so the component-to-Envelope mapping cannot
  * drift between the editor and the apply path. An empty temporal list means a
- * constant layer; the layers themselves are summed on the host.
+ * constant layer; the layers themselves are summed on the host. A component with a
+ * `load_path` is appended as a file-backed term (shape and movement are not carried), and
+ * a temporal component with a `load_path` as a `time load` term.
  * @param[in,out] env [Envelope&] Envelope that receives the component.
  * @param[in] comp [const SpatialComponentEdit&] Spatial component to append.
  * @param[in] temporals [const std::vector<TemporalComponentEdit>&] Temporal components attached to @p comp.
@@ -77,6 +102,17 @@ Envelope buildEnvelopeFromPanel( const EnvelopeEditorPanel& p );
  * @param[in] desc [const EnvelopeDescriptor&] Descriptor whose source envelope supplies the components.
  */
 void populatePanelFromEnvelope( EnvelopeEditorPanel& p, const EnvelopeDescriptor& desc );
+
+/**
+ * @brief Loads the files an envelope's `load` and `time load` terms name, so it can be evaluated on the host.
+ * Does nothing when no term is file-backed.
+ * @param[in,out] env [Envelope&] Envelope whose spatial and temporal caches are filled.
+ * @param[in,out] filehandler [FileHandler&] File handler that resolves and reads the paths.
+ * @param[in] dim [const Envelope::Dimensions&] Grid geometry that sizes the spatial caches.
+ * @param[out] error [std::string&] Receives the reason when a file cannot be read.
+ * @return [bool] true when every file loaded.
+ */
+bool loadEnvelopeFiles( Envelope& env, FileHandler& filehandler, const Envelope::Dimensions& dim, std::string& error );
 
 /**
  * @brief Downloads the selected target's current matrix data into
@@ -151,22 +187,22 @@ inline void applyAllNoise( const std::vector<SpatialComponentEdit>& comps,
 
 /**
  * @brief Temporal type ↔ index helpers (0=constant, 1=gauss, 2=iexp, 3=cos).
- * @param[in] name [const std::string&] Temporal type name, one of kTemporalNames.
+ * @param[in] name [const std::string&] Temporal type name, one of temporalNames().
  * @return [int] Type index, or 0 (constant) when the name is unknown.
  */
 inline int temporalTypeFromString( const std::string& name ) {
     for ( int i = 0; i < 4; i++ )
-        if ( name == kTemporalNames[i] ) return i;
+        if ( name == temporalNames()[(std::size_t)i] ) return i;
     return 0;
 }
 
 /**
  * @brief Temporal index → type name (index clamped to the constant default).
  * @param[in] idx [int] Temporal type index; out-of-range values select 0.
- * @return [const char*] Type name from kTemporalNames.
+ * @return [const char*] Type name from temporalNames().
  */
 inline const char* temporalTypeToString( int idx ) {
-    return ( idx >= 0 && idx < 4 ) ? kTemporalNames[idx] : kTemporalNames[0];
+    return ( idx >= 0 && idx < 4 ) ? temporalNames()[(std::size_t)idx] : temporalNames()[0];
 }
 
 }

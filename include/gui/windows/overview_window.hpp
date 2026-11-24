@@ -77,14 +77,14 @@ class EnvelopeHistorySet {
 };
 
 /**
- * @brief Per-matrix min/max/mean stats, sampled from the synced host mirrors.
+ * @brief Per-matrix min/max/mean stats mirrored from the analysis engine.
  *
  * One entry per MatrixRegistry row, FIFO-ringed so the Overview can show both the
  * current value and a short history.
  */
 struct MatrixStatsEntry {
     std::string       label;       ///< matrix label
-    int               engine_idx = -1; ///< index into the session's stats store (-1 = mirror only)
+    int               engine_idx = -1; ///< index into the session's stats store (-1 = not registered)
     std::deque<float> times;      ///< simulation times of the samples
     std::deque<float> max_abs;    ///< max |z|
     std::deque<float> max_abs2;   ///< max |z|^2
@@ -103,23 +103,20 @@ class MatrixStatsSeries {
     /**
      * @brief (Re)create one entry per registry row. Called on session launch, after
      * MatrixRegistry::build().
-     * A stats channel is registered only for matrices the solver can reduce on
-     * device; the rest keep engine_idx = -1 and fall back to the display mirror in
-     * sample(). registered_ stays false while the window is closed, so the first
-     * open registers again.
+     * A stats channel is registered with the analysis engine for every matrix while
+     * the window is open; the engine reduces on device where it can and on the
+     * host otherwise. registered_ stays false while the window is closed, so the
+     * first open registers again.
      * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void rebuild( GuiContext& ctx );
 
     /**
-     * @brief Record the current min/max/mean for every available matrix under the
-     * display lock, at a bounded cadence and with a bounded (strided) scan.
-     * Nothing is needed while the window is closed, so the store copies and the
-     * mirror scan are skipped then, and the stats channels are registered on the
-     * first open frame. The display lock is taken non-blockingly: a publishing
-     * solver skips the sample instead of stalling the GUI. The store is the
-     * preferred source, gated on its append version; the display mirror is scanned
-     * as the fallback every kSampleEvery frames.
+     * @brief Copies the engine's per-matrix statistics series into the entries.
+     * Nothing is needed while the window is closed, so the copies are skipped then,
+     * and the stats channels are registered on the first open frame. The display
+     * lock is taken non-blockingly: a publishing solver skips the sample instead of
+     * stalling the GUI. Each series is copied only when its engine append version changed.
      * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void sample( GuiContext& ctx );
@@ -127,8 +124,6 @@ class MatrixStatsSeries {
     std::vector<MatrixStatsEntry> entries; ///< one entry per registry row
 
    private:
-    static constexpr int kSampleEvery = 2; ///< frames between scans
-    int                  counter_ = 0;     ///< frame counter for the scan cadence
     bool                 registered_ = false; ///< Whether the store entities were registered for the currently open Overview. @note Registration happens when the window opens, so a run that never opens the Overview pays no per-matrix device reductions.
 };
 
@@ -179,6 +174,19 @@ class OverviewWindow {
      * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderMatrices( GuiContext& ctx );
+
+    /**
+     * @brief Windowed, optionally normalised copy of one envelope history with its value range, drawn as one card.
+     */
+    struct EnvCard {
+        const EnvelopeHistory* h = nullptr; ///< source history
+        std::vector<float>     t, abs_v, re_v, im_v; ///< windowed samples
+        double lo = 0.0, hi = 1.0; ///< padded value range of the shown components
+        float  last_abs = 0.f, mean_abs = 0.f; ///< last and mean |z|
+        int    total = 0; ///< samples retained in the source history
+    };
+    std::vector<EnvCard> env_cards_;   ///< cards rebuilt only when env_cards_key_ changes
+    std::string          env_cards_key_; ///< window, normalisation, components, filter and per-history sample count and last time the cards were built for
 
     bool  show_matrix_history_ = false;         ///< per-matrix history mini-plots
     float matrix_hist_window_ = 128.f;          ///< samples per matrix mini-plot

@@ -92,9 +92,9 @@ int listDevices( int argc, char** argv ) {
     const int  hint = readInt( argc, argv, "--gpu", 0 );
     bool as_json = false;
     {
-        as_json = PHOENIX::CLIO::findInArgv( "json", argc, argv ) != -1;
-        if ( as_json && PHOENIX::CLIO::findInArgv( "text", argc, argv ) != -1 )
-            std::cerr << "--list-devices: both `json` and `text` given; using json.\n";
+        const int flag_idx = PHOENIX::CLIO::findInArgv( "--list-devices", argc, argv );
+        const std::string format = flag_idx != -1 && flag_idx + 1 < argc && argv[flag_idx + 1] ? argv[flag_idx + 1] : "";
+        as_json = format == "json";
     }
 
     const int  n        = PHOENIX::Compute::Device::count( backend );

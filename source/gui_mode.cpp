@@ -77,7 +77,7 @@ int run( SystemParameters& system, const ProjectDirective& project,
         }
     }
 
-    return 0;
+    return gui_window.exitCode();
 }
 
 }

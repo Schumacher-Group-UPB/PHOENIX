@@ -63,6 +63,7 @@ int runSimulation( SystemParameters& system, const ProjectDirective& project ) {
 
     session.finish();
 
+    if ( session.diverged() ) return 3;
     return session.state() == SimulationSession::State::Failed ? 1 : 0;
 }
 

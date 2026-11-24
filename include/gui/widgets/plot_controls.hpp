@@ -11,6 +11,7 @@
 #include <span>
 #include <string>
 
+#include "analysis/csv.hpp"
 #include "imgui.h"
 #include "implot.h"
 #include "gui/widgets/gui_widgets.hpp"
@@ -448,15 +449,7 @@ std::string exportDir( const PHOENIX::SystemParameters& sys, ExportKind kind );
 std::string exportFileName( const std::string& window, const std::string& matrix,
                             double t, const char* kind, const char* ext );
 
-/**
- * @brief "<dir>/<name>" with collision avoidance: "_2", "_3", … are inserted before the
- * extension when the target exists, so two exports at the same simulation time never
- * overwrite one another.
- * @param[in] dir [const std::string&] Destination directory.
- * @param[in] fname [const std::string&] Desired file name.
- * @return [std::string] Path to a file that does not yet exist.
- */
-std::string uniqueExportPath( const std::string& dir, const std::string& fname );
+using PHOENIX::Analysis::uniqueExportPath; ///< "<dir>/<name>" with "_2", "_3", ... inserted before the extension while the target exists; defined once in analysis/csv.hpp.
 
 /**
  * @brief Render a short-lived export-status line under the enclosing control.
@@ -466,20 +459,7 @@ std::string uniqueExportPath( const std::string& dir, const std::string& fname )
  */
 void exportStatusLine( std::string& msg, float& age );
 
-/**
- * @brief Write a CSV table (@p header then one line per @p rows entry) to @p path.
- *
- * The single shared CSV byte-writer, so every export gets consistent RFC-4180 quoting:
- * a field is quoted when it contains a comma, quote, newline or CR, and embedded quotes
- * are doubled.
- * @param[in] path [const std::string&] Destination file path.
- * @param[in] header [const std::vector<std::string>&] Column names written as the first line.
- * @param[in] rows [const std::vector<std::vector<std::string>>&] Data lines; each inner vector holds the fields of one line.
- * @return [bool] false when the file cannot be opened or a write fails.
- */
-bool writeCsvFile( const std::string& path,
-                   const std::vector<std::string>& header,
-                   const std::vector<std::vector<std::string>>& rows );
+using PHOENIX::Analysis::writeCsvFile; ///< The single shared RFC-4180 CSV writer, defined in analysis/csv.hpp.
 
 }
 

@@ -37,6 +37,15 @@ class EnvelopeEditorManager {
     void add( GuiContext& ctx );
 
     /**
+     * @brief Renames each editor after the envelope it currently targets.
+     * Only the visible part of the title changes; the `###enved_<id>` suffix is the stable
+     * identity. Reference-mode editors keep "Mode Reference". Runs once per frame before the
+     * window table is built, so a table entry and its window always carry the same id.
+     * @param[in] ctx [const GuiContext&] GUI context supplying the envelope registry.
+     */
+    void refreshTitles( const GuiContext& ctx );
+
+    /**
      * @brief Drop panels the user closed via the × button.
      */
     void removeClosed();

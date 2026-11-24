@@ -218,5 +218,15 @@ bool parseQuantity( const UnitSystem& us, const std::string& text, const UnitExp
  */
 std::string formatNumber( double v );
 
+/**
+ * @brief Display spelling of a unit name: `mum` becomes the micro sign followed by `m` (UTF-8).
+ * The parser keeps the ASCII `mum`; every label that shows a unit goes through this one function.
+ * @param[in] unit [const std::string&] Unit text as declared or as returned by the unit system.
+ * @return [std::string] @p unit with a leading `mum` replaced by the micrometre spelling; other units unchanged.
+ */
+inline std::string displayUnit( const std::string& unit ) {
+    if ( unit.rfind( "mum", 0 ) == 0 ) return std::string( "\xC2\xB5m" ) + unit.substr( 3 );
+    return unit;
 }
 
+}

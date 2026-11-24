@@ -10,22 +10,26 @@
 #include <algorithm>
 #include <string>
 
+#include "gui/widgets/gui_widgets.hpp"
+
 namespace PHOENIX::Gui {
 
 struct GuiContext;
 
 /**
- * @brief Stable ImGui window id / menu label for a kymograph FFT sub-window of tracked
- * cut @p cut_idx.
+ * @brief ImGui window id of a kymograph FFT sub-window of tracked cut @p cut_idx.
+ * The visible title names the cut, so several cuts stay distinguishable in tabs, menus and
+ * popouts; the `###` suffix is the stable identity, independent of the label.
+ * @param[in] cut_label [const std::string&] Label of the tracked cut; any ImGui id suffix is dropped.
  * @param[in] cut_idx [int] Index of the tracked cut.
  * @param[in] spatial [bool] True for the spatial k-FFT window, false for the temporal f-FFT window.
- * @return [std::string] The ImGui window id.
+ * @return [std::string] The ImGui window id, "<cut> k-FFT###sfft_<i>" or "<cut> f-FFT###tfft_<i>".
  * @note Shared by window_dispatch (which registers the entries) and renderFftWindow
- * (which begins the window under the same id); never rename.
+ * (which begins the window under the same id).
  */
-inline std::string kymoFftWindowId( int cut_idx, bool spatial ) {
-    return spatial ? "Kymo k-FFT##sfft_" + std::to_string( cut_idx )
-                   : "Kymo f-FFT##tfft_" + std::to_string( cut_idx );
+inline std::string kymoFftWindowId( const std::string& cut_label, int cut_idx, bool spatial ) {
+    const std::string idx = std::to_string( cut_idx );
+    return stripImGuiId( cut_label ) + ( spatial ? " k-FFT###sfft_" : " f-FFT###tfft_" ) + idx;
 }
 
 /**

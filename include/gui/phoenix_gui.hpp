@@ -94,6 +94,12 @@ class PhoenixGUI {
      */
     bool is_paused() const;
 
+    /**
+     * @brief Process exit code the run should report.
+     * @return [int] 0 normally; 1 when a `--screenshot ... exit` capture wrote nothing or failed to write a file. Always 0 without a GUI.
+     */
+    int exitCode() const;
+
    private:
     /**
      * @brief Creates the GuiApp; private so a public re-init cannot destroy the live

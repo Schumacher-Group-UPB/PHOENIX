@@ -85,13 +85,7 @@ void AnalysisEngine::samplePoints( double t_ ) {
             p.series.push( t, comp );
             ++p.version;
 
-            if ( p.spec.enable_fft ) {
-                PointSpectrum spec;
-                if ( computePointSpectrum( p.series, p.spec.hist_window, p.cfg, spec ) )
-                    p.spectrum = spec;
-                if ( !p.spectrum.empty() )
-                    p.tracker.update( p.series, p.spectrum, p.cfg );
-            }
+            if ( p.spec.enable_fft ) updatePointSpectrum( p );
         }
     }
 }

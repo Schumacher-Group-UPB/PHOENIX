@@ -8,6 +8,7 @@
 #include "compute/device.hpp"
 #include "system/definition/active_system.hpp"
 #include "system/phoenix_project.hpp"
+#include "system/run_summary.hpp"
 #include "system/system_parameters.hpp"
 #include "solver/solver.hpp"
 
@@ -55,10 +56,38 @@ std::string nowIso() {
     return os.str();
 }
 
+/**
+ * @brief The `summary` object of the final manifest.
+ * @param[in] s [const RunSummary&] End-of-run figures; the `matrices` rows become the per-matrix statistics.
+ * @return [nlohmann::json] Outcome, clock, memory, configuration and per-matrix peak, mean and ranges.
+ */
+nlohmann::json summaryJson( const RunSummary& s ) {
+    nlohmann::json j;
+    j["outcome"]    = s.failed ? "failed" : s.completed ? "completed" : "stopped";
+    if ( !s.error.empty() ) j["error"] = s.error;
+    j["t_ps"]       = { { "reached", s.t_reached }, { "end", s.t_max } };
+    j["dt_ps"]      = s.dt;
+    j["iterations"] = s.iterations;
+    j["wall_s"]     = { { "preparation", s.preparation_s }, { "steady", s.wall_s } };
+    j["steady"]     = { { "sim_ps", s.steady_sim_s }, { "iterations", s.steady_iters },
+                        { "ms_per_iteration", s.steady_iters > 0 ? s.wall_s * 1e3 / (double)s.steady_iters : 0.0 },
+                        { "ps_per_s", s.wall_s > 0.0 ? s.steady_sim_s / s.wall_s : 0.0 } };
+    j["memory_mb"]  = { { "device_peak", s.device_mb }, { "host_peak", s.host_mb } };
+    nlohmann::json rows = nlohmann::json::array();
+    for ( const RunSummaryMatrix& m : s.matrices )
+        rows.push_back( { { "matrix", m.label }, { "complex", m.is_complex },
+                          { "max_abs", m.stats.max_abs }, { "max_abs2", m.stats.max_abs2 },
+                          { "mean_abs", m.stats.mean_abs },
+                          { "re_range", { m.stats.min_re, m.stats.max_re } },
+                          { "im_range", { m.stats.min_im, m.stats.max_im } } } );
+    j["matrices"] = rows;
+    return j;
+}
+
 }
 
 bool writeRunManifest( const SystemParameters& system, const Solver* solver,
-                       const std::string& dir, bool final ) {
+                       const std::string& dir, bool final, const RunSummary* summary ) {
     try {
         if ( dir.empty() ) return false;
         if ( system.outputDisabled() ) return false;
@@ -124,6 +153,8 @@ bool writeRunManifest( const SystemParameters& system, const Solver* solver,
                            { "analysis", analysis },
                            { "history", history },
                            { "matrices_dir", history ? ( "matrices/" + system.filehandler.matricesBatch() ) : std::string() } };
+
+        if ( final && summary ) doc["summary"] = summaryJson( *summary );
 
         std::error_code dir_ec;
         std::filesystem::create_directories( base, dir_ec );

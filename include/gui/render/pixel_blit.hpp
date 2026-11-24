@@ -56,7 +56,7 @@ template <typename T>
  * One pass collects the raw, non-log component range for history and result
  * publishing, plus the display-transformed range when the colormap range is auto.
  * Phase and manual ranges come from the options instead, so their raw range needs a
- * short second loop.
+ * short second loop. The colorizing pass writes disjoint pixels and runs in parallel.
  * @tparam T Sample element type, complex or real.
  * @param[in,out] img [PixelImage&] Image receiving the colours; re-initialized when its stride differs from @p opt.
  * @param[in] data [const T*] Row-major source samples of img.width x img.height cells.
@@ -124,6 +124,7 @@ BlitRange pixelBlit( PixelImage& img, const T* data, std::size_t count,
 
     const double rng   = vmax - vmin;
     const double scale = ( rng > 0.0 && std::isfinite( rng ) ) ? 1.0 / rng : 0.0;
+#pragma omp parallel for schedule( static )
     for ( int ri = 0; ri < rows_s; ri++ ) {
         for ( int ci = 0; ci < cols_s; ci++ ) {
             const double t  = ( displayVal( sampleIdx( ri, ci ) ) - vmin ) * scale;

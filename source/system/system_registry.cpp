@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <iomanip>
@@ -101,7 +102,7 @@ std::string validateDeclValue( const ParameterDecl& d, const ParamValue& v ) {
 
 /**
  * @brief Renders a value the way the runstring and error messages spell it.
- * A complex value is display-only: derived formulas produce them, but they are
+ * A real is printed as its shortest round-trip text. A complex value is display-only: derived formulas produce them, but they are
  * never emitted to a runstring.
  * @param[in] v [const ParamValue&] Value to render.
  * @return [std::string] Text form of @p v.
@@ -109,7 +110,8 @@ std::string validateDeclValue( const ParameterDecl& d, const ParamValue& v ) {
 std::string formatValue( const ParamValue& v ) {
     std::ostringstream ss;
     if ( const auto* r = std::get_if<PHOENIX::Type::real>( &v ) ) {
-        ss << std::setprecision( std::numeric_limits<PHOENIX::Type::real>::max_digits10 ) << *r;
+        char buf[40];
+        ss << std::string( buf, std::to_chars( buf, buf + sizeof( buf ), *r ).ptr );
     } else if ( const auto* i = std::get_if<int>( &v ) ) {
         ss << *i;
     } else if ( const auto* b = std::get_if<bool>( &v ) ) {

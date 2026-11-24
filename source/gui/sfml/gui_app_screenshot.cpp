@@ -1,20 +1,123 @@
 /**
  * @file gui_app_screenshot.cpp
- * @brief GuiApp batch screenshot: offscreen capture of every window and tab.
+ * @brief GuiApp batch screenshot: offscreen capture of every window and tab, the manifest, and the `--screenshot` trigger.
  */
 
 #ifdef SFML_RENDER
 
 #include "gui/sfml/detail/gui_app.hpp"
 
+#include <algorithm>
+#include <cctype>
+#include <filesystem>
+#include <fstream>
+#include <cstdint>
+#include <set>
+
+#include <nlohmann/json.hpp>
+
+#include "misc/print.hpp"
+
 namespace PHOENIX::Gui {
+
+namespace {
+
+constexpr int kCliShotSettleFrames = 8; ///< Frames the `--screenshot` trigger condition must keep holding before the capture is staged, so panel textures and plots reflect the published state.
+
+/**
+ * @brief Lowercases @p s and drops everything but ASCII letters and digits.
+ * Makes the `windows` filter indifferent to case, spaces and underscores.
+ * @param[in] s [const std::string&] Window name or filter token.
+ * @return [std::string] The comparison key.
+ */
+std::string normalizeName( const std::string& s ) {
+    std::string out;
+    for ( const unsigned char c : s )
+        if ( std::isalnum( c ) && c < 128 ) out.push_back( (char)std::tolower( c ) );
+    return out;
+}
+
+/**
+ * @brief File-name stem for a window or tab label.
+ * Drops the ImGui id suffix and every byte outside [A-Za-z0-9+._-], mapping the rest to '_'.
+ * @param[in] label [const std::string&] Window label or tab label.
+ * @return [std::string] A stem safe in a file name; "window" when nothing printable remains.
+ */
+std::string fileStem( const std::string& label ) {
+    std::string out;
+    for ( const unsigned char c : stripImGuiId( label ) ) {
+        if ( c >= 128 ) continue;
+        out.push_back( ( std::isalnum( c ) || c == '+' || c == '.' || c == '-' ) ? (char)c : '_' );
+    }
+    return out.empty() ? "window" : out;
+}
+
+/**
+ * @brief True when the normalised filter key @p key names @p e by label or by id.
+ * @param[in] key [const std::string&] Normalised filter key.
+ * @param[in] e [const WindowEntry&] Table entry under test.
+ * @return [bool] Whether the key matches the entry's label or id.
+ */
+bool names( const std::string& key, const WindowEntry& e ) {
+    return key == normalizeName( e.label ) || key == normalizeName( e.id );
+}
+
+/**
+ * @brief True when @p filter is empty or names @p e by label or by id.
+ * @param[in] filter [const std::vector<std::string>&] Normalised filter keys.
+ * @param[in] e [const WindowEntry&] Table entry under test.
+ * @return [bool] Whether the entry is selected for capture.
+ */
+bool selected( const std::vector<std::string>& filter, const WindowEntry& e ) {
+    if ( filter.empty() ) return true;
+    return std::any_of( filter.begin(), filter.end(), [&]( const std::string& f ) { return names( f, e ); } );
+}
+
+}
+
+bool GuiApp::cliShotConditionHolds() const {
+    if ( !session_->hasSolver() ) return true;
+    switch ( cli_shot_.trigger ) {
+        case ScreenshotDirective::Trigger::Ready: return ctx_.frame.mirror_serial > 0;
+        case ScreenshotDirective::Trigger::Time:
+        case ScreenshotDirective::Trigger::Steps: return session_->threadState().hold.load() || session_->threadFinished();
+        case ScreenshotDirective::Trigger::End:   return session_->threadFinished();
+    }
+    return false;
+}
+
+void GuiApp::armCliScreenshot() {
+    if ( !cli_shot_.enabled || cli_shot_phase_ == CliShotPhase::Fired ) return;
+
+    if ( cli_shot_phase_ == CliShotPhase::Staged ) {
+        ctx_.pending_screenshot = ScreenshotRequest{ cli_shot_.dir, cli_shot_.windows, cli_shot_.full,
+                                                     cli_shot_.exit_after };
+        cli_shot_phase_ = CliShotPhase::Fired;
+        return;
+    }
+
+    if ( launch_job_ || !cliShotConditionHolds() ) {
+        cli_shot_settle_ = 0;
+        return;
+    }
+    if ( ++cli_shot_settle_ < kCliShotSettleFrames ) return;
+
+    cli_shot_phase_ = CliShotPhase::Staged;
+    grab_workspace_ = cli_shot_.full;
+}
 
 void GuiApp::runPendingScreenshot() {
     if ( !ctx_.pending_screenshot ) return;
+    const ScreenshotRequest req = *ctx_.pending_screenshot;
     ctx_.pending_screenshot.reset();
 
     auto&             sys = ctx_.system();
-    const std::string dir = exportDir( sys, ExportKind::Screenshot );
+    const std::string dir = req.dir.empty() ? exportDir( sys, ExportKind::Screenshot ) : req.dir;
+    std::error_code   ec;
+    std::filesystem::create_directories( dir, ec );
+
+    std::vector<std::string> filter;
+    for ( const auto& w : req.windows ) filter.push_back( normalizeName( w ) );
 
     const bool tev_fft_saved = ctx_.windows.tracked_points.show_fft_;
     ctx_.windows.tracked_points.show_fft_ = true;
@@ -30,38 +133,96 @@ void GuiApp::runPendingScreenshot() {
     const AppMode mode_saved  = ctx_.mode;
     const int     force_saved = ctx_.screenshot_force_tab;
 
+    nlohmann::json entries = nlohmann::json::array();
+    nlohmann::json failures = nlohmann::json::array();
+    nlohmann::json skips    = nlohmann::json::array();
+    std::set<std::string> used_files;
+    std::vector<std::string> unmatched;
     int total = 0, ok = 0, skipped = 0, failed = 0;
+
+    const auto uniqueFile = [&]( const std::string& stem ) {
+        std::string name = stem + ".png";
+        for ( int n = 2; !used_files.insert( name ).second; ++n )
+            name = stem + "_" + std::to_string( n ) + ".png";
+        return name;
+    };
+
     {
         ScopedSolverPause pause( solver_ctl_ );
 
         const WindowTable table = buildWindowTable( ctx_, true );
+        for ( const auto& w : req.windows ) {
+            const std::string key = normalizeName( w );
+            if ( std::none_of( table.begin(), table.end(), [&]( const WindowEntry& e ) { return names( key, e ); } ) )
+                unmatched.push_back( w );
+        }
+        if ( !unmatched.empty() ) {
+            std::string available;
+            for ( const auto& e : table ) available += ( available.empty() ? "" : ", " ) + stripImGuiId( e.label );
+            std::string missing;
+            for ( const auto& w : unmatched ) missing += ( missing.empty() ? "" : ", " ) + w;
+            PHOENIX::print::warn( "--screenshot windows: no such window: " + missing + ". Available now: " + available );
+        }
         for ( const auto& e : table ) {
+            if ( !selected( filter, e ) ) continue;
             ctx_.mode = ( e.id == "Setup##setup" ) ? AppMode::Setup : AppMode::Running;
 
             const bool was_open = e.open ? *e.open : true;
             if ( e.open ) *e.open = true;
 
-            const auto capture = [&]( int tab_index, const std::string& component, const char* kind ) {
+            const std::string title = stripImGuiId( e.label );
+            const std::vector<std::string> tabs = e.tabs ? e.tabs() : std::vector<std::string>{};
+
+            const auto capture = [&]( int tab_index, const std::string& tab ) {
                 ++total;
                 ctx_.screenshot_force_tab = tab_index;
-                sf::Image img = exporter_.captureWindow( ctx_, e.id, e.render );
-                if ( img.getSize().x == 0 || img.getSize().y == 0 ) {
+                CaptureResult shot = exporter_.captureWindow( ctx_, e.id, e.render );
+                if ( shot.image.getSize().x == 0 || shot.image.getSize().y == 0 ) {
                     ++skipped;
+                    skips.push_back( { { "id", e.id }, { "title", title }, { "tab", stripImGuiId( tab ) } } );
                     return;
                 }
-                const std::string path = uniqueExportPath(
-                    dir, exportFileName( "screenshot", component, (double)sys.p.t, kind, "png" ) );
-                if ( img.saveToFile( path ) ) ++ok;
-                else                          ++failed;
+                const std::string file = uniqueFile( tab.empty() ? fileStem( title )
+                                                                 : fileStem( title ) + "_" + fileStem( tab ) );
+                if ( shot.image.saveToFile( ( std::filesystem::path( dir ) / file ).string() ) ) {
+                    ++ok;
+                    entries.push_back( { { "id", e.id }, { "title", title }, { "tab", stripImGuiId( tab ) }, { "file", file },
+                                         { "w", shot.size.x }, { "h", shot.size.y },
+                                         { "content_w", shot.content.x }, { "content_h", shot.content.y },
+                                         { "overflow_w", shot.overflow.x }, { "overflow_h", shot.overflow.y },
+                                         { "truncated", shot.truncated } } );
+                } else {
+                    ++failed;
+                    failures.push_back( { { "id", e.id }, { "title", title }, { "tab", stripImGuiId( tab ) },
+                                          { "reason", "could not write " + file } } );
+                }
             };
 
-            capture( e.tabs.empty() ? -1 : 0, stripImGuiId( e.id ), "window" );
-            for ( int i = 0; i < (int)e.tabs.size(); i++ )
-                capture( i, stripImGuiId( e.id ) + "_" + e.tabs[i], "tab" );
+            capture( tabs.empty() ? -1 : 0, "" );
+            for ( int i = 0; i < (int)tabs.size(); i++ )
+                capture( i, tabs[i] );
 
             ctx_.screenshot_force_tab = force_saved;
             if ( e.open ) *e.open = was_open;
         }
+    }
+
+    if ( req.full ) {
+        ++total;
+        const std::string file = uniqueFile( "workspace" );
+        if ( workspace_image_.getSize().x > 0 &&
+             workspace_image_.saveToFile( ( std::filesystem::path( dir ) / file ).string() ) ) {
+            ++ok;
+            const auto sz = workspace_image_.getSize();
+            entries.push_back( { { "id", "workspace" }, { "title", "Workspace" }, { "tab", "" }, { "file", file },
+                                 { "w", sz.x }, { "h", sz.y }, { "content_w", sz.x }, { "content_h", sz.y },
+                                 { "truncated", false } } );
+        } else {
+            ++failed;
+            failures.push_back( { { "id", "workspace" }, { "title", "Workspace" }, { "tab", "" },
+                                  { "reason", "main window could not be read" } } );
+        }
+        workspace_image_ = sf::Image();
     }
 
     ctx_.mode = mode_saved;
@@ -72,6 +233,16 @@ void GuiApp::runPendingScreenshot() {
         if ( t.spatial ) tc.show_spatial_fft = t.saved;
         else             tc.show_temporal_fft = t.saved;
     }
+
+    nlohmann::json manifest = { { "t", (double)sys.p.t },
+                                { "iteration", (std::uint64_t)sys.iteration },
+                                { "unmatched", unmatched },
+                                { "dir", dir },
+                                { "entries", entries },
+                                { "skipped", skips },
+                                { "failed", failures } };
+    if ( session_->diverged() ) manifest["error"] = session_->error();
+    std::ofstream( std::filesystem::path( dir ) / "screenshots.json" ) << manifest.dump( 2 ) << "\n";
 
     if ( failed > 0 )
         notifications_.push( NotificationLevel::Warning, "Screenshot",
@@ -86,6 +257,16 @@ void GuiApp::runPendingScreenshot() {
         notifications_.push( NotificationLevel::Warning, "Screenshot",
                              "No windows captured (" + std::to_string( skipped ) +
                                  " skipped/not open)." );
+
+    auto& thread_state = session_->threadState();
+    if ( thread_state.hold.exchange( false ) )
+        thread_state.pause_cv.notify_all();
+
+    if ( req.exit_after ) {
+        quit_requested_ = true;
+        exit_code_      = ( ok > 0 && failed == 0 && unmatched.empty() ) ? 0 : 1;
+        if ( session_->diverged() ) exit_code_ = 3;
+    }
 }
 
 }

@@ -11,6 +11,7 @@
 #include <chrono>
 #include <future>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -107,8 +108,10 @@ class GuiApp {
      * @brief Runs one frame, keeping the UI alive while the worker is paused.
      * The session is re-read on every use: doFrame() can replace it at its frame boundary, so a
      * SolverThreadState& captured before the call may refer to a destroyed object. While paused the
-     * loop keeps rendering and sleeping, then releases the worker on resume; with no solver nothing
-     * paces the loop, so a short sleep keeps the Setup workspace from spinning a core.
+     * loop keeps rendering and sleeping, then releases the worker on resume; once kIdleFrames
+     * frames pass without input it blocks on window events with a timeout instead of redrawing at
+     * 60 Hz. With no solver nothing paces the loop, so a short sleep keeps the Setup workspace from
+     * spinning a core.
      * @return [bool] false when the window was closed.
      */
     bool update();
@@ -118,6 +121,12 @@ class GuiApp {
      * @return [bool] True while the solver control reports a pause.
      */
     bool paused() const { return solver_ctl_.paused(); }
+
+    /**
+     * @brief Process exit code the run should report.
+     * @return [int] 0 unless a `--screenshot ... exit` capture wrote nothing or failed to write a file.
+     */
+    int exitCode() const { return exit_code_; }
 
    private:
     /**
@@ -180,6 +189,26 @@ class GuiApp {
     bool layout_autoloaded_ = false; ///< True once the default layout has been auto-loaded for this process.
 
     bool cli_analysis_registered_ = false; ///< True once the CLI analysis specs have been turned into tracked entities.
+
+    /**
+     * @brief Progress of the `--screenshot` directive.
+     */
+    enum class CliShotPhase {
+        Waiting, ///< The trigger condition has not held for long enough yet.
+        Staged,  ///< The condition held; the next frame grabs the workspace image before the request is raised.
+        Fired,   ///< The request was raised; the directive never fires again.
+    };
+
+    ScreenshotDirective cli_shot_;                              ///< The boot `--screenshot` directive, copied at init() because a Launch replaces the session it came from.
+    CliShotPhase        cli_shot_phase_ = CliShotPhase::Waiting; ///< Progress of the directive.
+    int                 cli_shot_settle_ = 0;                   ///< Consecutive frames the trigger condition has held.
+    bool                grab_workspace_ = false;                ///< Set for one frame: read the main window between Render and display into workspace_image_.
+    sf::Image           workspace_image_;                       ///< The grabbed docked workspace, consumed by the next batch.
+    std::optional<sf::Event> pending_event_; ///< Event received by the idle wait in update(); doFrame() handles it first.
+    int                 idle_frames_ = 0;                       ///< Consecutive frames without a window event; selects the idle wait while paused.
+    static constexpr int kIdleFrames = 180;                     ///< Paused frames without input after which the loop waits for events instead of redrawing at 60 Hz.
+    bool                quit_requested_ = false;                ///< A capture asked the application to exit; doFrame() closes the window.
+    int                 exit_code_ = 0;                         ///< Result reported by exitCode().
 
     std::unique_ptr<LaunchJob>            launch_job_; ///< The launch being built on the worker thread; at most one at a time, and the Setup window disables Launch while it runs.
     std::chrono::steady_clock::time_point launch_t0_{}; ///< when the request was raised
@@ -260,10 +289,32 @@ class GuiApp {
      * @brief Renders every registered window and tab offscreen and writes one PNG each.
      * Runs at the frame boundary, so the offscreen contexts may be switched in and out. The
      * candidate list is the dispatch table itself, so a newly registered window or tab needs no
-     * change here. Conditional FFT popouts are enabled for the batch and their toggles restored
-     * afterwards; a popout with no data renders no frame and is skipped.
+     * change here; the request's window filter only narrows it. Conditional FFT popouts are
+     * enabled for the batch and their toggles restored afterwards; a popout with no data renders no
+     * frame and is skipped. A filter name that matches no window is warned about, listed in the
+     * manifest's `unmatched` and makes the exit code 1. A solver parked by `after` is released
+     * once the batch is written. Writes `screenshots.json` next to the PNGs, and `workspace.png` from
+     * the grabbed main window when requested. With `exit_after` it records the exit code and asks
+     * doFrame() to close the window.
      */
     void runPendingScreenshot();
+
+    /**
+     * @brief Advances the `--screenshot` directive by one frame.
+     * Once the trigger condition has held for several frames it stages the capture; on the following
+     * frame, after the workspace image was grabbed, it raises the request. Without a solver the
+     * condition holds at once, so a run without `-start` captures the Setup workspace.
+     */
+    void armCliScreenshot();
+
+    /**
+     * @brief Whether the `--screenshot` trigger condition currently holds.
+     * For `after <T> ps` and `after steps <N>` the solver thread parks itself at that point (see
+     * SolverThreadState::hold, armed in init()), so the capture shows exactly that state and the
+     * run continues afterwards. A run that ends first also counts.
+     * @return [bool] True when no solver exists, or when the solver has reached the directive's `after` point.
+     */
+    bool cliShotConditionHolds() const;
 
     /**
      * @brief Stages a .phoenix into the pre-launch configuration.
@@ -283,7 +334,7 @@ class GuiApp {
      * because a result panel keeps switching transform and colormap after the solver is gone.
      * Real-valued matrices retain result_real only; the render path branches on
      * result_is_complex, never on a null complex buffer. Only the visible label changes: the
-     * "##view_N" suffix is rebuilt from the same panel_id, so the window reappears under the new
+     * "###view_N" suffix is rebuilt from the same panel_id, so the window reappears under the new
      * title in the dock node saved_dock_id names.
      * @return [std::vector<int>] The ids of the panels frozen by this stop.
      */

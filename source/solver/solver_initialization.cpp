@@ -98,6 +98,7 @@ void Solver::initialize() {
     PHOENIX::print::print( "Butcher Tableau:\n" + butcher_tableau_ );
 
     initializeMatricesFromSystem();
+    initializeStability();
     if ( system.initialOutputEnabled() )
         outputInitialMatrices();
 

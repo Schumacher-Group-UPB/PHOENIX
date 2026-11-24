@@ -35,6 +35,8 @@
 #include "bench_kernels.hpp"
 #include "bench_runs.hpp"
 #include "gui_mode.hpp"
+#include "compare_mode.hpp"
+#include "system/launch_validation.hpp"
 #include "harness.hpp"
 
 #include <cstdio>
@@ -65,7 +67,7 @@ static void phoenixTerminate() {
  * replays the same precedence for a project imported later from its Setup screen. Parsing
  * reports failures by throwing (the GUI parses candidate runstrings with a window open, where
  * exiting is not acceptable), so the dispatch is wrapped and a FatalError only needs the exit
- * code. Modes are tried most-specific first: isolated kernel benchmark, harness, production
+ * code, and a UsageError (an unknown flag) exits with 2. Modes are tried most-specific first: isolated kernel benchmark, matrix comparison, harness, production
  * batch, then GUI or headless, because the benchmark modes are headless by definition.
  * @param[in] argc [int] Number of command-line tokens, including the program name.
  * @param[in,out] argv [char* []] Command-line tokens; argv[0] is the program name.
@@ -93,20 +95,40 @@ int main( int argc, char* argv[] ) {
     arg_argv.reserve( arg_strings.size() );
     for ( auto& s : arg_strings ) arg_argv.push_back( s.data() );
 
+    bool validate_mode = false;
+    for ( const std::string& a : arg_strings )
+        if ( a == "--validate" ) validate_mode = true;
+
     std::unique_ptr<PHOENIX::SystemParameters> system_ptr;
     try {
         system_ptr = std::make_unique<PHOENIX::SystemParameters>( (int)arg_argv.size(), arg_argv.data() );
+    } catch ( const PHOENIX::UsageError& e ) {
+        PHOENIX::print::error( e.what() );
+        return 2;
     } catch ( const std::exception& e ) {
         PHOENIX::print::error( e.what() );
-        return 1;
+        return validate_mode ? 2 : 1;
     }
     PHOENIX::SystemParameters& system = *system_ptr;
+
+    if ( system.test_parse_only )
+        return 0;
+
+    if ( system.validate_only ) {
+        const PHOENIX::LaunchChecks checks = PHOENIX::checkLaunch( system );
+        PHOENIX::print::plain( system.toRunstring() );
+        for ( const std::string& w : checks.warnings ) PHOENIX::print::warn( w );
+        for ( const std::string& e : checks.errors ) PHOENIX::print::error( e );
+        PHOENIX::print::info( checks.errors.empty() ? "Validation passed." : "Validation failed." );
+        return checks.errors.empty() ? 0 : 2;
+    }
 
     if ( system.test_runstring_roundtrip )
         return PHOENIX::runstringRoundtripTest( system );
 
     {
         const char* mode = system.benchmark.kernels.enabled ? "isolated kernel benchmark"
+                         : system.compare.enabled()           ? "matrix comparison"
                          : !system.harness.spec.empty()       ? "benchmark harness"
                          : !system.runs.spec.empty()          ? "production batch"
                          : !system.disableRender              ? "interactive GUI"
@@ -116,6 +138,9 @@ int main( int argc, char* argv[] ) {
     try {
         if ( system.benchmark.kernels.enabled )
             return PHOENIX::BenchKernels::run( system );
+
+        if ( system.compare.enabled() )
+            return PHOENIX::CompareMode::run( system );
 
         if ( !system.harness.spec.empty() )
             return PHOENIX::BenchHarness::run( system );

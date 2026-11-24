@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <cstdlib>
 #include <string>
+#include "system/parameter_registry.hpp"
 #include "system/system_parameters.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
@@ -50,6 +52,10 @@ void PHOENIX::SystemParameters::parseTimeClauses( int argc, char** argv ) {
                 throw std::runtime_error( "--time has no `start` clause: PHOENIX always begins at t = 0. "
                                           "Use --timeline ... offset to align a recording instead." );
             } else if ( !tok.empty() && tok[0] == '-' ) {
+                char* num_end = nullptr;
+                std::strtod( tok.c_str(), &num_end );
+                if ( num_end != tok.c_str() && *num_end == '\0' )
+                    throw std::runtime_error( "--time END must be positive (got " + tok + ")." );
                 break;
             } else {
                 if ( canonical_end ) throw std::runtime_error( "--time: give END only once per block (positional or end/stop)." );
@@ -63,8 +69,7 @@ void PHOENIX::SystemParameters::parseTimeClauses( int argc, char** argv ) {
         search = block_end;
     }
 
-    if ( !dt_schedule.empty() )
-        std::sort( dt_schedule.begin(), dt_schedule.end(), []( const auto& a, const auto& b ) { return a.first < b.first; } );
+    sortDtSchedule( dt_schedule );
 }
 
 void PHOENIX::SystemParameters::buildDtScheduleFromEnvelopes() {
@@ -105,8 +110,7 @@ void PHOENIX::SystemParameters::buildDtScheduleFromEnvelopes() {
     for ( const System::EnvelopeSlot& slot : envelope_registry.slots() )
         if ( slot.envelope ) process( *slot.envelope );
     if ( !dt_schedule.empty() ) {
-        std::sort( dt_schedule.begin(), dt_schedule.end(),
-                   []( const auto& a, const auto& b ) { return a.first != b.first ? a.first < b.first : a.second < b.second; } );
+        sortDtSchedule( dt_schedule );
 
         const auto nearly_equal = []( PHOENIX::Type::real a, PHOENIX::Type::real b ) {
             const PHOENIX::Type::real scale = std::max<PHOENIX::Type::real>( { PHOENIX::Type::real( 1 ), std::fabs( a ), std::fabs( b ) } );

@@ -46,6 +46,15 @@ optional SSFM blocks and `-- Summation Hook --`. Only `-- Kernel --` is required
 without `-- System --` the document is named after its source. The rest of this
 page takes them in turn.
 
+The `-- System --` header section takes the keys `name`, `version`, `generator`, `title`,
+`description` and the optional `stability_omega : <expression>`: the local nonlinear
+angular frequency in 1/ps, written in the [observable grammar](#observables). The
+solver adds its largest value over the grid to the kinetic frequency when it
+chooses the default timestep, e.g.
+`stability_omega : g_c * abs2(in(psi)) * one_over_h_bar_s`. Without it only the
+kinetic term bounds the step. See
+[integrators](/architecture/integrators.md#the-nonlinear-frequency).
+
 ## Declarations
 
 `-- Parameters --`, `-- Matrices --` and `-- Observables --` share one form:

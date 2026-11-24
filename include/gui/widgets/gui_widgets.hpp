@@ -57,6 +57,15 @@ void attachTooltip( const char* fmt, ... );
 [[nodiscard]] bool labeledInt( const char* label, const char* id, int& v );
 
 /**
+ * @brief Combo over the `comp` names the analysis trackers accept (`cli::kTrackComponents`).
+ * @param[in] id [const char*] ImGui id of the combo; may carry a visible label.
+ * @param[in,out] comp [std::string&] Selected component name, edited in place.
+ * @param[in] count [int] How many of the names to offer, from the first (the mode tracker takes four).
+ * @return [bool] true when the selection changed.
+ */
+bool trackComponentCombo( const char* id, std::string& comp, int count = 5 );
+
+/**
  * @brief Result of cadenceEditor(): the edited cadence (valid when `changed`)
  *        plus whether the user just started interacting (`activated`, used to
  *        auto-arm a channel override).
@@ -207,9 +216,9 @@ ConfirmResult renderConfirmBox( const char* id, const char* message );
 [[nodiscard]] bool displayModeCombo( const char* id, int& mode_int );
 
 /**
- * @brief Strip the "##id" suffix from an ImGui window title.
- * @param[in] title [const std::string&] Window title that may end in "##id".
- * @return [std::string] @p title without its "##id" suffix.
+ * @brief Strip the "##id" or "###id" suffix from an ImGui window title.
+ * @param[in] title [const std::string&] Window title that may end in "##id" or "###id".
+ * @return [std::string] @p title without its id suffix.
  */
 std::string stripImGuiId( const std::string& title );
 

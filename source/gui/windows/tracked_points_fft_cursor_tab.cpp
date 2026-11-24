@@ -63,37 +63,16 @@ void TrackedPointsWindow::renderCursorTable() {
         ImGui::TableSetupColumn( "\xe2\x88\x91|F|\xc2\xb2" );
         ImGui::TableHeadersRow();
 
-        for ( const auto& [i, c] : fft_ui_.cache ) {
-            const int n = (int)c.freq.size();
-
-            bool ok = false;
-            float mag = 0.f, phase = 0.f;
-            if ( n >= 2 && (int)c.bins.size() == n &&
-                 fft_ui_.cursor_f >= c.freq.front() && fft_ui_.cursor_f <= c.freq.back() ) {
-                int k = 0;
-                while ( k + 1 < n && c.freq[k + 1] < fft_ui_.cursor_f ) ++k;
-                const double t = ( fft_ui_.cursor_f - c.freq[k] ) / ( c.freq[k + 1] - c.freq[k] );
-                const std::complex<double> z =
-                    std::complex<double>( c.bins[k] ) * ( 1.0 - t )
-                    + std::complex<double>( c.bins[k + 1] ) * t;
-                mag   = (float)( std::abs( z ) / (double)c.win_n );
-                phase = (float)std::arg( z );
-                ok = true;
-            }
-
-            double band_pow = 0.0, total_pow = 0.0;
-            for ( int k = 0; k < n; ++k ) {
-                const double p = std::norm( c.bins[k] ) / (double)( c.win_n * c.win_n );
-                total_pow += p;
-                if ( c.freq[k] >= fft_ui_.band_lo && c.freq[k] <= fft_ui_.band_hi )
-                    band_pow += p;
-            }
-
-            double num = 0.0, den = 0.0;
-            for ( int k = 0; k < n; ++k ) {
-                const double m = std::abs( c.bins[k] ) / (double)c.win_n;
-                num += c.freq[k] * m * m;
-                den += m * m;
+        for ( auto& [i, c] : fft_ui_.cache ) {
+            if ( !c.readout_valid || c.readout_version != c.version || c.cursor_f != fft_ui_.cursor_f ||
+                 c.band_lo != fft_ui_.band_lo || c.band_hi != fft_ui_.band_hi ) {
+                c.cursor          = cursorReadout( c.spectrum, (float)fft_ui_.cursor_f );
+                c.band            = bandStats( c.spectrum, (float)fft_ui_.band_lo, (float)fft_ui_.band_hi );
+                c.cursor_f        = fft_ui_.cursor_f;
+                c.band_lo         = fft_ui_.band_lo;
+                c.band_hi         = fft_ui_.band_hi;
+                c.readout_version = c.version;
+                c.readout_valid   = true;
             }
 
             ImGui::TableNextRow();
@@ -102,15 +81,16 @@ void TrackedPointsWindow::renderCursorTable() {
             ImGui::TextUnformatted( c.point_name.c_str() );
             ImGui::PopStyleColor();
             ImGui::TableSetColumnIndex( 1 );
-            if ( ok ) ImGui::Text( "%.3e", (double)mag ); else ImGui::TextUnformatted( "--" );
+            if ( c.cursor.valid ) ImGui::Text( "%.3e", (double)c.cursor.mag ); else ImGui::TextUnformatted( "--" );
             ImGui::TableSetColumnIndex( 2 );
-            if ( ok ) ImGui::Text( "%.3f", (double)phase ); else ImGui::TextUnformatted( "--" );
-            ImGui::TableSetColumnIndex( 3 ); ImGui::Text( "%.3e", band_pow );
+            if ( c.cursor.valid ) ImGui::Text( "%.3f", (double)c.cursor.phase ); else ImGui::TextUnformatted( "--" );
+            ImGui::TableSetColumnIndex( 3 ); ImGui::Text( "%.3e", c.band.band_pow );
             ImGui::TableSetColumnIndex( 4 );
-            if ( total_pow > 0.0 ) ImGui::Text( "%.3f", band_pow / total_pow ); else ImGui::TextUnformatted( "--" );
+            if ( c.band.total_pow > 0.0 ) ImGui::Text( "%.3f", c.band.frac ); else ImGui::TextUnformatted( "--" );
             ImGui::TableSetColumnIndex( 5 );
-            if ( den > 0.0 ) ImGui::Text( "%.4f", num / den ); else ImGui::TextUnformatted( "--" );
-            ImGui::TableSetColumnIndex( 6 ); ImGui::Text( "%.3e", total_pow );
+            if ( c.band.total_pow > 0.0 ) ImGui::Text( "%.4f", c.band.centroid );
+            else ImGui::TextUnformatted( "--" );
+            ImGui::TableSetColumnIndex( 6 ); ImGui::Text( "%.3e", c.band.total_pow );
         }
         ImGui::EndTable();
     }
@@ -120,104 +100,18 @@ void TrackedPointsWindow::renderCursorExports( GuiContext& ctx ) {
     const std::string dir = exportDir( ctx.system(), ExportKind::Csv );
     ImGui::TextDisabled( "Export to: %s", dir.c_str() );
 
-    auto fmt = []( double v, const char* spec ) {
-        char b[48];
-        std::snprintf( b, sizeof( b ), spec, v );
-        return std::string( b );
-    };
-
-    if ( ghostButton( ICON_DOWNLOAD "  Export FFT CSV##tevfft_expfft" ) && !fft_ui_.cache.empty() ) {
-        std::vector<std::string> header{ "freq_1ps" };
-        for ( const auto& [i, c] : fft_ui_.cache ) {
-            header.push_back( c.point_name + "_mag" );
-            header.push_back( c.point_name + "_phase" );
-        }
-        const size_t n = fft_ui_.cache.begin()->second.freq.size();
-        std::vector<std::vector<std::string>> rows;
-        rows.reserve( n );
-        for ( size_t k = 0; k < n; ++k ) {
-            std::vector<std::string> row{ fmt( (double)fft_ui_.cache.begin()->second.freq[k], "%.6g" ) };
-            for ( const auto& [i, c] : fft_ui_.cache ) {
-                if ( k < c.freq.size() && k < c.bins.size() ) {
-                    const auto& z = c.bins[k];
-                    row.push_back( fmt( (double)( std::abs( z ) / (double)c.win_n ), "%.6g" ) );
-                    row.push_back( fmt( (double)std::arg( z ), "%.6g" ) );
-                } else {
-                    row.push_back( "" );
-                    row.push_back( "" );
-                }
-            }
-            rows.push_back( std::move( row ) );
-        }
-        const std::string fname = uniqueExportPath( dir,
-            exportFileName( "Time Evolution FFT", "fft", ctx.system().p.t, "fft", "csv" ) );
-        last_export_age_ = 0.f;
-        last_export_ = writeCsvFile( fname, header, rows ) ? ( "Saved: " + fname )
-                                                          : ( "ERROR: could not write " + fname );
-    }
-    attachTooltip( "Write freq, per-point magnitude and phase to CSV (primary FFT component)" );
+    if ( ghostButton( ICON_DOWNLOAD "  Export FFT CSV##tevfft_expfft" ) )
+        writePointFiles( ctx, { PointFile::Spectrum } );
+    attachTooltip( "Write each point's frequency, magnitude and phase to its own CSV (primary FFT component)" );
     ImGui::SameLine();
-    if ( ghostButton( ICON_DOWNLOAD "  Export peaks CSV##tevfft_exppk" ) ) {
-        const std::vector<std::string> header{ "point", "freq_1ps", "amplitude",
-                                               "fwhm_1ps", "q", "rel_power" };
-        std::vector<std::vector<std::string>> rows;
-        for ( const auto& [i, c] : fft_ui_.cache ) {
-            for ( const auto& p : pointPeaks( i ) )
-                rows.push_back( { c.point_name,
-                                  fmt( (double)p.freq, "%.6g" ), fmt( (double)p.amplitude, "%.6g" ),
-                                  fmt( (double)p.fwhm, "%.6g" ), fmt( (double)p.q, "%.6g" ),
-                                  fmt( (double)p.rel_power, "%.6g" ) } );
-        }
-        const std::string fname = uniqueExportPath( dir,
-            exportFileName( "Time Evolution FFT", "peaks", ctx.system().p.t, "peaks", "csv" ) );
-        last_export_age_ = 0.f;
-        last_export_ = writeCsvFile( fname, header, rows ) ? ( "Saved: " + fname )
-                                                          : ( "ERROR: could not write " + fname );
-    }
-    attachTooltip( "Write the peak characterisation table to CSV" );
+    if ( ghostButton( ICON_DOWNLOAD "  Export peaks CSV##tevfft_exppk" ) )
+        writePointFiles( ctx, { PointFile::Scatter } );
+    attachTooltip( "Write every detected peak over time (frequency, amplitude, FWHM, Q, relative power) to CSV" );
     ImGui::SameLine();
-    if ( ghostButton( ICON_DOWNLOAD "  Export peak tracks CSV##tevfft_exptrk" ) ) {
-        const std::vector<std::string> header{ "point", "track", "t", "freq_1ps",
-                                               "amplitude", "fwhm_1ps", "q", "rel_power",
-                                               "gap", "chirp_1ps", "growth_1ps", "onset_ps" };
-        std::vector<std::vector<std::string>> rows;
-        auto& pts = ctx.tracked_points.points;
-        for ( int i = 0; i < (int)pts.size(); ++i ) {
-            auto& tp = pts[i];
-            if ( !tp.enabled ) continue;
-            const auto it = fft_ui_.cache.find( i );
-            const std::string pn = ( it != fft_ui_.cache.end() ) ? it->second.point_name : "?";
-            for ( const auto& tr : tp.peak_tracks ) {
-                if ( !tr.alive ) continue;
-                const auto tv = toVec( tr.t );
-                const auto fv = toVec( tr.freq );
-                const auto av = toVec( tr.amp );
-                const auto hw = toVec( tr.fwhm );
-                const auto qv = toVec( tr.q );
-                const auto rv = toVec( tr.rel_power );
-                const auto cf    = fitline( tv, fv );
-                const float chirp = cf.valid ? cf.slope : std::numeric_limits<float>::quiet_NaN();
-                const float growth = growthRate( tv, av );
-                const float onset  = firstOnset( tv, av, fft_ui_.onset_frac );
-                for ( size_t k = 0; k < tv.size(); ++k )
-                    rows.push_back( { pn, tr.label,
-                                      fmt( (double)tv[k], "%.6g" ), fmt( (double)fv[k], "%.6g" ),
-                                      fmt( (double)av[k], "%.6g" ), fmt( (double)hw[k], "%.6g" ),
-                                      fmt( (double)qv[k], "%.6g" ), fmt( (double)rv[k], "%.6g" ),
-                                      std::to_string( tr.gap ),
-                                      fmt( (double)chirp, "%.6g" ),
-                                      fmt( (double)growth, "%.6g" ),
-                                      fmt( (double)onset, "%.6g" ) } );
-            }
-        }
-        const std::string fname = uniqueExportPath( dir,
-            exportFileName( "Time Evolution FFT", "peak_tracks", ctx.system().p.t, "tracks", "csv" ) );
-        last_export_age_ = 0.f;
-        last_export_ = writeCsvFile( fname, header, rows ) ? ( "Saved: " + fname )
-                                                          : ( "ERROR: could not write " + fname );
-    }
-    attachTooltip( "Write every activated peak's tracked (t, freq, amp, fwhm, q, rel-power)\n"
-                   "series plus per-track chirp, growth rate and onset time to CSV" );
+    if ( ghostButton( ICON_DOWNLOAD "  Export peak tracks CSV##tevfft_exptrk" ) )
+        writePointFiles( ctx, { PointFile::Peaks, PointFile::Tracks } );
+    attachTooltip( "Write every followed peak's tracked series, and its chirp, growth rate,\n"
+                   "onset time and mean linewidth, to CSV" );
 
     exportStatusLine( last_export_, last_export_age_ );
 }

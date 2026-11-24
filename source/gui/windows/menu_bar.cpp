@@ -62,7 +62,7 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
         }
         if ( ImGui::BeginMenu( "Data" ) ) {
             ImGui::MenuItem( "Snapshots", nullptr, &w.snapshots.open );
-            ImGui::MenuItem( "History",   nullptr, &w.history_matrix.open );
+            ImGui::MenuItem( "History Matrix", nullptr, &w.history_matrix.open );
             ImGui::MenuItem( "Timeline",  nullptr, &w.timeline.open );
             ImGui::EndMenu();
         }
@@ -86,10 +86,12 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
             ImGui::Separator();
             if ( ImGui::MenuItem( "Save Config as .txt..." ) ) w.projects.openSaveConfig();
             ImGui::Separator();
-            if ( ImGui::MenuItem( "View Runstring", nullptr, w.runstring.open ) ) {
+            if ( ImGui::MenuItem( "Runstring", nullptr, w.runstring.open ) ) {
                 w.runstring.open = !w.runstring.open;
-                if ( w.runstring.open )
+                if ( w.runstring.open ) {
+                    ctx.syncAnalysisSpecs();
                     w.runstring.refresh( ctx.system() );
+                }
             }
             ImGui::EndMenu();
         }

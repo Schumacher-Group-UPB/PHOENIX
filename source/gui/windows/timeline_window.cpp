@@ -53,8 +53,8 @@ std::string unitSuffixFor( const PHOENIX::SystemParameters& sys, const std::stri
     for ( const auto& d : PHOENIX::ParameterRegistry::all() ) {
         if ( !d.cli_key || key != d.cli_key ) continue;
         if ( d.unit_dim >= 0 && sys.unitsReady() )
-            return sys.units().baseName( (PHOENIX::Units::Dim)d.unit_dim );
-        if ( d.unit && *d.unit ) return d.unit;
+            return PHOENIX::Units::displayUnit( sys.units().baseName( (PHOENIX::Units::Dim)d.unit_dim ) );
+        if ( d.unit && *d.unit ) return PHOENIX::Units::displayUnit( d.unit );
         return {};
     }
     return {};

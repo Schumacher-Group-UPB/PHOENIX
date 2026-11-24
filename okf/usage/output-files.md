@@ -51,7 +51,7 @@ it means every grid matrix, so the initial files also include the envelope input
 | `--output matrices [every <X>] [zone ...] [downsample nx [ny]] [time <t>] [end <t>] [batch <name>] [keys]` | History frames into `matrices/<batch>/<name>_<t>.<ext>`. Off unless named. |
 | `--output <selection>` | Which matrices the phases write, plus the global measurement cadence. |
 | `--output type <npy\|ash\|txt>`, `--output precision <n>` | Run-wide format and text precision. |
-| `--output gui\|points\|cuts\|stats\|history\|series [every <X>]` | Measurement cadences only. `history` clocks `matrices`, `series` clocks `interval`. |
+| `--output gui\|points\|cuts\|stats\|history\|series\|stability [every <X>]` | Measurement cadences only. `history` clocks `matrices`, `series` clocks `interval`, `stability` clocks the divergence guard (no file; default every `t_end/10` ps, unlike the others it does not inherit the global cadence). |
 
 Rules that are easy to get wrong:
 
@@ -149,12 +149,40 @@ The analysis trackers write into `<path>/analysis/`, named
 
 | Tracker | Files |
 | --- | --- |
-| `--trackPoint <m> <col> <row> tagname <label>` | `_series.csv`; with `fft` also `_spectrum.csv` and `_peaks.csv` |
-| `--trackCut <m> <axis> <index> tagname <label>` | `_kymograph.csv`; with `sfft` `_kfft.csv`; with `tfft` `_tfft.csv` |
+| `--trackPoint <m> <col> <row> tagname <label>` | `_series.csv`; with `fft` also `_spectrum.csv`, `_peaks.csv`, `_scatter.csv`, `_tracks.csv` and `_peakfft.csv`; with `band` `_band.csv`; with `spacing` `_spacing.csv` (a file is written only when it has rows) |
+| `--trackCut <m> <axis> <index> tagname <label>` | `_kymograph.csv`; with `sfft` `_kfft.csv`; with `tfft` `_tfft.csv`; with `track` `_argmax.csv` |
 | `--matrixStats <m> tagname <label>` | `_stats.csv` |
 | `--trackTopology <m> tagname <label>` | `_topology.csv` and `_vortices.csv` |
-| `--trackMode <m> reference <file> tagname <label>` | `_mode.csv` |
+| `--trackMode <m> reference <file>\|initial\|envelope <slot> tagname <label>` | `_mode.csv` |
+| `--compare <A> <B> [out <name>]` | `compare_<name>.csv` and `compare_<name>_delta.<ext>` in `--path` (no `analysis/` folder) |
 | Observable with `& key analysis` | `observable_<name>.csv` |
+
+The point files have these columns (the GUI's Time Evolution exports write the same
+files through the same writer):
+
+| File | Columns |
+| --- | --- |
+| `_series.csv` | `time_ps, abs, re, im, arg` |
+| `_spectrum.csv` | `freq_1ps, mag, phase` (magnitude divided by the window length) |
+| `_peaks.csv` | `track, t, freq_1ps, amplitude, fwhm_1ps, q, rel_power`, one row per sample of each mapped track |
+| `_scatter.csv` | `t, freq_1ps, amplitude, fwhm_1ps, q, rel_power`, every detected peak without association |
+| `_tracks.csv` | `track, samples, dropped, chirp_1ps2, growth_1ps, onset_ps, mean_fwhm_1ps, rel_power`, one row per track |
+| `_peakfft.csv` | `track, freq_1ps, mag`, spectrum of each track's mean-subtracted frequency drift |
+| `_band.csv` | `time_ps, band_power, total_power, fraction, centroid_1ps, mag_mid, phase_mid`, one row per spectrum update for the `band <f_lo> <f_hi>` window (`mag_mid`/`phase_mid` are read at the band centre) |
+| `_spacing.csv` | `track_a, track_b, t, spacing_1ps`, \|f_a - f_b\| of every track pair over their common times |
+
+The cut files are:
+
+| File | Columns |
+| --- | --- |
+| `_kymograph.csv` | `time_ps` and one column per cut cell, headed by its physical position in micrometres (cell centres, `-L/2 + (k + 0.5) dx`) |
+| `_kfft.csv` | `frame, k_1um, mag, phase` |
+| `_tfft.csv` | `freq_1ps, x, mag, phase` |
+| `_argmax.csv` | `time_ps, position_um`, position of the maximum of the recorded component per frame (`track`) |
+
+The `out <suffix>` keyword of a tracker adds `_<suffix>` to its file names (`psi_p_pp_series.csv`); the default suffix adds nothing. Trackers defined in the GUI are exported like CLI trackers, and the Runstring
+window emits them as clauses; only the Overview matrix readouts are transient and
+never written.
 
 Trackers are sampled on the output cadence, so they need `--output` to write
 anything at all; `--output never` also disables them.
@@ -173,10 +201,19 @@ never fails the run) unless output is disabled. It records:
 | `iterator`, `execution_mode`, `rng` | Integrator, `sequential`/`fused`, engine and seed. |
 | `runstring` | The canonical run string of the resolved configuration. |
 | `system` | Name and a hash of the system text. |
+| `summary` | Final manifest only: `outcome` (`completed`/`stopped`/`failed`), `t_ps` (reached, end), `dt_ps`, `iterations`, `wall_s` (preparation, steady), `steady` (sim ps, iterations, ms per iteration, ps per s), `memory_mb` (peak device and host) and `matrices` (per matrix: peak, mean, Re and Im range). The GUI Run Summary window shows the same figures (`RunSummary` in `system/run_summary.hpp`). |
 | `outputs` | `matrices` (names of the declared `& output` matrices), `scalars` (column names), `analysis` (file names), `history` flag, `matrices_dir`. |
 
 pyphoenix reads this file to match a finished run against the argument list it
 was launched with. See [pyphoenix](/interfaces/pyphoenix.md).
+
+## Matrices at a chosen time
+
+`--output at <t>` writes every selected matrix once when the run reaches `t`, named
+`<name>_at_<t>.<ext>` next to the final dump. The GUI's "Save matrices now" calls the
+same writer with the suffix `_manual`, and a GUI snapshot's state files are the
+same format, so either can be compared later with `--compare` or fed back through an
+envelope `load`.
 
 ## Folder layout of a typical run
 

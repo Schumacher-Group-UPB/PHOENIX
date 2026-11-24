@@ -60,6 +60,7 @@ paths never hash strings:
 | Section | Member | Element type |
 | --- | --- | --- |
 | `-- System --` | `name`, `version`, `generator`, `title`, `description` | strings |
+| `-- System --` | `stability_omega`, `stability_omega_line` | expression string, source line |
 | `-- Parameters --` | `params` | `ParameterDecl` |
 | `-- Matrices --` | `matrices` | `MatrixDecl` |
 | `-- Guards --` | `guards` | `GuardDecl` |
@@ -67,6 +68,11 @@ paths never hash strings:
 | `-- Summation Hook --` | `summation` | `SummationHook` |
 | `-- Observables --` | `observables` | `ObservableDecl` |
 | `-- Units --` | `unit_decls` | raw trimmed lines |
+
+`stability_omega` is an optional `-- System --` header key: the pointwise nonlinear angular frequency (1/ps) that
+bounds the default timestep; the parser stores the expression verbatim and rejects
+an empty, duplicate or unbalanced one, while the solver parses it with the observable
+grammar at start-up ([integrators](/architecture/integrators.md#the-nonlinear-frequency)).
 
 Only `-- Kernel --` (the compute block) is mandatory. The three SSFM blocks are
 all-or-nothing — `hasSsfm()` is true only when Linear, Nonlinear and Independent

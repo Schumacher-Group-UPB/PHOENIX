@@ -196,27 +196,11 @@ void SnapshotCompareWindow::rebuild( GuiContext& ctx ) {
     }
 
     if ( has_a_ && has_b_ && a_N_ == b_N_ && a_Nr_ == b_Nr_ && a_N_ > 0 ) {
-        if ( normalize_ ) {
-            double max_pow = 0.0;
-            for ( size_t i = 0; i < a_disp_.size(); ++i )
-                max_pow = std::max( max_pow, std::max( Math::abs2( a_disp_[i] ), Math::abs2( b_disp_[i] ) ) );
-            if ( max_pow > 0.0 ) {
-                const double s = std::sqrt( max_pow );
-                Type::host_vector<Type::complex> an, bn;
-                an.reserve( a_disp_.size() );
-                bn.reserve( b_disp_.size() );
-                for ( size_t i = 0; i < a_disp_.size(); ++i ) {
-                    an.push_back( a_disp_[i] / s );
-                    bn.push_back( b_disp_[i] / s );
-                }
-                Analysis::buildDeltaField( (Analysis::DeltaKind)delta_kind_, an, bn, delta_disp_ );
-            }
-        } else {
-            Analysis::buildDeltaField( (Analysis::DeltaKind)delta_kind_, a_disp_, b_disp_, delta_disp_ );
-        }
+        Type::host_vector<Type::complex> delta_full;
+        Analysis::buildDeltaField( (Analysis::DeltaKind)delta_kind_, a_data_, b_data_, delta_full, normalize_ );
+        delta_disp_ = makeDisplayField( delta_full, a_N_, a_Nr_, delta_dw_, delta_dh_ );
         has_delta_ = !delta_disp_.empty();
         if ( has_delta_ ) {
-            delta_dw_ = a_dw_; delta_dh_ = a_dh_;
             img_delta_.init( delta_dw_, delta_dh_ );
             makeBlit( img_delta_, delta_disp_, deltaDisplayMode(), delta_raw_min_, delta_raw_max_ );
         }

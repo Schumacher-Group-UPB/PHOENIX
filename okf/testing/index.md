@@ -20,6 +20,12 @@ on each backend the build enables. Binaries land in `bin/<group>/` under
 
 ## What each covers
 
+### `bin/analysis/` — the analysis engine
+
+| Executable | Covers |
+| --- | --- |
+| `PHOENIX_analysis_test` | The point spectrum and peak tracker the GUI mirrors: the tone peak and its track, settings pushed through `setPointSpectral()` (a GUI-enabled point equals a CLI point), manual track add and remove, `summarizeTrack()` / `growthFit()` / `trackSpacing()`, the header of every `PointFile` and the byte equality of a GUI-style and a CLI export, the snapshot matrix round trip with its geometry header, and `buildDeltaField( ..., normalize )`. |
+
 ### `bin/system/` — the system document and its registries
 
 | Executable | Covers |
@@ -35,6 +41,8 @@ on each backend the build enables. Binaries land in `bin/<group>/` under
 | `PHOENIX_envelope_registry_test` | One slot per `& envelope` matrix, own-matrix targets, the synthesized amplitude set, and the parse error for `& envelope` on a state. |
 | `PHOENIX_envelope_move_test` | The envelope `move` and `compute` grammar, the `auto` resolution rule, and the host-side movement math. |
 | `PHOENIX_filehandler_test` | The asynchronous matrix writer and its failure reporting — in particular that a failed write can never leave a 0-byte file with a zero exit code. |
+| `PHOENIX_cli_help_test` | The command-line help: unknown-flag rejection, every registry example and the QUICK START parsed by the built executable (`--test-parse-only`), Markdown field counts, JSON keys, no-match output. |
+| `PHOENIX_screenshot_directive_test` | The `--screenshot` clause grammar: defaults, `after` forms, `windows` lists, block termination and malformed keywords. |
 | `PHOENIX_phoenix_project_test` | The `.phoenix` project container: save/load round-trips for every profile and matrix container, the manifest checklist, the embedded system text and its hash, and schema rejection. |
 | `PHOENIX_timeline_recorder_test` | GUI timeline gesture coalescing (one event per slider drag) and the replay cursor. |
 

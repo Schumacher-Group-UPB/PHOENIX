@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 #include "imgui.h"
+#include "analysis/analysis_specs.hpp"
 #include "gui/widgets/plot_controls.hpp"
 
 namespace PHOENIX::Gui {
@@ -102,25 +103,16 @@ struct TrackedPoint {
     ImVec4 color = { 1.f, 1.f, 1.f, 1.f }; ///< per-point display color; auto-assigned, user-editable
 
     /**
-     * @brief One frequency-continuity peak track of this point.
-     * @note Each activated peak is followed across recompute frames by nearest-frequency
-     * match within a tolerance window (Analysis::matchPeakTracks).
+     * @brief Spectral settings last pushed to the analysis engine for this point.
      */
-    struct PeakTrack {
-        int      id      = 0;        ///< stable 1-based id within the point
-        bool     alive   = true;     ///< user-activated and still shown
-        bool     dropped = false;    ///< continuity lost (gap >= max_gap)
-        std::string label;           ///< "P1", "P2", ...
-        ImVec4   color = { 1.f, 1.f, 1.f, 1.f }; ///< auto-assigned, distinguishes tracks
-        float    last_freq = -1.f;   ///< continuity anchor (1/ps)
-        int      gap       = 0;      ///< consecutive unmatched frames
-        std::deque<float> t, freq, amp, fwhm, q, rel_power; ///< per-frame track series
+    struct SpectralStamp {
+        bool          valid = false; ///< whether anything has been pushed
+        bool          on    = false; ///< spectrum recomputation enabled
+        bool          base_on = false; ///< the engine spectrum was already on when first seen (a CLI-defined point), so it is never switched off
+        unsigned      mask  = 0;     ///< component mask
+        std::uint64_t gen   = 0;     ///< window settings generation
     };
-    std::vector<PeakTrack> peak_tracks; ///< active tracks of this point
-    int  next_peak_id = 1;              ///< next id to assign
-    static constexpr int kMaxTracks = 8; ///< per-point cap on simultaneous tracks
-
-    std::deque<float> scat_t, scat_freq, scat_amp, scat_fwhm, scat_q, scat_rel_power; ///< Loose (unmapped) peak tracking: every detected peak of this point is dumped here on each FFT recompute, so the "Scatter" track mode can show the whole energy landscape without associating peaks.
+    SpectralStamp spectral; ///< compared each frame to decide whether to push again
 };
 
 /**
@@ -133,6 +125,7 @@ class TrackedPointSeries {
    public:
     std::vector<TrackedPoint> points;          ///< all tracked points
     int                       max_hist = 1024; ///< FIFO depth, user-settable
+    PHOENIX::Analysis::PointTrackSpec new_spec; ///< Keywords of the next tracked point (`comp`, `out`); the matrix, pixel, tag and buffer depth are filled in per point.
 
     int focus_point_request = -1; ///< Set by the matrix view's crosshair context menu ("Jump To"); consumed by the Time Evolution point list, which scrolls that point into view and then resets the field to -1.
 

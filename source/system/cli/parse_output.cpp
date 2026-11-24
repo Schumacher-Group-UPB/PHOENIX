@@ -238,11 +238,35 @@ private:
             return;
         }
 
+        if ( first == "at" ) {
+            parseAt();
+            return;
+        }
+
         selectTarget( first );
         while ( i < block_end ) {
             if ( isBlockSeparator( argv[i] ) ) { ++i; continue; }
             parseToken();
         }
+    }
+
+    /**
+     * @brief Parses `--output at <t>`: one full-matrix dump when the run reaches time @p t.
+     * @throws std::runtime_error on a missing, negative or trailing token.
+     */
+    void parseAt() {
+        ++i;
+        i = nextNonSeparator( i );
+        if ( i >= block_end ) throw std::runtime_error( "--output at needs a time value, e.g. `--output at 50ps`." );
+        const Type::real t = sys.parseQuantityArg( argv[i], Units::Dim::Time, "--output at" );
+        if ( t < Type::real( 0 ) ) throw std::runtime_error( "--output at must be >= 0." );
+        ++i;
+        i = nextNonSeparator( i );
+        if ( i < block_end )
+            throw std::runtime_error( "--output at takes a single time; repeat the clause for more (`--output at 10ps --output at 20ps`)." );
+        sys.output_at_times.push_back( t );
+        std::sort( sys.output_at_times.begin(), sys.output_at_times.end() );
+        sys.output_at_times.erase( std::unique( sys.output_at_times.begin(), sys.output_at_times.end() ), sys.output_at_times.end() );
     }
 
     /**

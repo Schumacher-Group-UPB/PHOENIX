@@ -46,12 +46,8 @@ std::string structuralLine( const std::string& key, const std::string& value );
 /**
  * @brief The text a staging field starts from.
  *
- * Most descriptors' default_fn already prints a runstring-shaped value ("400 400",
- * "zero zero", "true") and is used verbatim. --L is the exception: its default_fn
- * prints the human form "x: 40 y: 40", which is not valid after "--L".
- * --L is the exception to using default_fn verbatim: the Setup edits the physical
- * size as whole micrometres, so the seed is "40 40" rather than the
- * human-readable form the descriptor prints.
+ * The descriptor's default_fn already prints a runstring-shaped value ("400 400",
+ * "40 40", "zero zero"), so it is used verbatim and nothing is rounded.
  * @param[in] d [const ParameterDescriptor&] Structural option descriptor whose staging seed is wanted.
  * @param[in,out] sys [SystemParameters&] Live parameters the descriptor's default is read from.
  * @return [std::string] Runstring-shaped initial text for the staging field.

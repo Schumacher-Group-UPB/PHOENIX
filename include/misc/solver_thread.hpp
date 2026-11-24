@@ -20,6 +20,10 @@ struct SolverThreadState {
     std::atomic<bool>   paused  { false }; ///< Control flags (GUI writes, solver reads).
     std::atomic<bool>   stop    { false }; ///< Set by the GUI to request that the solver thread exit its loop.
 
+    std::atomic<double> hold_at_t         { -1.0 }; ///< Simulation time in ps at which the solver parks itself (hold), or negative for none. One-shot: cleared when reached.
+    std::atomic<size_t> hold_at_iteration { 0 };    ///< Iteration count at which the solver parks itself (hold), or 0 for none. One-shot: cleared when reached.
+    std::atomic<bool>   hold              { false }; ///< Set by the solver thread when it reached hold_at_t / hold_at_iteration and parked, with the display mirrors refreshed for that exact point. The owner clears it and notifies pause_cv to let the run continue. @note Separate from `paused`, which the GUI clears every frame.
+
     std::atomic<bool>   solver_actually_paused { false }; ///< Set by the solver thread while it is actually blocked in pause_cv.wait().
 
     std::mutex              pause_mutex; ///< Pause notification; the solver blocks here while paused.

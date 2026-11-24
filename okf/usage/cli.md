@@ -17,10 +17,43 @@ bare `<name> <value>` pairs.
 
 ```
 PHOENIX --system <name|path> [<param> <value> ...] [options]
+        [--N <nx> <ny>] [--L <lx> <ly>] [--boundary <spec> [<spec>]] [--backend <name>]
+        [--envelope <slot> <amp> <behaviour> ...]...    (repeatable)
         [--time <END> [step <DT>] [at <T> step <DT>] ...]
-        [--solver <scheme> [fused|auto] [adaptive ...] ...]
-        [--output <WHAT> <params...>]...      (repeatable)
+        [--solver <scheme> [fused|sequential|auto] [adaptive ...] ...]
+        [--output <WHAT> <params...>]...                (repeatable)
         [--path <dir>]
+```
+
+### Divergence guard
+
+The `stability` output channel (`--output stability every <X> [exactly]`, default the
+`t_end / 10` ps of simulation time, i.e. ten ticks per run, `--output stability never` to switch off) scans the host state for NaN
+or infinity at each tick and re-evaluates the system's `stability_omega` to tighten a
+default step; a check also runs once at the end of the run. A run with
+`--output stability never` (or a run too short for a tick) is checked only at the end.
+
+### Exit status
+
+0 for a run that completed, 1 for a rejected configuration or a failed run, 2 for an
+unknown flag, and 3 when the state became non-finite: the run stops and prints
+`state became non-finite at t = ... ps ...; reduce it with --time <END> step <DT>`.
+With `--screenshot ... exit` a diverged run also exits 3 and `screenshots.json`
+carries an `error` field.
+
+An unknown dash-prefixed flag is an error (exit status 2) with a "did you mean"
+suggestion; `--tend 5000` is not a flag, use `--time 5000`. The complete,
+always-current reference is `PHOENIX --help markdown verbose`; this page describes
+the grammar and the reasons.
+
+A first run (the QUICK START of `--help`):
+
+```bash
+PHOENIX --system gpscalar gamma_c 0.15 \
+        --N 256 256 --L 100 100 --boundary periodic \
+        --envelope pump 15 add width 10 10 \
+        --time 500 --output all every 5ps exactly \
+        --path data/quickstart
 ```
 
 # How
@@ -46,7 +79,7 @@ and descriptions — the parameter half of `--help` is always system-scoped.
 Spatial and temporal profiles are configured per declared envelope slot:
 
 ```
---envelope <slot> <amp> <behaviour> [width <wx> <wy>] [pos <px> <py>]
+--envelope <slot>[+<slot>...] <amp> <behaviour> [width <wx> <wy>] [pos <px> <py>]
                   [exponent <n>] [charge <m>] [type <shapes+modifiers>]
                   [momenta <k0x> <k0y>] [ads <mode>] [move <kind> <p...>]
                   [compute <auto|cached|device>] [cache_after <n>]
@@ -95,7 +128,7 @@ generic `0.5 * dx * dy` when it declares none.
          [hamilton <5cell|9cell|9cell4th>]
 ```
 
-Default is `rk4 fused`. Schemes: fixed-step `RK4`, `RK3`, `Heun2`, `Heun3`, `MP`,
+Default is `RK4 fused`; scheme names are case-insensitive (`--solver rk4`) and an unknown name lists the valid ones. Schemes: fixed-step `RK4`, `RK3`, `Heun2`, `Heun3`, `MP`,
 `Ralston`, `Ralston3`, `Ralston4`, `Rule38`, `SSPRK3`, `HW`, `Newton`,
 `Nystroem`, `SSFM`; embedded/adaptive `DP45`, `DP85`, `BoSha`, `CashKarp`,
 `Fehlberg2`, `Fehlberg5`, `NSRK78`. `adaptive` (or any of `tol`/`min`/`max`,
@@ -110,8 +143,10 @@ overrides that bound.
 
 Unless `--time ... step` is given, the default timestep is the magic step
 `0.5 dx dy` or, for a scheme that is unstable there (every embedded 5(4) pair),
-`0.85 y_lim / omega_max`, with an info line saying so. An explicit `step` is kept
-and warned about when it exceeds the scheme's stability limit. See
+`0.85 y_lim / omega_max`, with an info line saying so; a system that declares
+`stability_omega` adds its nonlinear frequency to `omega_max`, at start and as the
+run develops. An explicit `step` is kept and warned about when it exceeds the
+scheme's stability limit. See
 [integrators](/architecture/integrators.md#stability-and-the-default-timestep).
 
 `sequential` runs one kernel per stage plus one per sum, `fused` keeps the
@@ -128,14 +163,20 @@ Every clause is WHAT-first and repeatable:
 
 ```
 --output <WHAT> [params]      WHAT = initial | final | interval | matrices
-                                    | gui | points | cuts | stats | history | series
+                                    | gui | points | cuts | stats | history | series | stability
                                     | <selection> | never
+--output at <t>               one full-matrix dump when the run reaches time t
 ```
 
 The default selection is `mat,scalar`. The old leading-cadence form
 (`--output every 5ps all`) is a syntax error. Phases, selections, formats,
 `never` and the resulting file names are described once in
 [output files](/usage/output-files.md).
+
+`--output at <t>` writes every selected matrix once, as `<name>_at_<t>.*`, when the
+run reaches `t`; the step lands exactly on `t` (every one of several clauses), and the clause repeats for several
+times. A time beyond `--time` is warned about and never written. It is what the GUI's "Save matrices now" does, so a GUI snapshot is
+reproducible headless; restoring one is the envelope `load` keyword.
 
 `--path <dir>` (aliases `--workspace`, `--outputPath`) is the working folder for
 generated data; default `data`. A relative `--cli logfile` path is resolved
@@ -160,10 +201,46 @@ byte-identical between `--precision fp16` and `fp32`.
 
 | Invocation | Output |
 | --- | --- |
-| `--help [<topic> ...]` | The reference, optionally filtered (`--help solver`, `--help output envelope`). Topics: help, system, grid, time, solver, hardware, random, envelope, output, analysis, benchmark, runtime, project. |
-| `--helpVerbose`, `-hv` | The same with long descriptions, examples and per-keyword defaults. |
-| `--help markdown`, `-mk` | The same as a Markdown table. |
-| `--help json` | A machine-readable parameter registry. |
+| `--help [<topic> ...]`, `-h` | The reference, optionally filtered (`--help solver`, `--help output envelope`, `--help N`). Topics: help, system, grid, time, solver, hardware, random, envelope, output, analysis, benchmark, runtime, gui, project. A topic that matches nothing prints close suggestions. |
+| `--help verbose`, `--helpVerbose`, `-hv` | The same with long descriptions, examples and keyword tables. |
+| `--help markdown`, `--markdown`, `-mk` | The reference as Markdown tables; with `verbose`, one section per option. |
+| `--help json` | The complete machine-readable registry (details, examples, keyword rows, ranges, typed defaults, hidden options). `verbose` makes no difference. |
+
+The text help goes to stdout without the log gutter, so it can be redirected to a file.
+`--help markdown` and `--help json` cannot be combined.
+
+## Analysis trackers
+
+Every calculation of the GUI analysis windows has a clause, so a GUI analysis
+reproduces headless. Trackers defined in the GUI are part of the run: the Runstring
+window, `Save Config`, project saves and `manifest.json` emit them as the clauses
+below (the Overview matrix readouts are transient previews and are left out).
+Output files are listed in [output files](/usage/output-files.md#tracker-csvs).
+
+```
+--trackPoint <m> <col> <row> tagname <label> [fft] [window <n>] [comp <c>] [peak <thr>]
+             [maxtracks <n>] [tol <1/ps>] [gap <n>] [win gauss|hann|blackman|flat [sigma <s>] [power <n>]]
+             [autotrack on|off] [band <f_lo> <f_hi>] [spacing] [out <suffix>]
+--trackCut <m> <x|y> <index> tagname <label> [sfft] [tfft] [window <n>] [comp <c>] [track] [out <suffix>]
+--matrixStats <m> tagname <label> [every <n>] [out <suffix>]
+--trackTopology <m> tagname <label> [...]
+--trackMode <m> reference <file>|file <f>|initial|envelope <slot> tagname <label> [comp <c>] [every <n>] [out <suffix>]
+--compare <A> <B> [delta diff|abs|phase|abs2] [normalize] [out <name>]
+```
+
+`win` applies the window function before the FFT (`sigma`/`power` shape the
+Gaussian), `autotrack off` stops new peaks from opening tracks, `band` records the
+band power, fraction and centroid per spectrum, and `spacing` writes the frequency
+spacing of every track pair. `--trackMode ... reference initial` projects onto the
+matrix state at the start of the run, `envelope <slot>` onto the slot evaluated on
+the run grid at t = 0; the GUI's snapshot, live-state and history sources have no
+CLI form.
+
+`--compare` is a post-hoc mode like `--harness`: it reads two matrix files (any of
+the three formats, same grid), writes `compare_<name>.csv` with the L2 difference,
+norms, maximum deviation and overlap plus the delta matrix `compare_<name>_delta.<ext>`
+into `--path`, and exits without simulating. The numbers come from the functions the
+GUI Snapshot Compare window uses.
 
 ## Other clauses
 
@@ -171,6 +248,8 @@ byte-identical between `--precision fp16` and `fp32`.
 | --- | --- |
 | `--config <file>` | Read arguments from a file; repeatable, later files win. Works inside `--runs` and `--harness` spec lines. |
 | `--runs <spec> [path <dir>] [continue-on-error] [name <prefix>] [skip <n...>]` | Run one full run string per spec line, sequentially, in one process, sharing the JIT cache. |
+| `--validate` | Parse the run string, run the launch checks of the GUI Setup Validate button (`checkLaunch()`: grid and subgrid divisibility, end time, step, cadences, solver, backend, precision, device), print the canonical run string, warnings and errors, and exit 0, or 2 on any failure. |
+| `--compare <A> <B> [delta diff\|abs\|phase\|abs2] [normalize] [out <name>]` | Compare two matrix files and exit; see [analysis trackers](#analysis-trackers). |
 | `--harness <spec> [warmup <n>] [reps <n>] [path <dir>] [detail]` | Time every spec line. See [the harness](/benchmarks/harness.md). |
 | `--benchmark [...]`, `--benchmark kernels` | Sample per-kernel timings inside a run, or time each kernel in isolation. |
 | `--jit [...]` | JIT recompile policy, PTX cache directory, and `--jit debug kernels` dumps. |
@@ -181,8 +260,12 @@ byte-identical between `--precision fp16` and `fp32`.
 | `--autotune [off\|on\|force] [blocks <b> ...] [warmup <n>] [reps <n>] [path <dir>]` | Sweep block size and subgrid layout once per device and cache the winner. |
 | `--cli [...]` | Verbosity, progress style, colour, cadence and log file. |
 | `--filehandler [threads <n>] [lru <size>]` | Matrix read pool and history-frame cache budget. |
+| `--screenshot [dir <path>] [windows <a,b,...>] [after <T> ps\|steps <N>\|end] [full] [hidden] [exit]` | Scripted GUI capture: one PNG per window and tab plus `screenshots.json` (and `workspace.png` with `full`). Needs the GUI, so no `-headless`; add `-start` to populate the analysis windows, otherwise only Setup is captured. `after <T> ps` / `after steps <N>` park the solver at that point, capture, then resume (or quit with `exit`); `after end` captures the stopped session. The `windows` list is comma-separated only: a name keeps its spaces (`windows Time Evolution,Setup`), is trimmed and matches case-insensitively, also in the file-name form (`Time_Evolution`). A `windows` name that matches nothing is warned about and listed as `unmatched`. `hidden` hides the main window, `exit` quits afterwards (exit code 1 when nothing was written, a file failed or a name was unmatched). Unknown keywords are errors. |
 | `--project import\|export\|none` | Resume from, or write, a `.phoenix` archive; `none` suppresses the end-of-run save. |
-| `-headless`, `-nosfml`/`-norender`, `-start` | No window; no live graphics; skip the launcher screen. |
+| `-headless`, `-nosfml`/`-norender`, `-start` | No window; no live graphics; skip the launcher screen. These live in the `gui` help topic. |
+| `--name <prefix>` | Prefix of every output file name. |
+
+Internal flags `--test-parse-only` (parse and validate, then exit 0), `--test-runstring-roundtrip` and `--test-backend-migration` are accepted but not listed in the help.
 
 # Why
 

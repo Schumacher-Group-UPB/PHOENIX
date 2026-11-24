@@ -28,6 +28,9 @@
 #include "system/phoenix_project.hpp"
 #include "system/phoenix_resume.hpp"
 #include "system/run_manifest.hpp"
+#include "system/definition/active_system.hpp"
+#include "system/run_summary.hpp"
+#include "analysis/matrix_stats.hpp"
 #include "system/system_parameters.hpp"
 
 namespace PHOENIX {
@@ -410,6 +413,18 @@ bool SimulationSession::initializeSolver() {
                              system_.analysis_matrix_stats,
                              analysis_source_.get() );
 
+        analysis_.setEnvelopeReferenceResolver( [this]( const std::string& slot, PHOENIX::Output::MatrixData& out ) {
+            const Envelope* env = static_cast<const SystemParameters&>( system_ ).envelopeSlot( slot );
+            if ( !env || env->size() == 0 ) return false;
+            const Envelope::Dimensions dim{ system_.p.N_c, system_.p.N_r, system_.p.L_x, system_.p.L_y, system_.p.dx, system_.p.dy };
+            out.complex = true;
+            out.cols    = system_.p.N_c;
+            out.rows    = system_.p.N_r;
+            out.rdata.clear();
+            out.cdata.assign( (std::size_t)system_.p.N_c * system_.p.N_r, Type::complex{} );
+            const_cast<Envelope*>( env )->calculate( system_.filehandler, out.cdata.data(), Envelope::AllGroups, dim );
+            return true;
+        } );
         analysis_.setScalarLookup( [this]( const std::string& name ) -> double {
             const PHOENIX::ParamValue v = system_.resolveIdentifier( name );
             if ( const auto* r = std::get_if<Type::real>( &v ) ) return (double)*r;
@@ -466,6 +481,8 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
         PHOENIX::Type::uint32 last_iter   = 0;
         double                last_active = 0.0; ///< active (non-paused) seconds at last service
     };
+    std::size_t at_index = 0; ///< Next `--output at` time not yet written; times already behind the run clock are skipped.
+    while ( at_index < system.output_at_times.size() && system.output_at_times[at_index] < system.p.t ) ++at_index;
     std::array<ChannelClock, PHOENIX::kOutputChannelCount> clocks{};
     for ( auto& c : clocks ) {
         c.last_t    = system.p.t;
@@ -504,13 +521,25 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
     size_t     steady_iter0 = 0;         ///< iteration count at that origin
     bool       steady_started = false;
 
+    const auto reportDivergence = [&] {
+        const PHOENIX::Solver::Divergence& d = solver.divergence();
+        divergence_message_ = "state became non-finite at t = " + PHOENIX::CLIO::to_str( d.t )
+            + " ps (iteration " + std::to_string( d.iteration ) + ", last finite check at t = "
+            + PHOENIX::CLIO::to_str( d.last_finite_t ) + " ps); the step dt = " + PHOENIX::CLIO::to_str( system.p.dt )
+            + " is too large for this run. Reduce it with --time " + PHOENIX::CLIO::to_str( system.t_max )
+            + " step " + PHOENIX::CLIO::to_str( solver.suggestedTimestep() );
+        PHOENIX::print::error( divergence_message_, PHOENIX::print::Style::ColorText );
+        diverged_.store( true, std::memory_order_release );
+        st.stop.store( true );
+    };
+
     try {
     PHOENIX::print::QuietScope quiet;
     while ( system.p.t < system.t_max && !st.stop.load() ) {
         {
             std::unique_lock<std::mutex> lk( st.pause_mutex );
             st.solver_actually_paused.store( true );
-            st.pause_cv.wait( lk, [&] { return !st.paused.load() || st.stop.load(); } );
+            st.pause_cv.wait( lk, [&] { return ( !st.paused.load() && !st.hold.load() ) || st.stop.load(); } );
             st.solver_actually_paused.store( false );
         }
         if ( st.stop.load() ) break;
@@ -525,6 +554,7 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
             bool      next_time_exact = false;
             long long next_iter = -1;  bool have_iter = false;
             for ( int ci = 0; ci < PHOENIX::kOutputChannelCount; ++ci ) {
+                if ( ci == static_cast<int>( PHOENIX::OutputChannel::Stability ) ) continue;
                 const PHOENIX::Cadence& cad =
                     system.output_schedule.effective( static_cast<PHOENIX::OutputChannel>( ci ) );
                 if ( !cad.enabled ) continue;
@@ -538,6 +568,10 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                                         static_cast<long long>( std::ceil( cad.value ) );
                     if ( !have_iter || d < next_iter ) { next_iter = d; have_iter = true; }
                 }
+            }
+            if ( at_index < system.output_at_times.size() ) {
+                const double d = (double)system.output_at_times[at_index];
+                if ( !have_time || d < next_time ) { next_time = d; have_time = true; next_time_exact = true; }
             }
             solver.setNextBoundaryTime( have_time ? next_time : 0.0 );
             solver.setNextBoundaryIteration( have_iter ? next_iter : -1 );
@@ -556,6 +590,13 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                 if ( have_time && next_time_exact && system.p.t + system.p.dt > next_time ) {
                     auto next_dt = next_time - system.p.t;
                     if ( next_dt > 0 ) { system.p.dt = next_dt; force_fixed_time_step = true; }
+                }
+                if ( at_index < system.output_at_times.size() ) {
+                    const double at_dt = (double)system.output_at_times[at_index] - system.p.t;
+                    if ( at_dt > 0 && system.p.t + system.p.dt > (double)system.output_at_times[at_index] ) {
+                        system.p.dt = at_dt;
+                        force_fixed_time_step = true;
+                    }
                 }
                 auto result = solver.iterate( force_fixed_time_step );
                 if ( force_fixed_time_step ) { force_fixed_time_step = false; system.p.dt = dt; }
@@ -579,9 +620,33 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                 }
 
                 if ( !result ) break;
+
+                while ( at_index < system.output_at_times.size() && system.p.t >= system.output_at_times[at_index] ) {
+                    solver.outputMatrices( 0, system.p.N_c, 0, system.p.N_r, 1u, 1u, "_at_" + std::to_string( system.p.t ) );
+                    ++at_index;
+                }
+
+                const double      hold_t    = st.hold_at_t.load();
+                const std::size_t hold_iter = st.hold_at_iteration.load();
+                if ( ( hold_t >= 0.0 && system.p.t >= hold_t ) ||
+                     ( hold_iter > 0 && system.iteration >= hold_iter ) ) {
+                    st.hold_at_t.store( -1.0 );
+                    st.hold_at_iteration.store( 0 );
+                    {
+                        std::lock_guard<std::mutex> lk( st.display_mutex );
+                        if ( !system.disableRender ) {
+                            solver.syncDisplayMatrices();
+                            st.display_mirror_serial.fetch_add( 1, std::memory_order_release );
+                        }
+                        st.display_t.store( system.p.t );
+                        st.display_iteration.store( system.iteration );
+                    }
+                    st.hold.store( true );
+                    break;
+                }
             }
 
-            if ( st.paused.load() ) { interrupted_by_pause = true; }
+            if ( st.paused.load() || st.hold.load() ) { interrupted_by_pause = true; }
 
             if ( !interrupted_by_pause ) {
                 const double now_active = active_wall +
@@ -631,6 +696,11 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                         advance_channel( PHOENIX::OutputChannel::Series, now_active );
                         serviced_any = true;
                     }
+                    if ( channel_due( PHOENIX::OutputChannel::Stability, now_active ) ) {
+                        if ( !solver.checkStability() ) reportDivergence();
+                        advance_channel( PHOENIX::OutputChannel::Stability, now_active );
+                        serviced_any = true;
+                    }
                 }
                 if ( !worker_batch.empty() )
                     worker_.submit( std::move( worker_batch ) );
@@ -666,6 +736,10 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
             system.printCMD( complete_duration, complete_iterations, steady_t_sim );
         }
     }
+    if ( !st.stop.load() ) {
+        std::lock_guard<std::mutex> lk( st.display_mutex );
+        if ( !solver.checkStability() ) reportDivergence();
+    }
     } catch ( const FatalError& ) {
         thread_failed_.store( true );
         st.stop.store( true );
@@ -694,7 +768,10 @@ void SimulationSession::startThread() {
 
 void SimulationSession::join() {
     if ( thread_.joinable() ) thread_.join();
-    if ( thread_failed_.load() )
+    if ( diverged_.load( std::memory_order_acquire ) ) {
+        state_ = State::Failed;
+        error_ = divergence_message_;
+    } else if ( thread_failed_.load() )
         state_ = State::Failed;
     else if ( state_ == State::Running )
         state_ = State::Finished;
@@ -767,6 +844,20 @@ void SimulationSession::finish() {
         }
     }
 
+    PHOENIX::RunSummary summary;
+    if ( analysis_source_ ) {
+        for ( const auto& decl : System::activeDocument().matrices ) {
+            if ( !decl.output ) continue;
+            PHOENIX::Analysis::MatrixSlice slice;
+            if ( !analysis_source_->resolve( decl.name, slice ) || !slice.ok() ) continue;
+            PHOENIX::RunSummaryMatrix row;
+            row.label      = decl.name;
+            row.is_complex = slice.is_complex;
+            if ( PHOENIX::Analysis::scanMatrixStats( slice.cdata, slice.rdata, slice.n, row.stats ) )
+                summary.matrices.push_back( std::move( row ) );
+        }
+    }
+
     system_.finishCMD();
     solver_->finalize();
 
@@ -775,6 +866,7 @@ void SimulationSession::finish() {
         error_ = "matrix output failed: " + system_.filehandler.firstWriteError();
     }
 
+    syncAnalysisSpecs();
     if ( system_.analysis_requested && !system_.outputDisabled() ) {
         const size_t written = analysis_.finish( system_.filehandler.outputPath );
         if ( written > 0 )
@@ -782,7 +874,12 @@ void SimulationSession::finish() {
                 + system_.filehandler.outputPath + "analysis/" );
     }
 
-    RunManifest::writeRunManifest( system_, solver_.get(), system_.filehandler.outputPath, true );
+    {
+        std::vector<PHOENIX::RunSummaryMatrix> rows = std::move( summary.matrices );
+        summary = PHOENIX::captureRunSummary( system_, state_ == State::Failed, error_ );
+        summary.matrices = std::move( rows );
+    }
+    RunManifest::writeRunManifest( system_, solver_.get(), system_.filehandler.outputPath, true, &summary );
 
     system_.printSummary( PHOENIX::TimeIt::getTimes(), PHOENIX::TimeIt::getTimesTotal() );
     if ( !system_.outputDisabled() )
@@ -808,6 +905,13 @@ void SimulationSession::finish() {
         }
     }
     PHOENIX::print::trace( "SimulationSession::finish complete" );
+}
+
+void SimulationSession::syncAnalysisSpecs() {
+    if ( !solver_ ) return;
+    analysis_.exportSpecs( system_.analysis_point_tracks, system_.analysis_cut_tracks, system_.analysis_matrix_stats,
+                           system_.analysis_topology_tracks, system_.analysis_mode_tracks );
+    if ( !analysis_.empty() ) system_.analysis_requested = true;
 }
 
 }

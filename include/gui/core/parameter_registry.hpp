@@ -21,6 +21,7 @@ namespace PHOENIX::Gui {
     using ::PHOENIX::paramValueToString;
     using ::PHOENIX::encodeDtSchedule;
     using ::PHOENIX::decodeDtSchedule;
+    using ::PHOENIX::sortDtSchedule;
     using ::PHOENIX::ParameterRegistry::all;
     using ::PHOENIX::ParameterRegistry::findParameter;
 

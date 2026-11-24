@@ -146,6 +146,26 @@ class SolverFactory {
     }
 
     /**
+     * @brief Why a fused or auto execution request would run on the sequential path, or null when it would not.
+     * create() applies this fallback, and the GUI Setup shows it so the mode it displays is the one that runs.
+     * @param[in] system [const SystemParameters&] Parsed solver clause and boundaries.
+     * @return [const char*] Reason text, or null when the requested mode is honoured.
+     */
+    static const char* sequentialFallbackReason( const SystemParameters& system ) {
+        const auto info = registry_.find( system.iterator );
+        const bool adaptive_scheme = info != registry_.end() && info->second.info.is_adaptive;
+        const bool value_wall = ( system.p.boundary_x.isDirichlet() || system.p.boundary_x.isNeumann() ||
+                                  system.p.boundary_y.isDirichlet() || system.p.boundary_y.isNeumann() ) &&
+                                !( BoundarySpec::fusedValueWalls( system.p.boundary_x, system.p.boundary_y ) &&
+                                   system.p.subgrids_columns * system.p.subgrids_rows == 1 );
+        if ( system.iterator == "SSFM" ) return "SSFM is a global spectral method";
+        if ( value_wall )
+            return "a Dirichlet or Neumann wall next to a periodic or absorber axis, or on several subgrids, is not implemented in the fused kernel";
+        if ( adaptive_scheme && system.use_adaptive_timestep ) return "adaptive stepping is variable-step";
+        return nullptr;
+    }
+
+    /**
      * @brief Instantiate the scheme named by system.iterator.
      * Fused execution is fixed-step only, so SSFM and a scheme that actually uses adaptive
      * stepping fall back to sequential here; a fixed-step run of an adaptive tableau keeps the
@@ -164,20 +184,10 @@ class SolverFactory {
         const auto& key = system.iterator;
 
         if ( system.execution_mode == ExecutionMode::Fused || system.execution_mode == ExecutionMode::Auto ) {
-            const auto info = registry_.find( key );
-            const bool adaptive_scheme = info != registry_.end() && info->second.info.is_adaptive;
-            const bool value_wall = ( system.p.boundary_x.isDirichlet() || system.p.boundary_x.isNeumann() ||
-                                      system.p.boundary_y.isDirichlet() || system.p.boundary_y.isNeumann() ) &&
-                                    !( BoundarySpec::fusedValueWalls( system.p.boundary_x, system.p.boundary_y ) &&
-                                       system.p.subgrids_columns * system.p.subgrids_rows == 1 );
-            if ( key == "SSFM" || ( adaptive_scheme && system.use_adaptive_timestep ) || value_wall ) {
+            if ( const char* reason = sequentialFallbackReason( system ) ) {
                 if ( system.execution_mode == ExecutionMode::Fused )
-                    PHOENIX::print::info(
-                        std::string( "Execution: sequential path (" ) +
-                        ( key == "SSFM" ? "SSFM is a global spectral method"
-                          : value_wall   ? "a Dirichlet or Neumann wall next to a periodic or absorber axis, or on several subgrids, is not implemented in the fused kernel"
-                                         : "adaptive stepping is variable-step" ) +
-                        "; fused needs a fixed-step plan)." );
+                    PHOENIX::print::info( std::string( "Execution: sequential path (" ) + reason +
+                                          "; fused needs a fixed-step plan)." );
                 system.execution_mode = ExecutionMode::Sequential;
             }
         }

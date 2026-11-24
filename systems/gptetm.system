@@ -21,6 +21,10 @@ generator   : phoenix-c1
 title       : Gross-Pitaevskii TE/TM
 description : Twin-polarization cavity: separate TE (plus) and TM (minus) wavefunctions with birefringent splitting and cross-saturation.
 
+// Pointwise nonlinear angular frequency (1/ps), the larger of the two components: the solver reduces it to its
+// maximum and adds it to the kinetic frequency when it bounds the timestep. The cross term enters by magnitude.
+stability_omega : max(g_c * abs2(in(psi_plus)) + abs(g_pm) * abs2(in(psi_minus)) + g_r * abs(in(n_plus)), g_c * abs2(in(psi_minus)) + abs(g_pm) * abs2(in(psi_plus)) + g_r * abs(in(n_minus))) * one_over_h_bar_s
+
 -- Units --
 length : mum
 time   : ps

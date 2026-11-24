@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "analysis/spectrum.hpp"
 #include "analysis/topology.hpp"
 #include "core/types.hpp"
 
@@ -31,6 +32,14 @@ struct PointTrackSpec {
     int   max_tracks    = 8;      ///< per-point track cap
     Type::real track_tolerance = 0.0; ///< 0 = auto
     int   max_gap       = 6;      ///< frames a track survives unmatched before dropping
+    bool  apply_smoothing = false;      ///< apply the window function before the FFT (`win` keyword)
+    int   window_fn       = WindowFnFlat; ///< WindowFnType of the smoothing window
+    float window_sigma    = 0.4f;       ///< super-Gaussian width parameter (`sigma`)
+    int   window_power    = 1;          ///< super-Gaussian exponent (`power`)
+    bool  auto_track      = true;       ///< auto-activate newly detected peaks (`autotrack`)
+    bool  band            = false;      ///< record the band statistics of [band_lo, band_hi] (`band`)
+    double band_lo = 0.0, band_hi = 0.0; ///< band edges in 1/ps
+    bool  spacing         = false;      ///< write the pairwise track spacing (`spacing`)
     std::string out_suffix = "point"; ///< suffix for the output file names
 };
 
@@ -47,7 +56,7 @@ struct CutTrackSpec {
     bool enable_sfft   = true;   ///< compute the spatial FFT
     bool enable_tfft   = true;   ///< compute the temporal FFT
     float sfft_interval_s = 0.5f, tfft_interval_s = 0.5f; ///< wall-clock recompute cadence
-    bool track_argmax  = true;   ///< record the per-frame argmax position
+    bool track_argmax  = false;  ///< write the per-frame argmax position (`track` keyword)
     std::string out_suffix = "cut"; ///< suffix for the output file names
 };
 
@@ -111,6 +120,7 @@ struct ModeTrackSpec {
     std::string tag;               ///< Output label.
     std::string comp = "abs"; ///< Transform applied to the state before projection: abs | abs2 | re | im. @note The reference is never transformed and the population norm uses the transformed state, so it stays in [0, 1]; with a real transform `phase` is 0 or pi.
     int every = 1;                 ///< Sample every N cadence hits.
+    std::string reference_source = "file"; ///< Where the reference comes from: file | initial | envelope. @note `reference_file` holds the file path, or the envelope slot name for `envelope`.
     std::string out_suffix = "mode"; ///< Suffix for the output file names.
 };
 

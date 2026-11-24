@@ -3,6 +3,7 @@
  * @brief Token helpers shared by the command-line clause parsers.
  */
 
+#include <algorithm>
 #include <cctype>
 #include <string>
 #include <thread>
@@ -154,6 +155,43 @@ int parseCadenceClause( char** argv, int i, int end, const char* what, bool& fou
     out.exact = exact;
     out.once = once;
     return i;
+}
+
+namespace {
+
+/**
+ * @brief Levenshtein distance between two words.
+ * @param[in] a [const std::string&] First word.
+ * @param[in] b [const std::string&] Second word.
+ * @return [std::size_t] Minimum number of single-character edits turning @p a into @p b.
+ */
+std::size_t editDistance( const std::string& a, const std::string& b ) {
+    std::vector<std::size_t> row( b.size() + 1 );
+    for ( std::size_t j = 0; j <= b.size(); ++j ) row[j] = j;
+    for ( std::size_t i = 1; i <= a.size(); ++i ) {
+        std::size_t diag = row[0];
+        row[0] = i;
+        for ( std::size_t j = 1; j <= b.size(); ++j ) {
+            const std::size_t up = row[j];
+            row[j] = std::min( { row[j] + 1, row[j - 1] + 1, diag + ( a[i - 1] == b[j - 1] ? 0 : 1 ) } );
+            diag = up;
+        }
+    }
+    return row[b.size()];
+}
+
+}
+
+std::string closestMatch( const std::string& word, const std::vector<std::string>& candidates ) {
+    if ( word.size() < 3 ) return {};
+    const std::size_t limit = std::max<std::size_t>( 1, word.size() / 3 );
+    std::size_t best = limit + 1;
+    std::string out;
+    for ( const std::string& c : candidates ) {
+        const std::size_t d = editDistance( word, c );
+        if ( d < best ) { best = d; out = c; }
+    }
+    return out;
 }
 
 }

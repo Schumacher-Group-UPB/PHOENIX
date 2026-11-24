@@ -5,6 +5,7 @@
 
 #ifdef SFML_RENDER
 
+#include "analysis/vocabulary.hpp"
 #include "gui/envelope/envelope_editor_window.hpp"
 
 #include <algorithm>
@@ -12,6 +13,7 @@
 #include <functional>
 #include <string>
 #include "imgui.h"
+#include "misc/cpp/imgui_stdlib.h"
 #include "implot.h"
 #include "solver/solver.hpp"
 #include "gui/core/dock_layout.hpp"
@@ -59,9 +61,8 @@ void moveOffsetAt( const SpatialComponentEdit& c, Type::real t, Type::real& ox, 
  * @param[in] markDirty [const std::function<void()>&] Invoked whenever a widget changes a value.
  */
 void renderNoiseParams( NoiseState& ns, const std::function<void()>& markDirty ) {
-    static const char* noise_type_names[] = { "Uniform", "Gaussian", "Correlated" };
     ImGui::SetNextItemWidth( 120.f );
-    if ( ImGui::Combo( "Type##nt", &ns.type_idx, noise_type_names, 3 ) ) markDirty();
+    if ( ImGui::Combo( "Type##nt", &ns.type_idx, PHOENIX::Analysis::kNoiseTypeNames.data(), (int)PHOENIX::Analysis::kNoiseTypeNames.size() ) ) markDirty();
     ImGui::SameLine();
     ImGui::SetNextItemWidth( 100.f );
     if ( ImGui::DragFloat( "Amp##na", &ns.amplitude, 1e-4f, 0.f, 1e9f, "%.3e" ) ) markDirty();
@@ -96,6 +97,38 @@ bool beginComponentTable( const char* id ) {
     ImGui::TableSetupColumn( "##lbl", ImGuiTableColumnFlags_WidthFixed, 90.f );
     ImGui::TableSetupColumn( "##val", ImGuiTableColumnFlags_WidthStretch );
     return true;
+}
+
+/**
+ * @brief Emits a table row holding a file path field and a Browse button.
+ * @param[in] label [const char*] Row label shown in the first column.
+ * @param[in] id [const char*] ImGui id prefix of the field and the button.
+ * @param[in,out] path [std::string&] Path edited in place; empty means "no file".
+ * @param[in] matrix_file [bool] True to browse for a matrix file, false for a text table.
+ * @param[in] start_dir [const std::string&] Directory the file dialog opens in.
+ * @param[in] tooltip [const char*] Tooltip of the field.
+ * @return [bool] Whether the path changed.
+ */
+bool tablePathRow( const char* label, const char* id, std::string& path, bool matrix_file,
+                   const std::string& start_dir, const char* tooltip ) {
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex( 0 );
+    ImGui::TextUnformatted( label );
+    ImGui::TableSetColumnIndex( 1 );
+    bool        changed = false;
+    const float browse  = ImGui::CalcTextSize( "..." ).x + 2.f * ImGui::GetStyle().FramePadding.x;
+    ImGui::SetNextItemWidth( -browse - ImGui::GetStyle().ItemSpacing.x );
+    if ( ImGui::InputTextWithHint( ( std::string( id ) + "_path" ).c_str(), "(none)", &path ) ) changed = true;
+    attachTooltip( "%s", tooltip );
+    ImGui::SameLine();
+    if ( ghostButton( ( std::string( "...##" ) + id + "_browse" ).c_str() ) ) {
+        const std::string picked = matrix_file ? pickMatrixOpenPath( start_dir ) : pickTextOpenPath( start_dir );
+        if ( !picked.empty() ) {
+            path    = picked;
+            changed = true;
+        }
+    }
+    return changed;
 }
 
 /**
@@ -161,7 +194,7 @@ void EnvelopeEditorManager::add( GuiContext& ctx ) {
     EnvelopeEditorPanel p;
     p.panel_id      = id;
     p.open          = true;
-    p.title         = "Envelope Editor##enved_" + std::to_string( id );
+    p.title         = "Envelope Editor###enved_" + std::to_string( id );
     p.saved_dock_id = ctx.dock.default_dock_id;
     p.preview.init( W, H );
 
@@ -169,7 +202,7 @@ void EnvelopeEditorManager::add( GuiContext& ctx ) {
         ctx.request_mode_build = false;
         p.reference_mode  = true;
         p.reference_name  = "mode_reference_" + std::to_string( id );
-        p.title           = "Mode Reference##moderef_" + std::to_string( id );
+        p.title           = "Mode Reference###moderef_" + std::to_string( id );
         p.selected_target = ctx.envelopes.firstAvailable();
         p.components.clear();
         p.components.emplace_back();
@@ -188,6 +221,16 @@ void EnvelopeEditorManager::add( GuiContext& ctx ) {
 
     p.preview_dirty = true;
     panels.push_back( std::move( p ) );
+}
+
+void EnvelopeEditorManager::refreshTitles( const GuiContext& ctx ) {
+    for ( auto& p : panels ) {
+        if ( p.reference_mode ) continue;
+        const std::string id = "###enved_" + std::to_string( p.panel_id );
+        p.title = ctx.envelopes.validIndex( p.selected_target )
+                      ? "Envelope Editor: " + ctx.envelopes[p.selected_target].label + id
+                      : "Envelope Editor" + id;
+    }
 }
 
 void EnvelopeEditorManager::removeClosed() {
@@ -269,13 +312,22 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
         ImGui::TextUnformatted( "Compute:" );
         ImGui::SameLine();
         ImGui::SetNextItemWidth( -1.f );
-        if ( ImGui::Combo( "##env_compute", &p.compute_mode_idx, kComputeModeNames, 3 ) )
+        if ( ImGui::Combo( "##env_compute", &p.compute_mode_idx, computeModeNames().data(), (int)computeModeNames().size() ) )
             p.preview_dirty = true;
         attachTooltip( "How the spatial envelope is evaluated:\n"
                        "  auto   - cached matrix, or device-inline when a component moves\n"
                        "  cached - fill the matrix once (host/device), load it each step\n"
                        "  device - recompute the envelope inside the physics kernel every step\n"
                        "A moving envelope cannot be cached: 'cached' + motion resolves to 'device'." );
+    }
+
+    {
+        ImGui::TextUnformatted( "Cache after:" );
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth( 90.f );
+        if ( dragOrEditInt( "##env_cache_after", &p.cache_after, 1.f, 0, 1000000 ) ) p.preview_dirty = true;
+        attachTooltip( "cache_after: steps a moving envelope's position may stay unchanged before its layers are\n"
+                       "filled once and read from the cache. 0 disables it. Applies to auto-compute slots only." );
     }
 
     {
@@ -349,6 +401,16 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
                         EventCategory::Envelope, key,
                         desc.source_env->toRunstring( key ),
                         ctx.system().iteration, ctx.system().p.t );
+                }
+                for ( const auto& comp : p.components ) {
+                    if ( !comp.is_noise_layer || !comp.enabled ) continue;
+                    const std::size_t type = (std::size_t)std::clamp( comp.noise.type_idx, 0, 2 );
+                    ctx.timeline_recorder.record(
+                        EventCategory::ManualEdit, "noise " + desc.label,
+                        std::string( PHOENIX::Analysis::kNoiseTypeNames[type] ) + " " + std::to_string( comp.noise.amplitude ) +
+                            " seed " + std::to_string( comp.noise.last_used_seed ) +
+                            " corr " + std::to_string( comp.noise.correlation_length ),
+                        ctx.system().iteration, ctx.system().p.t, comp.noise.last_used_seed );
                 }
             }
         }
@@ -450,6 +512,10 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
 
     auto body_shape = [&]() {
         if ( beginComponentTable( "##env_shape" ) ) {
+            if ( tablePathRow( "Load file", "##envload", c.load_path, true, ctx.system().filehandler.workspacePath,
+                               "Read the profile from a matrix file (`load <file>`). The file is multiplied by the amplitude;\n"
+                               "shape, width, placement and movement are ignored while a file is set." ) )
+                markDirty();
             if ( tableFloatRow( "Amplitude", "##amp", c.amp ) ) markDirty();
             if ( tableFloatRowLinked( "Width X", "##wx", "=##wx_link", c.link_width, c.width_x ) ) {
                 if ( c.link_width ) c.width_y = c.width_x;
@@ -457,7 +523,7 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
             }
             if ( tableFloatRow( "Width Y", "##wy", c.width_y ) ) markDirty();
             if ( tableFloatRow( "Exponent", "##exp", c.exponent ) ) markDirty();
-            if ( tableComboRow( "Shape", "##shape", kShapeNames, 9, c.shape_idx ) ) markDirty();
+            if ( tableComboRow( "Shape", "##shape", shapeNames().data(), (int)shapeNames().size(), c.shape_idx ) ) markDirty();
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex( 0 );
             ImGui::TextUnformatted( "Flags" );
@@ -501,7 +567,7 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
             ImGui::TextUnformatted( "Move" );
             ImGui::TableSetColumnIndex( 1 );
             ImGui::SetNextItemWidth( 130.f );
-            if ( ImGui::Combo( "##move_kind", &c.move_idx, kMoveNames, 5 ) ) markDirty();
+            if ( ImGui::Combo( "##move_kind", &c.move_idx, moveNames().data(), (int)moveNames().size() ) ) markDirty();
             attachTooltip( "Spatial movement over time (x,y):\n"
                            "  none      - static\n"
                            "  linear    - vx vy (drift)\n"
@@ -619,7 +685,7 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
         if ( beginComponentTable( "##env_behavior" ) ) {
             const bool is_complex_target = ctx.envelopes.validIndex( p.selected_target )
                                            ? ctx.envelopes[p.selected_target].is_complex : true;
-            if ( tableComboRow( "Behavior", "##envbeh", kBehaviorNames, 14, c.behavior_idx ) ) markDirty();
+            if ( tableComboRow( "Behavior", "##envbeh", behaviorNames().data(), (int)behaviorNames().size(), c.behavior_idx ) ) markDirty();
             (void)is_complex_target;
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex( 0 );
@@ -658,10 +724,14 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
                 ImGui::TextUnformatted( "Type" );
                 ImGui::TableSetColumnIndex( 1 );
                 const SegmentItem type_items[] = {
-                    { kTemporalNames[0], Theme::accent() }, { kTemporalNames[1], Theme::accent() },
-                    { kTemporalNames[2], Theme::accent() }, { kTemporalNames[3], Theme::accent() } };
+                    { temporalNames()[0], Theme::accent() }, { temporalNames()[1], Theme::accent() },
+                    { temporalNames()[2], Theme::accent() }, { temporalNames()[3], Theme::accent() } };
                 if ( segmentedSingle( "##envttype", type_items, 4, t.type_idx ) ) markDirty();
-                const bool is_const = ( t.type_idx == 0 );
+                if ( tablePathRow( "Load file", "##envtload", t.load_path, false, ctx.system().filehandler.workspacePath,
+                                   "Read the drive from a `t real imag` table (`time load <file>`). The table replaces\n"
+                                   "the generated profile." ) )
+                    markDirty();
+                const bool is_const = ( t.type_idx == 0 ) || !t.load_path.empty();
                 {
                     ScopedDisabled lock( is_const );
                     if ( tableFloatRow( "t0",    "##ctmp_t0", t.t0    ) ) markDirty();

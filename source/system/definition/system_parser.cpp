@@ -84,7 +84,23 @@ void Parser::parseSystemLine( const std::string& code, int line_no ) {
     else if ( key == "generator" ) doc.generator = value;
     else if ( key == "title" ) doc.title = value;
     else if ( key == "description" ) doc.description = value;
-    else error( line_no, 1, "unknown system key '" + key + "' (expected name/version/title/description/generator)" );
+    else if ( key == "stability_omega" ) {
+        if ( doc.stability_omega_line != 0 ) {
+            error( line_no, 1, "duplicate 'stability_omega' (first at line " + std::to_string( doc.stability_omega_line ) + ")" );
+            return;
+        }
+        int paren = 0;
+        for ( const char c : value ) {
+            if ( c == '(' ) ++paren;
+            else if ( c == ')' ) --paren;
+            if ( paren < 0 ) break;
+        }
+        if ( value.empty() ) { error( line_no, 1, "'stability_omega' has no expression" ); return; }
+        if ( paren != 0 ) { error( line_no, 1, "'stability_omega': unbalanced parentheses" ); return; }
+        doc.stability_omega      = value;
+        doc.stability_omega_line = line_no;
+    }
+    else error( line_no, 1, "unknown system key '" + key + "' (expected name/version/title/description/generator/stability_omega)" );
 }
 
 void Parser::parseUnitLine( const std::string& code, int line_no ) {

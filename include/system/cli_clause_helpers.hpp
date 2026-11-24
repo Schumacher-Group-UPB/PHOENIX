@@ -14,6 +14,18 @@
 namespace PHOENIX::cli {
 
 /**
+ * @brief Canonical `--initRandom` distribution names, in the order `--help` lists them.
+ * @note The parser also accepts `flat`, `gaussian` and `correlated` as synonyms.
+ */
+inline constexpr const char* kInitNoiseTypes[] = { "uniform", "gauss", "perlin" };
+
+/**
+ * @brief Components the analysis trackers accept after `comp`, in `--help` order.
+ * @note `--trackMode` accepts only the first four.
+ */
+inline constexpr const char* kTrackComponents[] = { "abs", "abs2", "re", "im", "arg" };
+
+/**
  * @brief True for the config file's bare `" "` line-separator token.
  * readConfigFromFile() appends one token per config line. It is not
  * dash-prefixed, so keyword loops must skip it instead of ending the block on
@@ -57,5 +69,24 @@ unsigned defaultOmpThreads();
  * @return [int] Index of the first token after the clause.
  */
 int parseCadenceClause( char** argv, int i, int end, const char* what, bool& found, Cadence& out );
+
+/**
+ * @brief Closest candidate to @p word by edit distance, for "did you mean" hints.
+ * @param[in] word [const std::string&] The mistyped word.
+ * @param[in] candidates [const std::vector<std::string>&] Valid spellings.
+ * @return [std::string] The nearest candidate, or an empty string when the word is shorter than 3 characters or none is within a third of its length (at least 1 edit).
+ */
+std::string closestMatch( const std::string& word, const std::vector<std::string>& candidates );
+
+/**
+ * @brief Rejects every dash-prefixed top-level token that no parser consumes.
+ * Valid names are the registry keys and aliases (with one or two leading dashes) plus the
+ * internal flags. Values (including negative numbers), system parameters after `--system <name>`
+ * and keyword-block contents are not dash-prefixed and so never reach the check.
+ * @param[in] argc [int] Argument count.
+ * @param[in] argv [char**] Argument vector.
+ * @throws UsageError Naming the first unknown flag, with a "did you mean" suggestion when one is close.
+ */
+void rejectUnknownFlags( int argc, char** argv );
 
 }

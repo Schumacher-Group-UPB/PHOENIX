@@ -14,6 +14,7 @@
 
 #include "gui/core/gui_context.hpp"
 #include "gui/core/shortcuts.hpp"
+#include "gui/widgets/gui_widgets.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -99,7 +100,7 @@ void PopoutManager::processRequests() {
 
         const unsigned w = std::max( kMinPopoutSize, (unsigned)req.size.x );
         const unsigned h = std::max( kMinPopoutSize, (unsigned)req.size.y );
-        popout->surface.create( w, h, req.id.c_str(), colormaps_, false, nullptr, false );
+        popout->surface.create( w, h, ( "PHOENIX | " + stripImGuiId( req.id ) ).c_str(), colormaps_, false, nullptr, false );
 
         const sf::Vector2i origin = main_.rw.window.getPosition();
         popout->surface.rw.window.setPosition( origin + sf::Vector2i( (int)req.pos.x, (int)req.pos.y ) );

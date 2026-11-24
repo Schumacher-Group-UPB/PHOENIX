@@ -114,6 +114,13 @@ class SimulationSession {
         return error_;
     }
     /**
+     * @brief Whether the run was stopped because its state became non-finite.
+     * @return [bool] true once the solver thread has reported a divergence; the message is in error() after join().
+     */
+    bool diverged() const {
+        return diverged_.load( std::memory_order_acquire );
+    }
+    /**
      * @brief The solver/GUI thread handshake state.
      * @return [SolverThreadState&] Handshake state shared by the solver thread and the GUI.
      */
@@ -143,7 +150,8 @@ class SimulationSession {
      * @brief Joins the solver thread and folds its outcome into the session state.
      * `state_` is a plain member and is only written by the thread that owns the
      * session; the worker reports through the atomics instead. The join is the
-     * happens-before edge that makes those flags visible here.
+     * happens-before edge that makes those flags visible here. A divergence reported by the worker
+     * makes the state Failed and sets error() to the divergence message.
      */
     void join();
 
@@ -178,6 +186,14 @@ class SimulationSession {
      * cacheToFiles(), and every accumulated column must be complete by then.
      */
     void finish();
+
+    /**
+     * @brief Copies the analysis specs that belong to the run (CLI-declared and GUI-defined trackers) into the system parameters.
+     * Afterwards toRunstring(), the run manifest and project saves emit them as `--trackPoint`, `--trackCut`,
+     * `--matrixStats`, `--trackTopology` and `--trackMode` clauses; transient previews are left out.
+     * @note No effect before the solver exists. Call it under the display lock when the solver thread is running.
+     */
+    void syncAnalysisSpecs();
 
     /**
      * @brief Makes finish() write a .phoenix project.
@@ -243,6 +259,11 @@ class SimulationSession {
      *       pause handshake to time out and mutate matrices mid-iteration. A guard
      *       flip discovered from a timeline event defers its structural reconcile to
      *       the GUI thread for the same reason.
+     * @note The worker calls Solver::checkStability() on the `stability` channel's cadence, after the
+     *       other channels of the same pass so it reuses their host download, and once at the end of the
+     *       run, and sets no boundary (a tick is served at the first batch end past its time, so the
+     *       channel never cuts a batch); a non-finite state is reported once through print::error, sets diverged() and stops the
+     *       loop. With `--output stability never` a run is not checked in flight.
      * @note The first completed output step pays JIT compilation and warm-up; it is
      *       recorded as preparation and excluded from the steady-state clock the
      *       reported rate and ETA come from.
@@ -259,6 +280,8 @@ class SimulationSession {
     SolverThreadState                 thread_state_;     ///< solver/GUI handshake state.
     std::atomic<bool>                 thread_done_{ false }; ///< worker has exited its loop.
     std::atomic<bool>                 thread_failed_{ false }; ///< Set by the worker's catch blocks, then folded into state_ = Failed by join().
+    std::atomic<bool>                 diverged_{ false }; ///< Set by the worker, after divergence_message_ is written, when the state became non-finite.
+    std::string                       divergence_message_; ///< Report of the divergence; written by the worker before it sets diverged_, read by join().
     State                             state_ = State::Configuring; ///< lifecycle state.
     std::string                       error_;            ///< failure message, when failed.
     bool                              save_on_finish_ = false; ///< write a .phoenix at finish().

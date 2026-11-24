@@ -32,6 +32,14 @@ struct SpectralConfig {
     int   window_fn_power  = 1;     ///< super-Gaussian exponent N
     bool  dump_scatter  = true;    ///< record every detected peak (loose landscape)
     int   max_tracks    = 8;       ///< per-point track cap
+    int   fft_window    = 0;       ///< trailing samples transformed; 0 = the point's whole retained window
+
+    /**
+     * @brief Member-wise equality, used to detect a settings change.
+     * @param[in] o [const SpectralConfig&] Settings to compare against.
+     * @return [bool] True when every field is equal.
+     */
+    bool operator==( const SpectralConfig& o ) const = default;
 };
 
 /**
@@ -111,10 +119,24 @@ struct PeakTracker {
      * @param[in] s [const PointSeries&] Series whose last sample time stamps the update and whose max_hist caps the histories.
      * @param[in] spec [const PointSpectrum&] Current spectrum of @p s; must hold at least one component.
      * @param[in] cfg [const SpectralConfig&] Peak-detection, tracking and scatter settings.
-     * @return [std::map<int, std::vector<std::pair<float, float>>>] Per track, the FFT of its frequency drift as (track id, (freq, mag)).
      */
-    std::map<int, std::vector<std::pair<float, float>>> update(
-        const PointSeries& s, const PointSpectrum& spec, const SpectralConfig& cfg );
+    void update( const PointSeries& s, const PointSpectrum& spec, const SpectralConfig& cfg );
+
+    /**
+     * @brief Whether an alive track already follows a peak near @p freq.
+     * @param[in] freq [float] Peak frequency (1/ps).
+     * @param[in] tol [float] Association tolerance (1/ps).
+     * @return [bool] True when an alive track's last frequency is within @p tol of @p freq.
+     */
+    bool follows( float freq, float tol ) const;
+
+    /**
+     * @brief Removes the first alive track that follows @p freq.
+     * @param[in] freq [float] Peak frequency (1/ps).
+     * @param[in] tol [float] Association tolerance (1/ps).
+     * @return [bool] True when a track was removed.
+     */
+    bool removeNear( float freq, float tol );
 
     /**
      * @brief Drops every track and the scatter dump, restarting the id sequence.
@@ -126,6 +148,95 @@ struct PeakTracker {
      */
     void trimTo( int cap );
 };
+
+/**
+ * @brief SeriesComp bit of a component token.
+ * @param[in] comp [const std::string&] `abs`, `abs2`, `re`, `im`, `arg` or `z`; anything else selects `abs`.
+ * @return [unsigned] The single SeriesComp bit.
+ */
+unsigned componentMask( const std::string& comp );
+
+/**
+ * @brief Frequency-continuation tolerance in effect for @p spec.
+ * @param[in] cfg [const SpectralConfig&] Settings; a positive track_tolerance is used as is.
+ * @param[in] spec [const PointSpectrum&] Spectrum whose resolution sets the automatic tolerance.
+ * @return [float] cfg.track_tolerance, or 2.5 times the bin spacing when that is not positive.
+ */
+float trackTolerance( const SpectralConfig& cfg, const PointSpectrum& spec );
+
+/**
+ * @brief Peaks of the primary magnitude series of @p spec.
+ * @param[in] spec [const PointSpectrum&] Spectrum to search.
+ * @param[in] cfg [const SpectralConfig&] Threshold and maximum peak count.
+ * @return [std::vector<SpectralPeak>] Detected peaks, strongest first; empty when @p spec is empty.
+ */
+std::vector<SpectralPeak> detectPeaks( const PointSpectrum& spec, const SpectralConfig& cfg );
+
+/**
+ * @brief FFT of each alive track's mean-subtracted frequency series.
+ * The DC term of a peak-frequency series would swamp everything else, so the mean
+ * is removed first; the window function of @p cfg is applied when smoothing is on.
+ * @param[in] tr [const PeakTracker&] Tracker whose tracks are transformed.
+ * @param[in] cfg [const SpectralConfig&] Window settings.
+ * @return [std::map<int, std::vector<std::pair<float, float>>>] Per track id, the (freq, mag) bins; tracks with fewer than four samples or no time span are omitted.
+ */
+std::map<int, std::vector<std::pair<float, float>>> trackDriftSpectra(
+    const PeakTracker& tr, const SpectralConfig& cfg );
+
+/**
+ * @brief Per-track figures of merit shown beside a peak track.
+ */
+struct TrackSummary {
+    float chirp     = 0.f; ///< slope of the linear frequency fit (1/ps^2); NaN when not computable
+    float growth    = 0.f; ///< exponential amplitude growth rate (1/ps); NaN when not computable
+    float onset     = 0.f; ///< first time the amplitude reaches the onset fraction of its maximum (ps); NaN when never
+    float mean_fwhm = 0.f; ///< mean linewidth over the track (1/ps)
+    float last_rel_power = 0.f; ///< relative power of the most recent sample
+    int   samples   = 0;   ///< number of track samples
+};
+
+/**
+ * @brief Summarises @p tr.
+ * @param[in] tr [const PointPeakTrack&] Track to summarise.
+ * @param[in] onset_frac [float] Fraction of the maximum amplitude that defines the onset.
+ * @return [TrackSummary] Chirp, growth, onset and mean linewidth; the fit figures are NaN for fewer than three samples.
+ */
+TrackSummary summarizeTrack( const PointPeakTrack& tr, float onset_frac );
+
+/**
+ * @brief Exponential amplitude envelope a0*exp(gamma*(t - t0)) fitted to a track.
+ */
+struct GrowthFit {
+    bool  valid = false; ///< false when no usable fit exists
+    float a0    = 0.f;   ///< amplitude at t0 (the first sample)
+    float gamma = 0.f;   ///< growth rate (1/ps)
+    float t0    = 0.f;   ///< time of the first sample (ps)
+
+    /**
+     * @brief Evaluates the envelope.
+     * @param[in] t [const std::vector<float>&] Times (ps).
+     * @return [std::vector<float>] a0*exp(gamma*(t - t0)) per entry; empty when the fit is invalid.
+     */
+    std::vector<float> curve( const std::vector<float>& t ) const;
+};
+
+/**
+ * @brief Fits the growth envelope of @p tr.
+ * @param[in] tr [const PointPeakTrack&] Track whose amplitude series is fitted.
+ * @return [GrowthFit] Invalid for fewer than three samples, a non-finite rate or a first amplitude at or below 1e-12.
+ */
+GrowthFit growthFit( const PointPeakTrack& tr );
+
+/**
+ * @brief Frequency spacing |f_a - f_b| of two tracks over their common times.
+ * Samples of @p a are paired with the nearest sample of @p b closer than half a sample spacing of @p a.
+ * @param[in] a [const PointPeakTrack&] First track.
+ * @param[in] b [const PointPeakTrack&] Second track.
+ * @param[out] t [std::vector<float>&] Receives the paired times.
+ * @param[out] df [std::vector<float>&] Receives the spacings (1/ps).
+ */
+void trackSpacing( const PointPeakTrack& a, const PointPeakTrack& b,
+                   std::vector<float>& t, std::vector<float>& df );
 
 /**
  * @brief Appends a new track seeded from @p peak.

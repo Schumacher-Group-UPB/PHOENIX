@@ -95,7 +95,7 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
     ImGui::SetNextWindowSize( ImVec2( 600, 640 ), ImGuiCond_FirstUseEver );
     if ( p.saved_dock_id != 0 )
         ImGui::SetNextWindowDockID( p.saved_dock_id, ImGuiCond_Appearing );
-    beginWindow( ctx, p.title.c_str(), &p.open );
+    p.visible = beginWindow( ctx, p.title.c_str(), &p.open );
     if ( const ImGuiID dock_id = ImGui::GetWindowDockID() )
         p.saved_dock_id = dock_id;
 
@@ -166,7 +166,7 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
                   if ( ImGui::Selectable( d.label.c_str(), sel ) ) {
                       p.selected     = i;
                       p.needs_redraw = true;
-                      p.title = d.label + "##view_" + std::to_string( p.panel_id );
+                      p.title = d.label + "###view_" + std::to_string( p.panel_id );
                   }
                   if ( disabled ) {
                       ImGui::EndDisabled();

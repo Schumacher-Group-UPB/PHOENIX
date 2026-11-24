@@ -5,6 +5,7 @@
 
 #include "system/definition/detail/parser_internal.hpp"
 
+#include "analysis/vocabulary.hpp"
 #include "dsl/stencil_emitter.hpp"
 #include "misc/string_util.hpp"
 #include "system/definition/builtin_scalars.hpp"
@@ -446,10 +447,9 @@ void Parser::parseObservable( const Declaration& decl ) {
     if ( rhs.empty() ) { error( line_no, 1, "observable '" + name + "' has no definition" ); return; }
 
     const std::vector<std::string> toks = splitWhitespace( rhs );
-    static const char* kReducers[] = { "sum", "mean", "max", "min", "absmax" };
     const std::string reducer = Str::toLower( toks[0] );
     bool reducer_ok = false;
-    for ( const char* r : kReducers )
+    for ( const char* r : PHOENIX::Analysis::kObservableReducers )
         if ( reducer == r ) { reducer_ok = true; break; }
     if ( !reducer_ok ) {
         error( line_no, 1, "observable '" + name + "': unknown reducer '" + toks[0]
@@ -498,7 +498,7 @@ void Parser::parseObservable( const Declaration& decl ) {
             o.every = (int)v;
         } else if ( a.key == "key" ) {
             o.key = Str::toLower( a.args[0] );
-            if ( o.key != "scalar" && o.key != "analysis" ) {
+            if ( o.key != PHOENIX::Analysis::kObservableKeys[0] && o.key != PHOENIX::Analysis::kObservableKeys[1] ) {
                 error( ln, 1, "observable '" + name + "': key must be 'scalar' or 'analysis'" );
                 return;
             }

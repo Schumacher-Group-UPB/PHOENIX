@@ -94,6 +94,31 @@ struct AnalysisBatch {
 };
 
 /**
+ * @brief Read-only view of one point's analysis state, valid while the display lock is held.
+ */
+struct PointAnalysisView {
+    const PointSeries*    series   = nullptr; ///< recorded time series
+    const PointSpectrum*  spectrum = nullptr; ///< spectrum of the trailing window
+    const PeakTracker*    tracker  = nullptr; ///< peak tracks and scatter dump
+    const SpectralConfig* cfg      = nullptr; ///< spectral settings in effect
+    bool                  fft_enabled = false; ///< whether the spectrum is recomputed on every sample
+};
+
+/**
+ * @brief The CSV files a tracked point can be exported as.
+ */
+enum class PointFile {
+    Series,       ///< `_series.csv`: time, |z|, Re, Im, arg
+    Spectrum,     ///< `_spectrum.csv`: frequency, magnitude, phase
+    Peaks,        ///< `_peaks.csv`: every mapped track, one row per sample
+    Scatter,      ///< `_scatter.csv`: every detected peak, unassociated
+    Tracks,       ///< `_tracks.csv`: per-track chirp, growth, onset and linewidth
+    DriftSpectra, ///< `_peakfft.csv`: spectrum of each track's frequency drift
+    Band,         ///< `_band.csv`: band power, fraction and centroid per sample (needs the `band` keyword)
+    Spacing,      ///< `_spacing.csv`: frequency spacing of every track pair (needs the `spacing` keyword)
+};
+
+/**
  * @brief Headless analysis driver: configures, samples and exports the analysis series.
  */
 class AnalysisEngine {
@@ -266,7 +291,27 @@ class AnalysisEngine {
     std::uint64_t statsVersion( int index ) const;
 
     /**
-     * @brief Registers a topology track at runtime (GUI); sampled but never exported.
+     * @brief Copies the specs that belong to the run (every entity that is not a transient preview).
+     * The result is what `toRunstring()` emits, so a GUI-defined tracker replays headless.
+     * Spectral and history settings edited in the GUI are reflected in the point specs.
+     * @param[out] points [std::vector<PointTrackSpec>&] Receives the point specs.
+     * @param[out] cuts [std::vector<CutTrackSpec>&] Receives the cut specs.
+     * @param[out] stats [std::vector<MatrixStatsSpec>&] Receives the stats specs.
+     * @param[out] topologies [std::vector<TopologyTrackSpec>&] Receives the topology specs.
+     * @param[out] modes [std::vector<ModeTrackSpec>&] Receives the mode specs whose reference is replayable (file, initial, envelope).
+     */
+    void exportSpecs( std::vector<PointTrackSpec>& points, std::vector<CutTrackSpec>& cuts,
+                      std::vector<MatrixStatsSpec>& stats, std::vector<TopologyTrackSpec>& topologies,
+                      std::vector<ModeTrackSpec>& modes ) const;
+
+    /**
+     * @brief Installs the evaluator behind the `envelope` mode-reference source.
+     * @param[in] resolver [std::function<bool( const std::string&, PHOENIX::Output::MatrixData& )>] Evaluates the named envelope slot on the run grid into the matrix; returns false for an unknown or empty slot.
+     */
+    void setEnvelopeReferenceResolver( std::function<bool( const std::string&, PHOENIX::Output::MatrixData& )> resolver );
+
+    /**
+     * @brief Registers a topology track at runtime (GUI); exported with the run like a CLI track.
      * @param[in] spec [const TopologyTrackSpec&] Topology track to register.
      * @return [int] the entity index.
      * @note The caller holds the display lock.
@@ -297,6 +342,20 @@ class AnalysisEngine {
     bool topologySpecAt( int index, TopologyTrackSpec& out ) const;
 
     /**
+     * @brief Removes point track @p index (GUI), so it is no longer sampled or exported. Later indices shift down by one.
+     * @param[in] index [int] Zero-based index of the point.
+     * @return [bool] True when the point existed and was removed.
+     * @note The caller holds the display lock and adjusts the indices it keeps.
+     */
+    bool removePoint( int index );
+    /**
+     * @brief Removes cut track @p index (GUI); see removePoint().
+     * @param[in] index [int] Zero-based index of the cut.
+     * @return [bool] True when the cut existed and was removed.
+     */
+    bool removeCut( int index );
+
+    /**
      * @brief Removes mode track @p index (GUI). The caller holds the display lock.
      * @param[in] index [int] Zero-based index of the entity.
      * @return [bool] True when the track existed and was removed.
@@ -310,9 +369,9 @@ class AnalysisEngine {
      */
     bool removeObservable( int index );
     /**
-     * @brief Registers a mode track at runtime (GUI); sampled but never exported.
+     * @brief Registers a mode track at runtime (GUI).
      * @param[in] spec [const ModeTrackSpec&] Mode track to register.
-     * @param[in] ref [const PHOENIX::Output::MatrixData*] In-memory reference; when null, `spec.reference_file` is read instead.
+     * @param[in] ref [const PHOENIX::Output::MatrixData*] In-memory reference; when null, the reference named by `spec` is resolved instead. A track with an in-memory reference cannot be written as a clause and stays a transient preview.
      * @return [int] Index of the new track.
      */
     int addMode( const ModeTrackSpec& spec, const PHOENIX::Output::MatrixData* ref = nullptr );
@@ -382,20 +441,106 @@ class AnalysisEngine {
     }
 
     /**
-     * @brief Registers a point track at runtime (GUI) with an empty series.
+     * @brief Registers a point track at runtime (GUI) with an empty series, exported with the run like a CLI track.
      * @param[in] spec [const PointTrackSpec&] Point track to register.
      * @return [int] the entity index.
      * @note The caller holds the display lock.
      */
     int addPoint( const PointTrackSpec& spec );
     /**
-     * @brief Registers a cut track at runtime (GUI).
+     * @brief Fills @p out with the analysis state of point @p index.
+     * @param[in] index [int] Zero-based index of the point.
+     * @param[out] out [PointAnalysisView&] Receives pointers into the engine; untouched when @p index is out of range.
+     * @return [bool] false when @p index is out of range.
+     * @note The caller holds the display lock for as long as it uses the pointers.
+     */
+    bool pointAnalysis( int index, PointAnalysisView& out ) const;
+    /**
+     * @brief Applies spectral settings to a point and recomputes its spectrum at once.
+     * Nothing changes, and nothing is recomputed, when the arguments equal the current state.
+     * @param[in] index [int] Zero-based index of the point.
+     * @param[in] enable_fft [bool] Whether the spectrum and peak tracker advance on every sample.
+     * @param[in] fft_mask [unsigned] SeriesComp bits selecting the spectrum components.
+     * @param[in] cfg [const SpectralConfig&] Window, peak-detection and tracking settings.
+     * @note The caller holds the display lock.
+     */
+    void setPointSpectral( int index, bool enable_fft, unsigned fft_mask, const SpectralConfig& cfg );
+    /**
+     * @brief Starts a mapped track at @p peak, stamped with the point's latest sample time.
+     * @param[in] index [int] Zero-based index of the point.
+     * @param[in] peak [const SpectralPeak&] Peak that seeds the track.
+     * @return [bool] false when the point has no samples yet or its track cap is reached.
+     * @note The caller holds the display lock.
+     */
+    bool addPointPeak( int index, const SpectralPeak& peak );
+    /**
+     * @brief Stops following the peak near @p freq.
+     * @param[in] index [int] Zero-based index of the point.
+     * @param[in] freq [float] Peak frequency (1/ps); matched within the point's tracking tolerance.
+     * @return [bool] true when a track was removed.
+     * @note The caller holds the display lock.
+     */
+    bool removePointPeak( int index, float freq );
+    /**
+     * @brief Drops every mapped track and the scatter dump of a point.
+     * @param[in] index [int] Zero-based index of the point.
+     * @note The caller holds the display lock.
+     */
+    void resetPointPeaks( int index );
+    /**
+     * @brief Empties a point's series, spectrum and tracker but keeps the point.
+     * @param[in] index [int] Zero-based index of the point.
+     * @note The caller holds the display lock.
+     */
+    void clearPointHistory( int index );
+    /**
+     * @brief Writes one CSV file of a point.
+     * @param[in] index [int] Zero-based index of the point.
+     * @param[in] kind [PointFile] File to write.
+     * @param[in] dir [const std::string&] Existing target directory.
+     * @return [std::string] Path written, or empty when the point has nothing to write for @p kind or the file cannot be opened.
+     * @note The caller holds the display lock.
+     */
+    std::string writePointFile( int index, PointFile kind, const std::string& dir ) const;
+    /**
+     * @brief Registers a cut track at runtime (GUI), exported with the run like a CLI track.
      * @param[in] spec [const CutTrackSpec&] Cut track to register.
      * @return [int] Index of the new track.
      */
     int addCut( const CutTrackSpec& spec );
     /**
-     * @brief Registers a stats channel at runtime (GUI).
+     * @brief Writes a topology track's charge (`_topology.csv`) and vortex (`_vortices.csv`) CSVs, as finish() does for a CLI track.
+     * @param[in] index [int] Zero-based index of the topology track.
+     * @param[in] dir [const std::string&] Existing target directory.
+     * @return [size_t] Number of files written.
+     * @note The caller holds the display lock.
+     */
+    size_t writeTopologyFiles( int index, const std::string& dir ) const;
+    /**
+     * @brief Selects the component a cut's kymograph and its transforms use.
+     * @param[in] index [int] Zero-based index of the cut.
+     * @param[in] comp [CutComp] Component written to the kymograph file and transformed by the exports.
+     * @note The caller holds the display lock.
+     */
+    void setCutComponent( int index, CutComp comp );
+    /**
+     * @brief Selects whether a cut's export also writes the per-frame argmax track (`_argmax.csv`).
+     * @param[in] index [int] Zero-based index of the cut.
+     * @param[in] on [bool] True to write the track.
+     * @note The caller holds the display lock.
+     */
+    void setCutTrack( int index, bool on );
+    /**
+     * @brief Writes a cut's kymograph, k-FFT and f-FFT CSVs, computing the transforms for the retained window first.
+     * Same files, columns and formatting as finish() writes for a CLI cut.
+     * @param[in] index [int] Zero-based index of the cut.
+     * @param[in] dir [const std::string&] Existing target directory.
+     * @return [size_t] Number of files written.
+     * @note The caller holds the display lock.
+     */
+    size_t writeCutFiles( int index, const std::string& dir );
+    /**
+     * @brief Registers a stats channel at runtime (GUI) as a transient preview that is never exported.
      * @param[in] spec [const MatrixStatsSpec&] Stats channel to register.
      * @return [int] Index of the new channel.
      */
@@ -456,6 +601,12 @@ class AnalysisEngine {
 
    private:
     /**
+     * @brief Band statistics of one point, one row per spectrum update.
+     */
+    struct BandSeries {
+        std::vector<double> t, band_pow, total_pow, frac, centroid, mag, phase; ///< Sample time, band power, total power, their ratio, power-weighted centroid, and |F| and phase at the band centre.
+    };
+    /**
      * @brief Per-point tracked state: its spec, recorded series, spectrum and tracker.
      */
     struct PointState {
@@ -464,7 +615,8 @@ class AnalysisEngine {
         PointSpectrum  spectrum; ///< cached spectrum of the trailing window
         PeakTracker    tracker;  ///< frequency-continuation peak tracks
         SpectralConfig cfg;      ///< tunable spectral-analysis configuration
-        bool runtime_only = false; ///< GUI-registered: sampled but never exported to CSV
+        BandSeries     band;     ///< band statistics per sample (`band` keyword)
+        bool runtime_only = false; ///< Transient GUI preview: sampled but never exported to CSV or runstring.
         std::uint64_t version = 0; ///< bumped on every append (GUI copy gating)
     };
     /**
@@ -476,7 +628,7 @@ class AnalysisEngine {
         CutComp          comp = CutComp::Abs; ///< displayed/transformed component
         KymoSpatialFft   sfft;   ///< spatial FFT cache
         KymoTemporalFft  tfft;   ///< temporal FFT cache
-        bool runtime_only = false; ///< GUI-registered: sampled but never exported to CSV
+        bool runtime_only = false; ///< Transient GUI preview: sampled but never exported
         std::uint64_t version = 0; ///< bumped on every append (GUI copy gating)
     };
     /**
@@ -486,7 +638,7 @@ class AnalysisEngine {
         MatrixStatsSpec spec;    ///< the CLI spec this state was built from
         MatrixStatsSeries series; ///< FIFO ring of sampled stats frames
         int counter = 0;         ///< output-cadence hits since the last sample
-        bool runtime_only = false; ///< GUI-registered: sampled but never exported to CSV
+        bool runtime_only = false; ///< Transient GUI preview: sampled but never exported
         std::uint64_t version = 0; ///< bumped on every append (GUI copy gating)
     };
 
@@ -515,7 +667,7 @@ class AnalysisEngine {
         std::vector<std::vector<int>>  vortex_track_ids; ///< `VortexTrack::id` of each vortex, parallel to `vortices`, for the CSV track column.
         std::vector<VortexTrack>       tracks;        ///< continuity-tracked trajectories
         int                            next_track_id = 1; ///< next trajectory id
-        bool                           runtime_only = false; ///< GUI-added: never exported
+        bool                           runtime_only = false; ///< Transient GUI preview: never exported
         std::uint64_t                  version = 0;   ///< bumped on every append
     };
     /**
@@ -530,7 +682,7 @@ class AnalysisEngine {
         std::vector<Type::real>    ref_r; ///< reference payload (real)
         std::size_t          ref_cols = 0, ref_rows = 0; ///< reference shape (N_c x N_r)
         bool                 ref_complex = false; ///< Reference payload is complex (ref_c) rather than real (ref_r).
-        bool                 runtime_only = false; ///< GUI-added: never exported
+        bool                 runtime_only = false; ///< Transient GUI preview: never exported
         std::uint64_t        version = 0;   ///< bumped on every append
     };
 
@@ -545,6 +697,16 @@ class AnalysisEngine {
     std::vector<ModeState>       modes_;       ///< registered mode tracks
 
     std::function<double( const std::string& )> scalar_lookup_; ///< expression scalar source
+    std::function<bool( const std::string&, PHOENIX::Output::MatrixData& )> envelope_reference_; ///< Evaluates an envelope slot for the `envelope` mode-reference source.
+
+    /**
+     * @brief Resolves the reference mode named by @p spec into @p out.
+     * @param[in] spec [const ModeTrackSpec&] Mode spec; `reference_source` selects the file, the initial state or an envelope slot.
+     * @param[out] out [PHOENIX::Output::MatrixData&] Receives the reference.
+     * @param[out] err [std::string&] Receives the failure reason.
+     * @return [bool] true when a non-empty reference was produced.
+     */
+    bool resolveModeReference( const ModeTrackSpec& spec, PHOENIX::Output::MatrixData& out, std::string& err ) const;
 
     std::uint64_t structure_version_ = 0; ///< Bumped by every structural edit, so a batch built against an older structure is dropped at commit.
     mutable std::mutex spec_mutex_; ///< Serializes compute() against structural edits, which would otherwise reallocate the spec storage the unlocked worker reads.
@@ -574,6 +736,11 @@ class AnalysisEngine {
      * @note The complexity flag is provisional until the first resolve corrects it.
      */
     PointState makePointState( const PointTrackSpec& spec ) const;
+    /**
+     * @brief Computes the spatial and temporal transforms of a cut's retained window into its caches.
+     * @param[in,out] c [CutState&] Cut whose `sfft` and `tfft` caches are filled, for the transforms its spec enables.
+     */
+    void computeCutTransforms( CutState& c ) const;
     /**
      * @brief Builds a cut state from its spec.
      * @param[in] spec [const CutTrackSpec&] Cut specification to build the state from.
@@ -634,12 +801,25 @@ class AnalysisEngine {
      */
     static CutComp parseComp( const std::string& s, CutComp fallback );
     /**
-     * @brief Write one point's series/spectrum to CSV; returns files written.
+     * @brief Writes every CSV file of one point.
      * @param[in] p [const PointState&] Point state to write.
      * @param[in] dir [const std::string&] Directory the CSV files are written into.
      * @return [size_t] Number of files written.
      */
     size_t writePoint( const PointState& p, const std::string& dir ) const;
+    /**
+     * @brief Writes one CSV file of a point.
+     * @param[in] p [const PointState&] Point state to write.
+     * @param[in] kind [PointFile] File to write.
+     * @param[in] dir [const std::string&] Directory the file is written into.
+     * @return [std::string] Path written, or empty when there is nothing to write or the file cannot be opened.
+     */
+    std::string writePointKind( const PointState& p, PointFile kind, const std::string& dir ) const;
+    /**
+     * @brief Recomputes a point's spectrum from its series and advances its tracker.
+     * @param[in,out] p [PointState&] Point to update; its spectrum is kept when the series is too short.
+     */
+    static void updatePointSpectrum( PointState& p );
     /**
      * @brief Write one cut's series/kymograph to CSV; returns files written.
      * @param[in] c [const CutState&] Cut state to write.
@@ -647,6 +827,12 @@ class AnalysisEngine {
      * @return [size_t] Number of files written.
      */
     size_t writeCut( const CutState& c, const std::string& dir ) const;
+    /**
+     * @brief Copies the spectral settings of @p cfg into the point spec so a runstring reproduces them.
+     * @param[in,out] spec [PointTrackSpec&] Spec updated.
+     * @param[in] cfg [const SpectralConfig&] Settings in effect.
+     */
+    static void specFromConfig( PointTrackSpec& spec, const SpectralConfig& cfg );
     /**
      * @brief Write one matrix's stats series to CSV; returns files written.
      * @param[in] s [const StatsState&] Stats state to write.
@@ -660,6 +846,13 @@ class AnalysisEngine {
      * @return [size_t] Number of files written.
      */
     size_t writeObservables( const std::string& dir ) const;
+    /**
+     * @brief Writes one topology track's charge and vortex CSVs.
+     * @param[in] s [const TopologyState&] Topology state to write.
+     * @param[in] dir [const std::string&] Directory the CSV files are written into.
+     * @return [size_t] Number of files written.
+     */
+    size_t writeTopology( const TopologyState& s, const std::string& dir ) const;
     /**
      * @brief Write the topology (charge + vortex) series to CSV; returns files written.
      * @param[in] dir [const std::string&] Directory the CSV files are written into.

@@ -6,6 +6,7 @@
  */
 
 #include <cstddef>
+#include <string>
 #include "core/types.hpp"
 
 namespace PHOENIX::Analysis {
@@ -89,12 +90,45 @@ enum class DeltaKind {
  * @param[in] a [const Type::host_vector<Type::complex>&] Minuend field.
  * @param[in] b [const Type::host_vector<Type::complex>&] Subtrahend field.
  * @param[out] out [Type::host_vector<Type::complex>&] Receives the difference field, sized like @p a; all zeros when the sizes of @p a and @p b differ.
+ * @param[in] normalize [bool] Divide both fields by the square root of the largest |z|^2 found in either, before differencing; has no effect on the phase kind.
  * @note Every kind yields a complex field so one colorization path serves all four.
  * @warning @p out is resized to a.size(); its content is unspecified when the sizes differ.
  */
 void buildDeltaField( DeltaKind kind,
                       const Type::host_vector<Type::complex>& a,
                       const Type::host_vector<Type::complex>& b,
-                      Type::host_vector<Type::complex>& out );
+                      Type::host_vector<Type::complex>& out,
+                      bool normalize = false );
+
+/**
+ * @brief Inputs of a post-hoc comparison of two matrix files (`--compare`).
+ */
+struct CompareRequest {
+    std::string a, b;            ///< Matrix files; the delta is A relative to B.
+    DeltaKind   delta = DeltaKind::Complex; ///< Difference written to the delta matrix.
+    bool        normalize = false; ///< Normalise both fields to the largest |z|^2 before differencing.
+    std::string name;            ///< Output label; empty derives `<stem A>_vs_<stem B>`.
+    std::string out_dir;         ///< Existing directory that receives the files.
+};
+
+/**
+ * @brief Outputs of runCompare().
+ */
+struct CompareResult {
+    FieldComparison metrics;     ///< Scalar metrics, as the GUI Snapshot Compare window shows them.
+    std::string     csv_path;    ///< Written `compare_<name>.csv`.
+    std::string     delta_path;  ///< Written `compare_<name>_delta.<ext>`, in the format of the first input.
+    std::string     error;       ///< Failure reason when runCompare() returned false.
+};
+
+/**
+ * @brief Compares two matrix files and writes the metrics CSV and the delta matrix.
+ * Uses compareFields() and buildDeltaField(), the same functions the GUI Snapshot Compare window calls.
+ * Real matrices are promoted to complex. The CSV has one row: l2_diff, the two norms, the relative L2 difference, max_abs_dev and overlap.
+ * @param[in] req [const CompareRequest&] Files, delta kind, normalisation, label and target directory.
+ * @param[out] res [CompareResult&] Receives metrics, written paths or the error.
+ * @return [bool] false when a file cannot be read, the grids differ in shape or a file cannot be written.
+ */
+bool runCompare( const CompareRequest& req, CompareResult& res );
 
 }

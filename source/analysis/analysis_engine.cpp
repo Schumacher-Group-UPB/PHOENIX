@@ -100,21 +100,18 @@ AnalysisEngine::PointState AnalysisEngine::makePointState( const PointTrackSpec&
     p.series.max_hist   = std::max( 10, spec.hist_window );
     p.series.is_complex = true;
     p.series.ts_mask    = SER_ABS;
-    p.series.fft_mask   = SER_ABS;
-    const std::string c = spec.comp.empty() ? "abs" : spec.comp;
-    if      ( c == "abs2" ) p.series.fft_mask = SER_ABS2;
-    else if ( c == "re"   ) p.series.fft_mask = SER_RE;
-    else if ( c == "im"   ) p.series.fft_mask = SER_IM;
-    else if ( c == "arg"  ) p.series.fft_mask = SER_ARG;
-    else if ( c == "z"    ) p.series.fft_mask = SER_Z;
-    else                    p.series.fft_mask = SER_ABS;
+    p.series.fft_mask   = componentMask( spec.comp );
     p.cfg.threshold_rel    = spec.peak_threshold;
     p.cfg.max_peaks        = spec.max_peaks;
     p.cfg.max_tracks       = spec.max_tracks;
     p.cfg.track_tolerance  = spec.track_tolerance;
     p.cfg.max_gap          = spec.max_gap;
     p.cfg.dump_scatter     = true;
-    p.cfg.auto_track_new   = true;
+    p.cfg.auto_track_new   = spec.auto_track;
+    p.cfg.apply_smoothing  = spec.apply_smoothing;
+    p.cfg.window_fn_type   = spec.window_fn;
+    p.cfg.window_fn_sigma  = spec.window_sigma;
+    p.cfg.window_fn_power  = spec.window_power;
     return p;
 }
 
@@ -131,14 +128,12 @@ AnalysisEngine::CutState AnalysisEngine::makeCutState( const CutTrackSpec& spec 
 
 int AnalysisEngine::addPoint( const PointTrackSpec& spec ) {
     PointState p = makePointState( spec );
-    p.runtime_only = true;
     points_.push_back( std::move( p ) );
     return (int)points_.size() - 1;
 }
 
 int AnalysisEngine::addCut( const CutTrackSpec& spec ) {
     CutState c = makeCutState( spec );
-    c.runtime_only = true;
     cuts_.push_back( std::move( c ) );
     return (int)cuts_.size() - 1;
 }
@@ -169,10 +164,110 @@ const MatrixStatsSeries* AnalysisEngine::statsAt( int index ) const {
 
 void AnalysisEngine::setPointMaxHist( int index, int max_hist ) {
     if ( index < 0 || index >= (int)points_.size() ) return;
+    PointState& p = points_[(std::size_t)index];
     const int v = std::max( 10, max_hist );
-    points_[(std::size_t)index].spec.hist_window = v;
-    points_[(std::size_t)index].series.max_hist   = v;
-    points_[(std::size_t)index].series.trim();
+    p.spec.hist_window = v;
+    p.series.max_hist  = v;
+    p.series.trim();
+    p.tracker.trimTo( v );
+    ++p.version;
+}
+
+bool AnalysisEngine::pointAnalysis( int index, PointAnalysisView& out ) const {
+    if ( index < 0 || index >= (int)points_.size() ) return false;
+    const PointState& p = points_[(std::size_t)index];
+    out.series      = &p.series;
+    out.spectrum    = &p.spectrum;
+    out.tracker     = &p.tracker;
+    out.cfg         = &p.cfg;
+    out.fft_enabled = p.spec.enable_fft;
+    return true;
+}
+
+void AnalysisEngine::updatePointSpectrum( PointState& p ) {
+    const int window = p.cfg.fft_window > 0 ? p.cfg.fft_window : p.spec.hist_window;
+    PointSpectrum spec;
+    if ( computePointSpectrum( p.series, window, p.cfg, spec ) )
+        p.spectrum = std::move( spec );
+    if ( p.spectrum.empty() ) return;
+    p.tracker.update( p.series, p.spectrum, p.cfg );
+    if ( p.spec.band && !p.series.times.empty() ) {
+        const BandStats b = bandStats( p.spectrum, (float)p.spec.band_lo, (float)p.spec.band_hi );
+        const CursorReadout c = cursorReadout( p.spectrum, (float)( 0.5 * ( p.spec.band_lo + p.spec.band_hi ) ) );
+        p.band.t.push_back( p.series.times.back() );
+        p.band.band_pow.push_back( b.band_pow );
+        p.band.total_pow.push_back( b.total_pow );
+        p.band.frac.push_back( b.frac );
+        p.band.centroid.push_back( b.centroid );
+        p.band.mag.push_back( c.valid ? c.mag : 0.0 );
+        p.band.phase.push_back( c.valid ? c.phase : 0.0 );
+    }
+}
+
+void AnalysisEngine::specFromConfig( PointTrackSpec& spec, const SpectralConfig& cfg ) {
+    spec.peak_threshold  = cfg.threshold_rel;
+    spec.max_peaks       = cfg.max_peaks;
+    spec.max_tracks      = cfg.max_tracks;
+    spec.track_tolerance = cfg.track_tolerance;
+    spec.max_gap         = cfg.max_gap;
+    spec.auto_track      = cfg.auto_track_new;
+    spec.apply_smoothing = cfg.apply_smoothing;
+    spec.window_fn       = cfg.window_fn_type;
+    spec.window_sigma    = cfg.window_fn_sigma;
+    spec.window_power    = cfg.window_fn_power;
+}
+
+void AnalysisEngine::setPointSpectral( int index, bool enable_fft, unsigned fft_mask,
+                                       const SpectralConfig& cfg ) {
+    if ( index < 0 || index >= (int)points_.size() ) return;
+    PointState& p = points_[(std::size_t)index];
+    if ( p.spec.enable_fft == enable_fft && p.series.fft_mask == fft_mask && p.cfg == cfg ) return;
+    p.spec.enable_fft = enable_fft;
+    p.series.fft_mask = fft_mask;
+    p.cfg             = cfg;
+    specFromConfig( p.spec, cfg );
+    p.band            = BandSeries{};
+    p.spectrum        = PointSpectrum{};
+    if ( enable_fft ) updatePointSpectrum( p );
+    ++p.version;
+}
+
+bool AnalysisEngine::addPointPeak( int index, const SpectralPeak& peak ) {
+    if ( index < 0 || index >= (int)points_.size() ) return false;
+    PointState& p = points_[(std::size_t)index];
+    if ( p.series.times.empty() || !addPeakTrack( p.tracker, peak ) ) return false;
+    p.tracker.tracks.back().t.back() = p.series.times.back();
+    ++p.version;
+    return true;
+}
+
+bool AnalysisEngine::removePointPeak( int index, float freq ) {
+    if ( index < 0 || index >= (int)points_.size() ) return false;
+    PointState& p = points_[(std::size_t)index];
+    if ( !p.tracker.removeNear( freq, trackTolerance( p.cfg, p.spectrum ) ) ) return false;
+    ++p.version;
+    return true;
+}
+
+void AnalysisEngine::resetPointPeaks( int index ) {
+    if ( index < 0 || index >= (int)points_.size() ) return;
+    points_[(std::size_t)index].tracker.clear();
+    ++points_[(std::size_t)index].version;
+}
+
+void AnalysisEngine::clearPointHistory( int index ) {
+    if ( index < 0 || index >= (int)points_.size() ) return;
+    PointState& p = points_[(std::size_t)index];
+    p.series.clear();
+    p.band     = BandSeries{};
+    p.spectrum = PointSpectrum{};
+    p.tracker.clear();
+    ++p.version;
+}
+
+std::string AnalysisEngine::writePointFile( int index, PointFile kind, const std::string& dir ) const {
+    if ( index < 0 || index >= (int)points_.size() ) return {};
+    return writePointKind( points_[(std::size_t)index], kind, dir );
 }
 
 void AnalysisEngine::setCutMaxHist( int index, int max_hist ) {
@@ -217,7 +312,7 @@ void AnalysisEngine::setTrackers( std::vector<ObservableSpec> observables,
         st.spec = spec;
         PHOENIX::Output::MatrixData ref;
         std::string rerr;
-        if ( PHOENIX::Output::readMatrixFile( st.spec.reference_file, ref, rerr ) && !ref.empty() ) {
+        if ( resolveModeReference( st.spec, ref, rerr ) ) {
             st.has_reference = true;
             st.ref_complex   = ref.complex;
             st.ref_cols      = ref.cols;
@@ -225,7 +320,7 @@ void AnalysisEngine::setTrackers( std::vector<ObservableSpec> observables,
             st.ref_c          = std::move( ref.cdata );
             st.ref_r          = std::move( ref.rdata );
         } else {
-            error += "trackMode '" + st.spec.tag + "': cannot read reference '" +
+            error += "trackMode '" + st.spec.tag + "': cannot resolve reference '" +
                      st.spec.reference_file + "': " + rerr + "\n";
         }
         modes_.push_back( std::move( st ) );
@@ -346,9 +441,42 @@ int AnalysisEngine::addTopology( const TopologyTrackSpec& spec ) {
     ++structure_version_;
     TopologyState st;
     st.spec         = spec;
-    st.runtime_only = true;
     topologies_.push_back( std::move( st ) );
     return (int)topologies_.size() - 1;
+}
+
+bool AnalysisEngine::resolveModeReference( const ModeTrackSpec& spec, PHOENIX::Output::MatrixData& out,
+                                           std::string& err ) const {
+    out = {};
+    if ( spec.reference_source == "initial" ) {
+        if ( !captureMatrix( spec.matrix, out ) ) err = "matrix '" + spec.matrix + "' is unavailable";
+    } else if ( spec.reference_source == "envelope" ) {
+        if ( !envelope_reference_ || !envelope_reference_( spec.reference_file, out ) )
+            err = "envelope slot '" + spec.reference_file + "' is unknown or empty";
+    } else if ( !PHOENIX::Output::readMatrixFile( spec.reference_file, out, err ) ) {
+        return false;
+    }
+    return err.empty() && !out.empty();
+}
+
+void AnalysisEngine::setEnvelopeReferenceResolver( std::function<bool( const std::string&, PHOENIX::Output::MatrixData& )> resolver ) {
+    envelope_reference_ = std::move( resolver );
+}
+
+void AnalysisEngine::exportSpecs( std::vector<PointTrackSpec>& points, std::vector<CutTrackSpec>& cuts,
+                                  std::vector<MatrixStatsSpec>& stats, std::vector<TopologyTrackSpec>& topologies,
+                                  std::vector<ModeTrackSpec>& modes ) const {
+    std::lock_guard<std::mutex> slk( spec_mutex_ );
+    points.clear();
+    cuts.clear();
+    stats.clear();
+    topologies.clear();
+    modes.clear();
+    for ( const auto& p : points_ )     if ( !p.runtime_only ) points.push_back( p.spec );
+    for ( const auto& c : cuts_ )       if ( !c.runtime_only ) cuts.push_back( c.spec );
+    for ( const auto& s : stats_ )      if ( !s.runtime_only ) stats.push_back( s.spec );
+    for ( const auto& t : topologies_ ) if ( !t.runtime_only ) topologies.push_back( t.spec );
+    for ( const auto& m : modes_ )      if ( !m.runtime_only ) modes.push_back( m.spec );
 }
 
 int AnalysisEngine::addMode( const ModeTrackSpec& spec, const PHOENIX::Output::MatrixData* ref_in ) {
@@ -356,13 +484,13 @@ int AnalysisEngine::addMode( const ModeTrackSpec& spec, const PHOENIX::Output::M
     ++structure_version_;
     ModeState st;
     st.spec         = spec;
-    st.runtime_only = true;
+    st.runtime_only = ( ref_in != nullptr );
 
     PHOENIX::Output::MatrixData file_ref;
     const PHOENIX::Output::MatrixData* ref = ref_in;
     if ( !ref ) {
         std::string rerr;
-        if ( PHOENIX::Output::readMatrixFile( st.spec.reference_file, file_ref, rerr ) )
+        if ( resolveModeReference( st.spec, file_ref, rerr ) )
             ref = &file_ref;
     }
     if ( ref && !ref->empty() ) {
@@ -399,6 +527,22 @@ bool AnalysisEngine::updateTopology( int index, const TopologyTrackSpec& spec ) 
 bool AnalysisEngine::topologySpecAt( int index, TopologyTrackSpec& out ) const {
     if ( index < 0 || index >= (int)topologies_.size() ) return false;
     out = topologies_[(std::size_t)index].spec;
+    return true;
+}
+
+bool AnalysisEngine::removePoint( int index ) {
+    std::lock_guard<std::mutex> slk( spec_mutex_ );
+    if ( index < 0 || index >= (int)points_.size() ) return false;
+    ++structure_version_;
+    points_.erase( points_.begin() + index );
+    return true;
+}
+
+bool AnalysisEngine::removeCut( int index ) {
+    std::lock_guard<std::mutex> slk( spec_mutex_ );
+    if ( index < 0 || index >= (int)cuts_.size() ) return false;
+    ++structure_version_;
+    cuts_.erase( cuts_.begin() + index );
     return true;
 }
 
@@ -499,6 +643,33 @@ void AnalysisEngine::sampleMode( double t_ ) {
     commit( batch, nullptr );
 }
 
+void AnalysisEngine::computeCutTransforms( CutState& c ) const {
+    if ( !c.spec.enable_sfft && !c.spec.enable_tfft ) return;
+    int off = 0, nf = 0, nc = 0;
+    const std::vector<float> flat = cutDisplay( c.series, c.spec.hist_window, c.comp, &nf, &nc, &off );
+    const double phys = ( c.spec.slice_axis == 0 ) ? Ly_ : Lx_;
+    if ( c.spec.enable_sfft ) computeKymoSpatialFft( flat, nf, nc, phys, c.sfft );
+    if ( c.spec.enable_tfft )
+        computeKymoTemporalFft( flat, nf, nc, c.series.times, off, c.tfft );
+}
+
+void AnalysisEngine::setCutComponent( int index, CutComp comp ) {
+    if ( index < 0 || index >= (int)cuts_.size() ) return;
+    cuts_[(std::size_t)index].comp = comp;
+}
+
+void AnalysisEngine::setCutTrack( int index, bool on ) {
+    if ( index < 0 || index >= (int)cuts_.size() ) return;
+    cuts_[(std::size_t)index].spec.track_argmax = on;
+}
+
+size_t AnalysisEngine::writeCutFiles( int index, const std::string& dir ) {
+    if ( index < 0 || index >= (int)cuts_.size() ) return 0;
+    CutState& c = cuts_[(std::size_t)index];
+    computeCutTransforms( c );
+    return writeCut( c, dir );
+}
+
 size_t AnalysisEngine::finish( const std::string& out_dir ) {
     const std::string dir = out_dir + "/analysis";
     std::filesystem::create_directories( dir );
@@ -509,14 +680,7 @@ size_t AnalysisEngine::finish( const std::string& out_dir ) {
     }
     for ( auto& c : cuts_ ) {
         if ( c.runtime_only ) continue;
-        if ( c.spec.enable_sfft || c.spec.enable_tfft ) {
-            int off = 0, nf = 0, nc = 0;
-            const std::vector<float> flat = cutDisplay( c.series, c.spec.hist_window, c.comp, &nf, &nc, &off );
-            const double phys = ( c.spec.slice_axis == 0 ) ? Ly_ : Lx_;
-            if ( c.spec.enable_sfft ) computeKymoSpatialFft( flat, nf, nc, phys, c.sfft );
-            if ( c.spec.enable_tfft )
-                computeKymoTemporalFft( flat, nf, nc, c.series.times, off, c.tfft );
-        }
+        computeCutTransforms( c );
         written += writeCut( c, dir );
     }
     for ( const auto& s : stats_ ) {

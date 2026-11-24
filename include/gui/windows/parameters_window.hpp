@@ -57,6 +57,28 @@ class ParametersWindow {
      */
     void initDefaults( SystemParameters& sys ) { captureDefaults( sys ); }
 
+    /**
+     * @brief Apply one value to the live solver (or record that it needs a restart).
+     * Single apply path shared by live edits and Apply Now.
+     * Pre-launch the value is simply written, because the next launch is built from
+     * it. Dirty marking is debounced so a slider drag coalesces into a single
+     * re-bake, recompile and graph recapture. The RNG engine is special-cased: the
+     * switch rebuilds the device RNG from the current seed. Clearing the noise needs
+     * an explicit buffer clear, or the last generated field stays in the matrix for
+     * a later re-enable to read. An edit that changes a guard re-evaluates the guard
+     * map and may reallocate device storage, so the GUI registries are rebuilt in
+     * lockstep.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the live parameters, solver and registries.
+     * @param[in] d [const ParameterDescriptor&] Descriptor of the parameter being applied.
+     * @param[in] v [const ParamValue&] Value to apply.
+     * @param[in] coalesce [bool] true while a continuous edit gesture is in progress, so the
+     *        timeline records one event for the whole gesture.
+     * @note A restart-required key cannot be applied mid-run. It is collected in
+     * pending_restart_list_ and raised as one prompt for the whole batch.
+     */
+    void commitParameter( GuiContext& ctx, const ParameterDescriptor& d, const ParamValue& v,
+                          bool coalesce = false );
+
    private:
     /**
      * @brief Snapshots the current values as the "Revert to Default" baseline.
@@ -98,27 +120,7 @@ class ParametersWindow {
     void proposeParameter( GuiContext& ctx, const ParameterDescriptor& d, const ParamValue& v,
                            bool coalesce = false );
 
-    /**
-     * @brief Apply one value to the live solver (or record that it needs a restart).
-     * Single apply path shared by live edits and Apply Now.
-     * Pre-launch the value is simply written, because the next launch is built from
-     * it. Dirty marking is debounced so a slider drag coalesces into a single
-     * re-bake, recompile and graph recapture. The RNG engine is special-cased: the
-     * switch rebuilds the device RNG from the current seed. Clearing the noise needs
-     * an explicit buffer clear, or the last generated field stays in the matrix for
-     * a later re-enable to read. An edit that changes a guard re-evaluates the guard
-     * map and may reallocate device storage, so the GUI registries are rebuilt in
-     * lockstep.
-     * @param[in,out] ctx [GuiContext&] GUI context supplying the live parameters, solver and registries.
-     * @param[in] d [const ParameterDescriptor&] Descriptor of the parameter being applied.
-     * @param[in] v [const ParamValue&] Value to apply.
-     * @param[in] coalesce [bool] true while a continuous edit gesture is in progress, so the
-     *        timeline records one event for the whole gesture.
-     * @note A restart-required key cannot be applied mid-run. It is collected in
-     * pending_restart_list_ and raised as one prompt for the whole batch.
-     */
-    void commitParameter( GuiContext& ctx, const ParameterDescriptor& d, const ParamValue& v,
-                          bool coalesce = false );
+
 
     /**
      * @brief Unit-aware sub-editor for a real parameter (value + optional unit suffix).

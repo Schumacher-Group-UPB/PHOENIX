@@ -7,7 +7,9 @@
 #include <cctype>
 #include <cstdlib>
 #include <string>
+#include <utility>
 #include <vector>
+#include "analysis/vocabulary.hpp"
 #include "system/system_parameters.hpp"
 #include "system/definition/active_system.hpp"
 #include "misc/commandline_io.hpp"
@@ -57,6 +59,19 @@ void loadDeclaredObservables( PHOENIX::SystemParameters& sys ) {
 }
 
 /**
+ * @brief Maps a `win` keyword value to its WindowFnType.
+ * @param[in] name [const std::string&] `gauss`, `hann`, `blackman` or `flat`.
+ * @param[out] type [int&] Receives the WindowFnType on success.
+ * @return [bool] false for an unknown name, leaving @p type untouched.
+ */
+bool parseWindowFnName( const std::string& name, int& type ) {
+    if ( name == "gaussian" ) { type = PHOENIX::Analysis::WindowFnGaussian; return true; }
+    for ( std::size_t k = 0; k < PHOENIX::Analysis::kWindowFnNames.size(); ++k )
+        if ( name == PHOENIX::Analysis::kWindowFnNames[k] ) { type = (int)k; return true; }
+    return false;
+}
+
+/**
  * @brief Appends every `--trackPoint` clause of argv to @p tracks.
  * Warns and skips a clause that names no matrix.
  * @param[in] argc [int] Argument count.
@@ -78,7 +93,9 @@ bool appendPointTracks( int argc, char** argv, std::vector<PHOENIX::Analysis::Po
         auto is_kw = []( const char* t ) {
             const std::string s( t ? t : "" );
             return s == "tagname" || s == "fft" || s == "window" || s == "comp" ||
-                   s == "peak" || s == "maxtracks" || s == "tol" || s == "gap" || s == "out";
+                   s == "peak" || s == "maxtracks" || s == "tol" || s == "gap" || s == "out" ||
+                   s == "win" || s == "sigma" || s == "power" || s == "autotrack" ||
+                   s == "band" || s == "spacing";
         };
         if ( i < block_end && !is_kw( argv[i] ) ) spec.matrix = argv[i++];
         int pos_count = 0;
@@ -101,6 +118,37 @@ bool appendPointTracks( int argc, char** argv, std::vector<PHOENIX::Analysis::Po
             if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "gap", spec.max_gap, "trackPoint" ) ) continue;
             if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "out", spec.out_suffix, "trackPoint" ) ) continue;
             if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "fft", spec.enable_fft ) ) continue;
+            if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "spacing", spec.spacing ) ) continue;
+            if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "power", spec.window_power, "trackPoint" ) ) continue;
+            {
+                PHOENIX::Type::real sigma = 0;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "sigma", sigma, "trackPoint" ) ) {
+                    spec.window_sigma = (float)sigma;
+                    continue;
+                }
+            }
+            {
+                std::string value;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "win", value, "trackPoint" ) ) {
+                    if ( parseWindowFnName( value, spec.window_fn ) )
+                        spec.apply_smoothing = true;
+                    else
+                        PHOENIX::print::warn( "--trackPoint win: unknown window '" + value + "' (use gauss, hann, blackman or flat)" );
+                    continue;
+                }
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "autotrack", value, "trackPoint" ) ) {
+                    spec.auto_track = ( value == "on" || value == "1" || value == "true" || value == "yes" );
+                    continue;
+                }
+            }
+            if ( std::string( argv[i] ) == "band" && i + 2 < block_end ) {
+                spec.band    = true;
+                spec.band_lo = std::atof( argv[i + 1] );
+                spec.band_hi = std::atof( argv[i + 2] );
+                if ( spec.band_lo > spec.band_hi ) std::swap( spec.band_lo, spec.band_hi );
+                i += 3;
+                continue;
+            }
             if ( i == before ) { i++; }
         }
         if ( spec.matrix.empty() ) {
@@ -309,15 +357,30 @@ bool appendModeTracks( int argc, char** argv, std::vector<PHOENIX::Analysis::Mod
         for ( ; i < block_end; ) {
             const int before = i;
             if ( isBlockSeparator( argv[i] ) ) { i++; continue; }
-            if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "reference", spec.reference_file, "trackMode" ) ) continue;
+            if ( std::string( argv[i] ) == "reference" && i + 1 < block_end ) {
+                const std::string kind = argv[i + 1];
+                if ( kind == "initial" ) {
+                    spec.reference_source = "initial";
+                    i += 2;
+                } else if ( ( kind == "file" || kind == "envelope" ) && i + 2 < block_end ) {
+                    spec.reference_source = kind;
+                    spec.reference_file   = argv[i + 2];
+                    i += 3;
+                } else {
+                    spec.reference_source = "file";
+                    spec.reference_file   = kind;
+                    i += 2;
+                }
+                continue;
+            }
             if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "tagname", spec.tag, "trackMode" ) ) continue;
             if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "comp", spec.comp, "trackMode" ) ) continue;
             if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "every", spec.every, "trackMode" ) ) continue;
             if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "out", spec.out_suffix, "trackMode" ) ) continue;
             if ( i == before ) { i++; }
         }
-        if ( spec.matrix.empty() || spec.reference_file.empty() ) {
-            PHOENIX::print::warn( "--trackMode requires <matrix> reference <file>" );
+        if ( spec.matrix.empty() || ( spec.reference_source != "initial" && spec.reference_file.empty() ) ) {
+            PHOENIX::print::warn( "--trackMode requires <matrix> reference <file>|file <f>|initial|envelope <slot>" );
         } else {
             if ( spec.tag.empty() )
                 spec.tag = "mode" + std::to_string( tracks.size() + 1 );
@@ -354,5 +417,5 @@ void PHOENIX::SystemParameters::ensureAnalysisChannel( OutputChannel ch ) {
     const bool wall_default = g.enabled && g.unit == CadenceUnit::Seconds && g.value == Type::real( 0.5 );
     if ( !wall_default || output_schedule.isOverridden( ch ) ) return;
     const double span = std::max<double>( (double)t_max, 1e-3 );
-    output_schedule.set( ch, Cadence{ (Type::real)( span / 200.0 ), CadenceUnit::Picoseconds, true } );
+    output_schedule.set( ch, Cadence{ (Type::real)( span / 200.0 ), CadenceUnit::Picoseconds, true, true } );
 }

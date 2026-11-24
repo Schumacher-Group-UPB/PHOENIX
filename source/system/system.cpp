@@ -21,6 +21,8 @@
 #include "misc/print.hpp"
 #include "misc/escape_sequences.hpp"
 #include "system/envelope.hpp"
+#include "system/cli_clause_helpers.hpp"
+#include "system/cli_clause_helpers.hpp"
 #include "omp.h"
 
 PHOENIX::SystemParameters::SystemParameters() {
@@ -48,7 +50,7 @@ PHOENIX::SystemParameters::SystemParameters() {
     block_size = 256;
     omp_max_threads = omp_get_max_threads();
 
-    iterator = "rk4";
+    iterator = "RK4";
 
     output_keys = { "mat", "scalar" };
     output_disabled = false;
@@ -152,6 +154,7 @@ void PHOENIX::SystemParameters::resolveTimestep() {
         p.dt = magic_timestep;
     }
     base_dt = p.dt;
+    output_schedule.stability_default = Cadence{ t_max / 10, CadenceUnit::Picoseconds, t_max > 0 };
 }
 
 std::optional<PHOENIX::Type::real> PHOENIX::SystemParameters::kineticOmegaMax() const {
@@ -234,6 +237,8 @@ PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemPar
         std::cout.flush();
         exit( PHOENIX::DeviceQuery::capabilitiesJson( argc, argv ) );
     }
+
+    cli::rejectUnknownFlags( argc, argv );
 
     print::info( "---------------------------- Inputting System Parameters --------------------------", print::Style::Bold );
 

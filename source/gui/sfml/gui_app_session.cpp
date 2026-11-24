@@ -9,6 +9,7 @@
 
 #include <cstdio>
 #include <filesystem>
+#include "analysis/spectral_analysis.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
 #include "misc/solver_thread.hpp"
@@ -157,6 +158,7 @@ void GuiApp::registerCliAnalysis() {
             tp.label = lbuf;
         }
         tp.is_complex = ctx_.matrices[mi].isComplex();
+        tp.fft_mask   = PHOENIX::Analysis::componentMask( spec.comp );
         const int eidx = tp.engine_idx;
         tracked_points_.add( std::move( tp ), nullptr, eidx );
         point_added = true;
@@ -455,7 +457,7 @@ std::vector<int> GuiApp::freezePanelsAsResults() {
         p.history_region_pick = false;
         p.show_history_region = false;
 
-        p.title = label + " [result]##view_" + std::to_string( p.panel_id );
+        p.title = label + " [result]###view_" + std::to_string( p.panel_id );
         frozen_ids.push_back( p.panel_id );
     }
     return frozen_ids;

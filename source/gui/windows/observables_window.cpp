@@ -22,14 +22,15 @@
 #include "gui/core/theme_palette.hpp"
 #include "gui/core/window_frame.hpp"
 #include "gui/widgets/controls.hpp"
+#include "analysis/vocabulary.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 
 namespace PHOENIX::Gui {
 
 namespace {
 
-const char* kReducers[] = { "sum", "mean", "max", "min", "absmax" }; ///< Reducer names offered when adding an observable, in combo order.
-const char* kKeys[]     = { "scalar", "analysis" }; ///< Source key names offered when adding an observable, in combo order.
+const auto& kReducers = PHOENIX::Analysis::kObservableReducers; ///< Reducer names offered when adding an observable, from the parser table.
+const auto& kKeys     = PHOENIX::Analysis::kObservableKeys; ///< Source key names offered when adding an observable, from the parser table.
 constexpr int kMaxPlotSamples = 4000; ///< Maximum number of trailing samples copied into a plot series.
 
 /**
@@ -77,10 +78,10 @@ void ObservablesWindow::render( GuiContext& ctx ) {
     ImGui::InputText( "Name##obs_add", name_, sizeof( name_ ) );
     ImGui::SameLine();
     ImGui::SetNextItemWidth( 120.f );
-    ImGui::Combo( "Reducer##obs_add", &reducer_, kReducers, IM_ARRAYSIZE( kReducers ) );
+    ImGui::Combo( "Reducer##obs_add", &reducer_, kReducers.data(), (int)kReducers.size() );
     ImGui::SameLine();
     ImGui::SetNextItemWidth( 110.f );
-    ImGui::Combo( "Key##obs_add", &key_, kKeys, IM_ARRAYSIZE( kKeys ) );
+    ImGui::Combo( "Key##obs_add", &key_, kKeys.data(), (int)kKeys.size() );
     ImGui::SameLine();
     (void)inlineInt( "Every", "##obs_add", &every_, 1, 1000000, 90.f );
     if ( every_ < 1 ) every_ = 1;

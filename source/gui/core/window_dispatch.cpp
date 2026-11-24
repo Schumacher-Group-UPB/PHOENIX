@@ -40,6 +40,18 @@ std::vector<std::string> tabLabels( const std::vector<TabPage>& pages ) {
     return labels;
 }
 
+template <typename Window>
+/**
+ * @brief Wraps a window's tabs() method as a lazy label provider for WindowEntry::tabs.
+ * @tparam Window Window type exposing `tabs( GuiContext& )`.
+ * @param[in] window [Window&] Window whose tabs are reported; must outlive the returned callable.
+ * @param[in] ctx [GuiContext&] Context passed to tabs(); must outlive the returned callable.
+ * @return [std::function<std::vector<std::string>()>] Callable producing the tab labels on demand.
+ */
+std::function<std::vector<std::string>()> lazyTabs( Window& window, GuiContext& ctx ) {
+    return [&window, &ctx]() { return tabLabels( window.tabs( ctx ) ); };
+}
+
 template <typename Panels, typename Render>
 /**
  * @brief Appends one table entry per element of a dynamic panel vector.
@@ -69,7 +81,7 @@ WindowTable buildWindowTable( GuiContext& ctx, bool include_other_mode ) {
 
     const auto setupEntry = [&]() -> WindowEntry {
         return { "Setup##setup", "Setup", []( GuiContext& c ) { c.windows.setup.render( c ); },
-                 nullptr, tabLabels( w.setup.tabs( ctx ) ) };
+                 nullptr, lazyTabs( w.setup, ctx ) };
     };
 
     if ( ctx.mode == AppMode::Running )
@@ -79,7 +91,7 @@ WindowTable buildWindowTable( GuiContext& ctx, bool include_other_mode ) {
     if ( include_other_mode && ctx.mode == AppMode::Running )
         table.push_back( setupEntry() );
 
-    table.push_back( { "Parameters", "Parameters", []( GuiContext& c ) { c.windows.parameters.render( c ); },
+    table.push_back( { "Parameters###params", "Parameters", []( GuiContext& c ) { c.windows.parameters.render( c ); },
                        &w.parameters.open } );
 
     table.push_back( { "\xCE\x94t Schedule##dtsched", "\xCE\x94t Schedule",
@@ -97,7 +109,7 @@ WindowTable buildWindowTable( GuiContext& ctx, bool include_other_mode ) {
     } );
 
     table.push_back( { "Overview##ovw", "Overview", []( GuiContext& c ) { c.windows.overview.render( c ); },
-                       &w.overview.open, tabLabels( w.overview.tabs( ctx ) ) } );
+                       &w.overview.open, lazyTabs( w.overview, ctx ) } );
     table.push_back( { "Run Summary##runsum", "Run Summary",
                        []( GuiContext& c ) { c.windows.run_summary.render( c ); },
                        &w.run_summary.open } );
@@ -108,7 +120,7 @@ WindowTable buildWindowTable( GuiContext& ctx, bool include_other_mode ) {
         table.push_back( { kTimeEvolutionFftWindowId, "Time Evolution FFT",
                            []( GuiContext& c ) { c.windows.tracked_points.renderFftWindow( c ); },
                            &w.tracked_points.show_fft_,
-                           tabLabels( w.tracked_points.fftTabs( ctx ) ) } );
+                           [&ctx]() { return tabLabels( ctx.windows.tracked_points.fftTabs( ctx ) ); } } );
 
     table.push_back( { "Kymograph##kymo", "Kymograph", []( GuiContext& c ) { c.windows.tracked_cuts.render( c ); },
                        &w.tracked_cuts.open } );
@@ -123,32 +135,32 @@ WindowTable buildWindowTable( GuiContext& ctx, bool include_other_mode ) {
     for ( int i = 0; i < (int)ctx.tracked_cuts.cuts.size(); i++ ) {
         auto& tc = ctx.tracked_cuts.cuts[i];
         if ( tc.show_spatial_fft ) {
-            const std::string id    = kymoFftWindowId( i, true );
-            const std::string label = stripImGuiId( tc.label ) + " k-FFT";
+            const std::string id    = kymoFftWindowId( tc.label, i, true );
+            const std::string label = stripImGuiId( id );
             table.push_back( { id, label, [i]( GuiContext& c ) { c.windows.tracked_cuts.renderFftWindow( c, i, true ); },
                                &tc.show_spatial_fft } );
         }
         if ( tc.show_temporal_fft ) {
-            const std::string id    = kymoFftWindowId( i, false );
-            const std::string label = stripImGuiId( tc.label ) + " f-FFT";
+            const std::string id    = kymoFftWindowId( tc.label, i, false );
+            const std::string label = stripImGuiId( id );
             table.push_back( { id, label, [i]( GuiContext& c ) { c.windows.tracked_cuts.renderFftWindow( c, i, false ); },
                                &tc.show_temporal_fft } );
         }
     }
     table.push_back( { "Developer##dev", "Developer", []( GuiContext& c ) { c.windows.developer.render( c ); },
-                       &w.developer.open, tabLabels( w.developer.tabs( ctx ) ) } );
+                       &w.developer.open, lazyTabs( w.developer, ctx ) } );
     table.push_back( { "Runstring##rswin", "Runstring", []( GuiContext& c ) { c.windows.runstring.render( c ); },
                        &w.runstring.open } );
     table.push_back( { "Timeline##timeline", "Timeline", []( GuiContext& c ) { c.windows.timeline.render( c ); },
                        &w.timeline.open } );
     table.push_back( { "History Matrix##histmat", "History Matrix",
                        []( GuiContext& c ) { c.windows.history_matrix.render( c ); },
-                       &w.history_matrix.open, tabLabels( w.history_matrix.tabs( ctx ) ) } );
+                       &w.history_matrix.open, lazyTabs( w.history_matrix, ctx ) } );
 
     if ( ctx.hasSolver() || ctx.windows.benchmark.hasStoppedTimings() )
         table.push_back( { "Benchmarking##bench", "Benchmarking",
                            []( GuiContext& c ) { c.windows.benchmark.render( c ); },
-                           &w.benchmark.open, tabLabels( w.benchmark.tabs( ctx ) ) } );
+                           &w.benchmark.open, lazyTabs( w.benchmark, ctx ) } );
     if ( ctx.hasSolver() )
         table.push_back( { "Snapshot Preview##snapprev", "Snapshot Preview",
                            []( GuiContext& c ) { c.windows.snapshot_preview.render( c ); },

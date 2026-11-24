@@ -297,6 +297,8 @@ struct SystemDocument {
     std::string generator;   ///< Declared generator.
     std::string title;       ///< Friendly display name (`title`); empty => use the name/stem.
     std::string description; ///< Short human-readable summary (`description`).
+    std::string stability_omega; ///< Pointwise nonlinear angular-frequency expression in 1/ps (`stability_omega`); empty when the system declares none.
+    int stability_omega_line = 0; ///< Source line of `stability_omega`, 0 when absent.
 
     std::vector<ParameterDecl> params;   ///< Declared parameters.
     std::vector<MatrixDecl> matrices;    ///< Declared matrices.

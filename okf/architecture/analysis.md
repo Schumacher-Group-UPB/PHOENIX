@@ -38,7 +38,7 @@ one header. The engine implementation is split by concern:
 | `source/analysis/analysis_engine.cpp` | `configure()`, runtime add/remove/update, the `*At` views, cadence (`collectDue`), `resolveSnapshot()`, `finish()` |
 | `source/analysis/analysis_sampling.cpp` | `samplePoints()`, `sampleCuts()`, `sampleStats()` and the host fallbacks |
 | `source/analysis/analysis_compute.cpp` | `compute()` (observable, topology and mode passes) and `commit()` |
-| `source/analysis/analysis_writers.cpp` | The CSV writers called by `finish()` |
+| `source/analysis/analysis_writers.cpp` | The CSV writers called by `finish()` and by the GUI exports |
 
 ## The transport
 
@@ -101,7 +101,7 @@ individually.
 | Spec | Series | Written as |
 | --- | --- | --- |
 | `PointTrackSpec` | `PointSeries` — FIFO rings of abs, Re, Im, arg | `_series.csv` |
-| `PointSpectrum` + `PeakTracker` | trailing-window spectrum, frequency-continuation peak tracks | `_spectrum.csv`, `_peaks.csv` |
+| `PointSpectrum` + `PeakTracker` | trailing-window spectrum, frequency-continuation peak tracks | `_spectrum.csv`, `_peaks.csv`, `_scatter.csv`, `_tracks.csv`, `_peakfft.csv` |
 | `CutTrackSpec` | `CutSeries` — one four-component frame per sample | `_kymograph.csv` |
 | `KymoSpatialFft`, `KymoTemporalFft`, `ArgmaxTrack` | spatial FFT per frame, temporal FFT per column, per-frame argmax | `_kfft.csv`, `_tfft.csv` |
 | `MatrixStatsSpec` | `MatrixStatsSeries` — 512-sample ring of extrema and means | `_stats.csv` |
@@ -147,15 +147,32 @@ observable needs no CLI flag and still exports.
 
 ## Spectra
 
-`computePointSpectrum()` windows the trailing `hist_window` samples of a
-`PointSeries` and computes a one-sided spectrum; `SpectralConfig` carries the peak
-threshold, maximum peak count, tracking tolerance, `max_gap`, auto-activation and
-the window function. `analyzeSpectralPeaks()` interpolates each peak to sub-bin
-precision and reports `fwhm`, `q` and the relative band power.
+`computePointSpectrum()` windows the trailing `fft_window` samples of a
+`PointSeries` (`SpectralConfig::fft_window`, 0 meaning the point's whole retained
+`hist_window`) and computes a one-sided spectrum; `SpectralConfig` carries the peak
+threshold, maximum peak count, tracking tolerance, `max_gap`, auto-activation, the
+onset fraction and the window function. `detectPeaks()` runs
+`analyzeSpectralPeaks()` on the primary component: it interpolates each peak to
+sub-bin precision and reports `fwhm`, `q` and the relative band power.
 `PeakTracker::update()` matches peaks to existing tracks by frequency continuity
-(`matchPeakTracks()`), and `growthRate()` / `firstOnset()` derive the two numbers a
-decay measurement usually wants. Transform-based work goes through
-`Compute::Host::FFT`, the same library the GUI spectral panels use.
+(`matchPeakTracks()`), `follows()` / `removeNear()` ask and edit that set, and
+`trackTolerance()` resolves the automatic 2.5 df window. The derived numbers are
+backend functions too: `summarizeTrack()` (chirp, growth, onset, mean linewidth),
+`growthFit()` (the `a0 * exp(gamma * (t - t0))` envelope), `trackSpacing()`,
+`trackDriftSpectra()` (spectrum of each track's frequency drift), and the readouts
+`cursorReadout()`, `bandStats()` and `modeSpacing()`. Transform-based work goes
+through `Compute::Host::FFT`.
+
+Every point owns one `PointSpectrum`, one `PeakTracker` and one `SpectralConfig`,
+all advanced by the engine on each sample (`updatePointSpectrum()`), so the CLI
+writers and the GUI read the same state. The GUI changes it only through the
+engine: `setPointSpectral()` (spectrum on or off, component mask, settings; the
+spectrum is recomputed at once and the point's version bumped),
+`addPointPeak()` / `removePointPeak()`, `resetPointPeaks()` and
+`clearPointHistory()`; it reads it through `pointAnalysis()`, a `PointAnalysisView`
+of pointers valid under the display lock. A point added at runtime starts with the
+spectrum off (`enable_fft = false`), so a run that never opens the FFT window does
+not transform anything.
 
 ## Kymographs and topology
 
@@ -185,21 +202,53 @@ the ratio stays in `[0, 1]`.
 
 ## Snapshot comparison
 
-`snapshot_compare.hpp` is what the GUI's snapshot compare window uses:
+`snapshot_compare.hpp` is what the GUI's snapshot compare window uses (it hands the
+engine the full-resolution fields and downsamples only the result for display):
 `compareFields(a, b, N_c, N_r, dx, dy, ...)` returns the L2
 difference, both norms, the maximum deviation and the normalized overlap
 `|⟨A|B⟩|² / (‖A‖²‖B‖²)`, plus an energy difference from `fieldEnergyApprox()`
 when spacing is supplied. `buildDeltaField()` produces the difference field as
 `Complex`, `|A|-|B|`, phase difference or `|A|²-|B|²`, always as a complex buffer
-so one colour path serves all four.
+so one colour path serves all four. With `normalize` both fields are divided by the
+square root of the largest `|z|^2` found in either before they are differenced.
+
+`runCompare()` is the file-level entry point of `--compare`: it reads two matrix
+files, calls `compareFields()` and `buildDeltaField()` (the functions above), and
+writes `compare_<name>.csv` and the delta matrix; `CompareMode::run()` in
+`source/compare_mode.cpp` is the run mode that calls it.
 
 ## Export
 
 `AnalysisEngine::finish(out_dir)` creates `<out_dir>/analysis/` and writes one CSV
-per accumulated entity: points first (series, spectrum, peaks), then cuts
-(kymograph, kfft, tfft), stats, observables, topologies and modes. It returns the
-number of files written, which the session prints. GUI-only tracks are marked
-`runtime_only` and are skipped: they are sampled and displayed but never exported.
+per accumulated entity: points first (series, spectrum, peaks, scatter, tracks and
+peak-drift spectra), then cuts (kymograph, kfft, tfft), stats, observables,
+topologies and modes. It returns the number of files written, which the session
+prints. Only transient previews (the Overview matrix readouts and a mode track with
+an in-memory reference) are marked `runtime_only` and skipped; trackers added in
+the GUI are exported like CLI ones.
+
+`exportSpecs()` returns the specs of every non-transient entity, and
+`SimulationSession::syncAnalysisSpecs()` copies them into `SystemParameters`
+(`analysis_point_tracks`, ...) before `finish()`, the manifest, a project save and
+the Runstring window, so `toRunstring()` emits GUI-defined trackers as
+`--trackPoint`/`--trackCut`/`--trackTopology`/`--trackMode` clauses. Point specs
+carry the window function (`win`, `sigma`, `power`), `autotrack`, `band` and
+`spacing`; `setPointSpectral()` writes edited GUI settings back into the spec.
+`band` accumulates `bandStats()` and `cursorReadout()` per spectrum update into
+`_band.csv`, `spacing` runs `trackSpacing()` over every track pair into
+`_spacing.csv`, and a cut with `track` writes `_argmax.csv` from `argmaxTrack()`.
+The `_kymograph.csv` header is the physical cell-centre positions of the cut.
+
+A mode track's reference is a file, the initial matrix state captured when the
+engine is set up (`initial`) or an envelope slot evaluated by the session's
+resolver (`envelope`); `reference_source` in `ModeTrackSpec` selects it.
+
+A point's files are written by `writePointFile( index, PointFile, dir )`, which
+`finish()` also calls; the GUI exports go through the same function with their own
+target directory, so a file exported from the Time Evolution windows has the same
+name pattern, columns and number formatting as the one a CLI run writes for the
+same point (`PHOENIX_analysis_test` compares them byte for byte). One CSV
+implementation serves both: `Analysis::writeCsvFile` in `analysis/csv.hpp`.
 
 The call sits in `SimulationSession::finish()` after `solver_->finalize()` and
 after `worker_.drain()`, so every queued batch has been committed before the
@@ -214,6 +263,11 @@ otherwise sit on the per-step critical path, stalling the device. Taking the
 snapshot on the solver thread keeps the device reads where the device lives — the
 worker never touches it — and committing under the display lock keeps the GUI's
 readers consistent without holding the lock during the arithmetic.
+
+Tracker positions are grid indices, not micrometres. `validateInputs()` rejects a
+`--trackPoint` pixel or a `--trackCut` index outside `0..N-1` of its axis (columns
+for an `x` cut, rows for a `y` cut) with a message naming the valid range, so a
+run never starts with a tracker that would sample nothing.
 
 # Examples
 

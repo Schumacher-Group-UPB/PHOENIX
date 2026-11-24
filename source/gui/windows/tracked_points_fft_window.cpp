@@ -58,10 +58,11 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
     renderFftToolbar( ctx );
     ImGui::Separator();
 
-    const bool data_changed = fftInputsChanged( points );
-    if ( fftCadenceDue( fft_ui_.cadence, fft_ui_.last_time,
-                        fft_ui_.cache.empty() || data_changed ) )
-        rebuildFftSpectra( ctx );
+    syncSpectral( ctx );
+    const bool inputs_changed = fft_ui_.cache.empty() || fft_ui_.dirty ||
+                                (int)points.size() != fft_ui_.n_points_seen;
+    if ( fftCadenceDue( fft_ui_.cadence, fft_ui_.last_time, inputs_changed ) )
+        refreshFftCache( ctx );
 
     if ( fft_ui_.band_lo >= fft_ui_.band_hi )
         std::swap( fft_ui_.band_lo, fft_ui_.band_hi );
@@ -212,6 +213,7 @@ void TrackedPointsWindow::renderFftToolbar( GuiContext& ctx ) {
         const int old_max = max_hist;
         if ( historyWindowRow( "##tevfft_win", h, 220.f ) ) {
             hist_window_ = h.window;
+            markSpectralEdited( false );
             ctx.tracked_points.setMaxHist( ctx, h.max );
             if ( h.max < old_max )
                 trimHistoryLocked( ctx, h.max );
@@ -233,24 +235,6 @@ void TrackedPointsWindow::renderFftToolbar( GuiContext& ctx ) {
     item( "Buffer",   &fft_card_buffer_,   ICON_CROP,         "Buffer##bb_fft_buffer",   body_buffer );
     item( "Export",   &fft_card_export_,   ICON_DOWNLOAD,     "Export##bb_fft_export",   body_export );
     toolbarBubbleBarEnd();
-}
-
-bool TrackedPointsWindow::fftInputsChanged( const std::vector<TrackedPoint>& points ) const {
-    bool changed = ( (int)points.size() != fft_ui_.n_points_seen );
-    for ( int i = 0; i < (int)points.size() && !changed; ++i ) {
-        const auto& tp = points[i];
-        if ( !tp.enabled || tp.times.size() < 2 ) continue;
-        const int fft_w = std::min( hist_window_, (int)tp.times.size() );
-        const int off   = (int)tp.times.size() - fft_w;
-        const auto it   = fft_ui_.cache.find( i );
-        if ( it == fft_ui_.cache.end() ||
-             it->second.win_offset != off || it->second.win_n != fft_w ||
-             it->second.mask_seen != tp.fft_mask ) {
-            changed = true;
-            break;
-        }
-    }
-    return changed;
 }
 
 std::vector<TabPage> TrackedPointsWindow::fftTabs( GuiContext& ctx ) {

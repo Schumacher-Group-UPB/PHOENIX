@@ -7,10 +7,13 @@
 
 #ifdef SFML_RENDER
 
+#include <deque>
+#include <future>
 #include <map>
 #include <string>
 #include <vector>
 #include "core/types.hpp"
+#include "system/filehandler.hpp"
 #include "system/system_parameters.hpp"
 
 namespace PHOENIX {
@@ -174,6 +177,31 @@ class SnapshotManager {
      * parked; it touches device state and must not race the solver thread.
      */
     Snapshot captureLive( Solver& solver );
+
+   private:
+    std::deque<std::future<void>> pending_writes_; ///< Disk writes in flight. Each is a joinable async task; destroying the manager waits for all of them.
+
+    /**
+     * @brief Writes every non-empty state component to its own file on a background task.
+     * The vectors are copied before the task starts, so the GUI thread never blocks on disk I/O.
+     * The task is owned by the manager and joined by finishWrites() and on destruction.
+     * @param[in] dir [const std::string&] Output directory.
+     * @param[in] label [const std::string&] Snapshot label used for the file stems.
+     * @param[in] data [std::map<std::string, Type::host_vector<Type::complex>>] State components keyed by name, taken by value so the task owns its copy.
+     * @param[in] N_c [Type::uint32] Grid width in cells.
+     * @param[in] N_r [Type::uint32] Grid height in cells.
+     * @param[in] header [const FileHandler::Header&] Geometry and time written to each file header.
+     * @return [std::map<std::string, std::string>] File path per non-empty component, keyed like `data`.
+     */
+    std::map<std::string, std::string> saveAsync( const std::string& dir, const std::string& label,
+                                                  std::map<std::string, Type::host_vector<Type::complex>> data,
+                                                  Type::uint32 N_c, Type::uint32 N_r,
+                                                  const FileHandler::Header& header );
+
+    /**
+     * @brief Waits for every pending disk write to complete.
+     */
+    void finishWrites();
 };
 
 /**

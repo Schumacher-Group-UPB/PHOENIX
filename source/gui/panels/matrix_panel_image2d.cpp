@@ -636,8 +636,7 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
             } else if ( !tp.values_abs.empty() ) {
                 val = tp.values_abs.back();
             }
-            if ( p.log_scale && !isPhase( p.display_mode ) )
-                val = std::log10( std::max( val, 1e-30 ) );
+            val = displayValue( val, p.log_scale, isPhase( p.display_mode ) );
 
             ImGui::BeginTooltip();
             ImGui::TextUnformatted( tp.label.c_str() );

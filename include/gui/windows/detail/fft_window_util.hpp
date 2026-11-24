@@ -70,19 +70,6 @@ inline ImVec4 trackColor( int id ) {
 }
 
 /**
- * @brief Whether an alive track of @p tp already follows a peak near @p freq.
- * @param[in] tp [const TrackedPoint&] Point owning the tracks.
- * @param[in] freq [float] Peak frequency in 1/ps.
- * @param[in] tol [float] Association tolerance in 1/ps.
- * @return [bool] true when an alive track's last frequency is within @p tol of @p freq.
- */
-inline bool isTracking( const TrackedPoint& tp, float freq, float tol ) {
-    for ( const auto& tr : tp.peak_tracks )
-        if ( tr.alive && std::fabs( tr.last_freq - freq ) <= tol ) return true;
-    return false;
-}
-
-/**
  * @brief Copies a deque into a contiguous vector.
  * std::deque has no data(), but ImPlot needs one.
  * @tparam T Element type.

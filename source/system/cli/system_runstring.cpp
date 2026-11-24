@@ -10,6 +10,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include "analysis/vocabulary.hpp"
 #include "system/system_parameters.hpp"
 #include "system/parameter_registry.hpp"
 #include "backend/backend.hpp"
@@ -45,34 +46,12 @@ void emitGridAndTime( const SystemParameters& sys, std::ostringstream& ss ) {
 }
 
 /**
- * @brief Emits `--solver` when any solver choice differs from the default.
+ * @brief Emits the `--solver` clause.
  * @param[in] sys [const SystemParameters&] Parameters to serialise.
  * @param[in,out] ss [std::ostringstream&] Runstring under construction.
  */
 void emitSolver( const SystemParameters& sys, std::ostringstream& ss ) {
-    if ( sys.iterator != "RK4" || sys.execution_mode != ExecutionMode::Sequential || sys.use_adaptive_timestep
-         || sys.block_size_explicit || sys.subgrids_explicit || sys.fused_tile_explicit || sys.batch_explicit
-         || sys.hamilton_stencil_explicit ) {
-        ss << "--solver " << sys.iterator;
-        if ( sys.execution_mode != ExecutionMode::Sequential )
-            ss << " " << executionModeName( sys.execution_mode );
-        if ( sys.use_adaptive_timestep ) {
-            ss << " adaptive tol " << sys.tolerance << " min " << sys.dt_min << " max " << sys.dt_max;
-        }
-        if ( sys.block_size_explicit )
-            ss << " blocksize " << sys.block_size;
-        if ( sys.subgrids_explicit )
-            ss << " subgrid " << sys.p.subgrids_columns << " " << sys.p.subgrids_rows;
-        if ( sys.fused_tile_explicit )
-            ss << " tile " << sys.fused_tile_c << " " << sys.fused_tile_r;
-        if ( sys.batch_explicit )
-            ss << " batch " << ( sys.batch_mode == BatchMode::Off ? std::string( "nobatch" )
-                                : sys.batch_mode == BatchMode::Auto ? std::string( "auto" )
-                                                                : std::to_string( sys.batch_steps ) );
-        if ( sys.hamilton_stencil_explicit )
-            ss << " hamilton " << sys.hamilton_stencil;
-        ss << "\n";
-    }
+    ss << "--solver " << sys.toSolverClause() << "\n";
 }
 
 /**
@@ -232,6 +211,8 @@ void emitOutputSelection( const SystemParameters& sys, std::ostringstream& ss ) 
         if ( sys.output_plan.matrices.precision_set ) hline += " precision " + std::to_string( sys.output_plan.matrices.precision );
         ss << hline << "\n";
     }
+    for ( const Type::real t : sys.output_at_times )
+        ss << "--output at " << PHOENIX::CLIO::to_str( t ) << "\n";
 }
 
 /**
@@ -265,6 +246,16 @@ void emitInputs( const SystemParameters& sys, std::ostringstream& ss ) {
 }
 
 /**
+ * @brief Keyword of a window function in the `win` clause.
+ * @param[in] type [int] WindowFnType.
+ * @return [const char*] `gauss`, `hann`, `blackman` or `flat`.
+ */
+const char* windowFnName( int type ) {
+    const std::size_t k = ( type >= 0 && type < (int)PHOENIX::Analysis::kWindowFnNames.size() ) ? (std::size_t)type : PHOENIX::Analysis::kWindowFnNames.size() - 1;
+    return PHOENIX::Analysis::kWindowFnNames[k];
+}
+
+/**
  * @brief Emits the analysis track clauses.
  * @param[in] sys [const SystemParameters&] Parameters to serialise.
  * @param[in,out] ss [std::ostringstream&] Runstring under construction.
@@ -280,6 +271,13 @@ void emitAnalysis( const SystemParameters& sys, std::ostringstream& ss ) {
            << " maxtracks " << spec.max_tracks
            << " tol " << spec.track_tolerance
            << " gap " << spec.max_gap
+           << ( spec.apply_smoothing ? " win " + std::string( windowFnName( spec.window_fn ) ) : std::string() )
+           << ( spec.apply_smoothing && spec.window_fn == PHOENIX::Analysis::WindowFnGaussian
+                    ? " sigma " + std::to_string( spec.window_sigma ) + " power " + std::to_string( spec.window_power )
+                    : std::string() )
+           << ( spec.auto_track ? "" : " autotrack off" );
+        if ( spec.band ) ss << " band " << spec.band_lo << " " << spec.band_hi;
+        ss << ( spec.spacing ? " spacing" : "" )
            << " out " << spec.out_suffix << "\n";
     }
     for ( const auto& spec : sys.analysis_cut_tracks ) {
@@ -315,7 +313,10 @@ void emitAnalysis( const SystemParameters& sys, std::ostringstream& ss ) {
     }
     for ( const auto& spec : sys.analysis_mode_tracks ) {
         ss << "--trackMode " << spec.matrix
-           << " reference " << PHOENIX::CLIO::quoteArg( spec.reference_file )
+           << " reference "
+           << ( spec.reference_source == "initial"  ? std::string( "initial" )
+              : spec.reference_source == "envelope" ? "envelope " + spec.reference_file
+                                                    : PHOENIX::CLIO::quoteArg( spec.reference_file ) )
            << " tagname " << ( spec.tag.empty() ? spec.out_suffix : spec.tag )
            << " comp " << spec.comp
            << " every " << spec.every

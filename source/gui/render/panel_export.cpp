@@ -8,6 +8,7 @@
 #ifdef SFML_RENDER
 
 #include <algorithm>
+#include <cmath>
 
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -16,6 +17,7 @@
 #include "gui/core/gui_context.hpp"
 #include "gui/core/render_window.hpp"
 #include "gui/widgets/plot_controls.hpp"
+#include "misc/print.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -27,8 +29,25 @@ namespace {
 
 constexpr sf::Color kGuestBackground( 13, 13, 20 ); ///< The main window's clear colour, reused so a capture sits on the same background rather than on stale texture data.
 
-constexpr unsigned kCanvasW = 2200; ///< Fixed offscreen canvas size. ImGui clamps every window to the display size, so a window can never exceed the canvas and the crop in captureWindow() always succeeds; the window is pinned to (0,0) so the empty margin falls away.
-constexpr unsigned kCanvasH = 1600; ///< Fixed offscreen canvas height in pixels; see kCanvasW.
+constexpr unsigned kMaxCanvas      = 4096; ///< Upper bound of the square offscreen canvas side in pixels, further limited by the GPU's texture size. The window is pinned to (0,0), so the empty margin falls away in the crop.
+constexpr int      kMinSettleFrames = 3;   ///< Frames drawn before a window may count as settled: a tab switch and available-region sizing each need one to propagate.
+constexpr int      kMaxSettleFrames = 12;  ///< Frame cap of one settle pass, so a window that never converges still terminates.
+constexpr int      kMaxGrowRounds   = 3;   ///< Enlarge-and-settle rounds applied to a window that still scrolls.
+constexpr float    kScrollTolerance = 16.f; ///< Overflow in pixels below which a window counts as fitting.
+
+/**
+ * @brief Whether a window still scrolls, i.e. a visible part of its content is outside its rect.
+ * Windows holding an item sized to the available height keep a constant overflow of about ten
+ * pixels (bottom padding and spacing) however far they grow, and nothing visible is lost, so
+ * only more than kScrollTolerance counts.
+ * @param[in] w [const ImGuiWindow&] Window to test.
+ * @return [bool] True when ScrollMax exceeds the tolerance on either axis.
+ */
+bool scrolls( const ImGuiWindow& w ) {
+    return w.ScrollMax.x > kScrollTolerance || w.ScrollMax.y > kScrollTolerance;
+}
+
+constexpr float    kOffCanvas       = -1000.f; ///< Mouse position that keeps every item un-hovered.
 
 }
 
@@ -68,22 +87,24 @@ void PanelExporter::ensureSurface() {
     hideWindow( offscreen_->rw.window );
 }
 
-sf::Image PanelExporter::captureWindow( GuiContext& ctx, const std::string& window_id,
-                                        const std::function<void( GuiContext& )>& render ) {
+CaptureResult PanelExporter::captureWindow( GuiContext& ctx, const std::string& window_id,
+                                            const std::function<void( GuiContext& )>& render ) {
     ensureSurface();
     auto& off = *offscreen_;
     off.makeCurrent();
 
-    if ( !target_.resize( { kCanvasW, kCanvasH } ) ) {
+    CaptureResult result;
+    const unsigned canvas = std::min( sf::Texture::getMaximumSize(), kMaxCanvas );
+    if ( target_.getSize() != sf::Vector2u( canvas, canvas ) && !target_.resize( { canvas, canvas } ) ) {
         main_.makeCurrent();
-        return {};
+        return result;
     }
+    const float canvas_f = (float)canvas;
 
     try {
         const auto drawFrame = [&]() {
-            ImGui::SFML::Update( sf::Vector2i( 0, 0 ),
-                                  sf::Vector2f( (float)kCanvasW, (float)kCanvasH ),
-                                  sf::seconds( 1.f / 60.f ) );
+            ImGui::SFML::Update( sf::Vector2i( (int)kOffCanvas, (int)kOffCanvas ),
+                                  sf::Vector2f( canvas_f, canvas_f ), sf::seconds( 1.f / 60.f ) );
             ImGui::SetNextWindowPos( { 0.f, 0.f }, ImGuiCond_Always );
             render( ctx );
 
@@ -92,43 +113,94 @@ sf::Image PanelExporter::captureWindow( GuiContext& ctx, const std::string& wind
             target_.display();
         };
 
-        if ( ctx.screenshot_force_tab >= 0 )
-            drawFrame();
+        const auto settle = [&]() {
+            ImVec2 prev_size( -1.f, -1.f ), prev_content( -1.f, -1.f );
+            int    stable = 0;
+            for ( int n = 0; n < kMaxSettleFrames; ++n ) {
+                drawFrame();
+                const ImGuiWindow* w = ImGui::FindWindowByName( window_id.c_str() );
+                if ( !w || !w->Active ) return;
+                const bool same = w->Size.x == prev_size.x && w->Size.y == prev_size.y &&
+                                  w->ContentSize.x == prev_content.x && w->ContentSize.y == prev_content.y;
+                stable       = same ? stable + 1 : 0;
+                prev_size    = w->Size;
+                prev_content = w->ContentSize;
+                if ( n + 1 >= kMinSettleFrames && stable >= 1 ) return;
+            }
+        };
 
         drawFrame();
-
-        const ImGuiWindow* window = ImGui::FindWindowByName( window_id.c_str() );
-        if ( window && window->Size.x > 0.f && window->Size.y > 0.f ) {
-            const unsigned w = std::min( (unsigned)window->Size.x, kCanvasW );
-            const unsigned h = std::min( (unsigned)window->Size.y, kCanvasH );
-            const sf::Image full = target_.getTexture().copyToImage();
-            sf::Image       result( sf::Vector2u( std::max( 1u, w ), std::max( 1u, h ) ),
-                                    sf::Color::Black );
-            (void)result.copy( full, sf::Vector2u( 0, 0 ),
-                               sf::IntRect( sf::Vector2i( 0, 0 ), sf::Vector2i( (int)w, (int)h ) ) );
+        ImGuiWindow* window = ImGui::FindWindowByName( window_id.c_str() );
+        if ( !window || !window->Active ) {
             main_.makeCurrent();
             return result;
         }
+        ImGui::SetWindowPos( window_id.c_str(), ImVec2( 0.f, 0.f ), ImGuiCond_Always );
+        const auto base = baseline_.find( window_id );
+        if ( base == baseline_.end() ) {
+            baseline_[window_id] = { window->Size.x, window->Size.y };
+        } else {
+            ImGui::SetWindowSize( window_id.c_str(), ImVec2( base->second.x, base->second.y ), ImGuiCond_Always );
+            ImGui::SetScrollX( window, 0.f );
+            ImGui::SetScrollY( window, 0.f );
+        }
+
+        settle();
+        for ( int round = 0; round < kMaxGrowRounds; ++round ) {
+            window = ImGui::FindWindowByName( window_id.c_str() );
+            if ( !window || !window->Active || !scrolls( *window ) ) break;
+            const ImVec2 grown( std::min( window->Size.x + std::max( window->ScrollMax.x, 0.f ), canvas_f ),
+                                std::min( window->Size.y + std::max( window->ScrollMax.y, 0.f ), canvas_f ) );
+            if ( grown.x == window->Size.x && grown.y == window->Size.y ) break;
+            ImGui::SetWindowSize( window_id.c_str(), grown, ImGuiCond_Always );
+            settle();
+        }
+
+        window = ImGui::FindWindowByName( window_id.c_str() );
+        result.truncated = window && window->Active && scrolls( *window );
+        if ( window && window->Active && window->Size.x > 0.f && window->Size.y > 0.f ) {
+            const unsigned x0 = std::min( (unsigned)std::max( window->Pos.x, 0.f ), canvas - 1 );
+            const unsigned y0 = std::min( (unsigned)std::max( window->Pos.y, 0.f ), canvas - 1 );
+            const unsigned w  = std::min( (unsigned)std::ceil( window->Size.x ), canvas - x0 );
+            const unsigned h  = std::min( (unsigned)std::ceil( window->Size.y ), canvas - y0 );
+            result.truncated = result.truncated || w < (unsigned)std::ceil( window->Size.x ) ||
+                               h < (unsigned)std::ceil( window->Size.y );
+            const sf::Image full = target_.getTexture().copyToImage();
+            result.image = sf::Image( sf::Vector2u( w, h ), sf::Color::Black );
+            (void)result.image.copy( full, sf::Vector2u( 0, 0 ),
+                                     sf::IntRect( sf::Vector2i( (int)x0, (int)y0 ), sf::Vector2i( (int)w, (int)h ) ) );
+            result.size    = { (float)w, (float)h };
+            result.content  = { window->ContentSize.x, window->ContentSize.y };
+            result.overflow = { window->ScrollMax.x, window->ScrollMax.y };
+        }
+    } catch ( const std::exception& e ) {
+        PHOENIX::print::warn( "Screenshot of '" + window_id + "' failed: " + e.what() );
+        result = CaptureResult{};
     } catch ( ... ) {
+        result = CaptureResult{};
     }
 
     main_.makeCurrent();
-    return {};
+    return result;
 }
 
-std::string saveWindowPng( const GuiContext& ctx, const std::string& window_kind,
+sf::Image grabWindowImage( const sf::RenderWindow& window ) {
+    const auto size = window.getSize();
+    if ( size.x == 0 || size.y == 0 ) return {};
+    sf::Texture tex;
+    if ( !tex.resize( { size.x, size.y } ) ) return {};
+    tex.update( window );
+    return tex.copyToImage();
+}
+
+std::string saveWindowPng( GuiContext& ctx, const std::string& window_kind,
                            const std::string& matrix_label, const char* kind, double t ) {
     const auto& sys = ctx.system();
-    const std::string path = uniqueExportPath(
+    std::string path = uniqueExportPath(
         exportDir( sys, ExportKind::Screenshot ),
         exportFileName( window_kind, matrix_label, t, kind, "png" ) );
-
-    const auto  winSize = ctx.window.window.getSize();
-    sf::Texture capTex;
-    (void)capTex.resize( { winSize.x, winSize.y } );
-    capTex.update( ctx.window.window );
-    sf::Image img = capTex.copyToImage();
-    return img.saveToFile( path ) ? path : std::string();
+    ctx.pending_window_pngs.push_back( path );
+    return path;
 }
 
 }

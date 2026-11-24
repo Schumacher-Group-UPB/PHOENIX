@@ -4,6 +4,8 @@
  */
 
 #include <cctype>
+#include <cmath>
+#include <functional>
 #include <cstdio>
 #include <ctime>
 #include <iomanip>
@@ -27,6 +29,7 @@
 #include "compute/device.hpp"
 #include "omp.h"
 #include "misc/string_util.hpp"
+#include "system/cli_clause_helpers.hpp"
 
 #ifndef PHOENIX_VERSION
     /**
@@ -54,77 +57,89 @@ static size_t content_width() {
 
 /**
  * @brief Prints the version banner with its citation block.
+ * @param[in] gutter [bool] True to print through the log gutter (run reports); false to write the banner verbatim at the full terminal width (`--help`).
  */
-void print_name() {
+void print_name( bool gutter = true ) {
+    const size_t width = gutter ? content_width() : ( size_t )PHOENIX::print::width();
     std::ostringstream os;
 
-    os << PHOENIX::print::fillLine( content_width(), major_seperator ) << "\n";
+    os << PHOENIX::print::fillLine( width, major_seperator ) << "\n";
     os << "\n";
 
-    os << EscapeSequence::ORANGE << EscapeSequence::BOLD << PHOENIX::print::centerString( " _____    _     _    _____    _______   __   _   _____   _     _  ", content_width() ) << "\n";
-    os << EscapeSequence::ORANGE << EscapeSequence::BOLD << PHOENIX::print::centerString( "|_____]   |_____|   |     |   |______   | \\  |     |      \\___/   ", content_width() ) << "\n";
-    os << EscapeSequence::ORANGE << EscapeSequence::BOLD << PHOENIX::print::centerString( "|       . |     | . |_____| . |______ . |  \\_| . __|__ . _/   \\_ .", content_width() ) << "\n";
+    os << EscapeSequence::ORANGE << EscapeSequence::BOLD << PHOENIX::print::centerString( " _____    _     _    _____    _______   __   _   _____   _     _  ", width ) << "\n";
+    os << EscapeSequence::ORANGE << EscapeSequence::BOLD << PHOENIX::print::centerString( "|_____]   |_____|   |     |   |______   | \\  |     |      \\___/   ", width ) << "\n";
+    os << EscapeSequence::ORANGE << EscapeSequence::BOLD << PHOENIX::print::centerString( "|       . |     | . |_____| . |______ . |  \\_| . __|__ . _/   \\_ .", width ) << "\n";
     os << "\n";
 
     std::stringstream ss;
 
     ss << EscapeSequence::RESET << EscapeSequence::UNDERLINE << EscapeSequence::BOLD << EscapeSequence::BLUE << "P" << EscapeSequence::GRAY << "aderborn " << EscapeSequence::BLUE << "H" << EscapeSequence::GRAY << "ighly " << EscapeSequence::BLUE << "O" << EscapeSequence::GRAY << "ptimized and " << EscapeSequence::BLUE << "E" << EscapeSequence::GRAY << "nergy efficient solver for two-dimensional" << EscapeSequence::RESET;
-    os << PHOENIX::print::centerStringRaw( ss.str(), content_width(), "Paderborn Highly Optimized and Energy efficient solver for two-dimensional" ) << "\n";
+    os << PHOENIX::print::centerStringRaw( ss.str(), width, "Paderborn Highly Optimized and Energy efficient solver for two-dimensional" ) << "\n";
     ss.str( "" );
     ss.clear();
 
     ss << EscapeSequence::RESET << EscapeSequence::UNDERLINE << EscapeSequence::BLUE << "N" << EscapeSequence::GRAY << "onlinear Schroedinger equations with " << EscapeSequence::BLUE << "I" << EscapeSequence::GRAY << "ntegrated e" << EscapeSequence::BLUE << "X" << EscapeSequence::GRAY << "tensions" << EscapeSequence::RESET;
-    os << PHOENIX::print::centerStringRaw( ss.str(), content_width(), "Nonlinear Schroedinger equations with Integrated Xtensions" ) << "\n";
+    os << PHOENIX::print::centerStringRaw( ss.str(), width, "Nonlinear Schroedinger equations with Integrated Xtensions" ) << "\n";
     ss.str( "" );
     ss.clear();
 
     ss << "Version: " << EscapeSequence::BOLD << EscapeSequence::BLUE << PHOENIX_VERSION << EscapeSequence::RESET;
-    os << PHOENIX::print::centerStringRaw( ss.str(), content_width(), "Version: " + std::string( PHOENIX_VERSION ) ) << "\n";
+    os << PHOENIX::print::centerStringRaw( ss.str(), width, "Version: " + std::string( PHOENIX_VERSION ) ) << "\n";
 
-    os << "\n" << PHOENIX::print::fillLine( content_width(), minor_seperator ) << "\n";
+    os << "\n" << PHOENIX::print::fillLine( width, minor_seperator ) << "\n";
     ss.str( "" );
     ss.clear();
 
     ss << "If you use this program, please cite the repository using: " << EscapeSequence::RESET;
-    os << EscapeSequence::BOLD << EscapeSequence::GRAY << PHOENIX::print::centerStringRaw( ss.str(), content_width() ) << "\n";
+    os << EscapeSequence::BOLD << EscapeSequence::GRAY << PHOENIX::print::centerStringRaw( ss.str(), width ) << "\n";
     ss.str( "" );
     ss.clear();
 
     ss << "Bauch, D., Schade, R., Wingenbach, J., and Schumacher, S.";
-    os << EscapeSequence::ORANGE << PHOENIX::print::centerStringRaw( ss.str(), content_width() ) << EscapeSequence::RESET << "\n";
+    os << EscapeSequence::ORANGE << PHOENIX::print::centerStringRaw( ss.str(), width ) << EscapeSequence::RESET << "\n";
     ss.str( "" );
     ss.clear();
     ss << "PHOENIX: A High-Performance Solver for the Gross-Pitaevskii Equation [Computer software].";
-    os << EscapeSequence::ORANGE << PHOENIX::print::centerStringRaw( ss.str(), content_width() ) << EscapeSequence::RESET << "\n";
+    os << EscapeSequence::ORANGE << PHOENIX::print::centerStringRaw( ss.str(), width ) << EscapeSequence::RESET << "\n";
     ss.str( "" );
     ss.clear();
     ss << "https://github.com/Schumacher-Group-UPB/PHOENIX";
-    os << EscapeSequence::ORANGE << PHOENIX::print::centerStringRaw( ss.str(), content_width() ) << EscapeSequence::RESET << "\n";
+    os << EscapeSequence::ORANGE << PHOENIX::print::centerStringRaw( ss.str(), width ) << EscapeSequence::RESET << "\n";
 
-    PHOENIX::print::print( os.str() );
+    if ( gutter ) PHOENIX::print::print( os.str() );
+    else PHOENIX::print::raw( os.str() );
 }
 
 namespace {
 
 /**
- * @brief Canonical key followed by its aliases, dash-prefixed.
+ * @brief The dash-prefixed alias spellings of a descriptor.
  * The registry stores aliases space-separated and without dashes; the prefix is
  * a single dash for one-letter flags and a double dash otherwise.
+ * @param[in] d [const PHOENIX::ParameterDescriptor&] Parameter descriptor from the registry.
+ * @return [std::vector<std::string>] Alias flags such as `-c`, without the canonical key.
+ */
+std::vector<std::string> aliasFlags( const PHOENIX::ParameterDescriptor& d ) {
+    std::vector<std::string> out;
+    if ( !d.aliases || !*d.aliases ) return out;
+    const std::string prefix = d.is_flag || ( d.cli_key && d.cli_key[0] == '-' && d.cli_key[1] != '-' ) ? "-" : "--";
+    std::string bare_key = d.cli_key ? d.cli_key : "";
+    while ( !bare_key.empty() && bare_key[0] == '-' ) bare_key.erase( bare_key.begin() );
+    std::istringstream iss( d.aliases );
+    std::string alias;
+    while ( iss >> alias )
+        if ( alias != bare_key ) out.push_back( prefix + alias );
+    return out;
+}
+
+/**
+ * @brief Canonical key followed by its aliases, dash-prefixed.
  * @param[in] d [const PHOENIX::ParameterDescriptor&] Parameter descriptor from the registry.
  * @return [std::string] Key followed by ", " separated alias flags, e.g. "--cli, -c".
  */
 std::string flagNames( const PHOENIX::ParameterDescriptor& d ) {
     std::string out = d.cli_key ? d.cli_key : "";
-    if ( !d.aliases || !*d.aliases ) return out;
-    const std::string prefix = d.is_flag || ( d.cli_key && d.cli_key[0] == '-' && d.cli_key[1] != '-' ) ? "-" : "--";
-    std::string bare_key = out;
-    while ( !bare_key.empty() && bare_key[0] == '-' ) bare_key.erase( bare_key.begin() );
-    std::istringstream iss( d.aliases );
-    std::string alias;
-    while ( iss >> alias ) {
-        if ( alias == bare_key ) continue;
-        out += ", " + prefix + alias;
-    }
+    for ( const std::string& a : aliasFlags( d ) ) out += ", " + a;
     return out;
 }
 
@@ -139,50 +154,45 @@ std::string inputSignature( const PHOENIX::ParameterDescriptor& d ) {
 }
 
 /**
- * @brief "Default is '<value><unit>'", or empty when there is no meaningful default.
+ * @brief The default of a descriptor as bare text, without unit.
  * The value comes from `default_fn`, else from the live getter, else from the
- * static `default_text`; a real is printed in scientific notation.
- * @param[in] d [const PHOENIX::ParameterDescriptor&] Parameter descriptor from the registry.
- * @param[in,out] sys [PHOENIX::SystemParameters&] System parameters read for live default values.
- * @return [std::string] "Default is 'value'" with the unit appended, or an empty string when no default is known.
- */
-std::string defaultText( const PHOENIX::ParameterDescriptor& d, PHOENIX::SystemParameters& sys ) {
-    std::string value;
-    if ( d.default_fn ) {
-        value = d.default_fn( sys );
-    } else if ( d.get ) {
-        const PHOENIX::ParamValue v = d.get( sys );
-        if ( const auto* r = std::get_if<PHOENIX::Type::real>( &v ) ) {
-            std::ostringstream oss;
-            oss << std::scientific << std::setprecision( 6 ) << *r;
-            value = oss.str();
-        } else if ( const auto* b = std::get_if<bool>( &v ) ) {
-            value = *b ? "true" : "false";
-        } else {
-            value = PHOENIX::paramValueToString( v );
-        }
-    } else if ( d.default_text ) {
-        value = d.default_text;
-    }
-    if ( value.empty() ) return "";
-    return "Default is '" + value + "'" + ( d.unit ? d.unit : "" );
-}
-
-/**
- * @brief Bare value of the default text, without the "Default is '...'" wrapper.
+ * static `default_text`; a real is printed in its shortest round-trip form.
  * @param[in] d [const PHOENIX::ParameterDescriptor&] Parameter descriptor from the registry.
  * @param[in,out] sys [PHOENIX::SystemParameters&] System parameters read for live default values.
  * @return [std::string] The default value text, or an empty string when no default is known.
  */
-std::string defaultRawText( const PHOENIX::ParameterDescriptor& d, PHOENIX::SystemParameters& sys ) {
-    std::string t = defaultText( d, sys );
-    const std::string prefix = "Default is '";
-    if ( t.rfind( prefix, 0 ) == 0 ) {
-        t.erase( 0, prefix.size() );
-        const std::size_t q = t.rfind( '\'' );
-        if ( q != std::string::npos ) t.erase( q );
+std::string defaultValue( const PHOENIX::ParameterDescriptor& d, PHOENIX::SystemParameters& sys ) {
+    if ( d.default_fn ) return d.default_fn( sys );
+    if ( d.get ) {
+        const PHOENIX::ParamValue v = d.get( sys );
+        if ( const auto* r = std::get_if<PHOENIX::Type::real>( &v ) ) return PHOENIX::formatRealShort( double( *r ) );
+        if ( const auto* b = std::get_if<bool>( &v ) ) return *b ? "true" : "false";
+        return PHOENIX::paramValueToString( v );
     }
-    return t;
+    return d.default_text ? d.default_text : "";
+}
+
+/**
+ * @brief The default with its unit, e.g. `3e-06 eV*mum^2`.
+ * @param[in] d [const PHOENIX::ParameterDescriptor&] Parameter descriptor from the registry.
+ * @param[in,out] sys [PHOENIX::SystemParameters&] System parameters read for live default values.
+ * @return [std::string] The value followed by a space and the unit, or an empty string when no default is known.
+ */
+std::string defaultWithUnit( const PHOENIX::ParameterDescriptor& d, PHOENIX::SystemParameters& sys ) {
+    const std::string value = defaultValue( d, sys );
+    if ( value.empty() ) return "";
+    return value + ( d.unit && *d.unit ? std::string( " " ) + d.unit : std::string() );
+}
+
+/**
+ * @brief "Default is '<value> <unit>'", or empty when there is no meaningful default.
+ * @param[in] d [const PHOENIX::ParameterDescriptor&] Parameter descriptor from the registry.
+ * @param[in,out] sys [PHOENIX::SystemParameters&] System parameters read for live default values.
+ * @return [std::string] The sentence, or an empty string when no default is known.
+ */
+std::string defaultText( const PHOENIX::ParameterDescriptor& d, PHOENIX::SystemParameters& sys ) {
+    const std::string value = defaultWithUnit( d, sys );
+    return value.empty() ? "" : "Default is '" + value + "'";
 }
 
 /**
@@ -253,6 +263,19 @@ std::string fmtBound( double v ) {
     std::ostringstream ss;
     ss << v;
     return ss.str();
+}
+
+/**
+ * @brief The "Choices: ..." or "Range: a .. b" line of a descriptor.
+ * @param[in] d [const PHOENIX::ParameterDescriptor&] Parameter descriptor from the registry.
+ * @return [std::string] The line, or an empty string when the descriptor has neither choices nor bounds.
+ */
+std::string rangeText( const PHOENIX::ParameterDescriptor& d ) {
+    if ( d.choices && *d.choices ) return "Choices: " + std::string( d.choices );
+    if ( d.min || d.max )
+        return "Range: " + ( d.min ? fmtBound( *d.min ) : std::string( "-inf" ) ) + " .. " +
+               ( d.max ? fmtBound( *d.max ) : std::string( "+inf" ) );
+    return "";
 }
 
 /**
@@ -349,6 +372,7 @@ void renderSubRows( std::ostringstream& os, const std::string& rows, size_t inde
 
 /**
  * @brief Renders one flag as a self-contained block.
+ * Examples are shown in verbose mode; the compact view shows only the first example of the envelope and analysis options.
  * A signature that fits stays on the key line, otherwise it is wrapped onto its
  * own indented lines so the head never runs past the terminal.
  * @param[in,out] os [std::ostringstream&] Stream the text is appended to.
@@ -392,13 +416,7 @@ void renderEntry( std::ostringstream& os, const PHOENIX::ParameterDescriptor& d,
     const std::string def = defaultText( d, sys );
     if ( !def.empty() ) os << pad << EscapeSequence::GRAY << def << EscapeSequence::RESET << "\n";
 
-    std::string range;
-    if ( d.choices && *d.choices ) {
-        range = "Choices: " + std::string( d.choices );
-    } else if ( d.min || d.max ) {
-        range = "Range: " + ( d.min ? fmtBound( *d.min ) : std::string( "-inf" ) ) + " .. " +
-                ( d.max ? fmtBound( *d.max ) : std::string( "+inf" ) );
-    }
+    const std::string range = rangeText( d );
     if ( !range.empty() ) os << pad << EscapeSequence::GRAY << range << EscapeSequence::RESET << "\n";
 
     if ( d.sub_rows ) renderSubRows( os, d.sub_rows, indent, width );
@@ -424,9 +442,15 @@ void renderEntry( std::ostringstream& os, const PHOENIX::ParameterDescriptor& d,
         }
     }
 
-    if ( verbose && d.examples ) {
-        for ( const std::string& ex : splitLines( d.examples ) )
-            os << pad << EscapeSequence::GRAY << "Example: " << ex << EscapeSequence::RESET << "\n";
+    if ( d.examples ) {
+        const PHOENIX::HelpSection section = PHOENIX::helpSectionOf( d );
+        const bool first_only = !verbose && ( section == PHOENIX::HelpSection::Envelope || section == PHOENIX::HelpSection::Analysis );
+        if ( verbose || first_only ) {
+            for ( const std::string& ex : splitLines( d.examples ) ) {
+                os << pad << EscapeSequence::GRAY << "Example: " << ex << EscapeSequence::RESET << "\n";
+                if ( first_only ) break;
+            }
+        }
     }
 }
 
@@ -504,20 +528,331 @@ const char* param_type_name( PHOENIX::ParamType t ) {
     return "string";
 }
 
+/**
+ * @brief Descriptors of one help section, in print order.
+ */
+using SectionRows = std::vector<std::pair<PHOENIX::HelpSection, std::vector<const PHOENIX::ParameterDescriptor*>>>;
+
+/**
+ * @brief Escapes @p in so it is literal text inside a GFM table cell or paragraph.
+ * `|`, `<`, `>`, `&` and `*` become character references and a newline becomes `<br>`, so a
+ * cell can neither end early nor open an HTML tag. Using references rather than backslashes
+ * keeps every `|` in the output a real column separator.
+ * @param[in] in [const std::string&] Raw text.
+ * @return [std::string] The escaped text.
+ */
+std::string mdEscape( const std::string& in ) {
+    std::string out;
+    out.reserve( in.size() + 16 );
+    for ( const char c : in ) {
+        switch ( c ) {
+            case '|':  out += "&#124;"; break;
+            case '<':  out += "&lt;"; break;
+            case '>':  out += "&gt;"; break;
+            case '&':  out += "&amp;"; break;
+            case '*':  out += "&#42;"; break;
+            case '\n': out += "<br>"; break;
+            case '\r': break;
+            default:   out += c;
+        }
+    }
+    return out;
+}
+
+/**
+ * @brief Escapes @p in and renders its backtick spans as `<code>` elements.
+ * A code span written as backticks would show the character references of its content literally,
+ * so spans become `<code>` elements, which decode them.
+ * @param[in] in [const std::string&] Raw text with optional `code` spans.
+ * @return [std::string] Escaped text safe for a table cell or paragraph.
+ */
+std::string mdInline( const std::string& in ) {
+    std::string out;
+    std::size_t i = 0;
+    while ( i < in.size() ) {
+        if ( in[i] == '`' ) {
+            const std::size_t end = in.find( '`', i + 1 );
+            if ( end != std::string::npos ) {
+                out += "<code>" + mdEscape( in.substr( i + 1, end - i - 1 ) ) + "</code>";
+                i = end + 1;
+                continue;
+            }
+        }
+        out += mdEscape( in.substr( i, 1 ) );
+        ++i;
+    }
+    return out;
+}
+
+/**
+ * @brief Wraps @p in in a `<code>` element, escaped.
+ * @param[in] in [const std::string&] Raw text.
+ * @return [std::string] The element, or an empty string for empty input.
+ */
+std::string mdCode( const std::string& in ) { return in.empty() ? "" : "<code>" + mdEscape( in ) + "</code>"; }
+
+/**
+ * @brief Writes the long description of an option as Markdown paragraphs and bullet lists.
+ * A line indented by two or more spaces becomes a bullet; every other line is its own paragraph.
+ * @param[in,out] os [std::ostringstream&] Stream the text is appended to.
+ * @param[in] text [const std::string&] Newline-separated description.
+ */
+void mdDetails( std::ostringstream& os, const std::string& text ) {
+    bool in_list = false;
+    for ( const std::string& line : splitLines( text ) ) {
+        const std::size_t first = line.find_first_not_of( " \t" );
+        if ( first == std::string::npos ) continue;
+        const std::string trimmed = line.substr( first );
+        if ( first >= 2 ) {
+            os << "- " << mdInline( trimmed ) << "\n";
+            in_list = true;
+        } else {
+            if ( in_list ) { os << "\n"; in_list = false; }
+            os << mdInline( trimmed ) << "\n\n";
+        }
+    }
+    if ( in_list ) os << "\n";
+}
+
+/**
+ * @brief Renders the per-option section of the verbose Markdown reference.
+ * @param[in,out] os [std::ostringstream&] Stream the text is appended to.
+ * @param[in] d [const PHOENIX::ParameterDescriptor&] Option to describe.
+ * @param[in,out] sys [PHOENIX::SystemParameters&] System parameters read for live default values.
+ */
+void mdOptionSection( std::ostringstream& os, const PHOENIX::ParameterDescriptor& d, PHOENIX::SystemParameters& sys ) {
+    const bool has_body = d.details || d.sub_rows || d.examples;
+    if ( !has_body ) return;
+    os << "\n### `" << flagNames( d ) << "`\n\n";
+    std::string sig = inputSignature( d );
+    if ( sig != "no arguments" && !sig.empty() ) os << "Inputs: " << mdCode( sig ) << "\n\n";
+    mdDetails( os, d.details ? d.details : ( d.tooltip ? d.tooltip : "" ) );
+    const std::string def = defaultWithUnit( d, sys );
+    if ( !def.empty() ) os << "Default: " << mdInline( "`" + def + "`" ) << "\n\n";
+    const std::string range = rangeText( d );
+    if ( !range.empty() ) os << mdInline( range ) << "\n\n";
+    if ( d.sub_rows ) {
+        std::ostringstream rows;
+        for ( const std::string& row : splitLines( d.sub_rows ) ) {
+            const auto tab = row.find( '\t' );
+            if ( tab == std::string::npos ) continue;
+            rows << "- " << mdCode( row.substr( 0, tab ) ) << ": " << mdInline( row.substr( tab + 1 ) ) << "\n";
+        }
+        if ( !rows.str().empty() ) os << "Keywords:\n\n" << rows.str() << "\n";
+    }
+    if ( d.examples ) {
+        os << "Examples:\n\n```text\n";
+        for ( const std::string& ex : splitLines( d.examples ) ) os << ex << "\n";
+        os << "```\n";
+    }
+}
+
+/**
+ * @brief Renders the reference as GitHub-flavoured Markdown.
+ * One table per section with a fixed column count, followed in verbose mode by one subsection
+ * per option carrying its long description, keyword list and examples.
+ * @param[in] sections [const SectionRows&] Selected descriptors per section.
+ * @param[in,out] sys [PHOENIX::SystemParameters&] System parameters read for live default values.
+ * @param[in] verbose [bool] True to add the per-option subsections.
+ * @param[in] sectionTitle [const std::function<std::string( PHOENIX::HelpSection )>&] Heading text of a section.
+ * @return [std::string] The Markdown document.
+ */
+std::string renderMarkdown( const SectionRows& sections, PHOENIX::SystemParameters& sys, bool verbose,
+                            const std::function<std::string( PHOENIX::HelpSection )>& sectionTitle ) {
+    std::ostringstream os;
+    os << "# PHOENIX command line reference\n\n";
+    os << "Generated from `ParameterRegistry` (include/system/parameter_registry.hpp) by `--help markdown"
+       << ( verbose ? " verbose" : "" ) << "`.\n";
+    for ( const auto& [sec, rows] : sections ) {
+        os << "\n## " << sectionTitle( sec ) << "\n\n";
+        os << "| Option | Inputs | Description | Default |\n|---|---|---|---|\n";
+        for ( const auto* d : rows ) {
+            std::string sig = inputSignature( *d );
+            if ( sig == "no arguments" ) sig.clear();
+            std::string desc = d->tooltip ? d->tooltip : ( d->display_name ? d->display_name : "" );
+            desc += flagNotes( *d );
+            const std::string range = rangeText( *d );
+            if ( !range.empty() ) desc += "\n" + range;
+            os << "| " << mdCode( flagNames( *d ) ) << " | " << mdCode( sig ) << " | " << mdInline( desc ) << " | "
+               << mdInline( defaultWithUnit( *d, sys ) ) << " |\n";
+        }
+        if ( verbose )
+            for ( const auto* d : rows ) mdOptionSection( os, *d, sys );
+    }
+    os << "\n";
+    return os.str();
+}
+
+/**
+ * @brief JSON array of strings.
+ * @param[in] items [const std::vector<std::string>&] Elements.
+ * @return [std::string] `["a", "b"]`.
+ */
+std::string jsonStrings( const std::vector<std::string>& items ) {
+    std::string out = "[";
+    for ( std::size_t i = 0; i < items.size(); ++i ) out += ( i ? ", " : "" ) + json_string( items[i] );
+    return out + "]";
+}
+
+/**
+ * @brief Machine-readable default of a descriptor as a JSON value.
+ * A live getter gives a number, integer or boolean. Otherwise the default text is typed: one number,
+ * an array when it is a list of numbers, a boolean, else a string. A text with a parenthesised remark
+ * (a machine-dependent default) gives `null` and the text goes to @p note.
+ * @param[in] d [const PHOENIX::ParameterDescriptor&] Parameter descriptor from the registry.
+ * @param[in,out] sys [PHOENIX::SystemParameters&] System parameters read for live default values.
+ * @param[out] note [std::string&] Receives the explanatory text for a `null` computed default; left empty otherwise.
+ * @return [std::string] A JSON number, array, boolean or string; `null` when no default is known.
+ */
+std::string jsonDefaultValue( const PHOENIX::ParameterDescriptor& d, PHOENIX::SystemParameters& sys, std::string& note ) {
+    if ( !d.default_fn && d.get ) {
+        const PHOENIX::ParamValue v = d.get( sys );
+        if ( const auto* r = std::get_if<PHOENIX::Type::real>( &v ) )
+            return std::isfinite( double( *r ) ) ? PHOENIX::formatRealShort( double( *r ) ) : "null";
+        if ( const auto* i = std::get_if<int>( &v ) ) return std::to_string( *i );
+        if ( const auto* b = std::get_if<bool>( &v ) ) return *b ? "true" : "false";
+    }
+    const std::string text = defaultValue( d, sys );
+    if ( text.empty() ) return d.get ? json_string( text ) : "null";
+    if ( text.find( '(' ) != std::string::npos ) {
+        note = text;
+        return "null";
+    }
+    if ( text == "true" || text == "false" ) return text;
+    std::vector<std::string> numbers;
+    std::istringstream words( text );
+    std::string word;
+    bool all_numeric = true;
+    while ( words >> word ) {
+        char* end = nullptr;
+        const double v = std::strtod( word.c_str(), &end );
+        if ( end != word.c_str() + word.size() || !std::isfinite( v ) ) { all_numeric = false; break; }
+        numbers.push_back( PHOENIX::formatRealShort( v ) );
+    }
+    if ( !all_numeric || numbers.empty() ) return json_string( text );
+    if ( numbers.size() == 1 ) return numbers.front();
+    std::string out = "[";
+    for ( std::size_t i = 0; i < numbers.size(); ++i ) out += ( i ? ", " : "" ) + numbers[i];
+    return out + "]";
+}
+
+/**
+ * @brief Renders the registry as JSON; always complete, whatever the verbosity.
+ * @param[in] entries [const std::vector<const PHOENIX::ParameterDescriptor*>&] Selected descriptors, hidden ones included.
+ * @param[in,out] sys [PHOENIX::SystemParameters&] System parameters read for live default values.
+ * @param[in] suggestions [const std::vector<std::string>&] Close topic names offered when nothing matched.
+ * @return [std::string] The JSON document.
+ */
+std::string renderJson( const std::vector<const PHOENIX::ParameterDescriptor*>& entries, PHOENIX::SystemParameters& sys,
+                        const std::vector<std::string>& suggestions ) {
+    std::ostringstream os;
+    os << "{\n  \"schema\": 2,\n";
+    os << "  \"usage\": " << json_string( "PHOENIX --system <name> [<param> <value> ...] [options]" ) << ",\n";
+    os << "  \"system\": " << json_string( PHOENIX::System::activeDocument().name ) << ",\n";
+    {
+        std::vector<std::string> topics;
+        for ( PHOENIX::HelpSection s : PHOENIX::helpSectionOrder() ) topics.push_back( PHOENIX::helpSectionKey( s ) );
+        os << "  \"topics\": " << jsonStrings( topics ) << ",\n";
+    }
+    os << "  \"suggestions\": " << jsonStrings( suggestions ) << ",\n";
+    os << "  \"parameters\": [\n";
+    bool first_param = true;
+    for ( const auto* d : entries ) {
+        if ( !first_param ) os << ",\n";
+        first_param = false;
+        os << "    {\n";
+        os << "      \"key\": " << json_string( d->cli_key ? d->cli_key : "" ) << ",\n";
+        os << "      \"display_name\": " << json_string( d->display_name ? d->display_name : "" ) << ",\n";
+        os << "      \"section\": " << json_string( PHOENIX::helpSectionKey( PHOENIX::helpSectionOf( *d ) ) ) << ",\n";
+        os << "      \"hidden\": " << ( d->cli_arg ? "false" : "true" ) << ",\n";
+        os << "      \"signature\": " << json_string( inputSignature( *d ) ) << ",\n";
+        os << "      \"type\": " << json_string( param_type_name( d->type ) ) << ",\n";
+        os << "      \"unit\": " << json_string( d->unit ? d->unit : "" ) << ",\n";
+        os << "      \"default\": " << json_string( defaultWithUnit( *d, sys ) ) << ",\n";
+        std::string default_note;
+        os << "      \"default_value\": " << jsonDefaultValue( *d, sys, default_note ) << ",\n";
+        os << "      \"default_note\": " << json_string( default_note ) << ",\n";
+        os << "      \"repeat\": " << json_string( d->multi_value ? "multi" : "single" ) << ",\n";
+        os << "      \"runtime_updatable\": " << ( d->runtime_updatable ? "true" : "false" ) << ",\n";
+        os << "      \"requires_restart\": " << ( d->requires_restart ? "true" : "false" ) << ",\n";
+        os << "      \"structural\": " << ( d->structural ? "true" : "false" ) << ",\n";
+        os << "      \"launch_directive\": " << ( d->launch_directive ? "true" : "false" ) << ",\n";
+        os << "      \"aliases\": " << jsonStrings( aliasFlags( *d ) ) << ",\n";
+        os << "      \"choices\": " << jsonStrings( split_words( d->choices ) ) << ",\n";
+        os << "      \"range\": ";
+        if ( d->min || d->max ) {
+            os << "{\"min\": ";
+            if ( d->min ) os << *d->min; else os << "null";
+            os << ", \"max\": ";
+            if ( d->max ) os << *d->max; else os << "null";
+            os << "}";
+        } else {
+            os << "null";
+        }
+        os << ",\n";
+        os << "      \"description\": " << json_string( d->tooltip ? d->tooltip : ( d->display_name ? d->display_name : "" ) ) << ",\n";
+        std::string details = d->details ? d->details : "";
+        if ( details.empty() ) {
+            details = d->tooltip ? d->tooltip : ( d->display_name ? d->display_name : "" );
+            if ( d->unit && *d->unit ) details += " Unit: " + std::string( d->unit ) + ".";
+            if ( !d->cli_arg ) details += " This is a GUI and timeline field with no command-line spelling.";
+        }
+        os << "      \"details\": " << json_string( details ) << ",\n";
+        os << "      \"examples\": " << jsonStrings( split_lines( d->examples ) ) << ",\n";
+        os << "      \"sub_rows\": [";
+        bool first_row = true;
+        for ( const std::string& row : split_lines( d->sub_rows ) ) {
+            const auto tab = row.find( '\t' );
+            if ( tab == std::string::npos ) continue;
+            os << ( first_row ? "" : ", " ) << "{\"keyword\": " << json_string( row.substr( 0, tab ) )
+               << ", \"description\": " << json_string( row.substr( tab + 1 ) ) << "}";
+            first_row = false;
+        }
+        os << "]\n    }";
+    }
+    os << "\n  ]\n}\n";
+    return os.str();
+}
+
+/**
+ * @brief Topic names close to the filters that matched nothing.
+ * @param[in] filters [const std::vector<std::string>&] The `--help <topic>` words.
+ * @param[in] entries [const std::vector<const PHOENIX::ParameterDescriptor*>&] Listed descriptors whose names are valid topics.
+ * @return [std::vector<std::string>] One nearest topic per filter that has a close one, without duplicates.
+ */
+std::vector<std::string> suggestTopics( const std::vector<std::string>& filters,
+                                        const std::vector<const PHOENIX::ParameterDescriptor*>& entries ) {
+    std::vector<std::string> candidates;
+    for ( PHOENIX::HelpSection s : PHOENIX::helpSectionOrder() ) candidates.push_back( PHOENIX::helpSectionKey( s ) );
+    for ( const auto* d : entries ) {
+        std::string bare = d->cli_key ? d->cli_key : "";
+        while ( !bare.empty() && bare[0] == '-' ) bare.erase( bare.begin() );
+        candidates.push_back( bare );
+        for ( const std::string& a : aliasFlags( *d ) ) candidates.push_back( a.substr( a.find_first_not_of( '-' ) ) );
+    }
+    std::vector<std::string> out;
+    for ( const std::string& f : filters ) {
+        const std::string near = PHOENIX::cli::closestMatch( f, candidates );
+        if ( !near.empty() && std::find( out.begin(), out.end(), near ) == out.end() ) out.push_back( near );
+    }
+    return out;
+}
+
 }
 
 void PHOENIX::SystemParameters::printHelp( const HelpOptions& options ) {
     const bool verbose  = options.verbose;
-    const bool markdown = options.markdown;
-    const size_t width  = content_width();
+    const size_t width  = ( size_t )PHOENIX::print::width();
 
-    std::vector<const ParameterDescriptor*> entries;
+    std::vector<const ParameterDescriptor*> listed;
+    std::vector<const ParameterDescriptor*> all_entries;
     {
         std::set<std::string> seen;
         for ( const auto& d : ParameterRegistry::all() ) {
-            if ( !d.cli_arg || !d.cli_key ) continue;
+            if ( !d.cli_key ) continue;
             if ( !seen.insert( d.cli_key ).second ) continue;
-            entries.push_back( &d );
+            all_entries.push_back( &d );
+            if ( d.cli_arg ) listed.push_back( &d );
         }
     }
 
@@ -566,132 +901,83 @@ void PHOENIX::SystemParameters::printHelp( const HelpOptions& options ) {
         return false;
     };
 
+    SectionRows sections;
+    for ( HelpSection sec : helpSectionOrder() ) {
+        std::vector<const ParameterDescriptor*> rows;
+        for ( const auto* d : listed )
+            if ( helpSectionOf( *d ) == sec && entrySelected( *d ) ) rows.push_back( d );
+        if ( !rows.empty() ) sections.emplace_back( sec, std::move( rows ) );
+    }
+    const std::vector<std::string> suggestions =
+        sections.empty() ? suggestTopics( options.filters, listed ) : std::vector<std::string>{};
+
     if ( options.json ) {
-        std::ostringstream os;
-        os << "{\n  \"schema\": 1,\n";
-        os << "  \"usage\": " << json_string( "PHOENIX --system <name> [<param> <value> ...] [--time <END> [step <DT>] [at <T> step <DT>] ...] [--solver ...] [--output <WHAT> <params>]... [--path <dir>]" ) << ",\n";
-        os << "  \"topics\": [";
-        {
-            bool first = true;
-            for ( HelpSection s : helpSectionOrder() ) {
-                if ( !first ) os << ", ";
-                os << json_string( helpSectionKey( s ) );
-                first = false;
-            }
-        }
-        os << "],\n  \"parameters\": [\n";
-        bool first_param = true;
-        for ( const auto* d : entries ) {
-            if ( !entrySelected( *d ) ) continue;
-            if ( !first_param ) os << ",\n";
-            first_param = false;
-            os << "    {\n";
-            os << "      \"key\": " << json_string( d->cli_key ? d->cli_key : "" ) << ",\n";
-            os << "      \"display_name\": " << json_string( d->display_name ? d->display_name : "" ) << ",\n";
-            os << "      \"section\": " << json_string( helpSectionKey( helpSectionOf( *d ) ) ) << ",\n";
-            os << "      \"signature\": " << json_string( inputSignature( *d ) ) << ",\n";
-            os << "      \"type\": " << json_string( param_type_name( d->type ) ) << ",\n";
-            os << "      \"unit\": " << json_string( d->unit ? d->unit : "" ) << ",\n";
-            os << "      \"default\": " << json_string( defaultRawText( *d, *this ) ) << ",\n";
-            os << "      \"repeat\": " << json_string( d->multi_value ? "multi" : "single" ) << ",\n";
-            os << "      \"runtime_updatable\": " << ( d->runtime_updatable ? "true" : "false" ) << ",\n";
-            os << "      \"requires_restart\": " << ( d->requires_restart ? "true" : "false" ) << ",\n";
-            os << "      \"structural\": " << ( d->structural ? "true" : "false" ) << ",\n";
-            os << "      \"launch_directive\": " << ( d->launch_directive ? "true" : "false" ) << ",\n";
-            os << "      \"aliases\": [";
-            {
-                const auto aliases = split_words( d->aliases );
-                bool first = true;
-                for ( const auto& a : aliases ) {
-                    if ( !first ) os << ", ";
-                    const std::string full = ( a.rfind( "--", 0 ) == 0 || a.rfind( "-", 0 ) == 0 ) ? a : "--" + a;
-                    os << json_string( full );
-                    first = false;
-                }
-            }
-            os << "],\n";
-            os << "      \"choices\": [";
-            {
-                const auto choices = split_words( d->choices );
-                bool first = true;
-                for ( const auto& c : choices ) {
-                    if ( !first ) os << ", ";
-                    os << json_string( c );
-                    first = false;
-                }
-            }
-            os << "],\n";
-            os << "      \"min\": ";
-            if ( d->min ) os << *d->min; else os << "null";
-            os << ",\n      \"max\": ";
-            if ( d->max ) os << *d->max; else os << "null";
-            os << ",\n";
-            os << "      \"description\": " << json_string( d->tooltip ? d->tooltip : ( d->display_name ? d->display_name : "" ) ) << ",\n";
-            os << "      \"details\": " << json_string( d->details ? d->details : "" ) << ",\n";
-            os << "      \"examples\": [";
-            {
-                const auto examples = split_lines( d->examples );
-                bool first = true;
-                for ( const auto& e : examples ) {
-                    if ( !first ) os << ", ";
-                    os << json_string( e );
-                    first = false;
-                }
-            }
-            os << "]\n    }";
-        }
-        os << "\n  ]\n}\n";
-        PHOENIX::print::raw( os.str() );
+        std::vector<const ParameterDescriptor*> selected;
+        for ( const auto* d : all_entries )
+            if ( entrySelected( *d ) ) selected.push_back( d );
+        PHOENIX::print::raw( renderJson( selected, *this, suggestions ) );
         return;
     }
 
-    if ( markdown ) {
-        std::ostringstream os;
-        os << "# PHOENIX command line reference\n\n";
-        os << "Generated from `ParameterRegistry` (include/system/parameter_registry.hpp).\n\n";
-        bool any = false;
-        for ( HelpSection sec : helpSectionOrder() ) {
-            std::vector<const ParameterDescriptor*> rows;
-            for ( const auto* d : entries )
-                if ( helpSectionOf( *d ) == sec && entrySelected( *d ) ) rows.push_back( d );
-            if ( rows.empty() ) continue;
-            any = true;
-            os << "\n## " << sectionTitle( sec ) << "\n\n";
-            os << "| Option | Inputs | Description | Default |\n|---|---|---|---|\n";
-            for ( const auto* d : rows ) {
-                std::string desc = d->tooltip ? d->tooltip : ( d->display_name ? d->display_name : "" );
-                desc += flagNotes( *d );
-                for ( auto& c : desc )
-                    if ( c == '|' ) c = '/';
-                const std::string def = defaultText( *d, *this );
-                os << "| `" << flagNames( *d ) << "` | `" << inputSignature( *d ) << "` | " << desc << " | "
-                   << ( def.empty() ? "" : def ) << " |\n";
-            }
+    if ( options.markdown ) {
+        std::string doc = renderMarkdown( sections, *this, verbose, sectionTitle );
+        if ( sections.empty() ) {
+            doc += "_No options matched._";
+            for ( std::size_t i = 0; i < suggestions.size(); ++i )
+                doc += ( i ? ", `" : " Did you mean: `" ) + suggestions[i] + "`" + ( i + 1 == suggestions.size() ? "?" : "" );
+            doc += "\n";
         }
-        if ( !any && filtered ) os << "\n_No options matched._\n";
-        os << "\n";
-        PHOENIX::print::raw( os.str() );
+        PHOENIX::print::raw( doc );
         return;
     }
-
-    print_name();
 
     std::ostringstream os;
+    if ( sections.empty() ) {
+        os << EscapeSequence::YELLOW << "No help topic matches ";
+        for ( const std::string& f : options.filters ) os << "'" << f << "' ";
+        os << EscapeSequence::RESET << "\n";
+        if ( !suggestions.empty() ) {
+            os << "Did you mean: ";
+            for ( std::size_t i = 0; i < suggestions.size(); ++i ) os << ( i ? ", " : "" ) << suggestions[i];
+            os << "?\n";
+        }
+        os << "Topics: ";
+        for ( HelpSection s : helpSectionOrder() ) os << helpSectionKey( s ) << ( s == helpSectionOrder().back() ? ".\n" : ", " );
+        os << "Run --help with no topic to list everything.\n";
+        PHOENIX::print::raw( os.str() );
+        return;
+    }
+
+    print_name( false );
+
     os << PHOENIX::print::fillLine( width, major_seperator ) << "\n";
 
     if ( !verbose )
         os << "Pass " << EscapeSequence::BOLD << "--help verbose" << EscapeSequence::RESET
            << " (or -hv) for long descriptions and examples, " << EscapeSequence::BOLD << "--help markdown"
-           << EscapeSequence::RESET << " (or -mk) for a Markdown table, or " << EscapeSequence::BOLD
+           << EscapeSequence::RESET << " (or -mk) for Markdown tables, or " << EscapeSequence::BOLD
            << "--help json" << EscapeSequence::RESET << " for a machine-readable registry.\n";
 
     os << EscapeSequence::BOLD << "USAGE" << EscapeSequence::RESET
        << "  PHOENIX --system <name> [<param> <value> ...] [options]\n";
+    os << "         [--N <nx> <ny>] [--L <lx> <ly>] [--boundary <spec> [<spec>]] [--backend <name>]\n";
+    os << "         [--envelope <slot> <amp> <behaviour> [width <wx> <wy>] ...]...   (repeatable; see --help envelope)\n";
     os << "         [--time <END> [step <DT>] [at <T> step <DT>] ...]\n";
-    os << "         [--solver <scheme> [fused|auto] [adaptive [tol T] [min dt] [max dt]] ...]\n";
+    os << "         [--solver <scheme> [fused|sequential|auto] [adaptive [tol T] [min dt] [max dt]] ...]\n";
     os << "         [--output <WHAT> <params...>]...   (repeatable; see --help output)\n";
     os << "         [--path <dir>]\n";
-    os << "         e.g. --time 1000 step 0.01 --output all every 1ps exactly\n";
+    os << EscapeSequence::BOLD << "QUICK START" << EscapeSequence::RESET << "  a Gaussian-pumped condensate on a periodic 256 x 256 grid, tracked at its centre\n";
+    {
+        bool first = true;
+        for ( const std::string& line : splitLines( kQuickStartRunstring ) ) {
+            os << ( first ? "  PHOENIX " : "          " ) << line << "\n";
+            first = false;
+        }
+    }
+    os << "  Add " << EscapeSequence::BOLD << "-start" << EscapeSequence::RESET
+       << " to open the GUI on that run, or " << EscapeSequence::BOLD << "-headless" << EscapeSequence::RESET
+       << " to run without a window (see " << EscapeSequence::BOLD << "--help gui" << EscapeSequence::RESET
+       << " for -start, -headless and --screenshot).\n";
     os << "Filter this reference with " << EscapeSequence::BOLD << "--help <topic>" << EscapeSequence::RESET
        << ", e.g. " << EscapeSequence::BOLD << "--help solver" << EscapeSequence::RESET << " or "
        << EscapeSequence::BOLD << "--help output envelope" << EscapeSequence::RESET << ".\n";
@@ -707,15 +993,9 @@ void PHOENIX::SystemParameters::printHelp( const HelpOptions& options ) {
     }
     os << PHOENIX::print::fillLine( width, major_seperator ) << "\n";
 
-    bool printed_any = false;
-    for ( HelpSection sec : helpSectionOrder() ) {
-        std::vector<const ParameterDescriptor*> rows;
-        for ( const auto* d : entries )
-            if ( helpSectionOf( *d ) == sec && entrySelected( *d ) ) rows.push_back( d );
-        if ( rows.empty() ) continue;
-        printed_any = true;
-
+    for ( const auto& [sec, rows] : sections ) {
         os << "\n" << EscapeSequence::ORANGE << EscapeSequence::BOLD << sectionTitle( sec )
+           << EscapeSequence::RESET << EscapeSequence::GRAY << "   (--help " << helpSectionKey( sec ) << ")"
            << EscapeSequence::RESET << "\n";
         os << PHOENIX::print::fillLine( width, minor_seperator ) << "\n\n";
         for ( size_t i = 0; i < rows.size(); ++i ) {
@@ -724,19 +1004,13 @@ void PHOENIX::SystemParameters::printHelp( const HelpOptions& options ) {
         }
     }
 
-    if ( !printed_any ) {
-        os << "\n" << EscapeSequence::YELLOW << "No options matched: ";
-        for ( const std::string& f : options.filters ) os << "'" << f << "' ";
-        os << EscapeSequence::RESET << "\nUse --help with no topic to list everything.\n";
-    }
-
     os << "\n" << PHOENIX::print::fillLine( width, minor_seperator ) << "\n";
     os << EscapeSequence::ORANGE << EscapeSequence::BOLD << "Available compute devices" << EscapeSequence::RESET
        << "  (select with --backend <name> --gpu <index>)\n";
     os << backendDevicesText( cuda_device );
 
     os << PHOENIX::print::fillLine( width, major_seperator ) << "\n";
-    PHOENIX::print::print( os.str() );
+    PHOENIX::print::raw( os.str() );
 }
 
 void PHOENIX::SystemParameters::printCapabilities() {

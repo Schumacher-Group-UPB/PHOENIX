@@ -11,6 +11,7 @@
 #include <vector>
 #include <algorithm>
 #include <memory>
+#include <sstream>
 #include <optional>
 #include <bit>
 #include <string>
@@ -20,6 +21,7 @@
 #include "system/boundary.hpp"
 #include "system/cadence.hpp"
 #include "system/output_plan.hpp"
+#include "system/screenshot_directive.hpp"
 #include "system/output_schedule.hpp"
 #include "system/param_value.hpp"
 #include "system/units.hpp"
@@ -181,6 +183,8 @@ class SystemParameters {
 
     bool start_immediately = false; ///< Launch directive (`-start`): construct the solver straight from the parsed command line. @note Describes how the run was started, not what is simulated, so toRunstring() never emits it.
 
+    ScreenshotDirective screenshot; ///< Launch directive (`--screenshot`): scripted GUI capture. @note Describes how the GUI is driven, not what is simulated, so toRunstring() never emits it.
+
     std::string noise_type = "gauss"; ///< Stochastic noise distribution: "gauss" (default), "random" (uniform) or "perlin" (spatially correlated Gaussian).
 
     Type::real noise_correlation_length = 1.0; ///< Correlation length of the perlin noise in physical units.
@@ -193,6 +197,7 @@ class SystemParameters {
     Type::uint32 history_matrix_output_increment_x = 1; ///< History x subsample (--output matrices downsample).
     Type::uint32 history_matrix_output_increment_y = 1; ///< History y subsample.
     bool do_output_history_matrix = false;            ///< True when history matrices are written.
+    std::vector<Type::real> output_at_times;          ///< `--output at <t>`: sorted simulation times at which all selected matrices are written once.
     Type::real output_history_start_time = 0.0;       ///< Only output history matrices after this time.
     Type::real output_history_end_time = 0.0; ///< Stop outputting history matrices after this time; 0 means until the end. Registry-owned (`--historyEndTime`) and therefore initialised here rather than in init(): the registry pass runs before init()'s history block, which would otherwise clobber a command-line value.
     OutputSchedule output_schedule;           ///< Global + per-channel output/measurement cadences.
@@ -212,6 +217,9 @@ class SystemParameters {
     bool started_without_args = false; ///< True when the program was launched with no CLI arguments.
 
     bool test_backend_migration = false; ///< Test hook: exercise the backend-migration round-trip before the simulation starts.
+
+    bool validate_only = false; ///< `--validate`: parse, run the launch checks, print the canonical runstring and exit without simulating.
+    bool test_parse_only = false; ///< Test hook: exit with status 0 right after the command line parsed and validated, without running anything. @note Set by --test-parse-only; the CLI help-example test relies on it.
 
     bool test_runstring_roundtrip = false; ///< Test hook: check that toRunstring() is a fixed point. @note Set by --test-runstring-roundtrip and never emitted by toRunstring(), so the re-parsed system does not re-run the test.
 
@@ -240,6 +248,10 @@ class SystemParameters {
      * @brief Settings of the `--runs` sweep mode.
      */
     using RunsConfig      = PHOENIX::RunsConfig;
+    /**
+     * @brief Settings of the `--compare` post-hoc matrix comparison.
+     */
+    using CompareConfig   = PHOENIX::CompareConfig;
 
     BenchmarkConfig benchmark; ///< RUNTIME benchmark configuration — see BenchmarkConfig in system/config/benchmark_config.hpp.
 
@@ -257,6 +269,8 @@ class SystemParameters {
     bool fused_tile_explicit = false; ///< True when a fused-RK tile was given explicitly, which freezes the tile axis during tuning.
 
     HarnessConfig harness; ///< --harness — see HarnessConfig in system/config/harness_config.hpp.
+
+    CompareConfig compare; ///< --compare — see CompareConfig in system/config/compare_config.hpp.
 
     RunsConfig runs; ///< --runs — see RunsConfig in system/config/runs_config.hpp.
 
@@ -410,6 +424,7 @@ class SystemParameters {
      * Only the untouched 0.5 s wall-clock default is replaced, so an explicit
      * `--output ... every` always wins. Without it a fast run ends before the first
      * tick and a bare `--trackX` run writes empty CSVs.
+     * The chosen cadence is `t_max / 200` ps and `exactly`, so it round-trips through toRunstring() without the inexact-cadence warning.
      * @param[in] ch [OutputChannel] Measurement channel that needs a simulation-time cadence.
      * @note A fast run can finish before the wall-clock default ticks, so a GUI-defined
      * analysis track would never sample. A no-op once the user set a global cadence or the
@@ -624,6 +639,12 @@ class SystemParameters {
      */
     void parseRunsClause( int argc, char** argv );
     /**
+     * @brief Parses the last `--compare <A> <B> [delta <kind>] [normalize] [out <name>]` clause into `compare`.
+     * @param[in] argc [int] Argument count.
+     * @param[in] argv [char**] Argument vector.
+     */
+    void parseCompareClause( int argc, char** argv );
+    /**
      * @brief Parses the last `--timeline <file> [offset <time>]` clause.
      * @param[in] argc [int] Argument count.
      * @param[in] argv [char**] Argument vector.
@@ -664,7 +685,7 @@ class SystemParameters {
      * Throws rather than exiting: the GUI constructs SystemParameters to validate a
      * Launch runstring while windows are open. Each failure is printed and collected,
      * so the thrown message lists everything that is wrong at once.
-     * @throws std::runtime_error when a combination of inputs is impossible; the message lists every problem found.
+     * @throws std::runtime_error when a combination of inputs is impossible, a tracker names a matrix the active system does not declare, or a `--trackPoint` pixel or `--trackCut` index lies outside the grid; the message lists every problem found.
      * @note `--benchmark kernels` never integrates, so the dt/t_max relation is not
      *       checked in that mode. A `compute cached` slot on a moving envelope is
      *       rewritten to `device`, warning once per offending slot.
@@ -687,6 +708,32 @@ class SystemParameters {
      * @return [std::string] One `--flag ...` clause per line, in the order the parsers need.
      */
     std::string toRunstring() const;
+
+    /**
+     * @brief The text after `--solver` that reproduces the current solver choices.
+     * Always names the scheme and the execution mode (the parser defaults to `fused`, so a
+     * sequential run must say so), then the adaptive, launch-shape, batch and stencil keywords
+     * that were chosen explicitly (the adaptive `max` only when given, so the scheme's stability bound stays derived). It is what toRunstring() emits and what the registry shows
+     * as the `--solver` value.
+     * @return [std::string] Clause such as `RK4 fused batch 32 hamilton 9cell`.
+     */
+    std::string toSolverClause() const {
+        std::ostringstream ss;
+        ss << iterator << " " << executionModeName( execution_mode );
+        if ( use_adaptive_timestep ) {
+            ss << " adaptive tol " << tolerance << " min " << dt_min;
+            if ( dt_max_explicit ) ss << " max " << dt_max;
+        }
+        if ( block_size_explicit ) ss << " blocksize " << block_size;
+        if ( subgrids_explicit ) ss << " subgrid " << p.subgrids_columns << " " << p.subgrids_rows;
+        if ( fused_tile_explicit ) ss << " tile " << fused_tile_c << " " << fused_tile_r;
+        if ( batch_explicit )
+            ss << " batch " << ( batch_mode == BatchMode::Off ? std::string( "nobatch" )
+                                : batch_mode == BatchMode::Auto ? std::string( "auto" )
+                                                                : std::to_string( batch_steps ) );
+        if ( hamilton_stencil_explicit ) ss << " hamilton " << hamilton_stencil;
+        return ss.str();
+    }
 
     /**
      * @brief Selects the active system document from the last `--system` token, defaulting to

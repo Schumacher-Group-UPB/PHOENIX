@@ -66,12 +66,17 @@ struct SetupImportRequest {
 /**
  * @brief A deferred "capture every window and tab to PNG" request.
  *
- * Set by the Developer Screenshot tab's Capture button and consumed by GuiApp at
- * the post-frame boundary, where no ImGui frame is open on any surface so the
- * offscreen capture surface may be switched in. The windows and tabs come from the
- * dispatch table itself; there is no per-request list.
+ * Raised by the Developer Screenshot tab's Capture button and by the `--screenshot` CLI
+ * directive, and consumed by GuiApp at the post-frame boundary, where no ImGui frame is
+ * open on any surface so the offscreen capture surface may be switched in. The windows and
+ * tabs come from the dispatch table itself; the request only narrows and routes them.
  */
-struct ScreenshotRequest {};
+struct ScreenshotRequest {
+    std::string              dir;                   ///< Output folder; empty selects the run's `screenshots` export folder.
+    std::vector<std::string> windows;               ///< Window-name filter; empty captures every window.
+    bool                     full        = false;   ///< Also write the staged main-window image as `workspace.png`.
+    bool                     exit_after  = false;   ///< Close the GUI once the batch is written.
+};
 
 struct RenderWindow;
 class SolverControl;
@@ -194,6 +199,12 @@ struct GuiContext {
      */
     PHOENIX::Analysis::AnalysisEngine* analysisEngine();
 
+    /**
+     * @brief Brings the system's analysis specs up to date with the trackers defined in the GUI,
+     * so toRunstring() and project saves emit them.
+     */
+    void syncAnalysisSpecs();
+
     RenderWindow&          window;            ///< the main render surface.
     SolverControl&         solver_ctl;        ///< pause/resume coordination.
     ColormapStore&         colormaps;         ///< palette registry.
@@ -245,7 +256,8 @@ struct GuiContext {
 
     std::optional<ProjectSaveRequest> pending_save_project; ///< Pending "save .phoenix project" request from the Project dialog, consumed by GuiApp after ImGui::Render(). Project loading goes through pending_setup_import and pending_launch instead.
     std::optional<SetupImportRequest> pending_setup_import; ///< Pending request to import a project's setup into the Setup model, raised by the Setup Project tab and consumed by GuiApp at the frame boundary.
-    std::optional<ScreenshotRequest>  pending_screenshot; ///< Pending request to capture screenshots of the windows, raised by the Developer window and consumed by GuiApp after rendering.
+    std::optional<ScreenshotRequest>  pending_screenshot; ///< Pending request to capture screenshots of the windows, raised by the Developer window or the `--screenshot` directive and consumed by GuiApp after rendering.
+    std::vector<std::string>          pending_window_pngs; ///< Paths awaiting a main-window PNG. Raised by saveWindowPng() from inside a window's render and written by GuiApp between ImGui::SFML::Render and display(), the only point where the back buffer holds the finished frame.
 
     int screenshot_force_tab = -1; ///< Transient, capture-only override read by tabBar(). When >= 0 the next offscreen screenshot renders that tab index. Set and restored around each per-tab capture in GuiApp::runPendingScreenshot(), and -1 the rest of the time. Kept off the windows themselves so forcing a tab never mutates their state.
 

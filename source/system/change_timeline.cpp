@@ -197,6 +197,13 @@ void applyTimelineEvent( SystemParameters& sys, const TimelineEvent& e ) {
         return;
     }
 
+    if ( e.category == EventCategory::ManualEdit && e.key.rfind( "noise ", 0 ) == 0 ) {
+        PHOENIX::print::warn( "ChangeTimeline: the envelope-editor noise layer '" + e.key + "' (" + e.value +
+                              ") is recorded for the log but has no headless replay; reproduce a t = 0 noise layer "
+                              "with --initRandom <amp> <seed> <uniform|gauss|perlin> [corr <len>]." );
+        return;
+    }
+
     if ( e.category == EventCategory::Snapshot || e.category == EventCategory::ManualEdit ) {
         PHOENIX::print::debug( "ChangeTimeline: '" + e.key + "' ("
                                + ( e.category == EventCategory::Snapshot ? "snapshot" : "manual edit" )

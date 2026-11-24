@@ -470,6 +470,10 @@ std::string pickSystemOpenPath( const std::string& default_dir ) {
     return nfdOpen( "PHOENIX system", "system", default_dir );
 }
 
+std::string pickTextOpenPath( const std::string& default_dir ) {
+    return nfdOpen( "Text file", "txt,cfg,config,dat,csv", default_dir );
+}
+
 std::string pickMatrixOpenPath( const std::string& default_dir ) {
     return nfdOpen( "PHOENIX matrix", "npy,ash,txt", default_dir );
 }

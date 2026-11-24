@@ -10,6 +10,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -131,6 +132,17 @@ struct RKTableau {
         }
         stability_limit_ = limit;
         return limit;
+    }
+
+    /**
+     * @brief Largest stable step for a Jacobian whose eigenvalues reach `omega` on the imaginary axis.
+     * @param[in] omega [double] Largest angular frequency of the linearised right-hand side, 1/time (kinetic plus nonlinear).
+     * @param[in] safety [double] Fraction of imaginaryStabilityLimit() to use, in (0, 1].
+     * @return [double] `safety * y_lim / omega`; infinity for a non-positive `omega`.
+     */
+    double stableTimestep( double omega, double safety ) const {
+        if ( !( omega > 0.0 ) ) return std::numeric_limits<double>::infinity();
+        return safety * imaginaryStabilityLimit() / omega;
     }
 
     /**

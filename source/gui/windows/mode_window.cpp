@@ -8,6 +8,9 @@
 #ifdef SFML_RENDER
 
 #include <algorithm>
+#include "imgui.h"
+#include "misc/cpp/imgui_stdlib.h"
+#include <limits>
 #include <cmath>
 #include <map>
 #include <set>
@@ -19,6 +22,7 @@
 
 #include "analysis/analysis_engine.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/render/value_transform.hpp"
 #include "gui/core/icons.hpp"
 #include "gui/core/layout_io.hpp"
 #include "gui/core/matrix_registry.hpp"
@@ -178,11 +182,24 @@ void ModeWindow::render( GuiContext& ctx ) {
     }
 
     ImGui::InputText( "Tag##mode", tag_, sizeof( tag_ ) );
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted( "Comp" );
+    ImGui::SameLine();
+    (void)trackComponentCombo( "##mode_comp", comp_, 4 );
+    attachTooltip( "`comp`: transform applied to the state before projection; the reference is never transformed." );
+    (void)inlineInt( "Every", "##mode_every", &every_, 1, 1000000, 140.f );
+    if ( every_ < 1 ) every_ = 1;
+    attachTooltip( "`every`: sample every N cadence hits." );
+    (void)ImGui::InputText( "Out##mode", &out_ );
+    attachTooltip( "`out`: file-name suffix of this track's CSV." );
 
     { ScopedDisabled lock( source_ != 3 && ctx.matrices.count() == 0 );
     if ( accentButton( "Add mode track##mode" ) && ctx.matrices.count() > 0 ) {
         PHOENIX::Analysis::ModeTrackSpec spec;
-        spec.matrix = ctx.matrices[matrix_].name;
+        spec.matrix     = ctx.matrices[matrix_].name;
+        spec.comp       = comp_;
+        spec.every      = every_;
+        spec.out_suffix = out_;
         spec.tag    = tag_[0] ? std::string( tag_ )
                               : ( "mode" + std::to_string( eng->modeCount() + 1 ) );
 
@@ -251,7 +268,9 @@ void ModeWindow::render( GuiContext& ctx ) {
         if ( ImPlot::BeginPlot( "##mode_ref_preview", ImVec2( -1.f, 140.f ),
                                 ImPlotFlags_NoLegend | ImPlotFlags_NoMenus ) ) {
             ImPlot::SetupAxes( "col", "row", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit | ImPlotAxisFlags_Invert );
-            ImPlot::PlotHeatmap( "##ref", mag.data(), rows, cols, 0.0, 0.0, nullptr,
+            double vmin = std::numeric_limits<double>::quiet_NaN(), vmax = vmin;
+            sanitizeHeatmap( mag, vmin, vmax );
+            ImPlot::PlotHeatmap( "##ref", mag.data(), rows, cols, vmin, vmax, nullptr,
                                  ImPlotPoint( 0, 0 ), ImPlotPoint( (double)cols, (double)rows ) );
             ImPlot::EndPlot();
         }

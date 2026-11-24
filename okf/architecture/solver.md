@@ -162,6 +162,13 @@ mirrors: `Solver::outputMatrices()` gathers the requested region **on device**
 14. `benchFlush()`;
 15. one `state_generation` increment.
 
+On each `stability` tick the solver thread calls `Solver::checkStability()`: a
+finiteness check of the state components and the evaluation of
+the system's `stability_omega` (see
+[integrators](/architecture/integrators.md#the-nonlinear-frequency)). A non-finite
+state ends the run and `SimulationSession` reports it as a divergence. Both run only on the
+`stability` output channel and at the end of the run, never per iteration.
+
 Adaptive retries live inside `step()`: it records the adaptive plan (stages, error
 accumulation and the two error reductions), replays it, calls
 `adaptTimeStep(power, false)` on the one readback, and repeats until the error

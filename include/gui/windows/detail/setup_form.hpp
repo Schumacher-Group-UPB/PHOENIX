@@ -4,14 +4,20 @@
  * @file setup_form.hpp
  * @brief Private form helpers shared by the Setup window translation units.
  *
- * Layout primitives for the Configure tab rows and the declaration of the staged `--solver`
+ * Layout primitives for the Configure tab rows, the staged-clause parsing shared by the
+ * `--solver` and `--boundary` editors, and the declaration of the staged `--solver`
  * editor. Nothing here is part of the Setup window's public interface; use
  * `gui/windows/setup_window.hpp` instead.
  */
 
 #ifdef SFML_RENDER
 
+#include <optional>
+#include <string>
+
 #include "imgui.h"
+
+#include "system/system_parameters.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -59,9 +65,34 @@ inline void sectionHeader( const char* label ) {
 }
 
 /**
+ * @brief A staged clause held as the SystemParameters the CLI parser produces.
+ * Staged text is parsed by the real clause parser and written back by the matching
+ * serialiser, so every keyword the CLI knows survives an edit and the GUI keeps no
+ * grammar of its own. The parser logs while it runs, so the draft is reparsed only when
+ * the staged text no longer matches `text`.
+ */
+struct ClauseDraft {
+    std::optional<SystemParameters> sys;  ///< Parsed form of `text`; reset to defaults on every reparse.
+    std::string                     text; ///< Staged text `sys` was parsed from or last serialised to.
+};
+
+/**
+ * @brief Returns the draft's parsed clause, reparsing it when the staged text changed.
+ * A clause the parser rejects (it throws) leaves the draft at its defaults.
+ * @param[in,out] draft [ClauseDraft&] Draft to refresh.
+ * @param[in] flag [const char*] CLI flag the clause belongs to, e.g. `--solver`.
+ * @param[in] value [const std::string&] Staged text after the flag.
+ * @param[in] parse [void (SystemParameters::*)(int, char**)] Clause parser that reads the flag from an argument vector.
+ * @return [SystemParameters&] The parsed draft, valid until the next call with another value.
+ */
+SystemParameters& stagedClauseDraft( ClauseDraft& draft, const char* flag, const std::string& value,
+                                     void ( SystemParameters::*parse )( int, char** ) );
+
+/**
  * @brief Draws the scheme, mode, adaptive and launch-shape rows of `--solver`.
  * Every keyword the CLI parses under `--solver` is editable here, and the staged
- * token string is rebuilt only when something changed. The manual fields are
+ * token string is parsed and rebuilt by the CLI's own clause parser and serialiser,
+ * and only rewritten when something changed. The manual fields are
  * seeded with what "auto" currently resolves to: block size and subgrid survive a
  * run because the tuner and calculateAuto write them back, while the resolved
  * fused tile lives on the dispatcher and has to fall back to the largest

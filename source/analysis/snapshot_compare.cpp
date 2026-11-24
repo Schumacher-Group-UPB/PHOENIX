@@ -5,6 +5,13 @@
 
 #include "analysis/snapshot_compare.hpp"
 
+#include <cstdio>
+#include <filesystem>
+#include <string>
+
+#include "analysis/csv.hpp"
+#include "misc/matrix_io.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -114,12 +121,21 @@ double fieldEnergyApprox( const Type::host_vector<Type::complex>& wf,
 void buildDeltaField( DeltaKind kind,
                       const Type::host_vector<Type::complex>& a,
                       const Type::host_vector<Type::complex>& b,
-                      Type::host_vector<Type::complex>& out ) {
+                      Type::host_vector<Type::complex>& out,
+                      bool normalize ) {
     out.assign( a.size(), Type::complex( 0.0, 0.0 ) );
     if ( a.size() != b.size() ) return;
 
+    double scale = 1.0;
+    if ( normalize ) {
+        double max_pow = 0.0;
+        for ( size_t i = 0; i < a.size(); ++i )
+            max_pow = std::max( max_pow, std::max( Math::abs2( a[i] ), Math::abs2( b[i] ) ) );
+        if ( max_pow > 0.0 ) scale = 1.0 / std::sqrt( max_pow );
+    }
+
     for ( size_t i = 0; i < a.size(); ++i ) {
-        const Type::complex   za = a[i], zb = b[i];
+        const Type::complex   za = a[i] * (Type::real)scale, zb = b[i] * (Type::real)scale;
         const double          ma = modulus( za ), mb = modulus( zb );
         switch ( kind ) {
             case DeltaKind::Complex:
@@ -137,6 +153,86 @@ void buildDeltaField( DeltaKind kind,
                 break;
         }
     }
+}
+
+namespace {
+
+/**
+ * @brief Loads a matrix file as a complex field.
+ * @param[in] path [const std::string&] Matrix file.
+ * @param[out] m [PHOENIX::Output::MatrixData&] Receives the decoded matrix.
+ * @param[out] field [Type::host_vector<Type::complex>&] Receives the complex payload (a real matrix is promoted).
+ * @param[out] err [std::string&] Receives the failure reason.
+ * @return [bool] true when the file holds a non-empty matrix.
+ */
+bool loadComplexField( const std::string& path, PHOENIX::Output::MatrixData& m,
+                       Type::host_vector<Type::complex>& field, std::string& err ) {
+    if ( !PHOENIX::Output::readMatrixFile( path, m, err ) ) return false;
+    if ( m.empty() ) { err = "'" + path + "' holds no data"; return false; }
+    field.resize( m.elements() );
+    for ( std::size_t i = 0; i < m.elements(); ++i )
+        field[i] = m.complex ? m.cdata[i] : Type::complex( m.rdata[i], 0.0 );
+    return true;
+}
+
+/**
+ * @brief File name without directory and extension.
+ * @param[in] path [const std::string&] File path.
+ * @return [std::string] The stem, sanitised for use in an output file name.
+ */
+std::string fileStem( const std::string& path ) {
+    return sanitiseFileComponent( std::filesystem::path( path ).stem().string() );
+}
+
+/**
+ * @brief Formats a number for the compare CSV.
+ * @param[in] v [double] Value.
+ * @return [std::string] `%.10g` text.
+ */
+std::string num( double v ) {
+    char b[48];
+    std::snprintf( b, sizeof( b ), "%.10g", v );
+    return b;
+}
+
+}
+
+bool runCompare( const CompareRequest& req, CompareResult& res ) {
+    res = CompareResult{};
+    PHOENIX::Output::MatrixData ma, mb;
+    Type::host_vector<Type::complex> fa, fb;
+    if ( !loadComplexField( req.a, ma, fa, res.error ) || !loadComplexField( req.b, mb, fb, res.error ) ) return false;
+    if ( ma.rows != mb.rows || ma.cols != mb.cols ) {
+        res.error = "grid mismatch: " + std::to_string( ma.cols ) + "x" + std::to_string( ma.rows ) + " vs " +
+                    std::to_string( mb.cols ) + "x" + std::to_string( mb.rows );
+        return false;
+    }
+    res.metrics = compareFields( fa, fb, ma.cols, ma.rows );
+
+    const std::string name = req.name.empty() ? fileStem( req.a ) + "_vs_" + fileStem( req.b ) : sanitiseFileComponent( req.name );
+    const double rel = res.metrics.l2_norm_b > 0.0 ? res.metrics.l2_diff / res.metrics.l2_norm_b : 0.0;
+    static const char* kKind[] = { "diff", "abs", "phase", "abs2" };
+    res.csv_path = req.out_dir + "/compare_" + name + ".csv";
+    if ( !writeCsvFile( res.csv_path,
+                        { "a", "b", "delta", "normalized", "l2_diff", "l2_norm_a", "l2_norm_b", "rel_l2_diff", "max_abs_dev", "overlap" },
+                        { { req.a, req.b, kKind[(int)req.delta], req.normalize ? "1" : "0", num( res.metrics.l2_diff ),
+                            num( res.metrics.l2_norm_a ), num( res.metrics.l2_norm_b ), num( rel ),
+                            num( res.metrics.max_abs_dev ), num( res.metrics.overlap ) } } ) ) {
+        res.error = "cannot write '" + res.csv_path + "'";
+        return false;
+    }
+
+    Type::host_vector<Type::complex> delta;
+    buildDeltaField( req.delta, fa, fb, delta, req.normalize );
+    PHOENIX::Output::MatrixData out;
+    out.complex = true;
+    out.rows    = ma.rows;
+    out.cols    = ma.cols;
+    out.cdata.assign( delta.begin(), delta.end() );
+    const PHOENIX::Output::MatrixFormat fmt = PHOENIX::Output::formatFromPath( req.a );
+    res.delta_path = req.out_dir + "/compare_" + name + "_delta." + PHOENIX::Output::extensionFor( fmt );
+    if ( !PHOENIX::Output::writeMatrixFile( res.delta_path, fmt, out, -1, "", res.error ) ) return false;
+    return true;
 }
 
 }

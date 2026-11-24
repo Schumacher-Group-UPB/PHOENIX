@@ -94,5 +94,14 @@ inline std::string formatCadence( const Cadence& c ) {
     return os.str();
 }
 
+/**
+ * @brief The cadence as a `--output ... every` clause body: magnitude and unit, then `exactly` when set.
+ * @param[in] c [const Cadence&] Cadence to format.
+ * @return [std::string] Text such as "10ps exactly" that the cadence parser reads back.
+ */
+inline std::string formatCadenceClause( const Cadence& c ) {
+    return formatCadence( c ) + ( c.exact ? " exactly" : "" );
+}
+
 }
 

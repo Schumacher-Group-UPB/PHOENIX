@@ -288,6 +288,8 @@ class Parser {
 
     /**
      * @brief Parses one `key : value` line of the `-- System --` section.
+     * Keys are name, version, generator, title, description and `stability_omega`; the last takes
+     * a pointwise expression stored verbatim (empty, duplicate and unbalanced forms are errors).
      * @param[in] code [const std::string&] Comment-free, trimmed line.
      * @param[in] line_no [int] 1-based source line.
      */

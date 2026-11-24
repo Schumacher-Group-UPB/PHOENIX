@@ -5,6 +5,7 @@
 
 #ifdef SFML_RENDER
 
+#include "analysis/csv.hpp"
 #include "gui/widgets/plot_controls.hpp"
 
 #include <algorithm>
@@ -512,32 +513,12 @@ std::string exportDir( const PHOENIX::SystemParameters& sys, ExportKind kind ) {
     return sys.filehandler.exportDir( kind );
 }
 
-namespace {
-
-/**
- * @brief Replaces every byte outside [A-Za-z0-9+._-] with '_' for use in a filename.
- * stripImGuiId() runs first so a "##id" suffix can never leak into the name.
- * @param[in] s [const std::string&] Window or matrix name, possibly carrying a `##id` suffix.
- * @return [std::string] `s` without its ImGui id and with unsafe bytes replaced.
- */
-std::string sanitiseFileComponent( const std::string& s ) {
-    std::string out = stripImGuiId( s );
-    for ( char& c : out ) {
-        const bool ok = ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) ||
-                        ( c >= '0' && c <= '9' ) || c == '+' || c == '.' || c == '_' || c == '-';
-        if ( !ok ) c = '_';
-    }
-    return out;
-}
-
-}
-
 std::string exportFileName( const std::string& window, const std::string& matrix,
                             double t, const char* kind, const char* ext ) {
-    std::string fname = sanitiseFileComponent( window );
+    std::string fname = Analysis::sanitiseFileComponent( window );
     if ( !matrix.empty() ) {
         fname += "_";
-        fname += sanitiseFileComponent( matrix );
+        fname += Analysis::sanitiseFileComponent( matrix );
     }
     char tbuf[32];
     std::snprintf( tbuf, sizeof( tbuf ), "%.1f", t );
@@ -550,15 +531,6 @@ std::string exportFileName( const std::string& window, const std::string& matrix
     return fname;
 }
 
-std::string uniqueExportPath( const std::string& dir, const std::string& fname ) {
-    const std::string stem = fname.substr( 0, fname.rfind( '.' ) );
-    const std::string ext  = fname.substr( fname.rfind( '.' ) );
-    std::string candidate  = dir + "/" + fname;
-    for ( int i = 2; std::filesystem::exists( candidate ); ++i )
-        candidate = dir + "/" + stem + "_" + std::to_string( i ) + ext;
-    return candidate;
-}
-
 void exportStatusLine( std::string& msg, float& age ) {
     if ( msg.empty() ) return;
     age += ImGui::GetIO().DeltaTime;
@@ -567,48 +539,6 @@ void exportStatusLine( std::string& msg, float& age ) {
         return;
     }
     ImGui::TextDisabled( "%s", msg.c_str() );
-}
-
-namespace {
-
-/**
- * @brief RFC-4180 field escaping: quotes only when the field holds a separator, quote or newline.
- * @param[in] s [const std::string&] Field text to emit.
- * @return [std::string] `s` unchanged, or quoted with embedded quotes doubled when it contains a comma, quote or newline.
- */
-std::string csvField( const std::string& s ) {
-    const bool quote = s.find_first_of( ",\"\n\r" ) != std::string::npos;
-    if ( !quote ) return s;
-    std::string out;
-    out.reserve( s.size() + 2 );
-    out += '"';
-    for ( char c : s ) {
-        if ( c == '"' ) out += '"';
-        out += c;
-    }
-    out += '"';
-    return out;
-}
-
-}
-
-bool writeCsvFile( const std::string& path,
-                   const std::vector<std::string>& header,
-                   const std::vector<std::vector<std::string>>& rows ) {
-    std::ofstream f( path, std::ios::out );
-    if ( !f.is_open() ) return false;
-
-    auto writeRow = [&]( const std::vector<std::string>& cells ) {
-        for ( size_t k = 0; k < cells.size(); ++k ) {
-            if ( k ) f << ',';
-            f << csvField( cells[k] );
-        }
-        f << '\n';
-    };
-    if ( !header.empty() ) writeRow( header );
-    for ( const auto& row : rows ) writeRow( row );
-
-    return f.good();
 }
 
 }

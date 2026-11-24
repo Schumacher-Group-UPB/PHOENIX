@@ -8,12 +8,11 @@
 #include "gui/windows/detail/setup_form.hpp"
 
 #include <algorithm>
-#include <cstdlib>
-#include <sstream>
 #include <string>
 #include <vector>
 #include "imgui.h"
 
+#include "dsl/stencil_emitter.hpp"
 #include "solver/solver_factory.hpp"
 
 #include "gui/core/gui_context.hpp"
@@ -28,87 +27,6 @@ namespace PHOENIX::Gui::setup_form {
 namespace {
 
 /**
- * @brief Batch keyword state of a staged `--solver` value.
- */
-enum class StagedBatch { Auto, Off, Fixed };
-
-/**
- * @brief `--solver` staged value split into the parts the Setup window edits.
- */
-struct StagedSolver {
-    std::string scheme; ///< Scheme name; the first token of the staged value.
-    std::string mode = "sequential"; ///< Execution mode: sequential, fused or auto.
-    bool        adaptive = false; ///< True when the adaptive keyword is present.
-    double      tolerance = 0.0; ///< 0 = keyword absent (engine default)
-    double      dt_min = 0.0, dt_max = 0.0; ///< 0 = keyword absent
-    int         blocksize = 0; ///< 0 = auto (fit probe / tuner)
-    int         sub_c = 0, sub_r = 0;   ///< 0 0 = auto
-    int         tile_c = 0, tile_r = 0; ///< 0 0 = auto
-    StagedBatch batch       = StagedBatch::Auto; ///< Auto omits the keyword (engine default)
-    int         batch_steps = 16;                ///< steps per plan when Fixed
-};
-
-/**
- * @brief Parses a staged `--solver` token string into its parts.
- * @param[in] value [const std::string&] Staged `--solver` token string.
- * @return [StagedSolver] The parsed parts; unknown tokens are ignored.
- */
-StagedSolver parseStagedSolver( const std::string& value ) {
-    StagedSolver s;
-    std::vector<std::string> tok;
-    {
-        std::istringstream iss( value );
-        std::string w;
-        while ( iss >> w ) tok.push_back( w );
-    }
-    std::size_t i = 0;
-    if ( i < tok.size() ) s.scheme = tok[i++];
-    for ( ; i < tok.size(); ++i ) {
-        const std::string& t = tok[i];
-        if ( t == "adaptive" ) s.adaptive = true;
-        else if ( t == "tol" && i + 1 < tok.size() ) s.tolerance = std::atof( tok[++i].c_str() );
-        else if ( t == "min" && i + 1 < tok.size() ) s.dt_min = std::atof( tok[++i].c_str() );
-        else if ( t == "max" && i + 1 < tok.size() ) s.dt_max = std::atof( tok[++i].c_str() );
-        else if ( t == "sequential" || t == "seq" ) s.mode = "sequential";
-        else if ( t == "fused" ) s.mode = "fused";
-        else if ( t == "auto" ) s.mode = "auto";
-        else if ( t == "blocksize" && i + 1 < tok.size() ) s.blocksize = std::atoi( tok[++i].c_str() );
-        else if ( t == "subgrid" && i + 2 < tok.size() ) { s.sub_c = std::atoi( tok[++i].c_str() ); s.sub_r = std::atoi( tok[++i].c_str() ); }
-        else if ( t == "tile" && i + 2 < tok.size() ) { s.tile_c = std::atoi( tok[++i].c_str() ); s.tile_r = std::atoi( tok[++i].c_str() ); }
-        else if ( t == "nobatch" ) s.batch = StagedBatch::Off;
-        else if ( t == "batch" && i + 1 < tok.size() ) {
-            const std::string arg = tok[++i];
-            if ( arg == "auto" )                 s.batch = StagedBatch::Auto;
-            else if ( arg == "nobatch" || arg == "off" ) s.batch = StagedBatch::Off;
-            else { s.batch = StagedBatch::Fixed; s.batch_steps = std::atoi( arg.c_str() ); }
-        }
-    }
-    return s;
-}
-
-/**
- * @brief Rebuilds the `--solver` token string from its parts.
- * @param[in] s [const StagedSolver&] Parts to serialise.
- * @return [std::string] The staged value; an empty scheme falls back to RK4.
- */
-std::string buildStagedSolver( const StagedSolver& s ) {
-    std::string v = s.scheme.empty() ? "RK4" : s.scheme;
-    if ( s.mode != "sequential" ) v += " " + s.mode;
-    if ( s.adaptive ) {
-        v += " adaptive";
-        if ( s.tolerance > 0.0 ) v += " tol " + std::to_string( s.tolerance );
-        if ( s.dt_min > 0.0 ) v += " min " + std::to_string( s.dt_min );
-        if ( s.dt_max > 0.0 ) v += " max " + std::to_string( s.dt_max );
-    }
-    if ( s.blocksize > 0 ) v += " blocksize " + std::to_string( s.blocksize );
-    if ( s.sub_c > 0 && s.sub_r > 0 ) v += " subgrid " + std::to_string( s.sub_c ) + " " + std::to_string( s.sub_r );
-    if ( s.tile_c > 0 && s.tile_r > 0 ) v += " tile " + std::to_string( s.tile_c ) + " " + std::to_string( s.tile_r );
-    if ( s.batch == StagedBatch::Off ) v += " batch nobatch";
-    else if ( s.batch == StagedBatch::Fixed && s.batch_steps > 0 ) v += " batch " + std::to_string( s.batch_steps );
-    return v;
-}
-
-/**
  * @brief True when the solver factory reports the scheme as adaptive.
  * @param[in] scheme [const std::string&] Scheme name as registered in SolverFactory.
  * @return [bool] true when the scheme exists and is adaptive.
@@ -121,24 +39,23 @@ bool solverIsAdaptive( const std::string& scheme ) {
 
 /**
  * @brief Draws the scheme combo.
- * @param[in,out] s [StagedSolver&] Staged solver parts; edited in place.
+ * @param[in,out] s [SystemParameters&] Parsed solver clause; edited in place.
  * @return [bool] true when the scheme changed.
  */
-bool stagedSchemeRow( StagedSolver& s ) {
+bool stagedSchemeRow( SystemParameters& s ) {
     bool changed = false;
     std::vector<std::string> schemes;
     for ( const auto& e : SolverFactory::available_solvers() ) schemes.push_back( e.first );
-    if ( s.scheme.empty() && !schemes.empty() ) s.scheme = schemes.front();
     int sel = 0;
     for ( int i = 0; i < (int)schemes.size(); ++i )
-        if ( schemes[i] == s.scheme ) { sel = i; break; }
+        if ( schemes[i] == s.iterator ) { sel = i; break; }
     std::vector<const char*> items;
     for ( auto& x : schemes ) items.push_back( x.c_str() );
     formLabel( "Scheme" );
     ImGui::SetNextItemWidth( -1.f );
     if ( ImGui::Combo( "##setup_solver_scheme", &sel, items.data(), (int)items.size() ) && !schemes.empty() ) {
-        s.scheme = schemes[(std::size_t)sel];
-        changed  = true;
+        s.iterator = schemes[(std::size_t)sel];
+        changed    = true;
     }
     attachTooltip( "Time-stepping scheme. Adaptive schemes additionally offer the 'adaptive' keyword." );
     return changed;
@@ -146,86 +63,117 @@ bool stagedSchemeRow( StagedSolver& s ) {
 
 /**
  * @brief Draws the execution-mode selector; leaving the fused modes clears the tile.
- * @param[in,out] s [StagedSolver&] Staged solver parts; edited in place.
+ * Shows the reason underneath when the solver factory would run the requested fused mode sequentially.
+ * @param[in,out] s [SystemParameters&] Parsed solver clause; edited in place.
  * @return [bool] true when the mode changed.
  */
-bool stagedModeRow( StagedSolver& s ) {
-    bool changed = false;
-    static const char* kModes[] = { "sequential", "fused", "auto" };
-    int mode = s.mode == "fused" ? 1 : ( s.mode == "auto" ? 2 : 0 );
+bool stagedModeRow( SystemParameters& s ) {
+    static const ExecutionMode kModes[] = { ExecutionMode::Sequential, ExecutionMode::Fused, ExecutionMode::Auto };
+    int mode = 1;
+    for ( int i = 0; i < 3; ++i )
+        if ( kModes[i] == s.execution_mode ) mode = i;
     formLabel( "Execution" );
     const SegmentItem items[] = {
-        { kModes[0], Theme::accent(), "Global-intermediate path: each RK stage writes a global intermediate." },
-        { kModes[1], Theme::accent(), "Fused: dependent RK stages run in one tiled kernel per subgrid." },
-        { kModes[2], Theme::accent(), "Auto: with --autotune, measure fused vs sequential and pick the faster." },
+        { "sequential", Theme::accent(), "Global-intermediate path: each RK stage writes a global intermediate." },
+        { "fused", Theme::accent(), "Fused: dependent RK stages run in one tiled kernel per subgrid." },
+        { "auto", Theme::accent(), "Auto: with --autotune, measure fused vs sequential and pick the faster." },
     };
-    if ( segmentedSingle( "##setup_solver_mode", items, 3, mode ) ) {
-        s.mode = kModes[mode];
-        if ( s.mode == "sequential" ) { s.tile_c = 0; s.tile_r = 0; }
-        changed = true;
+    const bool changed = segmentedSingle( "##setup_solver_mode", items, 3, mode );
+    if ( changed ) {
+        s.execution_mode          = kModes[mode];
+        s.execution_mode_explicit = true;
+        if ( s.execution_mode == ExecutionMode::Sequential ) s.fused_tile_explicit = false;
     }
     formRowEnd();
+    if ( s.execution_mode != ExecutionMode::Sequential ) {
+        if ( const char* reason = SolverFactory::sequentialFallbackReason( s ) ) {
+            formLabel( "" );
+            ImGui::TextDisabled( "Runs sequential: %s", reason );
+            formRowEnd();
+        }
+    }
     return changed;
 }
 
 /**
  * @brief Draws the adaptive switch and its tolerance and step-bound rows.
- * A scheme that is not adaptive forces the flag off.
- * @param[in,out] s [StagedSolver&] Staged solver parts; edited in place.
+ * A scheme that is not adaptive forces the flag off. A maximum step of 0 leaves the
+ * scheme's stability bound in charge.
+ * @param[in,out] s [SystemParameters&] Parsed solver clause; edited in place.
  * @return [bool] true when any value changed.
  */
-bool stagedAdaptiveRows( StagedSolver& s ) {
+bool stagedAdaptiveRows( SystemParameters& s ) {
     bool changed = false;
-    if ( solverIsAdaptive( s.scheme ) ) {
+    if ( solverIsAdaptive( s.iterator ) ) {
         formLabel( "Adaptive \xCE\x94t" );
-        if ( switchControl( "##setup_solver_adaptive", s.adaptive ) ) changed = true;
+        if ( switchControl( "##setup_solver_adaptive", s.use_adaptive_timestep ) ) changed = true;
         attachTooltip( "Use the embedded error estimate's variable timestep." );
-        if ( s.adaptive ) {
+        if ( s.use_adaptive_timestep ) {
+            double tol = (double)s.tolerance;
             formLabel( "Tolerance" );
             ImGui::SetNextItemWidth( 120.f );
-            if ( dragOrEditDouble( "##setup_solver_tol", &s.tolerance, 1e-5f, 1e-12, 1.0, "%.1e" ) ) changed = true;
-            attachTooltip( "Adaptive error tolerance (--solver ... adaptive tol). 0 = engine default 1e-4." );
+            if ( dragOrEditDouble( "##setup_solver_tol", &tol, 1e-5f, 1e-12, 1.0, "%.1e" ) ) {
+                s.tolerance = (Type::real)tol;
+                changed     = true;
+            }
+            attachTooltip( "Adaptive error tolerance (--solver ... adaptive tol)." );
             formRowEnd();
+
+            double dt_min = (double)s.dt_min;
             formLabel( "Min \xCE\x94t [ps]" );
             ImGui::SetNextItemWidth( 120.f );
-            if ( dragOrEditDouble( "##setup_solver_dtmin", &s.dt_min, 1e-4f, 0.0, 1e6 ) ) changed = true;
-            attachTooltip( "Adaptive timestep floor (--solver ... adaptive min). 0 = engine default." );
+            if ( dragOrEditDouble( "##setup_solver_dtmin", &dt_min, 1e-4f, 0.0, 1e6 ) ) {
+                s.dt_min = (Type::real)dt_min;
+                changed  = true;
+            }
+            attachTooltip( "Adaptive timestep floor (--solver ... adaptive min)." );
             formRowEnd();
+
+            double dt_max = s.dt_max_explicit ? (double)s.dt_max : 0.0;
             formLabel( "Max \xCE\x94t [ps]" );
             ImGui::SetNextItemWidth( 120.f );
-            if ( dragOrEditDouble( "##setup_solver_dtmax", &s.dt_max, 1e-2f, 0.0, 1e9 ) ) changed = true;
-            attachTooltip( "Adaptive timestep ceiling (--solver ... adaptive max). 0 = engine default." );
+            if ( dragOrEditDouble( "##setup_solver_dtmax", &dt_max, 1e-2f, 0.0, 1e9 ) ) {
+                s.dt_max_explicit = dt_max > 0.0;
+                if ( s.dt_max_explicit ) s.dt_max = (Type::real)dt_max;
+                changed = true;
+            }
+            attachTooltip( "Adaptive timestep ceiling (--solver ... adaptive max). 0 = the scheme's stability bound." );
             formRowEnd();
         }
-    } else if ( s.adaptive ) {
-        s.adaptive = false;
-        changed    = true;
+    } else if ( s.use_adaptive_timestep ) {
+        s.use_adaptive_timestep = false;
+        changed                 = true;
     }
     return changed;
 }
 
 /**
  * @brief Draws the threads-per-block row.
- * @param[in,out] s [StagedSolver&] Staged solver parts; edited in place.
+ * @param[in,out] s [SystemParameters&] Parsed solver clause; edited in place.
  * @param[in] auto_block [int] Block size the manual field is seeded with.
  * @return [bool] true when the value changed.
  */
-bool stagedBlockRow( StagedSolver& s, int auto_block ) {
+bool stagedBlockRow( SystemParameters& s, int auto_block ) {
     bool changed = false;
     formLabel( "Threads per block" );
     const SegmentItem am_items[] = {
         { "auto", Theme::accent(), "Auto: pick the block size from a shared-memory fit probe (or --autotune)." },
         { "manual", Theme::accent(), "Manual: use the block size typed in the field." },
     };
-    int am = s.blocksize > 0 ? 1 : 0;
+    int am = s.block_size_explicit ? 1 : 0;
     if ( segmentedSingle( "##setup_solver_bs_am", am_items, 2, am ) ) {
-        s.blocksize = ( am == 1 ) ? auto_block : 0;
-        changed     = true;
+        s.block_size_explicit = ( am == 1 );
+        if ( am == 1 ) s.block_size = (Type::uint32)auto_block;
+        changed = true;
     }
     if ( am == 1 ) {
+        int bs = (int)s.block_size;
         ImGui::SameLine();
         ImGui::SetNextItemWidth( 120.f );
-        if ( dragOrEditInt( "##setup_solver_bs", &s.blocksize, 1.f, 1, 4096 ) ) changed = true;
+        if ( dragOrEditInt( "##setup_solver_bs", &bs, 1.f, 1, 4096 ) ) {
+            s.block_size = (Type::uint32)bs;
+            changed      = true;
+        }
         attachTooltip( "Threads per kernel block." );
     } else {
         formRowEnd();
@@ -234,33 +182,43 @@ bool stagedBlockRow( StagedSolver& s, int auto_block ) {
 }
 
 /**
- * @brief Draws the subgrid row.
- * @param[in,out] s [StagedSolver&] Staged solver parts; edited in place.
- * @param[in] auto_sub_c [int] Subgrid columns the manual fields are seeded with.
- * @param[in] auto_sub_r [int] Subgrid rows the manual fields are seeded with.
+ * @brief Draws a two-integer launch-shape row (subgrid or fused tile).
+ * @param[in] label [const char*] Row label.
+ * @param[in] id [const std::string&] ImGui id prefix of the widgets.
+ * @param[in] auto_tip [const char*] Tooltip of the "auto" segment.
+ * @param[in] manual_tip [const char*] Tooltip of the "manual" segment.
+ * @param[in] field_tip [const char*] Tooltip of the value fields.
+ * @param[in,out] manual [bool&] Whether the pair is set explicitly.
+ * @param[in,out] c [Type::uint32&] Columns.
+ * @param[in,out] r [Type::uint32&] Rows.
+ * @param[in] auto_c [int] Columns the manual fields are seeded with.
+ * @param[in] auto_r [int] Rows the manual fields are seeded with.
  * @return [bool] true when the value changed.
  */
-bool stagedSubgridRow( StagedSolver& s, int auto_sub_c, int auto_sub_r ) {
+bool stagedPairRow( const char* label, const std::string& id, const char* auto_tip, const char* manual_tip,
+                    const char* field_tip, bool& manual, Type::uint32& c, Type::uint32& r, int auto_c,
+                    int auto_r ) {
     bool changed = false;
-    formLabel( "Subgrids" );
+    formLabel( label );
     const SegmentItem am_items[] = {
-        { "auto", Theme::accent(), "Auto: 1x1 for fused/auto, otherwise the grid's own divisor." },
-        { "manual", Theme::accent(), "Manual: split the main grid into C x R subgrids (both must divide the grid)." },
+        { "auto", Theme::accent(), auto_tip },
+        { "manual", Theme::accent(), manual_tip },
     };
-    int am = ( s.sub_c > 0 && s.sub_r > 0 ) ? 1 : 0;
-    if ( segmentedSingle( "##setup_solver_sg_am", am_items, 2, am ) ) {
-        if ( am == 1 ) { s.sub_c = auto_sub_c; s.sub_r = auto_sub_r; }
-        else           { s.sub_c = 0; s.sub_r = 0; }
+    int am = manual ? 1 : 0;
+    if ( segmentedSingle( ( id + "_am" ).c_str(), am_items, 2, am ) ) {
+        manual = ( am == 1 );
+        if ( manual ) { c = (Type::uint32)auto_c; r = (Type::uint32)auto_r; }
         changed = true;
     }
     if ( am == 1 ) {
+        int ci = (int)c, ri = (int)r;
         ImGui::SameLine();
         ImGui::SetNextItemWidth( 90.f );
-        if ( dragOrEditInt( "##setup_solver_sgc", &s.sub_c, 1.f, 1, 1024 ) ) changed = true;
+        if ( dragOrEditInt( ( id + "_c" ).c_str(), &ci, 1.f, 1, 1024 ) ) { c = (Type::uint32)ci; changed = true; }
         ImGui::SameLine();
         ImGui::SetNextItemWidth( 90.f );
-        if ( dragOrEditInt( "##setup_solver_sgr", &s.sub_r, 1.f, 1, 1024 ) ) changed = true;
-        attachTooltip( "Subgrid columns C and rows R." );
+        if ( dragOrEditInt( ( id + "_r" ).c_str(), &ri, 1.f, 1, 1024 ) ) { r = (Type::uint32)ri; changed = true; }
+        attachTooltip( "%s", field_tip );
     } else {
         formRowEnd();
     }
@@ -268,48 +226,11 @@ bool stagedSubgridRow( StagedSolver& s, int auto_sub_c, int auto_sub_r ) {
 }
 
 /**
- * @brief Draws the fused-tile row; shown only in the fused and auto modes.
- * @param[in,out] s [StagedSolver&] Staged solver parts; edited in place.
- * @param[in] auto_tile_c [int] Tile columns the manual fields are seeded with.
- * @param[in] auto_tile_r [int] Tile rows the manual fields are seeded with.
- * @return [bool] true when the value changed.
- */
-bool stagedTileRow( StagedSolver& s, int auto_tile_c, int auto_tile_r ) {
-    bool changed = false;
-    const bool fused_mode = ( s.mode == "fused" || s.mode == "auto" );
-    if ( fused_mode ) {
-        formLabel( "Fused tile" );
-        const SegmentItem am_items[] = {
-            { "auto", Theme::accent(), "Auto: fit probe / --autotune picks the interior tile." },
-            { "manual", Theme::accent(), "Manual: interior tile (cells) of the fused kernel." },
-        };
-        int am = ( s.tile_c > 0 && s.tile_r > 0 ) ? 1 : 0;
-        if ( segmentedSingle( "##setup_solver_tile_am", am_items, 2, am ) ) {
-            if ( am == 1 ) { s.tile_c = auto_tile_c; s.tile_r = auto_tile_r; }
-            else           { s.tile_c = 0; s.tile_r = 0; }
-            changed = true;
-        }
-        if ( am == 1 ) {
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth( 90.f );
-            if ( dragOrEditInt( "##setup_solver_tc", &s.tile_c, 1.f, 1, 1024 ) ) changed = true;
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth( 90.f );
-            if ( dragOrEditInt( "##setup_solver_tr", &s.tile_r, 1.f, 1, 1024 ) ) changed = true;
-            attachTooltip( "Fused tile columns and rows (cells)." );
-        } else {
-            formRowEnd();
-        }
-    }
-    return changed;
-}
-
-/**
  * @brief Draws the batch selector and, for a fixed batch, its step count.
- * @param[in,out] s [StagedSolver&] Staged solver parts; edited in place.
+ * @param[in,out] s [SystemParameters&] Parsed solver clause; edited in place.
  * @return [bool] true when the value changed.
  */
-bool stagedBatchRow( StagedSolver& s ) {
+bool stagedBatchRow( SystemParameters& s ) {
     bool changed = false;
     static const SegmentItem batch_items[] = {
         { "auto", Theme::accent(),
@@ -317,17 +238,22 @@ bool stagedBatchRow( StagedSolver& s ) {
         { "nobatch", Theme::accent(), "No batching: one kernel submission per step." },
         { "fixed", Theme::accent(), "Fixed: fold this many steps into one recorded plan (one submission)." },
     };
-    int sel = s.batch == StagedBatch::Auto ? 0 : ( s.batch == StagedBatch::Off ? 1 : 2 );
+    int sel = !s.batch_explicit ? 0 : ( s.batch_mode == BatchMode::Off ? 1 : ( s.batch_mode == BatchMode::Fixed ? 2 : 0 ) );
     formLabel( "Batch" );
     if ( segmentedSingle( "##setup_solver_batch", batch_items, 3, sel ) ) {
-        s.batch = sel == 0 ? StagedBatch::Auto : ( sel == 1 ? StagedBatch::Off : StagedBatch::Fixed );
-        if ( s.batch == StagedBatch::Fixed && s.batch_steps <= 0 ) s.batch_steps = 16;
+        s.batch_explicit = ( sel != 0 );
+        s.batch_mode     = sel == 0 ? BatchMode::Auto : ( sel == 1 ? BatchMode::Off : BatchMode::Fixed );
+        if ( s.batch_mode == BatchMode::Fixed && s.batch_steps == 0 ) s.batch_steps = 16;
         changed = true;
     }
-    if ( s.batch == StagedBatch::Fixed ) {
+    if ( s.batch_explicit && s.batch_mode == BatchMode::Fixed ) {
+        int steps = (int)s.batch_steps;
         ImGui::SameLine();
         ImGui::SetNextItemWidth( 120.f );
-        if ( dragOrEditInt( "##setup_solver_batch_n", &s.batch_steps, 1.f, 1, 1000000 ) ) changed = true;
+        if ( dragOrEditInt( "##setup_solver_batch_n", &steps, 1.f, 1, 1000000 ) ) {
+            s.batch_steps = (Type::uint32)steps;
+            changed       = true;
+        }
         attachTooltip( "Fixed steps folded into one recorded plan." );
     } else {
         formRowEnd();
@@ -335,12 +261,41 @@ bool stagedBatchRow( StagedSolver& s ) {
     return changed;
 }
 
+/**
+ * @brief Draws the Hamiltonian stencil selector.
+ * The choices are the DSL's stencil names, so a stencil added there appears here.
+ * @param[in,out] s [SystemParameters&] Parsed solver clause; edited in place.
+ * @return [bool] true when the stencil changed.
+ */
+bool stagedStencilRow( SystemParameters& s ) {
+    const auto& names = DSL::hamiltonianStencilNames();
+    std::vector<SegmentItem> items;
+    items.push_back( { "default", Theme::accent(), "Leave the stencil to the system (five-cell unless its body names one)." } );
+    for ( const auto& n : names )
+        items.push_back( { n.c_str(), Theme::accent(),
+                           "Built-in 2D Laplacian for hamilton_2d / derivative_stencil_2d (--solver ... hamilton)." } );
+    int sel = 0;
+    if ( s.hamilton_stencil_explicit )
+        for ( std::size_t i = 0; i < names.size(); ++i )
+            if ( names[i] == s.hamilton_stencil ) sel = (int)i + 1;
+    formLabel( "Stencil" );
+    const bool changed = segmentedSingle( "##setup_solver_stencil", items.data(), (int)items.size(), sel );
+    if ( changed ) {
+        s.hamilton_stencil_explicit = ( sel != 0 );
+        if ( sel != 0 ) s.hamilton_stencil = names[(std::size_t)sel - 1];
+    }
+    formRowEnd();
+    return changed;
+}
+
 }
 
 void stagedSolverSection( GuiContext& ctx ) {
-    std::string& value = ctx.setup.staged["--solver"];
-    StagedSolver s     = parseStagedSolver( value );
-    bool changed       = false;
+    static ClauseDraft draft;
+
+    std::string&      value   = ctx.setup.staged["--solver"];
+    SystemParameters& s       = stagedClauseDraft( draft, "--solver", value, &SystemParameters::parseSolverClause );
+    bool              changed = false;
 
     auto& sys = ctx.system();
 
@@ -349,8 +304,8 @@ void stagedSolverSection( GuiContext& ctx ) {
     int       auto_sub_r = (int)sys.p.subgrids_rows;
     if ( auto_sub_c <= 0 ) auto_sub_c = 1;
     if ( auto_sub_r <= 0 ) auto_sub_r = 1;
-    const int base_c      = s.sub_c > 0 ? s.sub_c : auto_sub_c;
-    const int base_r      = s.sub_r > 0 ? s.sub_r : auto_sub_r;
+    const int base_c      = s.subgrids_explicit ? (int)s.p.subgrids_columns : auto_sub_c;
+    const int base_r      = s.subgrids_explicit ? (int)s.p.subgrids_rows : auto_sub_r;
     int       auto_tile_c = std::min( 64, std::max( 1, base_c ) );
     int       auto_tile_r = std::min( 64, std::max( 1, base_r ) );
     if ( sys.fused_tile_c > 0 && sys.fused_tile_r > 0 ) {
@@ -362,11 +317,26 @@ void stagedSolverSection( GuiContext& ctx ) {
     if ( stagedModeRow( s ) ) changed = true;
     if ( stagedAdaptiveRows( s ) ) changed = true;
     if ( stagedBlockRow( s, auto_block ) ) changed = true;
-    if ( stagedSubgridRow( s, auto_sub_c, auto_sub_r ) ) changed = true;
-    if ( stagedTileRow( s, auto_tile_c, auto_tile_r ) ) changed = true;
+    if ( stagedPairRow( "Subgrids", "##setup_solver_sg",
+                        "Auto: 1x1 for fused/auto, otherwise the grid's own divisor.",
+                        "Manual: split the main grid into C x R subgrids (both must divide the grid).",
+                        "Subgrid columns C and rows R.", s.subgrids_explicit, s.p.subgrids_columns,
+                        s.p.subgrids_rows, auto_sub_c, auto_sub_r ) )
+        changed = true;
+    if ( s.execution_mode != ExecutionMode::Sequential &&
+         stagedPairRow( "Fused tile", "##setup_solver_tile",
+                        "Auto: fit probe / --autotune picks the interior tile.",
+                        "Manual: interior tile (cells) of the fused kernel.",
+                        "Fused tile columns and rows (cells).", s.fused_tile_explicit, s.fused_tile_c,
+                        s.fused_tile_r, auto_tile_c, auto_tile_r ) )
+        changed = true;
     if ( stagedBatchRow( s ) ) changed = true;
+    if ( stagedStencilRow( s ) ) changed = true;
 
-    if ( changed ) value = buildStagedSolver( s );
+    if ( changed ) {
+        value      = s.toSolverClause();
+        draft.text = value;
+    }
 }
 
 }

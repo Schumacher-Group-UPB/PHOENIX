@@ -42,6 +42,17 @@ void GuiApp::init() {
     exporter_.ensureCreated();
     surface_.makeCurrent();
 
+    cli_shot_ = session_->system().screenshot;
+    if ( cli_shot_.hidden )
+        PanelExporter::hideWindow( surface_.rw.window );
+    if ( cli_shot_.enabled && session_->hasSolver() ) {
+        auto& st = session_->threadState();
+        if ( cli_shot_.trigger == ScreenshotDirective::Trigger::Time )
+            st.hold_at_t.store( cli_shot_.after_t );
+        else if ( cli_shot_.trigger == ScreenshotDirective::Trigger::Steps )
+            st.hold_at_iteration.store( (size_t)cli_shot_.after_steps );
+    }
+
     if ( project_directive_.verb == ProjectDirective::Verb::Export ) {
         setup_.export_project = true;
         setup_.export_path    = project_directive_.export_path;
@@ -71,7 +82,10 @@ bool GuiApp::update() {
 
     while ( solver_ctl_.paused() && surface_.rw.window.isOpen() ) {
         if ( !doFrame() ) break;
-        sf::sleep( sf::milliseconds( 16 ) );
+        if ( idle_frames_ >= kIdleFrames && !cli_shot_.enabled )
+            pending_event_ = surface_.rw.window.waitEvent( sf::milliseconds( 100 ) );
+        else
+            sf::sleep( sf::milliseconds( 16 ) );
     }
 
     if ( surface_.rw.window.isOpen() ) {
@@ -94,15 +108,25 @@ void GuiApp::applyLayout( const std::string& path ) {
 }
 
 bool GuiApp::doFrame() {
-    while ( const auto event = surface_.rw.window.pollEvent() ) {
-        ImGui::SFML::ProcessEvent( surface_.rw.window, *event );
-        if ( event->getIf<sf::Event::Closed>() )
+    const auto handleEvent = [&]( const sf::Event& event ) {
+        ImGui::SFML::ProcessEvent( surface_.rw.window, event );
+        if ( event.getIf<sf::Event::Closed>() )
             surface_.rw.window.close();
-        if ( const auto* kp = event->getIf<sf::Event::KeyPressed>() ) {
+        if ( const auto* kp = event.getIf<sf::Event::KeyPressed>() ) {
             if ( !ImGui::GetIO().WantTextInput )
                 handleShortcut( kp->code, ctx_ );
         }
+    };
+    bool had_event = pending_event_.has_value();
+    if ( pending_event_ ) {
+        handleEvent( *pending_event_ );
+        pending_event_.reset();
     }
+    while ( const auto event = surface_.rw.window.pollEvent() ) {
+        had_event = true;
+        handleEvent( *event );
+    }
+    idle_frames_ = had_event ? 0 : idle_frames_ + 1;
     if ( !surface_.rw.window.isOpen() ) return false;
 
     if ( ctx_.pending_load_layout ) {
@@ -145,6 +169,8 @@ bool GuiApp::doFrame() {
 
     panels_.removeClosed();
     env_editors_.removeClosed();
+    panels_.disambiguateTitles();
+    env_editors_.refreshTitles( ctx_ );
 
     dock_.renderDockspaceHost( panels_.panels.empty() ? "" : panels_.panels[0].title.c_str() );
 
@@ -185,6 +211,16 @@ bool GuiApp::doFrame() {
 
     ImGui::SFML::Render( surface_.rw.window );
 
+    if ( grab_workspace_ || !ctx_.pending_window_pngs.empty() ) {
+        const sf::Image frame = grabWindowImage( surface_.rw.window );
+        if ( grab_workspace_ ) workspace_image_ = frame;
+        grab_workspace_ = false;
+        for ( const auto& path : ctx_.pending_window_pngs )
+            if ( !frame.saveToFile( path ) )
+                notifications_.push( NotificationLevel::Warning, "Screenshot", "Could not write " + path );
+        ctx_.pending_window_pngs.clear();
+    }
+
     if ( ctx_.pending_save_layout ) {
         (void)saveLayout( *ctx_.pending_save_layout, ctx_ );
         ctx_.pending_save_layout.reset();
@@ -200,10 +236,19 @@ bool GuiApp::doFrame() {
     popouts_.pumpAll( ctx_, table );
     popouts_.processRequests();
 
+    armCliScreenshot();
     runPendingScreenshot();
+    if ( quit_requested_ ) {
+        surface_.rw.window.close();
+        return false;
+    }
 
-    if ( session_->hasSolver() && session_->threadFinished() )
+    if ( session_->hasSolver() && session_->threadFinished() ) {
+        session_->join();
+        if ( session_->diverged() )
+            notifications_.push( NotificationLevel::Error, "Run diverged", session_->error() );
         ctx_.pending_stop = true;
+    }
     if ( ctx_.pending_stop ) {
         ctx_.pending_stop = false;
         if ( session_->hasSolver() )

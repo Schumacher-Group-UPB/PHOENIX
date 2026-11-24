@@ -14,6 +14,8 @@
 #include <atomic>
 #include <chrono>
 #include <memory>
+#include <optional>
+#include "analysis/observable_expr.hpp"
 #include "core/types.hpp"
 #include "solver/device_matrix.hpp"
 #include "system/system_parameters.hpp"
@@ -692,6 +694,47 @@ class Solver : public PHOENIX::Bench::Sink {
     bool iterate( bool force_fixed_time_step = false);
 
     /**
+     * @brief Where a run's state stopped being finite.
+     */
+    struct Divergence {
+        bool         diverged = false;     ///< True once a check found a non-finite state component.
+        double       t = 0.0;              ///< Simulation time of the check that found it, in ps.
+        double       last_finite_t = 0.0;  ///< Simulation time of the last check that passed, in ps.
+        Type::uint32 iteration = 0;        ///< Iteration of the check that found it.
+    };
+
+    /**
+     * @brief Guards the run against divergence and keeps dt inside the nonlinear stability bound.
+     * Call it from the solver thread on the `stability` output channel's cadence and once at the end
+     * of the run. It never runs per iteration; with `--output stability never` a run is checked only
+     * by initializeStability() and the final call. It scans the host mirror of every state component
+     * for a non-finite value and, when the system declares `stability_omega`, evaluates the
+     * expression over the same mirrors (block maxima of the magnitudes, reduced to about
+     * kStabilityEvalCells cells) and lets limitTimestep() apply the result. Its cost is the
+     * cadence's business: by default ten calls per run. An
+     * expression that names no matrix is constant and was applied once by initializeStability(). A dt
+     * the user gave is never changed, only warned about.
+     * @return [bool] false when a state component is not finite; divergence() then says when.
+     * @note Reads the mirrors through DeviceMatrix::syncDisplayAggregate(), which reuses a download
+     * the output already made in the same state generation.
+     * @note Does nothing for a run without a state (before initialize()).
+     */
+    bool checkStability();
+
+    /**
+     * @brief The divergence recorded by checkStability().
+     * @return [const Divergence&] The record; `diverged` is false for a healthy run.
+     */
+    const Divergence& divergence() const { return divergence_; }
+
+    /**
+     * @brief The step to suggest after a divergence.
+     * @return [double] The smaller of half the current dt and the stable step for the largest
+     * frequency seen so far (kinetic plus nonlinear), in ps.
+     */
+    double suggestedTimestep() const;
+
+    /**
      * @brief Re-evaluates every active `& regen` matrix before a step.
      * Regeneration is deliberately outside the recorded plan. The field list is resolved, so the
      * declared name is irrelevant. Noise is generated on the whole grid and then scattered into the
@@ -764,6 +807,52 @@ class Solver : public PHOENIX::Bench::Sink {
     Type::real adaptive_power_{ 1.0 }; ///< The adaptive dt-scaling exponent: the scheme's explicit value, else 1/(embedded_order + 1). Unused when fixed.
 
     static constexpr double kStabilitySafety = 0.85; ///< Fraction of the imaginary-axis stability limit used for the default dt and dt_max.
+    static constexpr std::size_t kStabilityEvalCells = 32 * 32; ///< Cell budget of one `stability_omega` evaluation; larger grids are reduced to block maxima.
+
+    std::optional<Type::real> kinetic_omega_; ///< SystemParameters::kineticOmegaMax() as resolved by resolveSchemeTimestep(); empty when the system declares none.
+    Analysis::ObservableExpr stability_expr_; ///< Parsed `stability_omega` expression of the active system; invalid when none is declared.
+    double stability_warned_omega_ = 0.0; ///< Effective omega at the last explicit-dt stability warning, so a repeat needs a clearly larger one.
+    double nonlinear_omega_ = 0.0; ///< Largest nonlinear omega limitTimestep() has been given; the bound only ever tightens.
+    bool stability_constant_ = false; ///< True when `stability_omega` names no matrix, so one evaluation settles it.
+    std::optional<Type::real> dt_before_nonlinear_; ///< The default dt before the nonlinear term first lowered it; reported once by finalize().
+    Divergence divergence_; ///< Result of checkStability().
+    double last_finite_t_ = 0.0; ///< Simulation time of the last passed finiteness check.
+
+    /**
+     * @brief Evaluates the system's `stability_omega` over the current state.
+     * The expression is reduced to its largest magnitude by Analysis::reduceExpression() over the
+     * matrices it names; a matrix that is inactive reads as zero. A grid above kStabilityEvalCells is
+     * first reduced to the block maxima of each matrix's magnitude, so a narrow peak still counts; the
+     * expression is meant to be monotone in those magnitudes.
+     * @param[in] from_initial [bool] true to read the host initial conditions of the state components
+     * (no device access, valid before the first step) instead of downloading the current state; other
+     * matrices then read as zero.
+     * @return [double] Largest nonlinear angular frequency in 1/ps; 0 when none is declared.
+     * @throws std::runtime_error when the declared expression does not parse.
+     */
+    double evaluateNonlinearOmega( bool from_initial );
+
+    /**
+     * @brief Parses the system's `stability_omega` and applies it to the initial state.
+     * Run once at the end of initialize(), when the state and envelopes are in place: the first
+     * evaluation reads the host initial conditions and feeds limitTimestep() before any step is taken,
+     * without touching the device.
+     * @throws std::runtime_error when the declared expression does not parse.
+     */
+    void initializeStability();
+
+    /**
+     * @brief Bounds dt and dt_max by the stability limit for omega_kin + omega_nl.
+     * `dt_max` (unless `--solver ... max` was given) and a default dt (`do_overwrite_dt`) become at most
+     * `0.85 * y_lim / (omega_kin + omega_nl)`; an explicit dt is kept and drawn a warning that names
+     * the stable step. The bound only tightens: a dt already below it stays. The kinetic call
+     * (`announce`) logs the change at info level at once; a nonlinear tightening is silent and
+     * finalize() reports the net change once.
+     * @param[in] omega_nl [double] Nonlinear angular frequency in 1/ps; 0 for the kinetic term alone.
+     * @param[in] announce [bool] true to log a lowered default dt immediately.
+     * @note Does nothing for a scheme without a tableau (SSFM) or when the total frequency is unknown.
+     */
+    void limitTimestep( double omega_nl, bool announce = false );
 
     /**
      * @brief Makes the default dt and the adaptive dt ceiling respect the scheme's stability limit.
@@ -775,7 +864,8 @@ class Solver : public PHOENIX::Bench::Sink {
      * the previous `base_dt` follow, and the change is logged at info level. An explicit dt is kept
      * and only warned about when it exceeds y_lim / omega_max.
      * @note Does nothing for a scheme without a tableau (SSFM). When the system declares no kinetic
-     * prefactor the magic step stays and a debug line says so. Call once, before the first step.
+     * prefactor and no `stability_omega` the magic step stays and a debug line says so. Stores the
+     * kinetic frequency for limitTimestep(). Call once, before the first step.
      */
     void resolveSchemeTimestep();
 

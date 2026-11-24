@@ -45,6 +45,9 @@ class ModeWindow {
     int  source_ = 0; ///< 0=file 1=built 2=snapshot 3=live 4=history
     char ref_path_[512] = ""; ///< Path of the reference matrix file for the file source.
     char tag_[64]       = ""; ///< Label for the next added track; empty selects a generated label.
+    std::string comp_   = "abs"; ///< `comp`: transform applied to the state before projection.
+    int         every_  = 1;     ///< `every`: sample every N cadence hits.
+    std::string out_    = "mode"; ///< `out`: file-name suffix of the track's CSV.
     int  selected_      = 0; ///< Index of the track selected in the list for the results plots.
 
     int snap_idx_ = 0;                            ///< snapshot list index

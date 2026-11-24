@@ -93,6 +93,8 @@ void TopologyWindow::render( GuiContext& ctx ) {
             min_dip_    = (float)s.min_dip;
             local_min_  = s.core_local_min;
             std::snprintf( tag_, sizeof( tag_ ), "%s", s.tag.c_str() );
+            std::snprintf( out_, sizeof( out_ ), "%s", s.out_suffix.c_str() );
+            every_ = s.every;
             comp_ = 0;
             for ( int k = 0; k < IM_ARRAYSIZE( kProcessing ); ++k )
                 if ( s.comp == kProcessing[k] ) { comp_ = k; break; }
@@ -158,6 +160,11 @@ void TopologyWindow::render( GuiContext& ctx ) {
 
     auto body_label = [&]() {
     ImGui::InputText( "Tag##topo", tag_, sizeof( tag_ ) );
+    (void)inlineInt( "Every", "##topo_every", &every_, 1, INT_MAX, 140.f );
+    if ( every_ < 1 ) every_ = 1;
+    attachTooltip( "`every`: sample every N cadence hits." );
+    ImGui::InputText( "Out##topo", out_, sizeof( out_ ) );
+    attachTooltip( "`out`: file-name suffix of this track's CSV." );
     };
 
     auto body_actions = [&]() {
@@ -173,7 +180,8 @@ void TopologyWindow::render( GuiContext& ctx ) {
         spec.min_dip    = min_dip_;
         spec.core_local_min = local_min_;
         spec.comp       = kProcessing[comp_];
-        spec.every      = 1;
+        spec.every      = every_;
+        spec.out_suffix = out_;
         spec.tag        = tag;
         return spec;
     };
@@ -391,39 +399,14 @@ void TopologyWindow::render( GuiContext& ctx ) {
     if ( ghostButton( "Export CSV##topo_exp" ) ) {
         auto&       sys = ctx.system();
         const std::string dir = exportDir( sys, ExportKind::Csv );
-        int written = 0, failed = 0;
-
-        std::vector<std::string> header{ "time_ps", "total_charge", "vortex_count", "winding" };
-        std::vector<std::vector<std::string>> rows;
-        rows.reserve( times.size() );
-        for ( std::size_t i = 0; i < times.size(); ++i ) {
-            rows.push_back( { fmtDouble( times[i], "%g" ),
-                              fmtDouble( i < total_charge.size() ? total_charge[i] : 0.0, "%.10g" ),
-                              fmtDouble( i < vortex_count.size() ? vortex_count[i] : 0.0, "%.10g" ),
-                              fmtDouble( i < winding.size() ? winding[i] : 0.0, "%.10g" ) } );
+        int written = 0;
+        if ( eng ) {
+            auto lock = ctx.solver_ctl.displayLock();
+            written = (int)eng->writeTopologyFiles( selected_, dir );
         }
-        const std::string path = uniqueExportPath( dir,
-            exportFileName( "Topology", label, (double)sys.p.t, "topology", "csv" ) );
-        if ( PHOENIX::Analysis::writeCsvFile( path, header, rows ) ) ++written; else ++failed;
-
-        std::vector<std::string> vheader{ "time_ps", "track", "x", "y", "charge" };
-        std::vector<std::vector<std::string>> vrows;
-        for ( const auto& tr : tracks ) {
-            const std::size_t m = std::min( tr.t.size(), std::min( tr.x.size(), tr.y.size() ) );
-            for ( std::size_t k = 0; k < m; ++k )
-                vrows.push_back( { fmtDouble( tr.t[k], "%g" ), std::to_string( tr.id ),
-                                   fmtDouble( tr.x[k], "%.10g" ), fmtDouble( tr.y[k], "%.10g" ),
-                                   std::to_string( tr.charge ) } );
-        }
-        const std::string vpath = uniqueExportPath( dir,
-            exportFileName( "Topology", label, (double)sys.p.t, "topology_vortices", "csv" ) );
-        if ( PHOENIX::Analysis::writeCsvFile( vpath, vheader, vrows ) ) ++written; else ++failed;
-
         export_status_age_ = 0.f;
-        if ( failed > 0 )
-            export_status_ = "ERROR: could not write " + std::to_string( failed ) + " CSV(s)";
-        else
-            export_status_ = "Saved " + std::to_string( written ) + " CSV(s) to " + dir;
+        export_status_ = written > 0 ? "Saved " + std::to_string( written ) + " CSV(s) to " + dir
+                                     : "No topology data to export";
     }
     exportStatusLine( export_status_, export_status_age_ );
     };

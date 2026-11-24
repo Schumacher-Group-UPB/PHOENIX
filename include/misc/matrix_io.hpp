@@ -342,6 +342,9 @@ inline bool parseMatrix( MatrixFormat fmt, const std::vector<char>& bytes, Matri
 struct MatrixProbe {
     bool        complex = false; ///< True when the payload is complex.
     std::size_t rows = 0, cols = 0; ///< Matrix shape, rows by columns.
+    bool        has_geometry = false; ///< True when a txt header carried LX, LY, DX, DY and TIME.
+    double      Lx = 0, Ly = 0, dx = 0, dy = 0; ///< Physical extent and spacing from a txt header.
+    double      t = 0;                          ///< Simulation time from a txt header.
 };
 
 /**
@@ -352,7 +355,7 @@ struct MatrixProbe {
  * @param[in,out] error [std::string&] Receives a failure description when the call returns false.
  * @return [bool] True on success; false when the header is missing, malformed or has an empty shape.
  * @note A txt matrix always reports complex=false: the flag is not needed to index a frame, and
- * loadFrame reconstructs a complex buffer regardless.
+ * loadFrame reconstructs a complex buffer regardless. A txt header that names LX, LY, DX, DY and TIME also fills the geometry fields.
  */
 inline bool probeMatrixBytes( MatrixFormat fmt, const std::vector<char>& bytes, MatrixProbe& out, std::string& error ) {
     out = MatrixProbe{};
@@ -369,6 +372,17 @@ inline bool probeMatrixBytes( MatrixFormat fmt, const std::vector<char>& bytes, 
         }
         out.rows = rows;
         out.cols = cols;
+        unsigned found = 0;
+        std::string key;
+        double      value = 0.0;
+        while ( header >> key >> value ) {
+            if      ( key == "LX" )   { out.Lx = value; found |= 1u; }
+            else if ( key == "LY" )   { out.Ly = value; found |= 2u; }
+            else if ( key == "DX" )   { out.dx = value; found |= 4u; }
+            else if ( key == "DY" )   { out.dy = value; found |= 8u; }
+            else if ( key == "TIME" ) { out.t  = value; found |= 16u; }
+        }
+        out.has_geometry = found == 31u;
         return true;
     }
 

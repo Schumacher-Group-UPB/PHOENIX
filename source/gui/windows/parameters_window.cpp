@@ -63,7 +63,9 @@ bool isHistoryKey( const char* cli_key ) {
  */
 bool isCadenceKey( const char* cli_key ) {
     static const char* kKeys[] = {
-        "--outputCadence", "--outputCadenceUnit", "--fftCadence", "--fftCadenceUnit",
+        "--outputCadence", "--outputCadenceUnit", "--fftCadence", "--fftCadenceUnit", "--fftOnce",
+        "--fftEnabled", "--outputCadenceGui", "--outputCadencePoints", "--outputCadenceCuts",
+        "--outputCadenceStats", "--outputCadenceHistory",
     };
     if ( !cli_key ) return false;
     for ( const char* k : kKeys )
@@ -226,8 +228,8 @@ namespace {
  */
 std::string unitLabelFor( const ParameterDescriptor& d, const SystemParameters& sys ) {
     if ( d.unit_dim >= 0 && sys.unitsReady() )
-        return sys.units().baseName( (Units::Dim)d.unit_dim );
-    if ( d.unit && *d.unit ) return d.unit;
+        return Units::displayUnit( sys.units().baseName( (Units::Dim)d.unit_dim ) );
+    if ( d.unit && *d.unit ) return Units::displayUnit( d.unit );
     return {};
 }
 }
@@ -280,7 +282,7 @@ void ParametersWindow::render( GuiContext& ctx ) {
 
     ImGui::SetNextWindowSize( ImVec2( 460, 680 ), ImGuiCond_FirstUseEver );
     ImGui::SetNextWindowSizeConstraints( ImVec2( 380, 240 ), ImVec2( 10000, 10000 ) );
-    beginWindow( ctx, "Parameters", &open );
+    beginWindow( ctx, "Parameters###params", &open );
 
     if ( saved_defaults_.empty() )
         captureDefaults( sys );

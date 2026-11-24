@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <unordered_map>
 
 #include <SFML/Graphics.hpp>
 
@@ -19,6 +20,17 @@ namespace PHOENIX::Gui {
 
 struct GuiContext;
 class ColormapStore;
+
+/**
+ * @brief One offscreen window capture and the measurements taken while producing it.
+ */
+struct CaptureResult {
+    sf::Image    image;                  ///< The window's rect; size 0 when the window produced no frame.
+    sf::Vector2f size    = { 0.f, 0.f }; ///< Final window size in pixels.
+    sf::Vector2f content = { 0.f, 0.f }; ///< Content extent ImGui measured, for judging how much the window had to grow.
+    sf::Vector2f overflow = { 0.f, 0.f }; ///< Remaining ImGuiWindow::ScrollMax: how far content still extends past the window's rect.
+    bool         truncated = false;      ///< True when the window still scrolls after growing, so part of its content is outside the image: it hit the canvas limit, or its content tracks the window size (a plot filling the available height) so growing does not help.
+};
 
 /**
  * @brief Frame-to-texture renderer for WYSIWYG window capture.
@@ -57,22 +69,28 @@ class PanelExporter {
 
     /**
      * @brief Renders @p render — the dispatch-table lambda for @p window_id — into the
-     * offscreen frame and returns it cropped to the window's actual rect.
+     * offscreen frame, grown to fit its content, and returns it cropped to the window's rect.
      *
      * An empty image (size 0) means the window was closed or not submitted and
      * produced no frame; that is not an error, so the caller counts it as skipped.
-     * The RenderTexture is resized while the offscreen context is current, otherwise it belongs to
-     * the main context and the draw never lands in it. imgui-SFML draws into the FBO directly, so
-     * display() is what resolves it into the texture copyToImage() reads. ImGuiTabItemFlags_SetSelected
-     * only takes effect on the next frame (TabBarQueueFocus sets NextSelectedTabId), so one discarded
-     * frame is primed before the captured one. Every exit path restores the main surface.
+     * The canvas is sf::Texture::getMaximumSize() capped at 4096 and is recreated only when that
+     * size changes. A window is first rendered at the size it took on its first capture
+     * (remembered per window id, so a tab never inherits the previous tab's growth) with its scroll
+     * reset and its position forced to the canvas origin (a window's own first-use position would otherwise win), then drawn until its size and content size are unchanged for two frames, at least
+     * three and at most twelve: tab selection, plot fitting and available-region sizing each need a
+     * frame to propagate. While it still scrolls it is enlarged by ImGuiWindow::ScrollMax and settled
+     * again, up to three rounds, never beyond the canvas. The mouse is parked off-canvas so no hover
+     * state is drawn. The RenderTexture is resized while the offscreen context is current, otherwise
+     * it belongs to the main context and the draw never lands in it. imgui-SFML draws into the FBO
+     * directly, so display() is what resolves it into the texture copyToImage() reads. Every exit
+     * path restores the main surface.
      * @param[in,out] ctx [GuiContext&] GUI context rendered against.
      * @param[in] window_id [const std::string&] Dispatch-table id of the window, used to find its rect.
      * @param[in] render [const std::function<void( GuiContext& )>&] Draws the window's content for one frame.
-     * @return [sf::Image] The capture cropped to the window's rect; empty when it produced no frame.
+     * @return [CaptureResult] The capture cropped to the window's rect with its measurements; an empty image when no frame was produced.
      */
-    sf::Image captureWindow( GuiContext& ctx, const std::string& window_id,
-                             const std::function<void( GuiContext& )>& render );
+    CaptureResult captureWindow( GuiContext& ctx, const std::string& window_id,
+                                 const std::function<void( GuiContext& )>& render );
 
     /**
      * @brief Destroys the offscreen surface; idempotent.
@@ -92,11 +110,6 @@ class PanelExporter {
      */
     void ensureCreated();
 
-   private:
-    /**
-     * @brief Creates the hidden capture surface once, with its OS window hidden.
-     */
-    void ensureSurface();
     /**
      * @brief Hide a native SFML window (no portable SFML API for this).
      * On Windows getNativeHandle() is already the HWND, so hiding it keeps the host window off the
@@ -106,27 +119,44 @@ class PanelExporter {
      */
     static void hideWindow( sf::Window& w );
 
+   private:
+    /**
+     * @brief Creates the hidden capture surface once, with its OS window hidden.
+     */
+    void ensureSurface();
     ImGuiSurface&                 main_;      ///< main surface, restored after every capture.
     ColormapStore&                colormaps_; ///< palette store registered into the offscreen contexts.
     std::unique_ptr<ImGuiSurface> offscreen_; ///< hidden host surface, or null until ensureCreated().
     sf::RenderTexture             target_;    ///< reusable offscreen render target.
+    std::unordered_map<std::string, sf::Vector2f> baseline_; ///< Size each window id took on its first captured frame, restored before every later capture of that id.
 };
 
 /**
- * @brief Saves a full-window capture of the main OS window to the run's screenshots
+ * @brief Reads the main window's current back buffer into an image.
+ * Only meaningful between ImGui::SFML::Render() and display(): before that the buffer holds
+ * the clear colour, after it the content is undefined on some drivers.
+ * @param[in] window [const sf::RenderWindow&] Window to read.
+ * @return [sf::Image] The window's pixels; size 0 when the window has no area.
+ */
+sf::Image grabWindowImage( const sf::RenderWindow& window );
+
+/**
+ * @brief Queues a full-window capture of the main OS window for the run's screenshots
  * folder, as the plot-panel fallback.
  *
  * ImPlot panels (kymograph, FFT) have no RenderTexture to copyToImage from, so the
  * whole window is captured instead, exactly like the matrix panel's line-cut and 3D
- * fallback.
- * @param[in] ctx [const GuiContext&] GUI context supplying the main window and the output paths.
+ * fallback. The call comes from inside a window's render, when the back buffer is still
+ * empty, so the path is only reserved here: GuiApp writes it after ImGui::SFML::Render()
+ * and before display(), when the frame is complete.
+ * @param[in,out] ctx [GuiContext&] GUI context supplying the pending list and the output paths.
  * @param[in] window_kind [const std::string&] Window family used in the file name, for example "matrix" or "kymograph".
  * @param[in] matrix_label [const std::string&] Matrix or series label used in the file name.
  * @param[in] kind [const char*] Capture kind used in the file name, for example "heatmap".
  * @param[in] t [double] Stamps the filename; pass the panel's result time for a frozen panel.
- * @return [std::string] The written path, or an empty string on failure.
+ * @return [std::string] The path the PNG will be written to at the end of the frame.
  */
-std::string saveWindowPng( const GuiContext& ctx, const std::string& window_kind,
+std::string saveWindowPng( GuiContext& ctx, const std::string& window_kind,
                            const std::string& matrix_label, const char* kind, double t );
 
 }

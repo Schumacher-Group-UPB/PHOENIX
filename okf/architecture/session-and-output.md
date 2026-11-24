@@ -94,7 +94,7 @@ atomics `thread_done_` / `thread_failed_` and `join()` folds them into
 
 Two structures describe output. `OutputSchedule`
 (`include/system/output_schedule.hpp`) holds the `Cadence` of each channel —
-`Gui`, `Points`, `Cuts`, `Stats`, `History`, `Series` — with a global default and
+`Gui`, `Points`, `Cuts`, `Stats`, `History`, `Series`, `Stability` — with a global default and
 per-channel overrides resolved by `effective(ch)`.
 
 `OutputPlan` (`include/system/output_plan.hpp`) holds the four WHAT-first phases
@@ -118,7 +118,10 @@ The solver thread keeps one clock per channel (`last_t`, `last_iter`,
 4. services due channels under `display_mutex`, in a fixed order so later
    channels read fresh data: `Gui` (`syncDisplayMatrices`) → `Stats`
    (`cacheValues`, `sampleStats`, snapshot collection) → `Points` → `Cuts` →
-   `History` (`cacheMatrices`) → `Series` (`outputIntervalMatrices`);
+   `History` (`cacheMatrices`) → `Series` (`outputIntervalMatrices`) → `Stability`
+   (`Solver::checkStability()`, which reuses the host mirrors the earlier channels
+   downloaded); `Stability` sets no boundary, so a batched plan is never cut for it and a
+   tick is served at the first batch end past its time;
 5. submits the analysis batch to the worker **outside** the lock.
 
 A wall-clock (`walltime`) cadence cannot be predicted, so it sets no boundary and

@@ -1,7 +1,6 @@
 if(ENABLE_TESTS)
 
-add_executable(PHOENIX_system_registry_test
-    "${PROJECT_SOURCE_DIR}/tests/system/system_registry_test.cpp"
+set(PHOENIX_REGISTRY_TEST_SUPPORT_SOURCES
     "${PROJECT_SOURCE_DIR}/source/system/definition/system_parser.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/definition/system_parser_declarations.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/definition/system_parser_validate.cpp"
@@ -19,6 +18,12 @@ add_executable(PHOENIX_system_registry_test
     "${PROJECT_SOURCE_DIR}/source/misc/print.cpp"
     "${PROJECT_SOURCE_DIR}/source/misc/print_progress.cpp"
     "${PROJECT_SOURCE_DIR}/source/misc/print_text.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/cli/cli_common.cpp"
+)
+
+add_executable(PHOENIX_system_registry_test
+    "${PROJECT_SOURCE_DIR}/tests/system/system_registry_test.cpp"
+    ${PHOENIX_REGISTRY_TEST_SUPPORT_SOURCES}
 )
 
 target_include_directories(PHOENIX_system_registry_test PRIVATE

@@ -52,6 +52,8 @@ class TopologyWindow {
     bool  local_min_  = true;   ///< vortex: require the core to be a local amplitude minimum
     int   comp_       = 0;      ///< vortex: processing (complex|abs|abs2|re|im|arg)
     char  tag_[64]    = "";     ///< output label
+    int   every_      = 1;      ///< `every`: sample every N cadence hits.
+    char  out_[64]    = "topology"; ///< `out`: file-name suffix of the track's CSV.
     int   selected_   = 0;      ///< selected engine topology row
     int   loaded_selected_ = -2; ///< selection whose spec is currently in the form
     bool  show_tracks_ = true;  ///< whether the trajectory scatter is shown

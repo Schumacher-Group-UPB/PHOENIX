@@ -14,9 +14,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <iomanip>
+#include <iterator>
 #include <limits>
 #include <sstream>
 #include <unordered_map>
+#include "system/cli_clause_helpers.hpp"
 #include "system/system_parameters.hpp"
 #include "gui/core/theme_palette.hpp"
 #include "gui/widgets/plot_controls.hpp"
@@ -142,6 +144,20 @@ bool radioRow( const char* const* names, int count, int& idx, unsigned disabled_
             idx     = i;
             changed = true;
         }
+    }
+    return changed;
+}
+
+bool trackComponentCombo( const char* id, std::string& comp, int count ) {
+    bool changed = false;
+    ImGui::SetNextItemWidth( 90.f );
+    if ( ImGui::BeginCombo( id, comp.c_str() ) ) {
+        for ( int i = 0; i < count && i < (int)std::size( PHOENIX::cli::kTrackComponents ); ++i )
+            if ( ImGui::Selectable( PHOENIX::cli::kTrackComponents[i], comp == PHOENIX::cli::kTrackComponents[i] ) ) {
+                comp    = PHOENIX::cli::kTrackComponents[i];
+                changed = true;
+            }
+        ImGui::EndCombo();
     }
     return changed;
 }

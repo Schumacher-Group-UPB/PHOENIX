@@ -73,6 +73,127 @@ bool computePointSpectrum( const PointSeries& s, int hist_window, const Spectral
     return true;
 }
 
+unsigned componentMask( const std::string& comp ) {
+    if ( comp == "abs2" ) return SER_ABS2;
+    if ( comp == "re"   ) return SER_RE;
+    if ( comp == "im"   ) return SER_IM;
+    if ( comp == "arg"  ) return SER_ARG;
+    if ( comp == "z"    ) return SER_Z;
+    return SER_ABS;
+}
+
+float trackTolerance( const SpectralConfig& cfg, const PointSpectrum& spec ) {
+    return ( cfg.track_tolerance > 0.f ) ? cfg.track_tolerance : 2.5f * spec.df();
+}
+
+std::vector<SpectralPeak> detectPeaks( const PointSpectrum& spec, const SpectralConfig& cfg ) {
+    const std::vector<float>* mag = spec.primaryMag();
+    if ( !mag ) return {};
+    return analyzeSpectralPeaks( spec.freq, *mag, cfg.threshold_rel, cfg.max_peaks );
+}
+
+std::map<int, std::vector<std::pair<float, float>>> trackDriftSpectra(
+    const PeakTracker& tr, const SpectralConfig& cfg ) {
+    std::map<int, std::vector<std::pair<float, float>>> out;
+    for ( const auto& t : tr.tracks ) {
+        if ( !t.alive || t.freq.size() < 4 ) continue;
+        const int n = (int)t.freq.size();
+        std::vector<float> y( t.freq.begin(), t.freq.end() );
+        const float mean = std::accumulate( y.begin(), y.end(), 0.f ) / (float)n;
+        for ( auto& v : y ) v -= mean;
+        std::vector<float> pw;
+        const float* pwin = nullptr;
+        if ( cfg.apply_smoothing ) {
+            buildWindowFn( pw, n, cfg.window_fn_type, cfg.window_fn_sigma, cfg.window_fn_power );
+            pwin = pw.data();
+        }
+        const float peak_dt = ( t.t.size() >= 2 )
+            ? ( t.t.back() - t.t.front() ) / (float)( (int)t.t.size() - 1 ) : 0.f;
+        if ( peak_dt <= 0.f ) continue;
+        std::vector<float> pfreq;
+        std::vector<std::complex<float>> pbins;
+        computeSpectrumBins( y.data(), n, peak_dt, pfreq, pbins, pwin );
+        std::vector<std::pair<float, float>> bins( pfreq.size() );
+        for ( size_t k = 0; k < pfreq.size(); ++k )
+            bins[k] = { pfreq[k], std::abs( pbins[k] ) / (float)n };
+        out[t.id] = std::move( bins );
+    }
+    return out;
+}
+
+TrackSummary summarizeTrack( const PointPeakTrack& tr, float onset_frac ) {
+    constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
+    TrackSummary r;
+    r.samples = (int)tr.freq.size();
+    r.chirp = r.growth = r.onset = kNaN;
+    double fw_sum = 0.0;
+    for ( float w : tr.fwhm ) fw_sum += w;
+    r.mean_fwhm = (float)( fw_sum / (double)std::max<size_t>( 1, tr.fwhm.size() ) );
+    if ( !tr.rel_power.empty() ) r.last_rel_power = tr.rel_power.back();
+    if ( tr.freq.size() < 3 ) return r;
+    const std::vector<float> t( tr.t.begin(), tr.t.end() );
+    const std::vector<float> f( tr.freq.begin(), tr.freq.end() );
+    const std::vector<float> a( tr.amp.begin(), tr.amp.end() );
+    const LinearFit fit = fitline( t, f );
+    if ( fit.valid ) r.chirp = fit.slope;
+    r.growth = growthRate( t, a );
+    r.onset  = firstOnset( t, a, onset_frac );
+    return r;
+}
+
+std::vector<float> GrowthFit::curve( const std::vector<float>& t ) const {
+    std::vector<float> y;
+    if ( !valid ) return y;
+    y.reserve( t.size() );
+    for ( float x : t ) y.push_back( a0 * std::exp( gamma * ( x - t0 ) ) );
+    return y;
+}
+
+GrowthFit growthFit( const PointPeakTrack& tr ) {
+    GrowthFit g;
+    if ( tr.amp.size() < 3 || tr.t.size() != tr.amp.size() ) return g;
+    const std::vector<float> t( tr.t.begin(), tr.t.end() );
+    const std::vector<float> a( tr.amp.begin(), tr.amp.end() );
+    g.gamma = growthRate( t, a );
+    g.a0    = a.front();
+    g.t0    = t.front();
+    g.valid = !std::isnan( g.gamma ) && g.a0 > 1e-12f;
+    return g;
+}
+
+void trackSpacing( const PointPeakTrack& a, const PointPeakTrack& b,
+                   std::vector<float>& t, std::vector<float>& df ) {
+    t.clear();
+    df.clear();
+    if ( a.t.size() < 2 || b.t.empty() ) return;
+    const std::vector<float> tb( b.t.begin(), b.t.end() );
+    const float tol = 0.5f * std::fabs( ( a.t.back() - a.t.front() ) / (float)( a.t.size() - 1 ) );
+    for ( size_t k = 0; k < a.t.size() && k < a.freq.size(); ++k ) {
+        const auto itr = std::lower_bound( tb.begin(), tb.end(), a.t[k] );
+        size_t j = (size_t)( itr - tb.begin() );
+        if ( j >= tb.size() ) j = tb.size() - 1;
+        else if ( j > 0 && std::fabs( tb[j] - a.t[k] ) > std::fabs( tb[j - 1] - a.t[k] ) ) --j;
+        if ( j >= b.freq.size() || std::fabs( tb[j] - a.t[k] ) > tol ) continue;
+        t.push_back( a.t[k] );
+        df.push_back( std::fabs( a.freq[k] - b.freq[j] ) );
+    }
+}
+
+bool PeakTracker::follows( float freq, float tol ) const {
+    for ( const auto& t : tracks )
+        if ( t.alive && std::fabs( t.last_freq - freq ) <= tol ) return true;
+    return false;
+}
+
+bool PeakTracker::removeNear( float freq, float tol ) {
+    for ( auto it = tracks.begin(); it != tracks.end(); ++it )
+        if ( it->alive && std::fabs( it->last_freq - freq ) <= tol ) {
+            tracks.erase( it );
+            return true;
+        }
+    return false;
+}
+
 bool addPeakTrack( PeakTracker& tr, const SpectralPeak& peak ) {
     if ( (int)tr.tracks.size() >= 8 ) return false;
     PointPeakTrack t;
@@ -90,14 +211,10 @@ bool addPeakTrack( PeakTracker& tr, const SpectralPeak& peak ) {
     return true;
 }
 
-std::map<int, std::vector<std::pair<float, float>>> PeakTracker::update(
-    const PointSeries& s, const PointSpectrum& spec, const SpectralConfig& cfg ) {
-    const float df   = spec.df();
-    const float tol  = ( cfg.track_tolerance > 0.f ) ? cfg.track_tolerance : 2.5f * df;
-    const auto  peaks = analyzeSpectralPeaks( spec.freq, *spec.primaryMag(), cfg.threshold_rel, cfg.max_peaks );
-    const float t    = s.times.empty() ? 0.f : s.times.back();
-
-    std::map<int, std::vector<std::pair<float, float>>> pkfft;
+void PeakTracker::update( const PointSeries& s, const PointSpectrum& spec, const SpectralConfig& cfg ) {
+    const float tol   = trackTolerance( cfg, spec );
+    const auto  peaks = detectPeaks( spec, cfg );
+    const float t     = s.times.empty() ? 0.f : s.times.back();
 
     if ( !tracks.empty() && !peaks.empty() ) {
         std::vector<int>   elig;
@@ -144,13 +261,8 @@ std::map<int, std::vector<std::pair<float, float>>> PeakTracker::update(
         for ( const auto& p : peaks ) {
             if ( (int)tracks.size() >= std::max( 1, cfg.max_tracks ) ) break;
             if ( cfg.max_tracks <= 0 ) break;
-            bool followed = false;
-            for ( const auto& tr : tracks )
-                if ( tr.alive && std::fabs( tr.last_freq - p.freq ) <= tol ) { followed = true; break; }
-            if ( !followed ) {
-                if ( addPeakTrack( *this, p ) )
-                    tracks.back().t.back() = t;
-            }
+            if ( !follows( p.freq, tol ) && addPeakTrack( *this, p ) )
+                tracks.back().t.back() = t;
         }
     }
 
@@ -170,32 +282,6 @@ std::map<int, std::vector<std::pair<float, float>>> PeakTracker::update(
             trimFront( scatter.fwhm, cap ); trimFront( scatter.q, cap ); trimFront( scatter.rel_power, cap );
         }
     }
-
-    for ( const auto& tr : tracks ) {
-        if ( !tr.alive || tr.freq.size() < 4 ) continue;
-        const int n = (int)tr.freq.size();
-        std::vector<float> y( tr.freq.begin(), tr.freq.end() );
-        const float mean = std::accumulate( y.begin(), y.end(), 0.f ) / (float)n;
-        for ( auto& v : y ) v -= mean;
-        std::vector<float> pw;
-        const float* pwin = nullptr;
-        if ( cfg.apply_smoothing ) {
-            buildWindowFn( pw, n, cfg.window_fn_type, cfg.window_fn_sigma, cfg.window_fn_power );
-            pwin = pw.data();
-        }
-        const float peak_dt = ( tr.t.size() >= 2 )
-            ? ( tr.t.back() - tr.t.front() ) / (float)( (int)tr.t.size() - 1 ) : 0.f;
-        if ( peak_dt <= 0.f ) continue;
-        std::vector<float> pfreq;
-        std::vector<std::complex<float>> pbins;
-        computeSpectrumBins( y.data(), n, peak_dt, pfreq, pbins, pwin );
-        std::vector<std::pair<float, float>> out( pfreq.size() );
-        for ( size_t k = 0; k < pfreq.size(); ++k )
-            out[k] = { pfreq[k], std::abs( pbins[k] ) / (float)n };
-        pkfft[tr.id] = std::move( out );
-    }
-
-    return pkfft;
 }
 
 void PeakTracker::clear() {
@@ -277,7 +363,7 @@ BandStats bandStats( const PointSpectrum& spec, float band_lo, float band_hi ) {
 }
 
 float modeSpacing( const PointSpectrum& spec, const SpectralConfig& cfg ) {
-    const auto peaks = analyzeSpectralPeaks( spec.freq, *spec.primaryMag(), cfg.threshold_rel, cfg.max_peaks );
+    const auto peaks = detectPeaks( spec, cfg );
     if ( peaks.size() >= 2 ) return std::fabs( peaks[0].freq - peaks[1].freq );
     return 0.f;
 }

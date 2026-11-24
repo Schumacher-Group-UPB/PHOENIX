@@ -29,6 +29,10 @@ generator   : phoenix-c1
 title       : Nonlinear Schrodinger 2D
 description : Plain 2D nonlinear Schrodinger equation: one complex state, no reservoir or pump, with an operator-split (SSFM) path.
 
+// Pointwise nonlinear angular frequency (1/ps): the solver reduces it to its maximum and adds it to the kinetic
+// frequency when it bounds the timestep.
+stability_omega : g * abs2(in(psi))
+
 -- Units --
 length : mum
 time   : ps

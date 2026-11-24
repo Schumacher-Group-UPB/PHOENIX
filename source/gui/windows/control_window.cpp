@@ -29,6 +29,7 @@
 #include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/mini_plot.hpp"
+#include "gui/windows/window_registry.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -460,6 +461,38 @@ void ControlWindow::renderRetainedMemory( GuiContext& ctx ) {
                    "Closing a result panel releases its share." );
 }
 
+namespace {
+
+/**
+ * @brief Commits one registry value through the Parameters window's apply path, so it is timeline-recorded.
+ * @param[in,out] ctx [GuiContext&] GUI context supplying the live parameters, solver and timeline.
+ * @param[in] key [const char*] CLI key of the registry row.
+ * @param[in] v [const ParamValue&] Value to commit.
+ */
+void commitKey( GuiContext& ctx, const char* key, const ParamValue& v ) {
+    if ( const ParameterDescriptor* d = ParameterRegistry::findParameter( key ) )
+        ctx.windows.parameters.commitParameter( ctx, *d, v );
+}
+
+/**
+ * @brief Commits the parts of a cadence that differ from the live one, each through its registry row.
+ * @param[in,out] ctx [GuiContext&] GUI context.
+ * @param[in] cur [const PHOENIX::Cadence&] Live cadence.
+ * @param[in] next [const PHOENIX::Cadence&] Edited cadence.
+ * @param[in] value_key [const char*] Registry key of the magnitude.
+ * @param[in] unit_key [const char*] Registry key of the unit.
+ * @param[in] exact_key [const char*] Registry key of the `exactly` flag, or null when the row has none.
+ */
+void commitCadenceParts( GuiContext& ctx, const PHOENIX::Cadence& cur, const PHOENIX::Cadence& next,
+                         const char* value_key, const char* unit_key, const char* exact_key ) {
+    if ( next.value != cur.value ) commitKey( ctx, value_key, ParamValue{ next.value } );
+    if ( next.unit != cur.unit )
+        commitKey( ctx, unit_key, ParamValue{ std::string( PHOENIX::cadenceUnitName( next.unit ) ) } );
+    if ( exact_key && next.exact != cur.exact ) commitKey( ctx, exact_key, ParamValue{ next.exact } );
+}
+
+}
+
 void ControlWindow::renderOutput( GuiContext& ctx, bool save_clicked, bool open ) {
     auto& sys = ctx.system();
 
@@ -503,14 +536,12 @@ void ControlWindow::renderOutput( GuiContext& ctx, bool save_clicked, bool open 
         ImGui::TableSetColumnIndex( 1 );
         {
             const CadenceEdit e = cadenceEditor( "outputcad", sched.global, false, sys.p.dt );
-            if ( e.changed ) {
-                ScopedSolverPause pause( ctx.solver_ctl );
-                sched.global = e.value;
-                ctx.solver_ctl.markParametersDirty();
-            }
+            if ( e.changed )
+                commitCadenceParts( ctx, sched.global, e.value, "--outputCadence", "--outputCadenceUnit",
+                                    "--outputExact" );
         }
 
-        const auto channel_row = [&]( const char* label, const char* id, PHOENIX::OutputChannel ch ) {
+        const auto channel_row = [&]( const char* label, const char* id, const char* key, PHOENIX::OutputChannel ch ) {
             const std::size_t ci     = static_cast<std::size_t>( static_cast<int>( ch ) );
             const std::string ctx_id = std::string( "##ctx" ) + id;
 
@@ -523,31 +554,21 @@ void ControlWindow::renderOutput( GuiContext& ctx, bool save_clicked, bool open 
             ImGui::TableSetColumnIndex( 1 );
             const CadenceEdit e = cadenceEditor( id, sched.channel[ci], sched.overridden[ci], sys.p.dt );
 
-            if ( e.activated && !sched.overridden[ci] ) {
-                ScopedSolverPause pause( ctx.solver_ctl );
-                sched.overridden[ci] = true;
-                ctx.solver_ctl.markParametersDirty();
-            }
-            if ( e.changed ) {
-                ScopedSolverPause pause( ctx.solver_ctl );
-                sched.channel[ci]    = e.value;
-                sched.overridden[ci] = true;
-                ctx.solver_ctl.markParametersDirty();
-            }
+            if ( e.activated && !sched.overridden[ci] )
+                commitKey( ctx, key, ParamValue{ PHOENIX::formatCadenceClause( sched.channel[ci] ) } );
+            if ( e.changed )
+                commitKey( ctx, key, ParamValue{ PHOENIX::formatCadenceClause( e.value ) } );
             if ( ImGui::BeginPopupContextItem( ctx_id.c_str() ) ) {
-                if ( ImGui::MenuItem( "Inherit global cadence", nullptr, false, sched.overridden[ci] ) ) {
-                    ScopedSolverPause pause( ctx.solver_ctl );
-                    sched.clear( ch );
-                    ctx.solver_ctl.markParametersDirty();
-                }
+                if ( ImGui::MenuItem( "Inherit global cadence", nullptr, false, sched.overridden[ci] ) )
+                    commitKey( ctx, key, ParamValue{ std::string( "inherit" ) } );
                 ImGui::EndPopup();
             }
         };
-        channel_row( "GUI every",     "cadgui",  PHOENIX::OutputChannel::Gui );
-        channel_row( "Points every",  "cadpts",  PHOENIX::OutputChannel::Points );
-        channel_row( "Cuts every",    "cadcut",  PHOENIX::OutputChannel::Cuts );
-        channel_row( "Stats every",   "cadstat", PHOENIX::OutputChannel::Stats );
-        channel_row( "History every", "cadhist", PHOENIX::OutputChannel::History );
+        channel_row( "GUI every",     "cadgui",  "--outputCadenceGui",     PHOENIX::OutputChannel::Gui );
+        channel_row( "Points every",  "cadpts",  "--outputCadencePoints",  PHOENIX::OutputChannel::Points );
+        channel_row( "Cuts every",    "cadcut",  "--outputCadenceCuts",    PHOENIX::OutputChannel::Cuts );
+        channel_row( "Stats every",   "cadstat", "--outputCadenceStats",   PHOENIX::OutputChannel::Stats );
+        channel_row( "History every", "cadhist", "--outputCadenceHistory", PHOENIX::OutputChannel::History );
 
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex( 0 );
@@ -558,9 +579,9 @@ void ControlWindow::renderOutput( GuiContext& ctx, bool save_clicked, bool open 
         {
             const CadenceEdit e = cadenceEditor( "fftcad", sys.fft_cadence, false, sys.p.dt );
             if ( e.changed ) {
-                ScopedSolverPause pause( ctx.solver_ctl );
-                sys.fft_cadence = e.value;
-                ctx.solver_ctl.markParametersDirty();
+                const bool was_enabled = sys.fft_cadence.enabled;
+                commitCadenceParts( ctx, sys.fft_cadence, e.value, "--fftCadence", "--fftCadenceUnit", nullptr );
+                if ( !was_enabled ) commitKey( ctx, "--fftEnabled", ParamValue{ false } );
             }
         }
 
@@ -577,10 +598,12 @@ void ControlWindow::renderOutput( GuiContext& ctx, bool save_clicked, bool open 
         if ( switchControlTitled( "##fftenable", enabled, "Turn on FFT",
                                   "Enable FFT output using the frequency above.",
                                   "FFT mask filter on/off. Off by default; enable to apply the filter at the given cadence." ) ) {
-            ScopedSolverPause pause( ctx.solver_ctl );
-            sys.fft_cadence.enabled = enabled;
-            ctx.solver_ctl.markParametersDirty();
+            commitKey( ctx, "--fftEnabled", ParamValue{ enabled } );
         }
+        bool once = sys.fft_cadence.once;
+        if ( labeledSwitch( "FFT once", once, "##fftonce" ) )
+            commitKey( ctx, "--fftOnce", ParamValue{ once } );
+        attachTooltip( "`--fft ... once`: apply the filter at the first due step, then switch it off." );
     }
     sectionCardEnd();
 }

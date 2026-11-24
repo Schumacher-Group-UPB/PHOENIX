@@ -16,24 +16,18 @@
 #include <string>
 #include <vector>
 
-#include "analysis/matrix_stats.hpp"
 #include "core/types.hpp"
 #include "gui/core/window_frame.hpp"
+#include "system/run_summary.hpp"
 
 namespace PHOENIX::Gui {
 
 struct GuiContext;
 
 /**
- * @brief Final statistics of one matrix, captured at the stop boundary.
- * @note @p is_complex decides which fields are meaningful: a real-valued matrix has no
- * imaginary part, so the UI reports its value range instead of an Im range.
+ * @brief One matrix row of the Run Summary window: the shared statistics plus the GUI's retained values and panel link.
  */
-struct RunSummaryMatrixRow {
-    std::string                          label;       ///< matrix label at capture time
-    bool                                 is_complex = true; ///< complex vs. real-valued matrix
-    PHOENIX::Analysis::MatrixStatsFrame  stats;       ///< strided final-frame statistics
-
+struct RunSummaryMatrixRow : PHOENIX::RunSummaryMatrix {
     std::vector<Type::complex> complex_data; ///< Full final values, kept only when no result panel already shows this matrix. "View" moves them into a new result panel, so the summary does not double the memory while the panel is open.
     std::vector<Type::real>    real_data; ///< Full final real values, kept under the same condition as complex_data.
 
@@ -43,38 +37,15 @@ struct RunSummaryMatrixRow {
 /**
  * @brief Everything the Run Summary window displays.
  *
+ * The run figures are the shared RunSummary that the headless run writes into `manifest.json`;
+ * the window adds the matrix rows with their retained values and the result panels it opened.
  * Plain data, no pointers into the session, the solver or the registry. Filled by
  * capture() and read by render(); reset() clears it on the next launch.
  */
-struct RunSummaryData {
-    bool        valid     = false; ///< whether a finished run has been captured
-    bool        failed    = false; ///< session ended in the Failed state
-    bool        completed = false; ///< reached t_max (as opposed to stopped early)
-    std::string error;             ///< session error, when failed
+struct RunSummaryData : PHOENIX::RunSummary {
+    std::size_t retained_bytes = 0; ///< Memory held by result panels.
 
-    double        t_reached = 0.0; ///< simulation time reached, in ps
-    double        t_max     = 0.0; ///< requested end time, in ps
-    double        dt        = 0.0; ///< final timestep, in ps
-    std::uint64_t iterations = 0;  ///< total completed solver iterations
-
-    double        preparation_s = 0.0; ///< first-step preparation (JIT + warm-up)
-    double        wall_s        = 0.0; ///< steady-state wall clock, excluding preparation
-    double        steady_sim_s  = 0.0; ///< simulation time covered by the steady window
-    std::uint64_t steady_iters  = 0;   ///< iterations covered by the steady window
-
-    int         N_c = 0, N_r = 0;              ///< grid dimensions
-    int         subgrid_c = 0, subgrid_r = 0;  ///< subgrid layout
-    double      L_x = 0.0, L_y = 0.0;          ///< physical box size at capture time
-    double      device_mb = 0.0, host_mb = 0.0; ///< peak matrix memory
-    std::size_t retained_bytes = 0;             ///< memory held by result panels
-    std::string backend;                        ///< compute backend name
-    std::string precision;                      ///< JIT precision ceiling
-    std::string rng_engine;                     ///< RNG engine name
-    std::string random_seed;                    ///< RNG seed, formatted
-    std::string device_name;                    ///< selected device name
-    std::string output_path;                    ///< per-run output directory
-
-    std::vector<RunSummaryMatrixRow> matrices; ///< one row per available matrix
+    std::vector<RunSummaryMatrixRow> rows; ///< One row per available matrix.
 
     std::vector<int> related_panels; ///< Panel ids belonging to this run: every panel frozen at the stop plus every result panel opened from the summary. @note Dismiss closes exactly these, never a result kept from an earlier run.
 };

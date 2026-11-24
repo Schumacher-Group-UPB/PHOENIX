@@ -29,19 +29,6 @@ namespace {
 
 constexpr const char* kScheduleKey = "--dt-adaptive"; ///< CLI key of the adaptive time-step schedule parameter.
 
-/**
- * @brief Sorts a schedule by (trigger, dt) so equal triggers keep a fixed order.
- * The pair sort matches the CLI parser's, so a round trip through the editor
- * cannot reorder a schedule the runstring produced.
- * @param[in,out] v [std::vector<std::pair<Type::real, Type::real>>&] Schedule of (trigger, dt) pairs, sorted in place.
- */
-void sortSchedule( std::vector<std::pair<Type::real, Type::real>>& v ) {
-    std::sort( v.begin(), v.end(), []( const auto& a, const auto& b ) {
-        if ( a.first != b.first ) return a.first < b.first;
-        return a.second < b.second;
-    } );
-}
-
 }
 
 void DtScheduleWindow::loadFromSystem( SystemParameters& sys ) {
@@ -53,7 +40,7 @@ void DtScheduleWindow::loadFromSystem( SystemParameters& sys ) {
                 edit_ = decodeDtSchedule( *s );
         }
     }
-    sortSchedule( edit_ );
+    sortDtSchedule( edit_ );
     selected_ = -1;
     synced_   = true;
 }
@@ -64,7 +51,7 @@ void DtScheduleWindow::commit( GuiContext& ctx ) {
     const ParameterDescriptor* d = findParameter( kScheduleKey );
     if ( !d || !d->set ) return;
 
-    sortSchedule( edit_ );
+    sortDtSchedule( edit_ );
 
     const std::string encoded = encodeDtSchedule( edit_ );
 

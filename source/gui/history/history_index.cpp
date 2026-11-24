@@ -26,45 +26,6 @@ namespace PHOENIX::Gui {
 
 namespace {
 constexpr size_t kMaxFrameElements = 8192ull * 8192ull; ///< Upper bound on a frame's element count. Guards a crafted or corrupt header that would otherwise force a multi-GB allocation; grids beyond roughly 8192² are not a supported use case.
-
-/**
- * @brief Parses the `# SIZE <Nc> <Nr> LX … TIME <t> :: PHOENIX_MATRIX` header line.
- * Integers go through from_chars rather than atoi, so garbage such as
- * "SIZE 12abc 4" is rejected instead of silently truncated, and both the
- * dimensions and the resulting element count are capped.
- * @param[in] line [const std::string&] One matrix-file header line.
- * @param[in,out] out [HistoryFrame&] Receives the grid size, physical extents and time parsed from the line.
- * @return [bool] false when the line is not a usable header.
- */
-bool parseHeaderLine( const std::string& line, HistoryFrame& out ) {
-    std::istringstream iss( line );
-    std::vector<std::string> tok;
-    std::string word;
-    while ( iss >> word ) tok.push_back( word );
-    if ( tok.size() < 9 || tok[0] != "#" || tok[1] != "SIZE" ) return false;
-
-    const auto parseInt = []( const std::string& s, int& out ) {
-        int v = 0;
-        const auto res = std::from_chars( s.data(), s.data() + s.size(), v );
-        if ( res.ec != std::errc() || res.ptr != s.data() + s.size() ) return false;
-        if ( v <= 0 || (size_t)v > 8192 ) return false;
-        out = v;
-        return true;
-    };
-    if ( !parseInt( tok[2], out.Nc ) || !parseInt( tok[3], out.Nr ) ) return false;
-    if ( (size_t)out.Nc * (size_t)out.Nr > kMaxFrameElements ) return false;
-
-    for ( size_t i = 4; i + 1 < tok.size(); ++i ) {
-        const double v = std::strtod( tok[i + 1].c_str(), nullptr );
-        if ( !std::isfinite( v ) ) return false;
-        if      ( tok[i] == "LX" )   out.Lx = v;
-        else if ( tok[i] == "LY" )   out.Ly = v;
-        else if ( tok[i] == "DX" )   out.dx = v;
-        else if ( tok[i] == "DY" )   out.dy = v;
-        else if ( tok[i] == "TIME" ) out.t  = v;
-    }
-    return true;
-}
 }
 
 int HistoryIndex::scan( const std::string& dir, double Lx, double Ly, double dx, double dy ) {
@@ -90,12 +51,12 @@ int HistoryIndex::scan( const std::string& dir, double Lx, double Ly, double dx,
         if ( fr.Nc <= 0 || fr.Nr <= 0 ) continue;
         if ( (size_t)fr.Nc * (size_t)fr.Nr > kMaxFrameElements ) continue;
 
-        if ( ext == ".txt" ) {
-            std::ifstream f( p );
-            if ( f.is_open() ) {
-                std::string line;
-                if ( std::getline( f, line ) ) parseHeaderLine( line, fr );
-            }
+        if ( ext == ".txt" && probe.has_geometry ) {
+            fr.Lx = probe.Lx;
+            fr.Ly = probe.Ly;
+            fr.dx = probe.dx;
+            fr.dy = probe.dy;
+            fr.t  = probe.t;
         }
         if ( fr.Lx == 0 && fr.dx == 0 ) {
             fr.Lx = Lx;

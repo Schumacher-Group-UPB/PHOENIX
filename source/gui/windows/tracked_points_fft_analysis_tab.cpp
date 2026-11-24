@@ -7,7 +7,11 @@
 
 #include "gui/windows/tracked_points_window.hpp"
 
+#include "analysis/vocabulary.hpp"
+
 #include <algorithm>
+#include <array>
+#include <cctype>
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -57,15 +61,20 @@ void TrackedPointsWindow::renderAnalysisTab( GuiContext& ctx ) {
     (void)toggleChip( "Mode spacing##an_sp", fft_ui_.show_spacing, Theme::accent() );
     attachTooltip( "Extra row: |f_a \xe2\x88\x92 f_b| between two activated tracks of one point." );
 
-    (void)inlineFloat( "Onset frac", "##an_onset", &fft_ui_.onset_frac, 120.f, "%.2f" );
-    fft_ui_.onset_frac = std::clamp( fft_ui_.onset_frac, 0.f, 1.f );
+    float onset_frac = spectral_cfg_.onset_frac;
+    (void)inlineFloat( "Onset frac", "##an_onset", &onset_frac, 120.f, "%.2f" );
+    onset_frac = std::clamp( onset_frac, 0.f, 1.f );
+    if ( onset_frac != spectral_cfg_.onset_frac ) {
+        spectral_cfg_.onset_frac = onset_frac;
+        markSpectralEdited();
+    }
     attachTooltip( "Onset = first time a track's amplitude reaches this fraction of its max." );
     ImGui::Separator();
 
     std::vector<int> pts_with_tracks;
-    for ( int i = 0; i < (int)points.size(); ++i ) {
+    for ( const auto& [i, c] : fft_ui_.cache ) {
         int n = 0;
-        for ( const auto& tr : points[i].peak_tracks ) if ( tr.alive ) ++n;
+        for ( const auto& tr : c.tracker.tracks ) if ( tr.alive ) ++n;
         if ( n >= 2 ) pts_with_tracks.push_back( i );
     }
     if ( pts_with_tracks.empty() ) {
@@ -91,7 +100,7 @@ void TrackedPointsWindow::renderAnalysisTab( GuiContext& ctx ) {
             fft_ui_.space_point = pts_with_tracks[sel];
 
         std::vector<int> tids;
-        for ( const auto& tr : points[fft_ui_.space_point].peak_tracks )
+        for ( const auto& tr : fft_ui_.cache.at( fft_ui_.space_point ).tracker.tracks )
             if ( tr.alive ) tids.push_back( tr.id );
 
         auto trackCombo = [&]( const std::string& id, int& cur ) {
@@ -131,40 +140,26 @@ void TrackedPointsWindow::renderAnalysisTab( GuiContext& ctx ) {
         ImGui::TableSetupColumn( "t onset" );
         ImGui::TableHeadersRow();
 
-        for ( int i = 0; i < (int)points.size(); ++i ) {
-            auto& tp = points[i];
-            if ( !tp.enabled ) continue;
-            const auto it = fft_ui_.cache.find( i );
-            const std::string pn = ( it != fft_ui_.cache.end() ) ? it->second.point_name : "?";
-            for ( const auto& tr : tp.peak_tracks ) {
+        for ( const auto& [i, c] : fft_ui_.cache ) {
+            if ( !points[i].enabled ) continue;
+            for ( const auto& tr : c.tracker.tracks ) {
                 if ( !tr.alive || tr.freq.size() < 3 ) continue;
-                const auto tv = toVec( tr.t );
-                const auto fv = toVec( tr.freq );
-                const auto av = toVec( tr.amp );
-
-                const auto fit = fitline( tv, fv );
-                const float chirp = fit.valid ? fit.slope : std::numeric_limits<float>::quiet_NaN();
-                const float growth = growthRate( tv, av );
-                const float onset  = firstOnset( tv, av, fft_ui_.onset_frac );
-
-                double fw_sum = 0.0;
-                for ( float w : tr.fwhm ) fw_sum += w;
-                const float mean_fwhm = (float)( fw_sum / (double)std::max<size_t>( 1, tr.fwhm.size() ) );
+                const TrackSummary sum = summarizeTrack( tr, c.cfg.onset_frac );
 
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex( 0 );
-                ImGui::PushStyleColor( ImGuiCol_Text, tr.color );
-                ImGui::TextUnformatted( pn.c_str() );
+                ImGui::PushStyleColor( ImGuiCol_Text, trackColor( tr.id ) );
+                ImGui::TextUnformatted( c.point_name.c_str() );
                 ImGui::PopStyleColor();
                 ImGui::TableSetColumnIndex( 1 ); ImGui::TextUnformatted( tr.label.c_str() );
-                ImGui::TableSetColumnIndex( 2 ); ImGui::Text( "%.3e", (double)chirp );
-                ImGui::TableSetColumnIndex( 3 ); ImGui::Text( "%.3e", (double)growth );
-                ImGui::TableSetColumnIndex( 4 ); ImGui::Text( "%.3e", (double)mean_fwhm );
+                ImGui::TableSetColumnIndex( 2 ); ImGui::Text( "%.3e", (double)sum.chirp );
+                ImGui::TableSetColumnIndex( 3 ); ImGui::Text( "%.3e", (double)sum.growth );
+                ImGui::TableSetColumnIndex( 4 ); ImGui::Text( "%.3e", (double)sum.mean_fwhm );
                 ImGui::TableSetColumnIndex( 5 );
-                if ( !tr.rel_power.empty() ) ImGui::Text( "%.3f", (double)tr.rel_power.back() );
+                if ( !tr.rel_power.empty() ) ImGui::Text( "%.3f", (double)sum.last_rel_power );
                 else ImGui::TextUnformatted( "--" );
                 ImGui::TableSetColumnIndex( 6 );
-                if ( !std::isnan( onset ) ) ImGui::Text( "%.3f", (double)onset );
+                if ( !std::isnan( sum.onset ) ) ImGui::Text( "%.3f", (double)sum.onset );
                 else ImGui::TextUnformatted( "--" );
             }
         }
@@ -174,32 +169,44 @@ void TrackedPointsWindow::renderAnalysisTab( GuiContext& ctx ) {
 
 void TrackedPointsWindow::renderWindowFnPanel() {
     ImGui::Separator();
-    static const char* kWinTypeNames[] = { "Gaussian", "Hann", "Blackman", "Flat" };
+    static const std::array<std::string, 4> kWinTypeNames = [] {
+        std::array<std::string, 4> labels;
+        for ( std::size_t k = 0; k < labels.size(); ++k ) {
+            labels[k] = PHOENIX::Analysis::kWindowFnNames[k];
+            labels[k][0] = (char)std::toupper( (unsigned char)labels[k][0] );
+        }
+        return labels;
+    }();
 
     auto body_windowfn = [&]() {
-        const SegmentItem win_items[] = { { "Gaussian", Theme::accent() },
-                                          { "Hann",     Theme::accent() },
-                                          { "Blackman", Theme::accent() },
-                                          { "Flat",     Theme::accent() } };
-        (void)segmentedSingle( "##tev_wftype", win_items, 4, window_fn_type_ );
+        SpectralConfig edit = spectral_cfg_;
+        const SegmentItem win_items[] = { { kWinTypeNames[0].c_str(), Theme::accent() },
+                                          { kWinTypeNames[1].c_str(), Theme::accent() },
+                                          { kWinTypeNames[2].c_str(), Theme::accent() },
+                                          { kWinTypeNames[3].c_str(), Theme::accent() } };
+        (void)segmentedSingle( "##tev_wftype", win_items, 4, edit.window_fn_type );
         attachTooltip( "Window function shape" );
-        if ( window_fn_type_ == 0 ) {
+        if ( edit.window_fn_type == WindowFnGaussian ) {
             ImGui::SameLine();
-            (void)inlineFloat( "\xcf\x83", "##tev_wfsig", &window_fn_sigma_, 130.f, "%.2f" );
-            window_fn_sigma_ = std::clamp( window_fn_sigma_, 0.05f, 0.99f );
+            (void)inlineFloat( "\xcf\x83", "##tev_wfsig", &edit.window_fn_sigma, 130.f, "%.2f" );
+            edit.window_fn_sigma = std::clamp( edit.window_fn_sigma, 0.05f, 0.99f );
             attachTooltip( "Gaussian width as fraction of half-window (0.4 = standard)" );
             ImGui::SameLine();
-            (void)inlineInt( "N", "##tev_wfpow", &window_fn_power_, 1, 20, 55.f );
-            window_fn_power_ = std::clamp( window_fn_power_, 1, 20 );
+            (void)inlineInt( "N", "##tev_wfpow", &edit.window_fn_power, 1, 20, 55.f );
+            edit.window_fn_power = std::clamp( edit.window_fn_power, 1, 20 );
             attachTooltip( "Super-Gaussian order N: exp(-(x\xc2\xb2/\xcf\x83\xc2\xb2)^N)\nN=1: standard Gaussian  N\xe2\x89\xab" "1: flat-top" );
         }
         ImGui::SameLine();
-        (void)toggleChip( "Apply Smoothing##tev_wfapp", apply_smoothing_, Theme::accent() );
+        (void)toggleChip( "Apply Smoothing##tev_wfapp", edit.apply_smoothing, Theme::accent() );
         attachTooltip( "Apply this window function to the data before computing the FFT" );
         ImGui::SameLine();
         (void)toggleChip( "Apply to Preview##tev_wfprev", smooth_preview_, Theme::accent() );
         attachTooltip( "Also multiply the time-series plots by the window function\n"
                        "(affects the Time Evolution window's main plot)" );
+        if ( !( edit == spectral_cfg_ ) ) {
+            spectral_cfg_ = edit;
+            markSpectralEdited();
+        }
     };
 
     toolbarBubbleBarBegin( ToolbarExpandMode::InlineOriginal );
@@ -217,7 +224,8 @@ void TrackedPointsWindow::renderWindowFnPanel() {
 
     const int wfn_n = std::max( 2, hist_window_ );
     std::vector<float> wfn_curve, wfn_x( wfn_n );
-    buildWindowFn( wfn_curve, wfn_n, window_fn_type_, window_fn_sigma_, window_fn_power_ );
+    buildWindowFn( wfn_curve, wfn_n, spectral_cfg_.window_fn_type, spectral_cfg_.window_fn_sigma,
+                   spectral_cfg_.window_fn_power );
     for ( int i = 0; i < wfn_n; ++i ) wfn_x[i] = (float)i;
 
     if ( ImPlot::BeginPlot( "##tev_wfn_prev", ImVec2( -1.f, 130.f ) ) ) {
@@ -225,7 +233,7 @@ void TrackedPointsWindow::renderWindowFnPanel() {
         ImPlot::SetupAxis( ImAxis_Y1, "Weight",       ImPlotAxisFlags_None );
         ImPlot::SetupAxisLimits( ImAxis_Y1, -0.05, 1.05, ImGuiCond_Always );
         { ImPlotSpec _s; _s.LineColor = ImVec4( 0.9f, 0.7f, 0.2f, 1.f ); _s.LineWeight = 2.f;
-          ImPlot::PlotLine( kWinTypeNames[window_fn_type_],
+          ImPlot::PlotLine( kWinTypeNames[spectral_cfg_.window_fn_type].c_str(),
                             wfn_x.data(), wfn_curve.data(), wfn_n, _s ); }
         ImPlot::EndPlot();
     }

@@ -10,6 +10,7 @@
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
 #include "solver/solver.hpp"
+#include "system/definition/active_system.hpp"
 
 namespace PHOENIX {
 
@@ -27,37 +28,57 @@ void Solver::configureScheme( const SchemeSpec& spec ) {
 void Solver::resolveSchemeTimestep() {
     if ( tableau_.stages() == 0 ) return;
 
-    const std::optional<Type::real> omega = system.kineticOmegaMax();
-    if ( !omega ) {
+    kinetic_omega_ = system.kineticOmegaMax();
+    if ( !kinetic_omega_ && System::activeDocument().stability_omega.empty() ) {
         PHOENIX::print::debug( "Scheme-aware timestep skipped: the system declares no m_eff_scaled / "
                                "one_over_h_bar_s, so the kinetic frequency is unknown." );
         return;
     }
+    limitTimestep( 0.0, true );
+}
+
+void Solver::limitTimestep( double omega_nl, bool announce ) {
+    if ( tableau_.stages() == 0 ) return;
+
+    const double omega_kin = kinetic_omega_ ? double( *kinetic_omega_ ) : 0.0;
+    const double omega     = omega_kin + omega_nl;
+    if ( !( omega > 0.0 ) ) return;
 
     const double y_lim     = tableau_.imaginaryStabilityLimit();
-    const double dt_stable = kStabilitySafety * y_lim / double( *omega );
+    const double dt_stable = tableau_.stableTimestep( omega, kStabilitySafety );
 
-    if ( !system.dt_max_explicit )
-        system.dt_max = std::min<Type::real>( system.dt_max, Type::real( dt_stable ) );
+    if ( !system.dt_max_explicit && dt_stable < double( system.dt_max ) ) {
+        system.dt_max = Type::real( dt_stable );
+        if ( system.use_adaptive_timestep && system.p.dt > system.dt_max ) system.p.dt = system.dt_max;
+    }
+
+    const std::string basis = "the kinetic term reaches omega = " + CLIO::to_str( omega_kin )
+                            + ( omega_nl > 0.0 ? " and the nonlinear term adds " + CLIO::to_str( omega_nl ) : std::string() );
 
     if ( system.do_overwrite_dt ) {
-        if ( dt_stable < double( system.magic_timestep ) ) {
+        if ( dt_stable < double( system.p.dt ) ) {
             const Type::real old_dt = system.base_dt;
+            const Type::real previous = system.p.dt;
             system.p.dt    = Type::real( dt_stable );
             system.base_dt = Type::real( dt_stable );
             for ( auto& entry : system.dt_schedule )
                 if ( entry.second == old_dt ) entry.second = system.base_dt;
-            PHOENIX::print::info( "Default dt lowered from the magic step " + CLIO::to_str( system.magic_timestep )
-                                  + " to " + CLIO::to_str( dt_stable ) + ": " + name_
-                                  + " is stable on the imaginary axis up to y = " + CLIO::to_str( y_lim )
-                                  + ", and the kinetic term reaches omega = " + CLIO::to_str( *omega )
-                                  + " (dt = " + CLIO::to_str( kStabilitySafety ) + " * y_lim / omega)." );
+            if ( !announce ) {
+                if ( !dt_before_nonlinear_ ) dt_before_nonlinear_ = previous;
+            } else {
+                PHOENIX::print::info( "Default dt lowered from " + CLIO::to_str( previous )
+                                      + " to " + CLIO::to_str( dt_stable ) + ": " + name_
+                                      + " is stable on the imaginary axis up to y = " + CLIO::to_str( y_lim )
+                                      + ", and " + basis
+                                      + " (dt = " + CLIO::to_str( kStabilitySafety ) + " * y_lim / omega)." );
+            }
         }
-    } else if ( double( system.p.dt ) * double( *omega ) > y_lim ) {
+    } else if ( double( system.p.dt ) * omega > y_lim && omega > 1.1 * stability_warned_omega_ ) {
+        stability_warned_omega_ = omega;
         PHOENIX::print::warn( "dt = " + CLIO::to_str( system.p.dt ) + " exceeds the stability limit of " + name_
-                              + " (dt * omega = " + CLIO::to_str( double( system.p.dt ) * double( *omega ) )
-                              + " > y_lim = " + CLIO::to_str( y_lim ) + ", i.e. dt > "
-                              + CLIO::to_str( y_lim / double( *omega ) ) + "); the run is likely to diverge." );
+                              + " (dt * omega = " + CLIO::to_str( double( system.p.dt ) * omega )
+                              + " > y_lim = " + CLIO::to_str( y_lim ) + "; " + basis + "); the run is likely to diverge. "
+                              + "A stable step is dt <= " + CLIO::to_str( dt_stable ) + "." );
     }
 }
 

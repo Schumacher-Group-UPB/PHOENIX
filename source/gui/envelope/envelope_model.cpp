@@ -8,19 +8,96 @@
 #include "gui/envelope/envelope_model.hpp"
 
 #include <algorithm>
+#include <exception>
 #include <random>
+
+#include "system/filehandler.hpp"
 
 namespace PHOENIX::Gui {
 
-const char* const kShapeNames[9] = { "gauss", "sech", "lorentz", "disk", "parabola",
-                                    "sinc", "exp", "lattice", "cross" }; ///< Spatial shape names, in Envelope::Shape order.
-const char* const kBehaviorNames[14] = {
-    "add", "subtract", "multiply", "divide", "replace", "max", "min", "average",
-    "add+complex", "add+adaptive", "multiply+complex", "conjugate", "real", "imag"
-}; ///< Combine operators plus the editor-friendly combinations of them. The editor selects one entry, so the combinations the CLI spells as separate flags (add + complex, add + adaptive, multiply + complex) need their own entries here.
-const char* const kTemporalNames[4]     = { "constant", "gauss", "iexp", "cos" }; ///< Temporal type names, in the editor's type-index order.
-const char* const kMoveNames[5]         = { "none", "linear", "orbit", "oscillate", "rotate" }; ///< Move type names, in Envelope::Move order.
-const char* const kComputeModeNames[3]  = { "auto", "cached", "device" }; ///< Compute mode names, in the editor's compute-mode index order.
+namespace {
+
+template <typename Map>
+/**
+ * @brief First keyword of a parser table that maps to @p value.
+ * A value may have aliases (`sub` / `subtract`, `lorentz` / `lorentzian`); the shortest key is returned, or the longest with @p longest.
+ * @tparam Map Keyword table type, std::map<std::string, enum>.
+ * @param[in] table [const Map&] Parser keyword table.
+ * @param[in] value [typename Map::mapped_type] Enum value to find.
+ * @param[in] longest [bool] Prefer the longest alias instead of the shortest.
+ * @return [const char*] The keyword, with process lifetime (the table's key storage), or an empty string when absent.
+ */
+const char* keywordOf( const Map& table, typename Map::mapped_type value, bool longest = false ) {
+    const std::string* best = nullptr;
+    for ( const auto& entry : table ) {
+        if ( entry.second != value ) continue;
+        if ( !best || ( longest ? entry.first.size() > best->size() : entry.first.size() < best->size() ) ) best = &entry.first;
+    }
+    return best ? best->c_str() : "";
+}
+
+}
+
+const std::vector<const char*>& shapeNames() {
+    using E = Envelope::EnvType;
+    static const std::vector<const char*> names = [] {
+        std::vector<const char*> out;
+        for ( E e : { E::Gauss, E::Sech, E::Lorentz, E::Disk, E::Parabola, E::Sinc, E::Exp, E::Lattice, E::Cross } )
+            out.push_back( keywordOf( Envelope::TypeFromString, e ) );
+        return out;
+    }();
+    return names;
+}
+
+const std::vector<const char*>& behaviorNames() {
+    using B = Envelope::Behavior;
+    static const std::vector<std::string> storage = [] {
+        const auto kw = []( B b ) { return std::string( keywordOf( Envelope::BehaviorFromString, b, true ) ); };
+        std::vector<std::string> out;
+        for ( B b : { B::Add, B::Subtract, B::Multiply, B::Divide, B::Replace, B::Max, B::Min, B::Average } ) out.push_back( kw( b ) );
+        out.push_back( kw( B::Add ) + "+" + kw( B::Complex ) );
+        out.push_back( kw( B::Add ) + "+" + kw( B::Adaptive ) );
+        out.push_back( kw( B::Multiply ) + "+" + kw( B::Complex ) );
+        for ( B b : { B::Conjugate, B::Real, B::Imag } ) out.push_back( kw( b ) );
+        return out;
+    }();
+    static const std::vector<const char*> names = [] {
+        std::vector<const char*> out;
+        for ( const std::string& s : storage ) out.push_back( s.c_str() );
+        return out;
+    }();
+    return names;
+}
+
+const std::vector<const char*>& temporalNames() {
+    using T = Envelope::Temporal;
+    static const std::vector<const char*> names = [] {
+        std::vector<const char*> out;
+        for ( T t : { T::Constant, T::Gauss, T::IExp, T::Cos } ) out.push_back( keywordOf( Envelope::TemporalFromString, t ) );
+        return out;
+    }();
+    return names;
+}
+
+const std::vector<const char*>& moveNames() {
+    using M = Envelope::Move;
+    static const std::vector<const char*> names = [] {
+        std::vector<const char*> out;
+        for ( M m : { M::None, M::Linear, M::Orbit, M::Oscillate, M::Rotate } ) out.push_back( keywordOf( Envelope::MoveFromString, m ) );
+        return out;
+    }();
+    return names;
+}
+
+const std::vector<const char*>& computeModeNames() {
+    using C = Envelope::ComputeMode;
+    static const std::vector<const char*> names = [] {
+        std::vector<const char*> out;
+        for ( C c : { C::Auto, C::Cached, C::Device } ) out.push_back( keywordOf( Envelope::ComputeModeFromString, c ) );
+        return out;
+    }();
+    return names;
+}
 
 int moveArity( int move_idx ) {
     switch ( move_idx ) {
@@ -33,7 +110,7 @@ int moveArity( int move_idx ) {
 }
 
 std::string envTypeString( const SpatialComponentEdit& c ) {
-    std::string s = kShapeNames[ std::max( 0, std::min( 8, c.shape_idx ) ) ];
+    std::string s = shapeNames()[(std::size_t)std::max( 0, std::min( 8, c.shape_idx ) )];
     if ( c.flag_ring )     s += ( s.empty() ? "" : "+" ) + std::string( "ring" );
     if ( c.flag_normalize ) s += ( s.empty() ? "" : "+" ) + std::string( "normalize" );
     if ( c.flag_outerExp ) s += ( s.empty() ? "" : "+" ) + std::string( "outerExponent" );
@@ -43,28 +120,37 @@ std::string envTypeString( const SpatialComponentEdit& c ) {
 
 void appendComponentToEnvelope( Envelope& env, const SpatialComponentEdit& comp,
                                 const std::vector<TemporalComponentEdit>& temporals ) {
-    env.addSpacial(
-        comp.amp, comp.width_x, comp.width_y, comp.x, comp.y, comp.exponent,
-        envTypeString( comp ),
-        kBehaviorNames[ std::max( 0, std::min( 13, comp.behavior_idx ) ) ],
-        std::to_string( comp.m ),
-        comp.k0_x, comp.k0_y,
-        static_cast<Envelope::AdsMode>( comp.ads_idx ),
-        (Type::real)comp.ads_value
-    );
-    if ( comp.move_idx > 0 && comp.move_idx < 5 )
+    const char* behaviour = behaviorNames()[(std::size_t)std::max( 0, std::min( 13, comp.behavior_idx ) )];
+    const bool loaded = !comp.load_path.empty();
+    if ( loaded ) {
+        env.addSpacial( comp.load_path, comp.amp, behaviour );
+    } else {
+        env.addSpacial(
+            comp.amp, comp.width_x, comp.width_y, comp.x, comp.y, comp.exponent,
+            envTypeString( comp ),
+            behaviour,
+            std::to_string( comp.m ),
+            comp.k0_x, comp.k0_y,
+            static_cast<Envelope::AdsMode>( comp.ads_idx ),
+            (Type::real)comp.ads_value
+        );
+    }
+    if ( !loaded && comp.move_idx > 0 && comp.move_idx < 5 )
         env.addMove( static_cast<Envelope::Move>( comp.move_idx ),
                      comp.move_p1, comp.move_p2, comp.move_p3, comp.move_p4 );
-    else if ( comp.move_idx == 5 ) {
+    else if ( !loaded && comp.move_idx == 5 ) {
         std::vector<Type::real> pts( comp.move_points.begin(), comp.move_points.end() );
         env.addMove( Envelope::Move::Custom, 0, 0, 0, 0, std::move( pts ), comp.move_path );
     }
     if ( temporals.empty() ) {
         env.addTemporal( 0, 0, 0, "constant" );
     } else {
-        for ( const TemporalComponentEdit& temporal : temporals )
-            env.addTemporal( temporal.t0, temporal.sigma, temporal.freq,
-                             kTemporalNames[temporal.type_idx] );
+        for ( const TemporalComponentEdit& temporal : temporals ) {
+            if ( !temporal.load_path.empty() )
+                env.addTemporal( temporal.load_path );
+            else
+                env.addTemporal( temporal.t0, temporal.sigma, temporal.freq, temporalNames()[(std::size_t)temporal.type_idx] );
+        }
     }
 }
 
@@ -75,6 +161,7 @@ Envelope buildEnvelopeFromPanel( const EnvelopeEditorPanel& p ) {
         appendComponentToEnvelope( tmp, comp, comp.temporals );
     }
     tmp.compute_mode = static_cast<Envelope::ComputeMode>( std::max( 0, std::min( 2, p.compute_mode_idx ) ) );
+    tmp.cache_after_steps = p.cache_after;
     tmp.finalizeLayers( std::string(), false );
     tmp.cache.resize( tmp.amp.size() );
     return tmp;
@@ -85,6 +172,7 @@ void populatePanelFromEnvelope( EnvelopeEditorPanel& p, const EnvelopeDescriptor
     p.components.clear();
     if ( env ) {
         p.compute_mode_idx = static_cast<int>( env->compute_mode );
+        p.cache_after      = env->cache_after_steps;
     }
     if ( !env || env->amp.empty() ) {
         p.selected_component = -1;
@@ -102,6 +190,7 @@ void populatePanelFromEnvelope( EnvelopeEditorPanel& p, const EnvelopeDescriptor
         c.k0_x     = (float)env->k0_x[i];
         c.k0_y     = (float)env->k0_y[i];
         c.m        = env->m[i];
+        if ( i < (int)env->load_path.size() ) c.load_path = env->load_path[(std::size_t)i];
         c.flag_ring     = ( env->type[i] & Envelope::EnvType::Ring );
         c.flag_normalize = ( env->type[i] & Envelope::EnvType::Normalize );
         c.flag_outerExp = ( env->type[i] & Envelope::EnvType::OuterExponent );
@@ -156,6 +245,7 @@ void populatePanelFromEnvelope( EnvelopeEditorPanel& p, const EnvelopeDescriptor
             t.t0    = (float)env->t0[(std::size_t)j];
             t.sigma = (float)env->sigma[(std::size_t)j];
             t.freq  = (float)env->freq[(std::size_t)j];
+            if ( (std::size_t)j < env->load_path_temporal.size() ) t.load_path = env->load_path_temporal[(std::size_t)j];
             if      ( env->temporal[(std::size_t)j] & Envelope::Temporal::Gauss ) t.type_idx = 1;
             else if ( env->temporal[(std::size_t)j] & Envelope::Temporal::IExp  ) t.type_idx = 2;
             else if ( env->temporal[(std::size_t)j] & Envelope::Temporal::Cos   ) t.type_idx = 3;
@@ -167,6 +257,20 @@ void populatePanelFromEnvelope( EnvelopeEditorPanel& p, const EnvelopeDescriptor
     }
     p.selected_component = p.components.empty() ? -1 : 0;
     p.preview_dirty = true;
+}
+
+bool loadEnvelopeFiles( Envelope& env, FileHandler& filehandler, const Envelope::Dimensions& dim, std::string& error ) {
+    const auto named = []( const std::vector<std::string>& paths ) {
+        return std::any_of( paths.begin(), paths.end(), []( const std::string& s ) { return !s.empty(); } );
+    };
+    if ( !named( env.load_path ) && !named( env.load_path_temporal ) ) return true;
+    try {
+        env.prepareCache( filehandler, dim );
+    } catch ( const std::exception& e ) {
+        error = e.what();
+        return false;
+    }
+    return true;
 }
 
 void loadMatrixSnapshot( EnvelopeEditorPanel& p, const EnvelopeDescriptor& desc ) {

@@ -541,6 +541,49 @@ static void testInvalid() {
 }
 
 /**
+ * @brief Pins the `stability_omega` key of `-- System --`: acceptance, absence and its diagnostics.
+ */
+static void testStabilityOmega() {
+    std::printf( "-- unit: stability_omega --\n" );
+    const auto source = []( const std::string& system_lines ) {
+        return "-- System --\n" + system_lines +
+               "-- Parameters --\n"
+               "g_c : float64 = 0.1\n"
+               "-- Matrices --\n"
+               "psi : complex64 | complex32 & state\n"
+               "-- Kernel --\n"
+               "out(psi)[i] = in(psi)[i];\n";
+    };
+
+    const SystemParseResult ok = parseSystemSource(
+        source( "name : s\nstability_omega : max(g_c * abs2(in(psi)), 0.5 * g_c) / 2\n" ), "s.system" );
+    if ( !ok.ok() ) std::printf( "%s\n", formatDiagnostics( ok.diagnostics, "s.system" ).c_str() );
+    CHECK( ok.ok(), "a stability_omega line parses" );
+    CHECK( ok.document.stability_omega == "max(g_c * abs2(in(psi)), 0.5 * g_c) / 2",
+           "the expression is stored verbatim, commas included" );
+    CHECK( ok.document.stability_omega_line == 3, "the declaration line is recorded" );
+
+    const SystemParseResult none = parseSystemSource( source( "name : s\n" ), "s.system" );
+    CHECK( none.ok() && none.document.stability_omega.empty() && none.document.stability_omega_line == 0,
+           "a system without the line has no stability expression" );
+
+    CHECK( hasMessage( parseSystemSource( source( "stability_omega :\n" ), "s.system" ), "no expression" ),
+           "an empty expression is rejected" );
+    CHECK( hasMessage( parseSystemSource( source( "stability_omega : g_c * (abs2(in(psi))\n" ), "s.system" ), "unbalanced" ),
+           "an unbalanced expression is rejected" );
+    CHECK( hasMessage( parseSystemSource( source( "stability_omega : g_c\nstability_omega : 2 * g_c\n" ), "s.system" ),
+                       "duplicate 'stability_omega'" ),
+           "a second declaration is rejected" );
+    CHECK( hasMessage( parseSystemSource( source( "stability_omegas : g_c\n" ), "s.system" ), "stability_omega)" ),
+           "the unknown-key diagnostic lists stability_omega" );
+
+    for ( const char* name : { "gpscalar", "gptetm", "nlse2d" } ) {
+        const SystemParseResult r = parseSystemSource( Builtin::text( name ), name );
+        CHECK( r.ok() && !r.document.stability_omega.empty(), "built-in systems declare stability_omega" );
+    }
+}
+
+/**
  * @brief Pins the `-- Observables --` section: reducers, attributes, and its diagnostics.
  */
 static void testObservables() {
@@ -899,6 +942,7 @@ int main() {
     testKindNamespaces();
     testFileNaming();
     testObservables();
+    testStabilityOmega();
     testInvalid();
     testGrammarV2();
     testRemovedForms();

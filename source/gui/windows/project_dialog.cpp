@@ -91,6 +91,7 @@ void ProjectDialogs::renderSaveConfig( GuiContext& ctx ) {
     if ( accentButton( "Save" ) ) {
         std::ofstream f( save_config_.filepath );
         if ( f.is_open() ) {
+            ctx.syncAnalysisSpecs();
             f << ( save_config_content_.empty() ? ctx.system().toRunstring() : save_config_content_ );
             f.close();
         }

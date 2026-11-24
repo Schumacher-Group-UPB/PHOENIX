@@ -153,6 +153,7 @@ bool buildProjectSaveData( SimulationSession& session, PhoenixProfile profile, P
     SystemParameters& system = session.system();
     Solver*           solver = session.solver();
 
+    session.syncAnalysisSpecs();
     data = PhoenixSaveData{};
     data.profile     = profile;
     data.runstring   = system.toRunstring();

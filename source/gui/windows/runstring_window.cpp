@@ -30,6 +30,7 @@ void RunstringWindow::render( GuiContext& ctx ) {
         return;
     }
 
+    ctx.syncAnalysisSpecs();
     if ( buf_.empty() )
         refresh( ctx.system() );
 

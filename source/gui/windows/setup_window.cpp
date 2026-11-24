@@ -76,6 +76,12 @@ void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
     sectionHeader( "Grid & allocation" );
     renderGridSection( ctx );
 
+    sectionHeader( "Initial state" );
+    renderInitialStateSection( ctx );
+
+    sectionHeader( "Output" );
+    renderOutputSection( ctx );
+
     sectionHeader( "Hardware, solver & launch shape" );
     renderDeviceSection( ctx );
     stagedSolverSection( ctx );

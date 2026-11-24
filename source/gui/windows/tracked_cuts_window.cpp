@@ -8,6 +8,8 @@
 #include "gui/windows/tracked_cuts_window.hpp"
 
 #include <algorithm>
+#include "imgui.h"
+#include "misc/cpp/imgui_stdlib.h"
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -17,10 +19,12 @@
 #include <vector>
 #include "imgui.h"
 #include "implot.h"
+#include <limits>
 #include "solver/solver.hpp"
 #include "analysis/kymograph.hpp"
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/solver_control.hpp"
 #include "gui/core/icons.hpp"
 #include "gui/core/theme_palette.hpp"
 #include "gui/core/window_frame.hpp"
@@ -29,6 +33,7 @@
 #include "gui/widgets/image_overlays.hpp"
 #include "gui/widgets/plot_controls.hpp"
 #include "gui/render/panel_export.hpp"
+#include "gui/render/value_transform.hpp"
 #include "gui/windows/tracked_cuts.hpp"
 
 namespace PHOENIX::Gui {
@@ -129,7 +134,7 @@ float fftFilterValue( TrackedCut::FftComponent comp, bool log_scale, const std::
         default:                             v = std::abs( z );  break;
     }
     if ( log_scale )
-        v = std::copysign( std::log10( 1.f + std::abs( v ) ), v );
+        v = (float)signedLogValue( v );
     return v;
 }
 
@@ -164,11 +169,11 @@ using HeatmapOverlays = std::function<void()>;
  * @param[in] id [const char*] ImPlot id of the plot.
  * @param[in] xlab [const char*] X axis label.
  * @param[in] ylab [const char*] Y axis label.
- * @param[in] data [const float*] Row-major values, `rows * cols` floats.
+ * @param[in] data [const float*] Row-major values, `rows * cols` floats; already sanitised by sanitizeHeatmap().
  * @param[in] rows [int] Number of rows.
  * @param[in] cols [int] Number of columns.
- * @param[in] vmin [double] Value mapped to the bottom of the colormap.
- * @param[in] vmax [double] Value mapped to the top of the colormap.
+ * @param[in] vmin [double] Value mapped to the bottom of the colormap; finite.
+ * @param[in] vmax [double] Value mapped to the top of the colormap; finite and above @p vmin.
  * @param[in] x0 [double] Plot-space x of the left edge of the data.
  * @param[in] x1 [double] Plot-space x of the right edge of the data.
  * @param[in] y0 [double] Plot-space y of the bottom edge of the data.
@@ -248,6 +253,19 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
             if ( frames_used == 0 && frames > 0 ) frames_used = frames;
         }
         ImGui::TextDisabled( "%s", bufferMemoryText( frames_used, bytes, max_hist ).c_str() );
+        auto& ns = ctx.tracked_cuts.new_spec;
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted( "New cuts" );
+        ImGui::SameLine();
+        (void)trackComponentCombo( "##kymo_new_comp", ns.comp );
+        attachTooltip( "`comp`: the component the next tracked cut is exported and analysed in." );
+        ImGui::SameLine();
+        (void)ImGui::Checkbox( "track##kymo_new_track", &ns.track_argmax );
+        attachTooltip( "`track`: record the position of the per-frame maximum of the next tracked cut." );
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth( 90.f );
+        (void)ImGui::InputTextWithHint( "##kymo_new_out", "out", &ns.out_suffix );
+        attachTooltip( "`out`: file-name suffix of the next tracked cut's CSVs." );
     };
 
     auto body_fft = [&]() {
@@ -270,54 +288,24 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
     auto body_export = [&]() {
         if ( ghostButton( ICON_DOWNLOAD "  Export CSV##kymo_exp" ) ) {
             const std::string dir = exportDir( sys, ExportKind::Csv );
-            auto fmt = []( double v, const char* spec ) {
-                char b[48];
-                std::snprintf( b, sizeof( b ), spec, v );
-                return std::string( b );
-            };
-            int written = 0, failed = 0;
-            for ( auto& tc : cuts ) {
-                if ( !tc.enabled || tc.times.empty() ) continue;
-                if ( tc.slice_len <= 0 ) continue;
-                const double dx = (double)( tc.slice_axis == 0 ? sys.p.L_y : sys.p.L_x ) / (double)tc.slice_len;
-                const double x0 = -0.5 * (double)( tc.slice_axis == 0 ? sys.p.L_y : sys.p.L_x );
-
-                std::vector<std::string> header{ "time_ps" };
-                for ( int c = 0; c < tc.slice_len; ++c )
-                    header.push_back( fmt( x0 + ( c + 0.5 ) * dx, "%.6g" ) );
-
-                const int n = (int)tc.times.size();
-                bool do_abs2 = false;
-                const auto* frames = srcFor( tc, do_abs2 );
-                std::vector<std::vector<std::string>> rows;
-                rows.reserve( (size_t)n );
-                const std::vector<float> empty_frame; ///< fallback if a component deque lags times
-                for ( int r = 0; r < n; ++r ) {
-                    std::vector<std::string> row{ fmt( (double)tc.times[r], "%g" ) };
-                    const auto& fr = ( r < (int)frames->size() ) ? ( *frames )[(size_t)r] : empty_frame;
-                    for ( int c = 0; c < tc.slice_len; ++c ) {
-                        float v = ( c < (int)fr.size() ) ? fr[(size_t)c] : 0.f;
-                        if ( do_abs2 ) v *= v;
-                        row.push_back( fmt( (double)v, "%g" ) );
-                    }
-                    rows.push_back( std::move( row ) );
+            int written = 0;
+            if ( auto* eng = ctx.analysisEngine() ) {
+                auto lock = ctx.solver_ctl.displayLock();
+                for ( const auto& tc : cuts ) {
+                    if ( !tc.enabled || tc.times.empty() || tc.slice_len <= 0 ) continue;
+                    eng->setCutComponent( tc.engine_idx, (PHOENIX::Analysis::CutComp)(int)tc.display_comp );
+                    eng->setCutTrack( tc.engine_idx, tc.main_track );
+                    written += (int)eng->writeCutFiles( tc.engine_idx, dir );
                 }
-
-                const std::string path = uniqueExportPath( dir,
-                    exportFileName( "Kymograph", tc.label, (double)sys.p.t, "cut", "csv" ) );
-                if ( writeCsvFile( path, header, rows ) ) ++written; else ++failed;
             }
             last_export_age_ = 0.f;
-            if ( failed > 0 )
-                last_export_ = "ERROR: could not write " + std::to_string( failed ) +
-                               " of " + std::to_string( written + failed ) + " cut CSV(s)";
-            else if ( written > 0 )
+            if ( written > 0 )
                 last_export_ = "Saved " + std::to_string( written ) + " cut CSV(s) to " + dir;
             else
                 last_export_ = "No tracked cut to export";
         }
         if ( ImGui::IsItemHovered() )
-            ImGui::SetTooltip( "Export each tracked cut to a CSV file (selected component, rows=time, cols=position)" );
+            ImGui::SetTooltip( "Export each tracked cut through the analysis engine: kymograph (selected component), k-FFT and f-FFT CSVs, as a CLI run writes them" );
         ImGui::SameLine();
         if ( accentButton( ICON_FLOPPY "  Save PNG##kymo_png" ) ) {
             const std::string saved = saveWindowPng( ctx, "kymograph", "cuts", "heatmap", (double)sys.p.t );
@@ -433,8 +421,17 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
         ImGui::Unindent( 22.f );
         ImGui::PopID();
     }
-    if ( to_delete >= 0 )
+    if ( to_delete >= 0 ) {
+        const int removed_idx = cuts[(std::size_t)to_delete].engine_idx;
+        if ( auto* eng = ctx.analysisEngine() ) {
+            ScopedSolverPause pause( ctx.solver_ctl );
+            auto              lk = ctx.solver_ctl.displayLock();
+            if ( eng->removeCut( removed_idx ) )
+                for ( auto& tc : cuts )
+                    if ( tc.engine_idx > removed_idx ) --tc.engine_idx;
+        }
         cuts.erase( cuts.begin() + to_delete );
+    }
 
     ImGui::EndChild();
 
@@ -460,17 +457,6 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
 
         const CutView v = cutView( tc, hist_window_ );
         if ( v.n_frames >= 1 ) {
-            std::vector<float> flat( (size_t)v.n_frames * (size_t)v.n_cols, 0.f );
-            for ( int r = 0; r < v.n_frames; ++r )
-                for ( int c = 0; c < v.n_cols; ++c )
-                    flat[(size_t)r * (size_t)v.n_cols + c] = sampleAt( v, r, c );
-
-            double vmin = tc.use_manual_range ? tc.manual_min
-                : (double)*std::min_element( flat.begin(), flat.end() );
-            double vmax = tc.use_manual_range ? tc.manual_max
-                : (double)*std::max_element( flat.begin(), flat.end() );
-            if ( vmax - vmin < 1e-30 ) vmax = vmin + 1e-30;
-
             const double phys_len = cutLength( ctx, tc );
             const double x_min    = -0.5 * phys_len;
             const double x_max    =  0.5 * phys_len;
@@ -478,14 +464,31 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
             const double t_hi     = (double)tc.times[v.frame_offset + v.n_frames - 1];
             const double cur_t    = (double)sys.p.t;
 
-            std::vector<float> track_x, track_y;
-            if ( tc.main_track && v.n_frames >= 2 ) {
-                PHOENIX::Analysis::ArgmaxTrack at;
-                PHOENIX::Analysis::argmaxTrack( flat, v.n_frames, v.n_cols, tc.times,
-                                                v.frame_offset, phys_len, at );
-                track_x = std::move( at.x );
-                track_y = std::move( at.y );
+            auto& hc = tc.main_cache;
+            const std::string key = std::to_string( tc.engine_version ) + "|" + std::to_string( v.n_frames ) + "|" +
+                                    std::to_string( v.frame_offset ) + "|" + std::to_string( (int)tc.display_comp ) + "|" +
+                                    std::to_string( tc.use_manual_range ) + "|" + std::to_string( tc.manual_min ) + "|" +
+                                    std::to_string( tc.manual_max ) + "|" + std::to_string( tc.main_track ) + "|" +
+                                    std::to_string( phys_len );
+            if ( key != hc.key ) {
+                hc.key  = key;
+                hc.data = cutFlat( v );
+                constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+                hc.vmin = tc.use_manual_range ? tc.manual_min : kNaN;
+                hc.vmax = tc.use_manual_range ? tc.manual_max : kNaN;
+                sanitizeHeatmap( hc.data, hc.vmin, hc.vmax );
+                hc.track_x.clear();
+                hc.track_y.clear();
+                if ( tc.main_track && v.n_frames >= 2 ) {
+                    PHOENIX::Analysis::ArgmaxTrack at;
+                    PHOENIX::Analysis::argmaxTrack( hc.data, v.n_frames, v.n_cols, tc.times,
+                                                    v.frame_offset, phys_len, at );
+                    hc.track_x = std::move( at.x );
+                    hc.track_y = std::move( at.y );
+                }
             }
+            const auto& track_x = hc.track_x;
+            const auto& track_y = hc.track_y;
             HeatmapOverlays overlays;
             if ( tc.main_track || tc.main_now ) {
                 overlays = [&]() {
@@ -508,8 +511,8 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
 
             char plot_id[64];
             std::snprintf( plot_id, sizeof( plot_id ), "##kymo_%d", i );
-            renderHeatmap( plot_id, xlab, "Time (ps)", flat.data(), v.n_frames, v.n_cols,
-                           vmin, vmax, x_min, x_max, t_lo, t_hi, cmap, plot_h, bar_w,
+            renderHeatmap( plot_id, xlab, "Time (ps)", hc.data.data(), v.n_frames, v.n_cols,
+                           hc.vmin, hc.vmax, x_min, x_max, t_lo, t_hi, cmap, plot_h, bar_w,
                            tc.main_follow, tc.main_minimap, overlays );
         }
 
@@ -526,7 +529,7 @@ void TrackedCutsWindow::renderFftWindow( GuiContext& ctx, int cut_idx, bool spat
     bool& open_flag = spatial ? tc.show_spatial_fft : tc.show_temporal_fft;
     if ( !open_flag || tc.times.empty() ) return;
 
-    const std::string id = kymoFftWindowId( cut_idx, spatial );
+    const std::string id = kymoFftWindowId( tc.label, cut_idx, spatial );
     ImGui::SetNextWindowSize( ImVec2( 520, 380 ), ImGuiCond_FirstUseEver );
     if ( !beginWindow( ctx, id.c_str(), &open_flag ) ) {
         endWindow();
@@ -537,7 +540,6 @@ void TrackedCutsWindow::renderFftWindow( GuiContext& ctx, int cut_idx, bool spat
     const double phys_len = cutLength( ctx, tc );
     const int cmap_id = ctx.colormaps.implotColormap( tc.colormap_idx );
     const ImPlotColormap cmap = ( cmap_id >= 0 ) ? static_cast<ImPlotColormap>( cmap_id ) : ImPlotColormap_Viridis;
-    const float plot_h = std::max( 120.f, ImGui::GetContentRegionAvail().y );
     const float bar_w  = 55.f;
 
     AxisFollow&            follow = spatial ? tc.sfft_follow : tc.tfft_follow;
@@ -594,6 +596,7 @@ void TrackedCutsWindow::renderFftWindow( GuiContext& ctx, int cut_idx, bool spat
 
     if ( v.n_frames < 1 ) { endWindow(); return; }
 
+    const float plot_h = std::max( 120.f, ImGui::GetContentRegionAvail().y );
     char plot_id[64];
 
     if ( spatial ) {
@@ -614,20 +617,25 @@ void TrackedCutsWindow::renderFftWindow( GuiContext& ctx, int cut_idx, bool spat
             tc.sfft_k_max        = k.k_max;
             tc.sfft_cache_offset = v.frame_offset;
             tc.sfft_cache_n      = v.n_frames;
+            ++tc.sfft_serial;
         }
 
-        std::vector<float> disp;
-        buildFftDisplay( tc.sfft_cmplx, v.n_frames, tc.sfft_half_s, comp, log, disp );
-        const double vmin = (double)*std::min_element( disp.begin(), disp.end() );
-        double       vmax = (double)*std::max_element( disp.begin(), disp.end() );
-        if ( vmax - vmin < 1e-30 ) vmax = vmin + 1e-30;
+        auto& hc = tc.sfft_cache;
+        const std::string key = std::to_string( tc.sfft_serial ) + "|" + std::to_string( (int)comp ) + "|" +
+                                std::to_string( log ) + "|" + std::to_string( v.n_frames );
+        if ( key != hc.key ) {
+            hc.key = key;
+            buildFftDisplay( tc.sfft_cmplx, v.n_frames, tc.sfft_half_s, comp, log, hc.data );
+            hc.vmin = hc.vmax = std::numeric_limits<double>::quiet_NaN();
+            sanitizeHeatmap( hc.data, hc.vmin, hc.vmax );
+        }
 
         const double t_lo = (double)tc.times[v.frame_offset];
         const double t_hi = (double)tc.times[v.frame_offset + v.n_frames - 1];
         std::snprintf( plot_id, sizeof( plot_id ), "##sfft_%d", cut_idx );
         renderHeatmap( plot_id, "k (1/um)", "Time (ps)",
-                       disp.data(), v.n_frames, tc.sfft_half_s,
-                       vmin, vmax, 0.0, tc.sfft_k_max, t_lo, t_hi,
+                       hc.data.data(), v.n_frames, tc.sfft_half_s,
+                       hc.vmin, hc.vmax, 0.0, tc.sfft_k_max, t_lo, t_hi,
                        cmap, plot_h, bar_w, follow, minimap );
     } else {
         if ( v.n_frames < 4 ) {
@@ -648,21 +656,26 @@ void TrackedCutsWindow::renderFftWindow( GuiContext& ctx, int cut_idx, bool spat
             tc.tfft_f_max        = k.f_max;
             tc.tfft_cache_offset = v.frame_offset;
             tc.tfft_cache_n      = v.n_frames;
+            ++tc.tfft_serial;
         }
 
-        std::vector<float> disp;
-        buildFftDisplay( tc.tfft_cmplx, tc.tfft_half_t, tc.tfft_n_cols, comp, log, disp );
-        const double vmin = (double)*std::min_element( disp.begin(), disp.end() );
-        double       vmax = (double)*std::max_element( disp.begin(), disp.end() );
-        if ( vmax - vmin < 1e-30 ) vmax = vmin + 1e-30;
+        auto& hc = tc.tfft_cache;
+        const std::string key = std::to_string( tc.tfft_serial ) + "|" + std::to_string( (int)comp ) + "|" +
+                                std::to_string( log );
+        if ( key != hc.key ) {
+            hc.key = key;
+            buildFftDisplay( tc.tfft_cmplx, tc.tfft_half_t, tc.tfft_n_cols, comp, log, hc.data );
+            hc.vmin = hc.vmax = std::numeric_limits<double>::quiet_NaN();
+            sanitizeHeatmap( hc.data, hc.vmin, hc.vmax );
+        }
 
         const double x_min = -0.5 * phys_len;
         const double x_max =  0.5 * phys_len;
         const char*  xlab  = ( tc.slice_axis == 0 ) ? "y (um)" : "x (um)";
         std::snprintf( plot_id, sizeof( plot_id ), "##tfft_%d", cut_idx );
         renderHeatmap( plot_id, xlab, "Freq (1/ps)",
-                       disp.data(), tc.tfft_half_t, tc.tfft_n_cols,
-                       vmin, vmax, x_min, x_max, 0.0, tc.tfft_f_max,
+                       hc.data.data(), tc.tfft_half_t, tc.tfft_n_cols,
+                       hc.vmin, hc.vmax, x_min, x_max, 0.0, tc.tfft_f_max,
                        cmap, plot_h, bar_w, follow, minimap );
     }
 

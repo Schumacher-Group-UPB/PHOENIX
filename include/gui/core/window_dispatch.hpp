@@ -34,7 +34,7 @@ struct WindowEntry {
     std::string                      label; ///< menu label
     std::function<void( GuiContext& )> render; ///< renders this window.
     bool* open = nullptr; ///< The window's open flag, so a caller can transiently open/close it. nullptr for the always-present, non-closable windows (Control / Setup).
-    std::vector<std::string> tabs; ///< Tab labels, in display order. Empty for windows without tabs. Captured one PNG per entry by the screenshot action.
+    std::function<std::vector<std::string>()> tabs; ///< Builds the tab labels in display order; empty for windows without tabs. Lazy because most frames never read it: only the screenshot batch does. It borrows the window and context it was built from, so it is valid only while the table's frame is. One PNG per label is captured by the screenshot action.
 };
 
 /**
@@ -49,7 +49,8 @@ using WindowTable = std::vector<WindowEntry>;
  * sync. The menu bar and the modal config dialogs are deliberately absent: neither
  * is a dockable window, so neither can be popped out.
  * Entry ids must equal each window's own Begin id: they are the keys users'
- * imgui.ini dock layouts reference, so an existing id is never renamed. Windows
+ * imgui.ini dock layouts reference. Ids with a `###` suffix keep their identity while the
+ * visible title before it changes, so a title can be improved without losing the layout. Windows
  * fall into three tiers — mode-exclusive (one of Control/Setup), parameters-only
  * (present in both modes, guarded internally by hasSolver()) and solver-backed
  * (dropped from the table rather than shown empty). Benchmarking is the one

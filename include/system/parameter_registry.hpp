@@ -10,9 +10,11 @@
  */
 
 #include <cctype>
+#include <charconv>
 #include <cstdlib>
 #include <functional>
 #include <optional>
+#include <algorithm>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -80,6 +82,7 @@ enum class HelpSection {
     Analysis,  ///< Headless tracking / statistics tooling.
     Benchmark, ///< Benchmarking and harness run modes.
     Runtime,   ///< Console policy, JIT, autotune, I/O pool, launch directives.
+    Gui,       ///< Flags that decide how the GUI starts and is driven.
     Project,   ///< .phoenix project persistence.
 };
 
@@ -102,6 +105,7 @@ inline const char* helpSectionTitle( HelpSection s ) {
         case HelpSection::Analysis:  return "Analysis";
         case HelpSection::Benchmark: return "Benchmarking";
         case HelpSection::Runtime:   return "Runtime & Modes";
+        case HelpSection::Gui:       return "GUI & Launch";
         case HelpSection::Project:   return "Projects";
     }
     return "Other";
@@ -126,6 +130,7 @@ inline const char* helpSectionKey( HelpSection s ) {
         case HelpSection::Analysis:  return "analysis";
         case HelpSection::Benchmark: return "benchmark";
         case HelpSection::Runtime:   return "runtime";
+        case HelpSection::Gui:       return "gui";
         case HelpSection::Project:   return "project";
     }
     return "other";
@@ -140,7 +145,7 @@ inline const std::vector<HelpSection>& helpSectionOrder() {
         HelpSection::Help,    HelpSection::System,   HelpSection::Grid,     HelpSection::Time,
         HelpSection::Solver,  HelpSection::Hardware, HelpSection::Random,   HelpSection::Envelope,
         HelpSection::Output,  HelpSection::Analysis, HelpSection::Benchmark, HelpSection::Runtime,
-        HelpSection::Project,
+        HelpSection::Gui,     HelpSection::Project,
     };
     return order;
 }
@@ -179,6 +184,29 @@ inline ParamValue parseParamValue( ParamType type, const std::string& s ) {
         case ParamType::String: return ParamValue{ s };
     }
     return ParamValue{ std::string{} };
+}
+
+/**
+ * @brief The worked example shown as QUICK START in `--help`.
+ * One clause per line; the example test runs it, so it cannot go stale.
+ */
+inline constexpr const char* kQuickStartRunstring =
+    "--system gpscalar gamma_c 0.15\n"
+    "--N 256 256 --L 100 100 --boundary periodic\n"
+    "--envelope pump 15 add width 10 10\n"
+    "--time 500 --output all every 5ps exactly\n"
+    "--trackPoint psi 128 128 tagname center\n"
+    "--path data/quickstart";
+
+/**
+ * @brief Shortest decimal text that parses back to the same value.
+ * @param[in] v [double] Value to print.
+ * @return [std::string] Round-trip text, e.g. `3e-06`, `0.15`, `1000`.
+ */
+inline std::string formatRealShort( double v ) {
+    char buf[40];
+    const auto r = std::to_chars( buf, buf + sizeof( buf ), v );
+    return std::string( buf, r.ptr );
 }
 
 /**
@@ -226,6 +254,18 @@ inline std::vector<std::pair<Type::real, Type::real>> decodeDtSchedule( const st
                           (Type::real)std::strtod( entry.substr( comma + 1 ).c_str(), nullptr ) );
     }
     return out;
+}
+
+/**
+ * @brief Sorts a dt schedule by (trigger, dt) so equal triggers keep a fixed order.
+ * Single definition shared by the CLI parser and the GUI schedule editor, so a
+ * round trip through either cannot reorder a schedule the other produced.
+ * @param[in,out] v [std::vector<std::pair<Type::real, Type::real>>&] Schedule of (trigger, dt) pairs, sorted in place.
+ */
+inline void sortDtSchedule( std::vector<std::pair<Type::real, Type::real>>& v ) {
+    std::sort( v.begin(), v.end(), []( const auto& a, const auto& b ) {
+        return a.first != b.first ? a.first < b.first : a.second < b.second;
+    } );
 }
 
 /**
@@ -340,9 +380,9 @@ inline HelpSection helpSectionOf( const ParameterDescriptor& d ) {
         return HelpSection::Hardware;
     if ( k == "--seed" || k == "--noise" || k == "--initRandom" )
         return HelpSection::Random;
-    if ( k == "--[observables]" ) return HelpSection::System;
-    if ( k == "--envelope" || k.rfind( "--[", 0 ) == 0 ) return HelpSection::Envelope;
-    if ( k == "--path" || k == "--config" || k == "-norender" || k == "-headless" || k == "--output" ||
+    if ( k == "--envelope" ) return HelpSection::Envelope;
+    if ( k == "-start" || k == "--screenshot" || k == "-norender" || k == "-headless" ) return HelpSection::Gui;
+    if ( k == "--path" || k == "--name" || k == "--config" || k == "--output" ||
          k.rfind( "--history", 0 ) == 0 )
         return HelpSection::Output;
     if ( k == "--trackPoint" || k == "--trackCut" || k == "--matrixStats" ||

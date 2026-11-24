@@ -172,18 +172,56 @@ or display name, `flagNotes()` (restart/live/structural annotations) and the
 default from `defaultText()` — `default_fn` first, then the live getter, then
 `default_text`.
 
-Three output forms share that row set: aligned text (with `--helpVerbose`
-switching to long descriptions, examples and keyword sub-rows), a Markdown table
-(one `| Option | Inputs | Description | Default |` block per section) and JSON
-(`schema`, `usage`, `topics`, then one object per row with `key`,
-`display_name`, `section`, `signature`, `type`, `unit`, `default`, `repeat`,
+Three output forms share that row set. Aligned text goes to stdout through
+`print::raw` (no log gutter, so `--help > ref.txt` is clean) and carries a USAGE
+block, a QUICK START (`kQuickStartRunstring`, run by the example test) and a
+`(--help <topic>)` pointer per section; `--helpVerbose` switches to long
+descriptions, examples and keyword sub-rows. Markdown is one
+`| Option | Inputs | Description | Default |` table per section; every cell is
+escaped with character references (`|`, `<`, `>`, `&`, `*`) and `<br>`, backtick
+spans become `<code>`, so each row has the same number of `|`. With `verbose` each
+option also gets a `###` section with its details, keyword list and examples. JSON
+(schema 2) is always complete whatever the verbosity: `schema`, `usage`, `system`,
+`topics`, `suggestions`, then one object per descriptor, hidden ones included
+(`"hidden": true`), with `key`, `display_name`, `section`, `hidden`, `signature`,
+`type`, `unit`, `default` (display text), `default_value` (a number, boolean, array of numbers or string; `null` for a machine-dependent default whose text is in `default_note`), `repeat`,
 `runtime_updatable`, `requires_restart`, `structural`, `launch_directive`,
-`aliases`, `choices`, `min`/`max`). Filters match a
+`aliases`, `choices`, `range` (`{min, max}` or null), `description`, `details`,
+`examples` and `sub_rows` (`{keyword, description}`). A topic that matches nothing
+prints no banner or device list, only close topic names. Filters match a
 section key or title, a flag name without dashes, an alias, or the active
 system's name/stem — literal or glob — and a filter naming the system selects
 the whole System section. Rows that are parsed by dedicated code rather than by a
-setter — `--benchmark`, `--envelope`, the observable grammar — are still listed so
-`--help` is a complete reference.
+setter — `--benchmark`, `--envelope` — are still listed so `--help` is a complete
+reference; the observable grammar lives in the `--system` details. Defaults print
+as shortest round-trip text with the unit inside the quotes (`Default is
+'3e-06 eV*mum^2'`).
+
+## Unknown flags
+
+`cli::rejectUnknownFlags()` (`source/system/cli/cli_unknown_flags.cpp`) runs at the
+start of the `SystemParameters` constructor, after the help and device-query exits.
+Every dash-prefixed token (as `keywordBlockEnd` defines it, so negative numbers are
+values) must be a registry key or alias with one or two dashes, or an internal flag
+(`-h`, `-hv`, `-mk`, `--debug`, `--device`, `--hm`, `--test-*`). Otherwise it throws
+`UsageError`, which `main()` maps to exit status 2 and the GUI launch path reports as
+a rejected configuration. The message carries a "did you mean" from `closestMatch()`
+(edit distance) or a small table of common mistakes (`--tend` suggests
+`--time <END>`). System parameters after `--system <name>`, keyword-block contents
+and values are not dash-prefixed and never reach the check. `--threads 0` and other
+values below a descriptor's `min` are rejected by `applyParametersFromArgv`; solver
+scheme names are matched case-insensitively and an unknown one lists the schemes;
+tracker matrix names are checked against the active system in `validateInputs()`.
+
+## Example test
+
+`PHOENIX_cli_help_test` (`tests/system/cli_help_test.cpp`) checks that every
+example of every registry row (and the QUICK START) uses only known flags, and, when
+the executable is built, that it parses (`--test-parse-only`: construct and validate
+`SystemParameters`, exit 0, run nothing). It also checks Markdown row field counts,
+the JSON keys, `--bogus` and `--tend` exits and the no-match output. Examples that
+name an input file are skipped; an example that needs another system says so with
+`--system` in the line.
 
 ## GUI binding
 

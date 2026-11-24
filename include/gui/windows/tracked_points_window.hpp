@@ -9,10 +9,12 @@
 
 #include <algorithm>
 #include <complex>
+#include <initializer_list>
 #include <map>
 #include <string>
 #include <vector>
 #include "imgui.h"
+#include "analysis/spectral_analysis.hpp"
 #include "analysis/spectrum.hpp"
 #include "gui/core/window_frame.hpp"
 #include "gui/widgets/plot_controls.hpp"
@@ -71,14 +73,18 @@ class TrackedPointsWindow {
      * @brief Set the display-window depth (clamped to a minimum of 10).
      * @param[in] w [int] Requested depth in samples.
      */
-    void setWindowDepth( int w ) { hist_window_ = std::max( 10, w ); }
+    void setWindowDepth( int w ) {
+        hist_window_ = std::max( 10, w );
+        markSpectralEdited( false );
+    }
 
    private:
-    bool  apply_smoothing_ = false; ///< Shared window-function settings: edited in the FFT popout's "Window" tab and applied to both the popout spectra (apply_smoothing_) and the main-window time-series preview (smooth_preview_).
-    bool  smooth_preview_  = false; ///< also multiply the time-series plots
-    int   window_fn_type_  = 3;     ///< 0=Gaussian 1=Hann 2=Blackman 3=Flat
-    float window_fn_sigma_ = 0.4f;  ///< Gaussian sigma (fraction of half-window)
-    int   window_fn_power_ = 1;     ///< super-Gaussian exponent N in exp(-(x²)^N)
+    PHOENIX::Analysis::SpectralConfig spectral_cfg_; ///< Spectral settings shared by every point, pushed to the analysis engine. The window-function fields are edited in the FFT popout's "Window" tab; they are also applied to the main-window time-series preview when smooth_preview_ is set.
+    bool          spectral_seeded_ = false; ///< whether spectral_cfg_ was adopted from the engine
+    bool          spectral_edited_ = false; ///< whether a setting was edited; until then each point keeps its own engine settings
+    bool          depth_edited_    = false; ///< whether the window depth was changed; until then a CLI-defined point keeps its own FFT window
+    std::uint64_t spectral_gen_    = 0;     ///< bumped on every push-worthy change
+    bool          smooth_preview_  = false; ///< also multiply the time-series plots
 
     int  hist_window_    = 1024;    ///< how many samples to show and FFT
     bool overlay_mode_   = true;    ///< true = all in one graph, false = individual
@@ -96,22 +102,16 @@ class TrackedPointsWindow {
         double band_lo         = 0.0, band_hi = 1.0; ///< frequency band (drag lines)
         double cursor_f        = 0.0;                ///< frequency cursor (drag line)
         bool   show_peaks      = true;               ///< annotate peaks on the spectrum
-        float  peak_threshold  = 0.05f;              ///< peak-detection threshold
-        int    max_peaks       = 8;                  ///< peak-annotation cap
 
         bool   show_peak_track     = false; ///< show the peak-track sub-plot
         bool   show_peak_track_fft = false; ///< show the peak-track-FFT sub-plot
         bool   show_amplitude      = false; ///< amp on the Y2 axis of the track
 
-        float  track_tolerance = 0.f;  ///< association window (1/ps); lazy-seeded to ~2.5·df
-        float  onset_frac      = 0.5f; ///< onset threshold as a fraction of track max
-        int    max_gap         = 6;    ///< frames a track survives unmatched before dropping
         bool   overlay_chirp   = false; ///< dashed df/dt fit over each track
         bool   overlay_growth  = false; ///< exp(γ·t) envelope over each track
         bool   show_fwhm       = false; ///< extra row: FWHM(narrowing) vs t
         bool   show_relpow     = false; ///< extra row: relative-power share vs t
         bool   show_spacing    = false; ///< extra row: |f_a - f_b| between two tracks
-        bool   auto_track_new  = false; ///< auto-activate any new peak (up to kMaxTracks)
         int    peak_track_mode = 0;     ///< 0 = Mapped (frequency-continuity), 1 = Scatter (loose)
         int    space_point = -1;        ///< point index for the spacing row (tracks live per point)
         int    space_a = -1, space_b = -1; ///< track ids for the spacing row
@@ -130,21 +130,27 @@ class TrackedPointsWindow {
         float subplot_h = 280.f; ///< Height of the sub-plot stack in px, adjusted by the draggable splitter between the graphs and the Peaks/Cursor/Window tabs.
 
         /**
-         * @brief Cached spectra per point, rebuilt on cadence/data change.
+         * @brief Snapshot of one point's engine analysis, refreshed on cadence/data change.
          */
         struct Cache {
-            std::vector<float>               freq; ///< Primary spectrum: the highest-priority enabled component. Raw complex bins drive the phase/band-power readouts; the plotted magnitude is abs(bin)/n, transformed per frame by the Linear/Log/dB selector.
-            std::vector<std::complex<float>> bins; ///< raw complex bins
-            std::vector<std::pair<unsigned, std::pair<std::vector<float>, std::vector<float>>>> comps; ///< Every enabled component as (CompBits bit, (freq, mag)) for plotting; magnitudes are linear and the display transform is per frame.
-            std::map<int, std::vector<std::pair<float, float>>> track_pkfft; ///< Per-track FFT of each activated peak's frequency drift (freq, mag), keyed by track id, computed at rebuild from that track's freq series.
-            std::string point_name;                    ///< label of the point
-            ImVec4      col;                           ///< point color
-            bool        is_complex = false;            ///< whether the source matrix is complex
-            int         win_offset = -1, win_n = -1;   ///< window the cache was built from
-            unsigned    mask_seen  = 0;                ///< point's fft_mask at build time
+            PHOENIX::Analysis::PointSpectrum spectrum;  ///< spectrum of the trailing window; the primary component's raw complex bins drive the phase and band-power readouts
+            PHOENIX::Analysis::PeakTracker   tracker;   ///< mapped peak tracks and scatter dump
+            PHOENIX::Analysis::SpectralConfig cfg;      ///< settings the spectrum was computed with
+            std::vector<PHOENIX::Analysis::SpectralPeak> peaks; ///< peaks of the primary spectrum
+            std::map<int, std::vector<std::pair<float, float>>> track_pkfft; ///< per-track FFT of the frequency drift, keyed by track id
+            std::string point_name;                     ///< label of the point
+            ImVec4      col;                            ///< point color
+            std::uint64_t version = 0;                  ///< engine version the snapshot was taken at
+
+            double        cursor_f = -1.0, band_lo = -1.0, band_hi = -1.0; ///< readout key
+            std::uint64_t readout_version = 0;          ///< snapshot version of the cached readouts
+            bool          readout_valid = false;        ///< whether the readouts below match the key
+            PHOENIX::Analysis::CursorReadout cursor;    ///< readout at cursor_f
+            PHOENIX::Analysis::BandStats     band;      ///< statistics of [band_lo, band_hi]
         };
-        std::map<int, Cache> cache; ///< per-point cached spectra
-        int  n_points_seen = -1;    ///< forces a rebuild when the point list changes
+        std::map<int, Cache> cache; ///< per-point snapshots
+        int  n_points_seen = -1;    ///< forces a refresh when the point list changes
+        bool dirty         = false; ///< a settings or track edit forces a refresh on the next frame
     };
     FftUI fft_ui_; ///< FFT popout UI state
 
@@ -164,15 +170,6 @@ class TrackedPointsWindow {
      * @param[in,out] ctx [GuiContext&] Context owning the tracked points and the window state.
      */
     void renderPointList( GuiContext& ctx );
-    /**
-     * @brief Export the visible time series to CSV at @p path.
-     * The row count follows the shortest enabled series, so no row mixes samples
-     * from different times.
-     * @param[in,out] ctx [GuiContext&] Context owning the tracked points.
-     * @param[in] path [const std::string&] Destination file.
-     * @return [bool] false when the file cannot be written.
-     */
-    bool exportCsv( GuiContext& ctx, const std::string& path );
     /**
      * @brief Draws the window-function controls and a preview of the chosen shape.
      */
@@ -206,7 +203,7 @@ class TrackedPointsWindow {
          card_buffer_ = false; ///< Collapsed-toolbar group flags (one per bubble; several may be open).
 
     /**
-     * @brief Trim every point's history + peak track to @p cap under the display lock.
+     * @brief Trim every point's mirrored history to @p cap under the display lock.
      * sample() also caps on push, but a paused solver would keep the oversized
      * deques until its next push, so a capacity reduction trims immediately under
      * the display lock.
@@ -217,22 +214,33 @@ class TrackedPointsWindow {
     void trimHistoryLocked( GuiContext& ctx, int cap );
 
     /**
-     * @brief Analyse the cached primary spectrum of point @p idx (empty if none).
-     * Peaks are always analysed on the linear magnitudes, whatever display mode is
-     * active.
-     * @param[in] idx [int] Tracked-point index.
-     * @return [std::vector<PHOENIX::Analysis::SpectralPeak>] The detected peaks, strongest first.
+     * @brief Pushes the window's spectral settings to the analysis engine for every point whose last push is stale.
+     * The spectrum is recomputed by the engine, so the window never transforms anything itself.
+     * The FFT is enabled in the engine only while the popout is open. The first call
+     * adopts the engine's settings of the first point, so the controls show what the CLI computes.
+     * @param[in,out] ctx [GuiContext&] Context owning the tracked points and the engine.
      */
-    std::vector<PHOENIX::Analysis::SpectralPeak> pointPeaks( int idx ) const;
+    void syncSpectral( GuiContext& ctx );
 
     /**
-     * @brief Activate a PeakTrack for @p peak on point @p tp.
-     * @param[in,out] tp [TrackedPoint&] Point that receives the track.
-     * @param[in] peak [const PHOENIX::Analysis::SpectralPeak&] Peak whose frequency, amplitude, FWHM, Q and relative power seed the track's first sample at the point's latest time.
-     * @return [bool] false when the point has no sample time yet or the per-point track cap is
-     * reached. Shared by the Peaks-tab toggle and the auto-track-new-peaks path.
+     * @brief Records that a spectral input changed, so the next sync pushes it and the cache refreshes.
+     * @param[in] setting [bool] true for an edit of spectral_cfg_, which makes the shared settings override each point's own; false for a window-depth change.
      */
-    bool addPeakTrack( TrackedPoint& tp, const PHOENIX::Analysis::SpectralPeak& peak );
+    void markSpectralEdited( bool setting = true ) {
+        spectral_edited_ = spectral_edited_ || setting;
+        depth_edited_    = depth_edited_ || !setting;
+        ++spectral_gen_;
+        fft_ui_.dirty = true;
+    }
+
+    /**
+     * @brief Starts, or stops, following @p peak of point @p idx in the engine.
+     * @param[in,out] ctx [GuiContext&] Context owning the engine.
+     * @param[in] idx [int] Tracked-point index.
+     * @param[in] peak [const PHOENIX::Analysis::SpectralPeak&] Peak to follow or release.
+     * @param[in] follow [bool] true to start a track, false to remove the one near the peak.
+     */
+    void setPeakFollowed( GuiContext& ctx, int idx, const PHOENIX::Analysis::SpectralPeak& peak, bool follow );
 
     /**
      * @brief Which graph row a per-graph "Export CSV" button targets.
@@ -248,37 +256,36 @@ class TrackedPointsWindow {
     };
 
     /**
-     * @brief Write the current contents of one graph row to CSV.
-     * @param[in,out] ctx [GuiContext&] Context owning the tracked points.
+     * @brief Writes the given engine CSV files of every enabled point shown in the FFT popout.
+     * Sets the export status line.
+     * @param[in,out] ctx [GuiContext&] Context owning the tracked points and the engine.
+     * @param[in] kinds [std::initializer_list<PHOENIX::Analysis::PointFile>] Files to write per point.
+     */
+    void writePointFiles( GuiContext& ctx, std::initializer_list<PHOENIX::Analysis::PointFile> kinds );
+
+    /**
+     * @brief Writes one graph row through the analysis engine's point writers, one file per enabled point.
+     * The spectrum, track, scatter, FWHM and relative-power rows are the engine's `_spectrum`,
+     * `_peaks` and `_scatter` files, so they match a CLI export of the same point; the drift
+     * spectra are `_peakfft`, and the spacing row is written from the backend's track spacing.
+     * @param[in,out] ctx [GuiContext&] Context owning the tracked points and the engine.
      * @param[in] graph [PeakGraph] Which graph's current contents to write.
      */
     void exportPeakGraph( GuiContext& ctx, PeakGraph graph );
 
     /**
-     * @brief Recompute every enabled point's spectra + peak track (FFT popout).
-     * The primary (highest-priority enabled) component keeps its complex bins for
-     * the phase and band-power readouts; the others are magnitude-only. Tracks only
-     * append when the series actually advanced, so a paused solver does not fill the
-     * deques with duplicates, and continuation runs even when nothing is detected
-     * this frame so an expired mode is eventually dropped rather than frozen. The
-     * per-track FFT of the frequency drift is mean-subtracted, because the DC term
-     * of a peak-frequency series would swamp everything else.
-     * @param[in,out] ctx [GuiContext&] Context owning the tracked points and the FFT UI state.
+     * @brief Refreshes the per-point snapshots of the engine's spectrum and peak tracker.
+     * A point is copied only when its engine version changed; the peaks of the primary
+     * spectrum and the drift spectra of the tracks are derived by the backend outside the display lock.
+     * @param[in,out] ctx [GuiContext&] Context owning the tracked points, the engine and the FFT UI state.
      */
-    void rebuildFftSpectra( GuiContext& ctx );
+    void refreshFftCache( GuiContext& ctx );
 
     /**
      * @brief Draws the FFT popout's toolbar bubbles: Spectrum, Plot, Buffer and Export.
      * @param[in,out] ctx [GuiContext&] Context owning the tracked points and the FFT UI state.
      */
     void renderFftToolbar( GuiContext& ctx );
-
-    /**
-     * @brief Whether the point list or any enabled point's FFT window or component mask differs from the cache.
-     * @param[in] points [const std::vector<TrackedPoint>&] Tracked points to compare against the cache.
-     * @return [bool] true when the spectra must be rebuilt regardless of the cadence.
-     */
-    bool fftInputsChanged( const std::vector<TrackedPoint>& points ) const;
 
     /**
      * @brief Draws the stacked sub-plots enabled by the FFT UI toggles, in a fixed row order.
@@ -313,11 +320,11 @@ class TrackedPointsWindow {
      * @param[in] xlab [const char*] X axis label.
      * @param[in] ylab [const char*] Y axis label.
      * @param[in,out] follow [AxisFollow&] Autoscale state of the row.
-     * @param[in] mem [std::deque<float> TrackedPoint::PeakTrack::*] Track series to plot against its time axis.
+     * @param[in] mem [std::deque<float> PHOENIX::Analysis::PointPeakTrack::*] Track series to plot against its time axis.
      */
     void plotFftTrackSeries( const std::vector<TrackedPoint>& points, const char* pid, const char* xlab,
                              const char* ylab, AxisFollow& follow,
-                             std::deque<float> TrackedPoint::PeakTrack::* mem );
+                             std::deque<float> PHOENIX::Analysis::PointPeakTrack::* mem );
 
     /**
      * @brief Mode-spacing row: |f_a - f_b| between the two tracks selected on the Analysis tab.
@@ -327,6 +334,7 @@ class TrackedPointsWindow {
 
     /**
      * @brief Draws the cursor readout table (value, band power, centroid and total power per point).
+     * The backend readouts are cached per point and recomputed only when the cursor, the band or the snapshot changes.
      */
     void renderCursorTable();
 
@@ -336,25 +344,6 @@ class TrackedPointsWindow {
      */
     void renderCursorExports( GuiContext& ctx );
 
-    /**
-     * @brief Advances the peak tracks of one point from the freshly analysed peaks.
-     * Matches existing tracks by frequency continuity, auto-activates new peaks when enabled,
-     * appends to the scatter series and trims every series to the retained-buffer cap. Series
-     * only append when the point's time advanced.
-     * @param[in,out] ctx [GuiContext&] Context owning the tracked-point history cap.
-     * @param[in,out] tp [TrackedPoint&] Point whose tracks and scatter series are updated.
-     * @param[in] peaks [const std::vector<PHOENIX::Analysis::SpectralPeak>&] Peaks of the primary spectrum.
-     * @param[in] df [float] Frequency resolution of the primary spectrum in 1/ps.
-     */
-    void updatePointTracks( GuiContext& ctx, TrackedPoint& tp,
-                            const std::vector<PHOENIX::Analysis::SpectralPeak>& peaks, float df );
-
-    /**
-     * @brief Fills the cache with the FFT of each alive track's mean-subtracted frequency series.
-     * @param[in,out] c [FftUI::Cache&] Cache entry whose track_pkfft map is rebuilt.
-     * @param[in] tp [const TrackedPoint&] Point owning the tracks.
-     */
-    void buildTrackDriftSpectra( FftUI::Cache& c, const TrackedPoint& tp );
 };
 
 }

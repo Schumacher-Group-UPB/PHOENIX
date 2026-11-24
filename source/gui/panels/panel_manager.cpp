@@ -8,6 +8,7 @@
 #include "gui/panels/panel_manager.hpp"
 
 #include <algorithm>
+#include <set>
 #include <type_traits>
 #include "solver/solver.hpp"
 #include "gui/core/colormap_store.hpp"
@@ -33,7 +34,7 @@ void PanelManager::add( GuiContext& ctx, int initial_selected ) {
     p.selected      = initial_selected;
     p.panel_id      = id;
     p.open          = true;
-    p.title         = label + "##view_" + std::to_string( id );
+    p.title         = label + "###view_" + std::to_string( id );
     p.saved_dock_id = ctx.dock.default_dock_id;
     p.subsample_3d  = std::max( 1, std::max( W, H ) / 200 );
     p.image.init( W, H, p.subsample_3d );
@@ -55,7 +56,7 @@ int PanelManager::addResult( GuiContext& ctx, const std::string& label,
     p.selected      = -1;
     p.panel_id      = id;
     p.open          = true;
-    p.title         = label + " [result]##view_" + std::to_string( id );
+    p.title         = label + " [result]###view_" + std::to_string( id );
     p.saved_dock_id = ctx.dock.default_dock_id;
     p.is_result     = true;
     p.frozen        = true;
@@ -98,7 +99,7 @@ bool PanelManager::addFromState( GuiContext& ctx, const PanelLayoutState& state 
     p.selected      = idx;
     p.panel_id      = state.panel_id;
     p.open          = true;
-    p.title         = ctx.matrices[idx].label + "##view_" + std::to_string( state.panel_id );
+    p.title         = ctx.matrices[idx].label + "###view_" + std::to_string( state.panel_id );
     p.saved_dock_id = 0;
     p.subsample_3d  = std::max( 1, std::max( W, H ) / 200 );
 
@@ -121,6 +122,17 @@ void PanelManager::removeClosed() {
         panels.end() );
 }
 
+void PanelManager::disambiguateTitles() {
+    std::set<std::string> used;
+    for ( auto& p : panels ) {
+        const std::string base = stripImGuiId( p.title );
+        if ( used.insert( base ).second ) continue;
+        std::string name;
+        for ( int n = 2; !used.insert( name = base + " (" + std::to_string( n ) + ")" ).second; ++n ) {}
+        p.title = name + "###view_" + std::to_string( p.panel_id );
+    }
+}
+
 std::vector<std::string> PanelManager::openTitles() const {
     std::vector<std::string> titles;
     for ( const auto& p : panels )
@@ -134,7 +146,7 @@ void PanelManager::updateAll( GuiContext& ctx ) {
 
 void PanelManager::updateDirty( GuiContext& ctx ) {
     for ( auto& p : panels ) {
-        if ( p.is_result || p.frozen || !p.needs_redraw ) continue;
+        if ( p.is_result || p.frozen || !p.needs_redraw || !p.visible ) continue;
         if ( !ctx.matrices.validIndex( p.selected ) ) { p.needs_redraw = false; continue; }
         const auto& desc = ctx.matrices[p.selected];
         if ( !desc.available ) { p.needs_redraw = false; continue; }
@@ -151,6 +163,10 @@ void PanelManager::update( GuiContext& ctx, MatrixPanel& p ) {
     if ( !ctx.matrices.validIndex( p.selected ) ) return;
     const auto& desc = ctx.matrices[p.selected];
     if ( !desc.available ) return;
+    if ( !p.visible ) {
+        p.needs_redraw = true;
+        return;
+    }
 
     const bool fresh_data = ( ctx.frame.mirror_serial != p.last_mirror_serial );
     if ( !fresh_data && !p.needs_redraw ) return;
@@ -172,11 +188,17 @@ bool PanelManager::blitLive( GuiContext& ctx, MatrixPanel& p, const MatrixDescri
     if ( !ctx.solver_ctl.lockDisplay( lock ) ) return false;
     const DisplayView v = desc.displayView();
     if ( v.cdata )
-        blit<Type::complex>( p, v.cdata, v.size, cp, true );
+        p.scratch_complex.assign( v.cdata, v.cdata + v.size );
     else if ( v.rdata )
-        blit<Type::real>( p, v.rdata, v.size, cp, true );
+        p.scratch_real.assign( v.rdata, v.rdata + v.size );
     else
         return false;
+    lock.unlock();
+
+    if ( v.cdata )
+        blit<Type::complex>( p, p.scratch_complex.data(), p.scratch_complex.size(), cp, true );
+    else
+        blit<Type::real>( p, p.scratch_real.data(), p.scratch_real.size(), cp, true );
     return true;
 }
 

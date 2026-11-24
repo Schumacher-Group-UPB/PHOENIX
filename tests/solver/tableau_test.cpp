@@ -121,6 +121,21 @@ static void testStabilityLimits() {
 }
 
 /**
+ * @brief Checks the stable step that follows from the effective frequency omega_kin + omega_nl.
+ */
+static void testStableTimestep() {
+    const RKTableau& rk4 = schemeSpec( "RK4" ).tableau;
+    const double omega_kin = 7.47, omega_nl = 2.6, safety = 0.85;
+    const double kinetic_only = rk4.stableTimestep( omega_kin, safety );
+    const double combined     = rk4.stableTimestep( omega_kin + omega_nl, safety );
+    CHECK( std::abs( kinetic_only - safety * rk4.imaginaryStabilityLimit() / omega_kin ) < 1e-12, "stable step is safety * y_lim / omega" );
+    CHECK( combined < kinetic_only, "the nonlinear frequency tightens the stable step" );
+    CHECK( std::abs( combined * ( omega_kin + omega_nl ) - safety * rk4.imaginaryStabilityLimit() ) < 1e-12,
+           "the combined step sits at safety * y_lim" );
+    CHECK( std::isinf( rk4.stableTimestep( 0.0, safety ) ), "no frequency puts no bound on the step" );
+}
+
+/**
  * @brief Checks that validate() rejects each kind of corrupted tableau and names the scheme.
  */
 static void testValidationRejects() {
@@ -164,6 +179,7 @@ static void testValidationRejects() {
 int main() {
     testRegisteredTableaus();
     testStabilityLimits();
+    testStableTimestep();
     testValidationRejects();
     std::printf( "%d checks, %d failures\n", g_checks, g_failures );
     return g_failures == 0 ? 0 : 1;

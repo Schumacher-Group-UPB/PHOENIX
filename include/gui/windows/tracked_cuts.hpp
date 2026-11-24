@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "analysis/analysis_specs.hpp"
 #include "gui/widgets/plot_controls.hpp"
 
 namespace PHOENIX::Gui {
@@ -96,6 +97,22 @@ struct TrackedCut {
     int  tfft_n_cols = 0;                                ///< number of transformed columns
     int  tfft_cache_offset = -1, tfft_cache_n = -1;      ///< window the cache was built from
     double tfft_f_max = 1.0;                             ///< maximum f of the temporal FFT
+    std::uint64_t sfft_serial = 0;                       ///< bumped whenever sfft_cmplx is recomputed
+    std::uint64_t tfft_serial = 0;                       ///< bumped whenever tfft_cmplx is recomputed
+
+    /**
+     * @brief A heatmap's display buffer, colour range and track, rebuilt only when the inputs named by `key` change.
+     * The buffer is sanitised once at rebuild, so the per-frame draw only hands it to ImPlot.
+     */
+    struct HeatmapCache {
+        std::string        key;            ///< inputs the buffer was built from; empty until the first build
+        std::vector<float> data;           ///< row-major display values, all finite
+        double             vmin = 0.0, vmax = 1.0; ///< colour range
+        std::vector<float> track_x, track_y; ///< argmax track over the main heatmap
+    };
+    HeatmapCache main_cache; ///< main kymograph heatmap
+    HeatmapCache sfft_cache; ///< k-FFT heatmap
+    HeatmapCache tfft_cache; ///< f-FFT heatmap
 };
 
 /**
@@ -108,6 +125,7 @@ class TrackedCutSeries {
    public:
     std::vector<TrackedCut> cuts;              ///< all tracked cuts
     int                     max_hist = 1024;   ///< FIFO depth, user-settable (no hard ceiling)
+    PHOENIX::Analysis::CutTrackSpec new_spec;  ///< Keywords of the next tracked cut (`comp`, `track`, `out`); the matrix, axis, index, tag and buffer depth are filled in per cut.
 
     /**
      * @brief Append a cut. When @p ctx is non-null it is also registered with the
@@ -121,11 +139,9 @@ class TrackedCutSeries {
     void add( TrackedCut tc, GuiContext* ctx = nullptr, int engine_idx = -1 );
 
     /**
-     * @brief Pull every enabled cut's frames from the shared measurement store, falling
-     * back to the synced display mirror. Locks the display mutex.
-     * The store path copies only when `cutVersion` moved, so an unchanged store does
-     * not re-copy the whole history every frame. The mirror path indexes row-major
-     * (`row * N_c + col`) and gives up when the grid width changed under the cut.
+     * @brief Pull every enabled cut's frames from the analysis engine. Locks the display mutex.
+     * A cut is copied only when `cutVersion` moved, and only the frames newer than the
+     * last mirrored one are appended; the mirror is rebuilt when its tail left the engine series.
      * @param[in,out] ctx [GuiContext&] GUI context supplying the analysis engine and display lock.
      */
     void sample( GuiContext& ctx );

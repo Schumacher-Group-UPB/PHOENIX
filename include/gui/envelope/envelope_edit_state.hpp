@@ -26,6 +26,7 @@ namespace PHOENIX::Gui {
 struct TemporalComponentEdit {
     int   type_idx = 0; ///< 0=constant, 1=gauss, 2=iexp, 3=cos
     float t0 = 0.f, sigma = 1.f, freq = 0.f; ///< t0 = time offset, sigma = temporal width, freq = oscillation frequency.
+    std::string load_path; ///< `time load <file>`: a three-column `t real imag` table that replaces the generated profile; empty = generated.
 };
 
 /**
@@ -56,7 +57,7 @@ struct SpatialComponentEdit {
     bool flag_normalize = false; ///< Type modifier "normalize" (EnvType::Normalize): the peak is divided by sqrt(2π·wx·wy).
     bool flag_outerExp = false; ///< Type modifier "outerExponent" (EnvType::OuterExponent): the exponent applies to the whole envelope, not only to the function argument.
     bool flag_local    = false; ///< Type modifier "local" (EnvType::Local): the grid is treated as -1..1 instead of -xmax..xmax.
-    int behavior_idx = 0;     ///< index into kBehaviorNames (see envelope_model.hpp)
+    int behavior_idx = 0;     ///< index into behaviorNames() (see envelope_model.hpp)
     int   ads_idx   = 0;      ///< pseudo-adaptive timestep: 0=none, 1=auto, 2=value
     float ads_value = 0.0f;   ///< pseudo-adaptive timestep value when ads_idx==2.
     int   move_idx = 0;               ///< Per-term spatial movement over time (the `move` keyword). move_idx: 0=none, 1=linear, 2=orbit, 3=oscillate, 4=rotate. The arity and meaning of move_p1..p4 depend on the kind.
@@ -66,6 +67,7 @@ struct SpatialComponentEdit {
     std::vector<TemporalComponentEdit> temporals; ///< Per-component temporal components (summed on the host into the layer amp). Always at least one entry; a layer with several `time` clauses keeps them all here.
     bool locked = false;  ///< prevent editing and dragging this component via the UI
     bool enabled = true;  ///< toggling off skips this component in preview and apply (without deleting)
+    std::string load_path; ///< `load <file>`: a matrix file that replaces the analytic profile (amp and behaviour still apply, shape and movement are ignored); empty = analytic.
     bool is_noise_layer = false; ///< Noise layer: static noise applied before the envelope components. A component is either a spatial envelope layer or a noise layer; regular layers carry no noise.
     bool link_width = false, link_center = false, link_k0 = false; ///< Link toggles (Shape / Placement / Phase & momentum): when on, editing the primary field (Width X / Center X / k0_x) writes its partner too.
     NoiseState noise; ///< Per-component noise settings (meaningful only for noise layers)
@@ -103,11 +105,12 @@ struct EnvelopeEditorPanel {
 
     int         panel_id = 0;      ///< stable unique panel id.
     bool        open     = true;   ///< whether the panel window is open.
-    std::string title;             ///< ImGui window title.
+    std::string title;             ///< ImGui window id: "<visible title>###enved_N" or "###moderef_N"; refreshed by EnvelopeEditorManager::refreshTitles().
     ImGuiID     saved_dock_id = 0; ///< last known dock node.
 
     int selected_target = 0; ///< index into the envelope registry
 
+    int cache_after = 10; ///< `cache_after <n>`: steps of an unchanged moving profile before it is cached; 0 disables.
     int compute_mode_idx = 0; ///< Slot-level compute strategy: 0=auto, 1=cached, 2=device. Auto resolves to device when any component moves; an explicit override rides on Envelope::compute_mode.
 
     std::vector<SpatialComponentEdit> components; ///< the panel's spatial components.

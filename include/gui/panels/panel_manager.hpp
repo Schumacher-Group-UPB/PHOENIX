@@ -89,7 +89,9 @@ class PanelManager {
 
     /**
      * @brief Refresh all panel textures from the synced host data (locks the
-     * display mutex). Honors per-panel freeze and download cadence.
+     * display mutex). Honors per-panel freeze and download cadence. A panel that
+     * was not drawn last frame (collapsed, or a hidden dock tab) is skipped and
+     * marked for redraw, so it refreshes the moment it is shown again.
      * @param[in,out] ctx [GuiContext&] GUI context supplying the solver control and registries.
      */
     void updateAll( GuiContext& ctx );
@@ -100,12 +102,20 @@ class PanelManager {
      *
      * Used while the solver is paused or absent, where updateAll() is not called: a
      * source or colorize change made at a standstill must still be shown once.
-     * Frozen panels are left untouched.
+     * Frozen and invisible panels are left untouched.
      * No cadence gate applies: a deliberate source or colorize change must be shown exactly once.
      * A redraw the display mutex refused stays pending, so the next frame retries.
      * @param[in,out] ctx [GuiContext&] GUI context supplying the solver control and registries.
      */
     void updateDirty( GuiContext& ctx );
+
+    /**
+     * @brief Makes the visible titles unique by numbering later duplicates, "psi_plus (2)".
+     * Only the visible part changes; the `###view_<id>` suffix is the panel's stable identity, so
+     * dock placement and saved layouts are unaffected. Idempotent: a panel already numbered keeps
+     * its name while that name stays unique.
+     */
+    void disambiguateTitles();
 
     /**
      * @brief Titles of all open panels (for tiling and the Views list).
@@ -154,7 +164,7 @@ class PanelManager {
      * @brief Shared live-panel blit: lock the display mirror and colorize.
      * getDisplayData() rather than getHostPtr(): the GUI must not trigger a device read from its own
      * thread, and a multi-group envelope matrix must be shown as the sum over its groups, not as
-     * group 0 alone. The lock is taken non-blocking so a publishing solver never freezes the GUI.
+     * group 0 alone. The lock is taken non-blocking so a publishing solver never freezes the GUI, and is held only while the host data is copied into the panel's scratch buffer; the colourising runs after it is released.
      * @param[in,out] ctx [GuiContext&] GUI context supplying the solver control and colormaps.
      * @param[in,out] p [MatrixPanel&] Panel to blit into.
      * @param[in] desc [const MatrixDescriptor&] Descriptor of the matrix whose host mirror is read.

@@ -23,6 +23,10 @@ PHOENIX::Analysis::AnalysisEngine* GuiContext::analysisEngine() {
     return session ? session->analysisEngine() : nullptr;
 }
 
+void GuiContext::syncAnalysisSpecs() {
+    if ( session ) session->syncAnalysisSpecs();
+}
+
 }
 
 #endif

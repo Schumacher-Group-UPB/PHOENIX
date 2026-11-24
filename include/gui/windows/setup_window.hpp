@@ -7,6 +7,7 @@
 
 #ifdef SFML_RENDER
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -114,6 +115,17 @@ class SetupWindow {
      */
     void renderGridSection( GuiContext& ctx );
     /**
+     * @brief Configure tab section: the output phase table (initial, interval, final, history matrices, never).
+     * The widgets edit the parameters' output plan directly, which the launch runstring serialises as `--output` clauses.
+     * @param[in,out] ctx [GuiContext&] Context whose active system holds the output plan.
+     */
+    void renderOutputSection( GuiContext& ctx );
+    /**
+     * @brief Configure tab section: the `--initRandom` card (switch, amplitude, seed, distribution, correlation length).
+     * @param[in,out] ctx [GuiContext&] Context whose active system holds the random-initialisation settings.
+     */
+    void renderInitialStateSection( GuiContext& ctx );
+    /**
      * @brief Configure tab section: precision, backend cards and device selector.
      * @param[in,out] ctx [GuiContext&] Context whose active system receives the registry writes.
      */
@@ -162,6 +174,8 @@ class SetupWindow {
     bool              runstring_dirty_ = false; ///< True once the user edited the runstring text.
 
     bool tabs_initialized_ = false; ///< One-shot: on the first render, force the Configure tab unless a programmatic jump (menu "Load Project...", boot import) asked for Project.
+
+    std::map<std::string, std::string> phase_texts_; ///< Edit text of the output phase selection fields, keyed by ImGui id.
 
     float launch_spinner_ = 0.f; ///< Phase accumulator for the launch-progress spinner.
 
