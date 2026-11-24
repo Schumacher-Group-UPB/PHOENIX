@@ -95,7 +95,7 @@ the rewritten argv. [Container](/build/container.md) documents the lanes,
 ```python
 run = px.run([
     "-headless", "--system", "gpscalar", "--N", 256, 256, "--L", 20, 20,
-    "--time", 500, "--output", "psi,scalar", "every", "5ps",
+    "--time", 500, "--process", "output", "psi,scalar", "every", "5ps",
 ], path="results")
 ```
 
@@ -105,7 +105,7 @@ check=True, env=None, record=True, clean=False, gui=False)` appends:
 - `-headless` when it is missing (so a printed run string behaves like the
   notebook run);
 - `--path <path>` when `path=` is given, after removing any `--path` in `args`;
-- `--output type npy` **always**, after removing any `--outputFileType` / `--of`.
+- `--process output type npy` **always**, after removing any `--outputFileType` / `--of`.
 
 `gui=True` is the opposite: every render-disabling switch is removed and `-start`
 is added, so the run opens the GUI and starts stepping immediately.
@@ -125,7 +125,7 @@ removes the output directory before launching.
 
 ### Output is NumPy only
 
-`px.run()` / `px.run_batch()` always append `--output type npy` and delete every
+`px.run()` / `px.run_batch()` always append `--process output type npy` and delete every
 legacy `--outputFileType`/`--of` token you pass. This is a hard rule, not a
 default: to write `.txt` or `.ash` matrices, launch the binary directly. Reading
 still understands `.txt` and `.ash`, so older results remain loadable.
@@ -227,7 +227,7 @@ design. A run is an argument list, and the solver owns the physics and its nativ
 `--trackMode` instrumentation. A wrapper that mirrored the option set would have
 to be updated in lockstep with the binary and would still lag behind it.
 
-Forcing `--output type npy` has the same motivation: one reader, one format, no
+Forcing `--process output type npy` has the same motivation: one reader, one format, no
 per-run format matrix. Anything that needs another on-disk format is a rare case
 and can call the binary directly.
 
@@ -242,7 +242,7 @@ px.run([
     "--system", "gpscalar", "gamma_c", 0.15,
     "--envelope", "initial_state", 0.1, "add", "width", 70, 70, "type", "gauss",
     "--N", 400, 400, "--L", 40, 40, "--time", 1000,
-    "--output", "psi,scalar", "every", "5ps",
+    "--process", "output", "psi,scalar", "every", "5ps",
 ], path="results")
 ```
 
@@ -273,7 +273,7 @@ The public API is `pyphoenix/__init__.py`; the rest of the package is split by c
 |---|---|
 | `runner.py` | `run()`, `run_batch()`, `prepare()`, `runstring()`; native/container planning and the shared launch path (`_plan_run`, `_launch_recorded`) |
 | `_records.py` | `Run`, `Batch`, `PhoenixError` (re-exported by `runner`) |
-| `_argv.py` | Argument preparation (`--output type npy`, `-headless`, `--path`) and path resolution |
+| `_argv.py` | Argument preparation (`--process output type npy`, `-headless`, `--path`) and path resolution |
 | `_batch.py` | Batch helpers: spec-line validation, skip detection, `gui=` normalisation, `[k/N]` banner parsing, console output |
 | `_sidecar.py` | The `pyphoenix.json` launch sidecar |
 | `_spec.py` | The spec-line format shared by writer and reader (`quote_token`/`join_tokens` mirror `CLIO::quoteArg`, `split_args` mirrors `CLIO::tokenizeConfigLine`) and the argv-to-config helpers |

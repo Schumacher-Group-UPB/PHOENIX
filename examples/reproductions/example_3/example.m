@@ -81,7 +81,7 @@ str3 = '--time 10000 ';
 str4 = ['--envelope initial_state_plus 0.1 add width 70 70 pos 0 0 exponent 1 charge ',num2str(mp),' type gauss --envelope initial_state_minus 0.1 add width 70 70 pos 0 0 exponent 1 charge ',num2str(mm),' type gauss '];  
 str5 = '--system gptetm g_pm 6E-7 delta_LT 0.025E-3 ';                                                               
 str6 = ['--envelope pump_plus+pump_minus 100 add width ',num2str(wp),' ',num2str(wp),' pos 0 0 exponent 1 charge none type gauss+ring '];   
-str7 = ['--output mat,scalar every 5ps --path ',directoryPath_result];                        
+str7 = ['--process output mat,scalar every 5ps --path ',directoryPath_result];                        
 
 % execute PHOENIX
 inputstr = [str1,str2,str3,str4,str5,str6,str7];

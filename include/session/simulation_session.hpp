@@ -263,7 +263,7 @@ class SimulationSession {
      *       other channels of the same pass so it reuses their host download, and once at the end of the
      *       run, and sets no boundary (a tick is served at the first batch end past its time, so the
      *       channel never cuts a batch); a non-finite state is reported once through print::error, sets diverged() and stops the
-     *       loop. With `--output stability never` a run is not checked in flight.
+     *       loop. With `--process stability never` a run is not checked in flight.
      * @note The first completed output step pays JIT compilation and warm-up; it is
      *       recorded as preparation and excluded from the steady-state clock the
      *       reported rate and ETA come from.

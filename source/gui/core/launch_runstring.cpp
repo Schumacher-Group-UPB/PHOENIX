@@ -95,7 +95,7 @@ std::string composeLaunchRunstringFromBase( const std::string& base,
 std::string composeSystemSwitchRunstring( const SystemParameters& sys,
                                           const std::string& system_override,
                                           const std::map<std::string, std::string>& staged ) {
-    static const char* kSystemSpecific[] = { "--system", "--envelope", "--output",
+    static const char* kSystemSpecific[] = { "--system", "--envelope", "--output", "--process",
                                              "--trackPoint", "--trackCut", "--matrixStats",
                                              "--trackTopology", "--trackMode" };
 
@@ -109,13 +109,16 @@ std::string composeSystemSwitchRunstring( const SystemParameters& sys,
         for ( const char* k : kSystemSpecific ) {
             if ( tok == k ) {
                 drop = true;
-                if ( tok == std::string( "--output" ) ) {
-                    const std::size_t p = line.find_first_not_of( " \t", end == std::string::npos ? line.size() : end );
-                    if ( p != std::string::npos ) {
-                        const std::size_t q = line.find_first_of( " \t\r", p );
-                        const std::string second = line.substr( p, q == std::string::npos ? std::string::npos : q - p );
-                        if ( second == "type" || second == "precision" || second == "global" ) drop = false;
+                if ( tok == std::string( "--output" ) || tok == std::string( "--process" ) ) {
+                    std::istringstream words( line );
+                    std::string        word, second;
+                    words >> word >> second;
+                    if ( tok == "--process" ) {
+                        if ( second != "output" ) break;
+                        second.clear();
+                        words >> second;
                     }
+                    if ( second == "type" || second == "precision" || second == "global" ) drop = false;
                 }
                 break;
             }

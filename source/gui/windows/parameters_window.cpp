@@ -59,13 +59,14 @@ bool isHistoryKey( const char* cli_key ) {
 /**
  * @brief Whether a key is half of a cadence pair owned by the Control window's picker.
  * @param[in] cli_key [const char*] CLI key of a parameter; may be null.
- * @return [bool] true for the output and FFT cadence value and unit keys.
+ * @return [bool] true for the output and FFT cadence value and unit keys and the channel `at` list keys.
  */
 bool isCadenceKey( const char* cli_key ) {
     static const char* kKeys[] = {
         "--outputCadence", "--outputCadenceUnit", "--fftCadence", "--fftCadenceUnit", "--fftOnce",
         "--fftEnabled", "--outputCadenceGui", "--outputCadencePoints", "--outputCadenceCuts",
-        "--outputCadenceStats", "--outputCadenceHistory",
+        "--outputCadenceStats", "--outputCadenceHistory", "--outputAtGui", "--outputAtPoints",
+        "--outputAtCuts", "--outputAtStats", "--outputAtHistory",
     };
     if ( !cli_key ) return false;
     for ( const char* k : kKeys )

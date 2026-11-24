@@ -7,7 +7,7 @@ would type in a terminal, split into a list::
 
 Three conveniences are applied to every launch:
 
-* ``--output type npy`` is appended and any user-supplied legacy format flag
+* ``--process output type npy`` is appended and any user-supplied legacy format flag
   (``--outputFileType``/``--of``) is **removed**, because pyphoenix mode is
   NumPy-only.  This cannot be overridden through the wrapper: for ``txt`` or
   ``.ash`` output, launch the PHOENIX binary directly;
@@ -161,7 +161,7 @@ def _container_launch(
     """Resolve an image and turn *args* into a ``docker run`` invocation.
 
     *args* must already be :func:`_prepare_args` output (``-headless`` and
-    ``--output type npy`` applied).  ``--path`` is stripped and re-appended
+    ``--process output type npy`` applied).  ``--path`` is stripped and re-appended
     pointing at the container mount, so the host workspace is always where
     PHOENIX writes.  On a Windows host any other absolute host path cannot be
     mounted, so it is rejected loudly rather than silently resolving to a
@@ -389,7 +389,7 @@ def run(
     """Launch PHOENIX with a regular command-line argument list.
 
     ``args`` must not contain the executable itself; it is prepended after the
-    binary is resolved.  ``--output type npy`` is always appended and any
+    binary is resolved.  ``--process output type npy`` is always appended and any
     legacy ``--outputFileType``/``--of`` you pass is removed: pyphoenix mode is
     NumPy-only and **cannot be overridden** through the wrapper (launch the
     PHOENIX binary directly for ``txt``/``.ash`` output).

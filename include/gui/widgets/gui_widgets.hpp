@@ -77,8 +77,8 @@ struct CadenceEdit {
 };
 
 /**
- * @brief Editor for a unit-aware Cadence: a drag-or-edit magnitude field and an
- * it/ps/s combo.
+ * @brief Editor for a unit-aware Cadence: a drag-or-edit magnitude field, an
+ * it/ps/s combo and, for a simulation-time cadence, an `exactly` toggle.
  *
  * Never mutates @p cur; returns the edited copy so the caller commits it under
  * ScopedSolverPause. When @p active the magnitude frame gets an accent border to mark
@@ -89,10 +89,11 @@ struct CadenceEdit {
  * @param[in] cur [const PHOENIX::Cadence&] Cadence to edit; never modified.
  * @param[in] active [bool] True when the channel is explicitly overridden, which draws the accent border.
  * @param[in] dt_ps [PHOENIX::Type::real] Current timestep in ps; the lower bound for time-based cadences.
+ * @param[in] show_exact [bool] Offer the `exactly` toggle (shown only while the unit is ps): without it a tick fires at the first step at or past its time, with it the run takes one shorter step to land on it.
  * @return [CadenceEdit] The edited copy, whether it changed and whether the user just began editing.
  */
 [[nodiscard]] CadenceEdit cadenceEditor( const char* id, const PHOENIX::Cadence& cur, bool active,
-                                         PHOENIX::Type::real dt_ps = 0.0 );
+                                         PHOENIX::Type::real dt_ps = 0.0, bool show_exact = true );
 
 /**
  * @brief Editor for one registry parameter bound to a live SystemParameters.

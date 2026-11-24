@@ -71,6 +71,29 @@ unsigned defaultOmpThreads();
 int parseCadenceClause( char** argv, int i, int end, const char* what, bool& found, Cadence& out );
 
 /**
+ * @brief Parses the times of an `at` clause: `<t>... [exactly]`, with `at` already consumed.
+ * Each time is a number with a unit (`fs`, `ps`, `ns`, `us`, `ms`, `s`; a bare number is ps) or a
+ * percentage of the run (`50%`). The list ends at the first token that does not start like a
+ * number, so a following keyword (`every`, a channel, `exactly`) is left for the caller.
+ * @param[in] argv [char**] Argument vector.
+ * @param[in] i [int] Index of the first time token.
+ * @param[in] end [int] One past the last token of the enclosing keyword block.
+ * @param[in] what [const std::string&] Flag name used in error messages, for example `--process stability`.
+ * @param[in,out] out [std::vector<AtTime>&] The parsed entries are appended; a trailing `exactly` marks the entries of this clause exact.
+ * @return [int] Index of the first token after the clause.
+ * @throws std::runtime_error on no time, a negative time, a percentage outside 0 to 100, or a wall-clock or iteration unit.
+ */
+int parseAtClause( char** argv, int i, int end, const std::string& what, std::vector<AtTime>& out );
+
+/**
+ * @brief Parses the text of an `at` field (GUI field, registry row): times and `exactly`, with optional `at` words between groups.
+ * @param[in] text [const std::string&] Whitespace-separated text such as `5ps 50% exactly`; empty text is an empty list.
+ * @param[out] out [std::vector<AtTime>&] The parsed list; untouched when the text is malformed.
+ * @return [bool] false when the text is not a valid `at` list.
+ */
+bool parseAtText( const std::string& text, std::vector<AtTime>& out );
+
+/**
  * @brief Closest candidate to @p word by edit distance, for "did you mean" hints.
  * @param[in] word [const std::string&] The mistyped word.
  * @param[in] candidates [const std::vector<std::string>&] Valid spellings.

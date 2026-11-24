@@ -126,7 +126,7 @@ jobs:
           # No GPU on a hosted runner, so this exercises lavapipe: it proves the
           # bundled Slang toolchain can JIT-compile and the bind mount works.
           docker run --rm -v "$PWD/smoke:/out" "$image" -headless --system gpscalar \
-            --N 32 32 --L 40 40 --time 4 --output scalar --path /out
+            --N 32 32 --L 40 40 --time 4 --process output scalar --path /out
           test -s smoke/manifest.json
 
       # The CUDA lane cannot *run* without an NVIDIA driver - cuda_vulkan links

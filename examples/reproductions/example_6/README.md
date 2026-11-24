@@ -28,7 +28,7 @@ reimplementing the measurements in NumPy:
 * `--trackTopology ... tagname core` returns the vortex cores (`x`, `y`,
   `charge`) at every sample; the orbital velocities, the escape detection and
   the circulation direction of a constellation are all derived from it;
-* `--output matrices ... zone` stores the orbit window frame by frame, which is what
+* `--process output matrices ... zone` stores the orbit window frame by frame, which is what
   the dark-ring growth and the orbit-filling percentage need;
 * `--matrixStats` records the convergence diagnostics;
 * `--fft` schedules the k-space mask that keeps the explicit RK4 step stable;

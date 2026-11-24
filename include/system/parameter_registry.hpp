@@ -194,7 +194,7 @@ inline constexpr const char* kQuickStartRunstring =
     "--system gpscalar gamma_c 0.15\n"
     "--N 256 256 --L 100 100 --boundary periodic\n"
     "--envelope pump 15 add width 10 10\n"
-    "--time 500 --output all every 5ps exactly\n"
+    "--time 500 --process output all every 5ps exactly\n"
     "--trackPoint psi 128 128 tagname center\n"
     "--path data/quickstart";
 
@@ -382,7 +382,7 @@ inline HelpSection helpSectionOf( const ParameterDescriptor& d ) {
         return HelpSection::Random;
     if ( k == "--envelope" ) return HelpSection::Envelope;
     if ( k == "-start" || k == "--screenshot" || k == "-norender" || k == "-headless" ) return HelpSection::Gui;
-    if ( k == "--path" || k == "--name" || k == "--config" || k == "--output" ||
+    if ( k == "--path" || k == "--name" || k == "--config" || k == "--output" || k == "--process" ||
          k.rfind( "--history", 0 ) == 0 )
         return HelpSection::Output;
     if ( k == "--trackPoint" || k == "--trackCut" || k == "--matrixStats" ||

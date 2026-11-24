@@ -94,7 +94,7 @@ build copies them next to the executable.
   --envelope initial_state 0.1 add width 70 70 type gauss `
   --envelope pump 100 add width 4.5 4.5 type gauss+ring `
   --N 400 400 --L 40 40 --boundary zero --time 1000 `
-  --output mat,scalar every 5ps --path output
+  --process output mat,scalar every 5ps --path output
 ```
 
 ## Notes specific to MSVC

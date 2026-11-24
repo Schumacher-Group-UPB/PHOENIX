@@ -148,23 +148,19 @@ void Solver::initializeStability() {
     }
 }
 
-bool Solver::checkStability() {
+bool Solver::checkStability( bool end_of_run ) {
     if ( divergence_.diverged ) return false;
     if ( matrix.components().empty() ) return true;
 
     for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
         if ( !c.current ) continue;
-        c.current->syncDisplayAggregate();
-        double sum = 0.0;
-        for ( const Type::complex& z : c.current->getDisplayData() )
-            sum += double( z.real() ) * double( z.real() ) + double( z.imag() ) * double( z.imag() );
-        if ( std::isfinite( sum ) ) continue;
+        if ( std::isfinite( double( c.current->norm() ) ) ) continue;
         divergence_ = { true, double( system.p.t ), last_finite_t_, system.iteration };
         return false;
     }
     last_finite_t_ = double( system.p.t );
 
-    if ( stability_expr_.valid() && !stability_constant_ ) {
+    if ( stability_expr_.valid() && !stability_constant_ && ( system.do_overwrite_dt || end_of_run ) ) {
         const double omega = evaluateNonlinearOmega( false );
         if ( omega > nonlinear_omega_ ) {
             nonlinear_omega_ = omega;

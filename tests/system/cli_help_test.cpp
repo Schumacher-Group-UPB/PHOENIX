@@ -254,6 +254,15 @@ void testParityClauses( const std::filesystem::path& scratch ) {
         { "--trackMode", "psi", "reference", "envelope", "psi_initial", "tagname e" },
         { "--trackMode", "psi", "reference", "file", "ref.txt", "tagname f" },
         { "--output", "at", "40ps", "--output", "at", "80ps" },
+        { "--process", "stability", "at", "5%", "10%", "50%", "100%" },
+        { "--process", "gui", "every", "5ps", "exactly", "points", "every", "1ps", "stats", "at", "10ps", "20ps", "exactly" },
+        { "--process", "points", "every", "1ps", "at", "50%", "90ps", "5fs" },
+        { "--process", "cuts", "never" },
+        { "--process", "stability", "every", "5ps", "exactly" },
+        { "--process", "output", "psi", "at", "5ps", "12.3ps", "50%" },
+        { "--output", "psi", "at", "5ps", "at", "10ps", "exactly", "type", "npy" },
+        { "--process", "output", "at", "never" },
+        { "--process", "output", "all", "every", "5ps", "--process", "output", "not", "*" },
     };
     for ( const auto& clause : accepted ) {
         std::vector<std::string> tokens;
@@ -275,7 +284,34 @@ void testParityClauses( const std::filesystem::path& scratch ) {
     check( exitOf( { "--solver", "RK4", "subgrid", "5", "5" }, "--validate" ).code == 2, "--validate exits 2 when a launch check fails" );
     check( exitOf( { "--time", "-3" }, "--validate" ).code == 2, "--validate exits 2 on a rejected configuration" );
     check( exitOf( { "--output", "at" }, "--test-parse-only" ).code != 0, "--output at needs a time" );
-    check( exitOf( { "--output", "at", "5ps", "psi" }, "--test-parse-only" ).code != 0, "--output at rejects trailing tokens" );
+    const std::vector<std::vector<std::string>> rejected = {
+        { "--output", "gui", "every", "5ps" },
+        { "--output", "stats", "never" },
+        { "--output", "psi", "points", "every", "1ps" },
+        { "--process", "stats", "at", "10it" },
+        { "--process", "stats", "at", "10walltime" },
+        { "--process", "stats", "at", "120%" },
+        { "--process", "stats", "at", "-5ps" },
+        { "--process", "stats", "at" },
+        { "--process", "stats", "exactly" },
+        { "--process", "bogus", "every", "5ps" },
+        { "--process", "every", "5ps" },
+        { "--process", "output", "psi", "at", "5ps", "every", "1ps" },
+        { "--process", "output", "initial", "at", "5ps" },
+    };
+    for ( const auto& clause : rejected ) {
+        std::string joined;
+        for ( const std::string& c : clause ) joined += c + " ";
+        check( exitOf( clause, "--test-parse-only" ).code != 0, "rejected: " + joined );
+    }
+    const RunResult hint = exitOf( { "--output", "gui", "every", "5ps" }, "--test-parse-only" );
+    check( hint.output.find( "--process gui every 5ps" ) != std::string::npos, "a channel keyword in --output hints at the --process form" );
+    const RunResult unit_hint = exitOf( { "--process", "stats", "at", "10it" }, "--test-parse-only" );
+    check( unit_hint.output.find( "simulation times" ) != std::string::npos, "an `at` list names the units it accepts" );
+    const RunResult round = exitOf( { "--process", "stats", "every", "5ps", "at", "10%", "20ps", "exactly", "--process", "output", "psi", "at", "5ps" }, "--validate" );
+    check( round.output.find( "--process stats every 5ps at 10% 20ps exactly" ) != std::string::npos, "the canonical runstring spells a channel clause with --process" );
+    check( round.output.find( "--process output psi at 5ps" ) != std::string::npos, "the canonical runstring spells file output with --process output" );
+    check( round.output.find( "--output" ) == std::string::npos, "the canonical runstring never emits --output" );
 }
 
 /**

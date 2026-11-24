@@ -32,13 +32,13 @@ LaunchChecks checkLaunch( const SystemParameters& sys ) {
     if ( !( p.dt > 0 ) )
         out.errors.push_back( "--time step (\xCE\x94t) must be greater than 0." );
     if ( sys.output_schedule.global.enabled && !( sys.output_schedule.global.value > 0 ) )
-        out.errors.push_back( "--output cadence must be greater than 0." );
+        out.errors.push_back( "--process output cadence must be greater than 0." );
     for ( int c = 0; c < kOutputChannelCount; ++c ) {
         const auto ch = static_cast<OutputChannel>( c );
         if ( !sys.output_schedule.isOverridden( ch ) ) continue;
         const auto& cad = sys.output_schedule.effective( ch );
         if ( cad.enabled && !( cad.value > 0 ) )
-            out.errors.push_back( std::string( "--output " ) + outputChannelName( ch ) +
+            out.errors.push_back( std::string( "--process " ) + outputChannelName( ch ) +
                                   " every must be greater than 0." );
     }
     if ( sys.fft_cadence.enabled && !( sys.fft_cadence.value > 0 ) )

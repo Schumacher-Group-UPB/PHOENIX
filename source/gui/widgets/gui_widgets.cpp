@@ -163,7 +163,7 @@ bool trackComponentCombo( const char* id, std::string& comp, int count ) {
 }
 
 CadenceEdit cadenceEditor( const char* id, const PHOENIX::Cadence& cur, bool active,
-                           PHOENIX::Type::real dt_ps ) {
+                           PHOENIX::Type::real dt_ps, bool show_exact ) {
     const std::string base( id ? id : "cad" );
     CadenceEdit       out;
     out.value = cur;
@@ -209,6 +209,19 @@ CadenceEdit cadenceEditor( const char* id, const PHOENIX::Cadence& cur, bool act
         out.changed = true;
     }
     out.activated |= ImGui::IsItemActivated();
+
+    if ( show_exact && out.value.unit == PHOENIX::CadenceUnit::Picoseconds ) {
+        ImGui::SameLine();
+        bool exact = out.value.exact;
+        if ( ImGui::Checkbox( ( "exactly##exact" + base ).c_str(), &exact ) ) {
+            out.value.exact = exact;
+            out.changed     = true;
+        }
+        out.activated |= ImGui::IsItemActivated();
+        attachTooltip( "Land exactly on each tick with one shorter step. Off: a tick fires at the first step at or past\n"
+                       "its time and the timestep is not changed. For exact times without the\n"
+                       "extra step, relaunch with a dt that divides them." );
+    }
     return out;
 }
 

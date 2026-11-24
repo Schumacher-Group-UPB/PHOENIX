@@ -5,6 +5,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <sstream>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include "system/cadence.hpp"
@@ -155,6 +158,75 @@ int parseCadenceClause( char** argv, int i, int end, const char* what, bool& fou
     out.exact = exact;
     out.once = once;
     return i;
+}
+
+int parseAtClause( char** argv, int i, int end, const std::string& what, std::vector<AtTime>& out ) {
+    const std::size_t first_new = out.size();
+    for ( ;; ) {
+        while ( i < end && isBlockSeparator( argv[i] ) ) ++i;
+        if ( i >= end ) break;
+        const std::string tok = argv[i];
+        if ( tok.empty() || !( std::isdigit( (unsigned char)tok[0] ) || tok[0] == '.' ) ) break;
+        std::size_t pos = 0;
+        double      value = 0.0;
+        try {
+            value = std::stod( tok, &pos );
+        } catch ( ... ) {
+            throw std::runtime_error( what + " at: '" + tok + "' is not a time." );
+        }
+        const std::string suffix = tok.substr( pos );
+        AtTime a;
+        if ( suffix == "%" ) {
+            if ( value < 0.0 || value > 100.0 )
+                throw std::runtime_error( what + " at: '" + tok + "' is outside 0% to 100% of the run." );
+            a.value = (Type::real)value;
+            a.percent = true;
+        } else {
+            double f_ps = 0.0;
+            if ( suffix.empty() || suffix == "ps" ) f_ps = 1.0;
+            else if ( suffix == "fs" )              f_ps = 1e-3;
+            else if ( suffix == "ns" )              f_ps = 1e3;
+            else if ( suffix == "us" )              f_ps = 1e6;
+            else if ( suffix == "ms" )              f_ps = 1e9;
+            else if ( suffix == "s" )               f_ps = 1e12;
+            else
+                throw std::runtime_error( what + " at: '" + tok + "' has unit '" + suffix + "'; an `at` list takes "
+                                          "simulation times (fs, ps, ns) or % of the run. Wall-clock and iteration "
+                                          "counts belong in `every <X>walltime` / `every <N>it`." );
+            if ( !std::isfinite( value ) || value < 0.0 )
+                throw std::runtime_error( what + " at: '" + tok + "' must be a time >= 0." );
+            a.value = (Type::real)( value * f_ps );
+        }
+        out.push_back( a );
+        ++i;
+    }
+    if ( out.size() == first_new )
+        throw std::runtime_error( what + " at needs at least one time, e.g. `at 5ps 12.3ps 50%`." );
+    while ( i < end && isBlockSeparator( argv[i] ) ) ++i;
+    if ( i < end && std::string( argv[i] ) == "exactly" ) {
+        for ( std::size_t k = first_new; k < out.size(); ++k ) out[k].exact = true;
+        ++i;
+    }
+    return i;
+}
+
+bool parseAtText( const std::string& text, std::vector<AtTime>& out ) {
+    std::vector<std::string> words;
+    std::istringstream       iss( text );
+    for ( std::string w; iss >> w; ) words.push_back( w );
+    std::vector<char*> argv;
+    for ( auto& w : words ) argv.push_back( w.data() );
+    std::vector<AtTime> parsed;
+    try {
+        for ( int i = 0; i < (int)argv.size(); ) {
+            if ( std::string( argv[(std::size_t)i] ) == "at" ) { ++i; continue; }
+            i = parseAtClause( argv.data(), i, (int)argv.size(), "--process", parsed );
+        }
+    } catch ( const std::exception& ) {
+        return false;
+    }
+    out = std::move( parsed );
+    return true;
 }
 
 namespace {

@@ -104,7 +104,7 @@ void PHOENIX::FileHandler::init( int argc, char** argv ) {
 
 void PHOENIX::FileHandler::resolveDefaultFiletype( bool repeated_output ) {
     if ( outputFiletypeExplicit ) {
-        PHOENIX::print::info( "Output format: " + outputFiletype + " (--output type)" );
+        PHOENIX::print::info( "Output format: " + outputFiletype + " (--process output type)" );
         return;
     }
     outputFiletype = repeated_output ? "ash" : "txt";

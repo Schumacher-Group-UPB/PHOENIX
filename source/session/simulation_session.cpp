@@ -24,6 +24,7 @@
 #include "solver/solver.hpp"
 #include "solver/solver_factory.hpp"
 #include "system/change_timeline.hpp"
+#include "system/event_timeline.hpp"
 #include "system/filehandler.hpp"
 #include "system/phoenix_project.hpp"
 #include "system/phoenix_resume.hpp"
@@ -477,28 +478,28 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
     double complete_duration = 0.0;
 
     struct ChannelClock {
-        PHOENIX::Type::real   last_t      = 0.0;
         PHOENIX::Type::uint32 last_iter   = 0;
         double                last_active = 0.0; ///< active (non-paused) seconds at last service
     };
-    std::size_t at_index = 0; ///< Next `--output at` time not yet written; times already behind the run clock are skipped.
-    while ( at_index < system.output_at_times.size() && system.output_at_times[at_index] < system.p.t ) ++at_index;
+    PHOENIX::EventTimeline timeline; ///< Resolves every simulation-time event: cadence ticks, `at` lists, dt changes.
+    timeline.reset( system.p.t );
+    std::uint32_t pending = 0;       ///< Consumer bits of timeline events that fired and are not served yet.
+    std::size_t   merged_warned = 0; ///< Merge count already reported to the log.
     std::array<ChannelClock, PHOENIX::kOutputChannelCount> clocks{};
-    for ( auto& c : clocks ) {
-        c.last_t    = system.p.t;
+    for ( auto& c : clocks )
         c.last_iter = system.iteration;
-    }
 
     double                                 active_wall = 0.0;
     std::chrono::steady_clock::time_point  pass_start  = std::chrono::steady_clock::now();
 
     const auto channel_due = [&]( PHOENIX::OutputChannel ch, double now_active ) {
+        if ( pending & PHOENIX::channelConsumer( ch ) ) return true;
         const PHOENIX::Cadence& cad = system.output_schedule.effective( ch );
         if ( !cad.enabled ) return false;
         const std::size_t i = static_cast<std::size_t>( static_cast<int>( ch ) );
         switch ( cad.unit ) {
             case PHOENIX::CadenceUnit::Picoseconds:
-                return system.p.t >= clocks[i].last_t + cad.value;
+                return false;
             case PHOENIX::CadenceUnit::Iterations:
                 return static_cast<long long>( system.iteration ) >=
                        static_cast<long long>( clocks[i].last_iter ) +
@@ -510,7 +511,7 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
     };
     const auto advance_channel = [&]( PHOENIX::OutputChannel ch, double now_active ) {
         const std::size_t i = static_cast<std::size_t>( static_cast<int>( ch ) );
-        clocks[i].last_t      = system.p.t;
+        pending &= ~PHOENIX::channelConsumer( ch );
         clocks[i].last_iter   = system.iteration;
         clocks[i].last_active = now_active;
     };
@@ -550,51 +551,48 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
         {
             bool force_fixed_time_step = false;
 
-            double    next_time = 0.0; bool have_time = false;
-            bool      next_time_exact = false;
             long long next_iter = -1;  bool have_iter = false;
             for ( int ci = 0; ci < PHOENIX::kOutputChannelCount; ++ci ) {
-                if ( ci == static_cast<int>( PHOENIX::OutputChannel::Stability ) ) continue;
                 const PHOENIX::Cadence& cad =
                     system.output_schedule.effective( static_cast<PHOENIX::OutputChannel>( ci ) );
-                if ( !cad.enabled ) continue;
-                if ( cad.unit == PHOENIX::CadenceUnit::Picoseconds ) {
-                    const double d = clocks[(std::size_t)ci].last_t + cad.value;
-                    if ( !have_time || d < next_time ) {
-                        next_time = d; have_time = true; next_time_exact = cad.exact;
-                    }
-                } else if ( cad.unit == PHOENIX::CadenceUnit::Iterations ) {
-                    const long long d = static_cast<long long>( clocks[(std::size_t)ci].last_iter ) +
-                                        static_cast<long long>( std::ceil( cad.value ) );
-                    if ( !have_iter || d < next_iter ) { next_iter = d; have_iter = true; }
-                }
+                if ( !cad.enabled || cad.unit != PHOENIX::CadenceUnit::Iterations ) continue;
+                const long long d = static_cast<long long>( clocks[(std::size_t)ci].last_iter ) +
+                                    static_cast<long long>( std::ceil( cad.value ) );
+                if ( !have_iter || d < next_iter ) { next_iter = d; have_iter = true; }
             }
-            if ( at_index < system.output_at_times.size() ) {
-                const double d = (double)system.output_at_times[at_index];
-                if ( !have_time || d < next_time ) { next_time = d; have_time = true; next_time_exact = true; }
-            }
-            solver.setNextBoundaryTime( have_time ? next_time : 0.0 );
             solver.setNextBoundaryIteration( have_iter ? next_iter : -1 );
 
+            timeline.sync( system.output_schedule,
+                           system.output_plan.at_times.empty() ? std::vector<PHOENIX::AtTime>{} : system.atDumpTimes(),
+                           system.dt_schedule, system.t_max, system.p.dt, system.p.t );
+            if ( timeline.mergedCount() != merged_warned ) {
+                merged_warned = timeline.mergedCount();
+                if ( merged_warned > 0 )
+                    PHOENIX::print::warn( std::to_string( merged_warned ) + " exact event(s) closer than a hundredth of dt were merged into the preceding event." );
+            }
+
             for ( ;; ) {
+                pending |= timeline.advance( system.p.t );
+                pending &= ~PHOENIX::kDtChangeConsumer;
                 if ( system.p.t >= system.t_max || st.stop.load() ) break;
                 if ( st.paused.load() ) break;
                 const double now_active = active_wall +
                     std::chrono::duration<double>( std::chrono::steady_clock::now() - pass_start ).count();
-                bool any_due = false;
-                for ( int ci = 0; ci < PHOENIX::kOutputChannelCount; ++ci )
-                    if ( channel_due( static_cast<PHOENIX::OutputChannel>( ci ), now_active ) ) { any_due = true; break; }
+                bool any_due = ( pending & PHOENIX::kDumpConsumer ) != 0;
+                for ( int ci = 0; ci < PHOENIX::kOutputChannelCount && !any_due; ++ci )
+                    if ( channel_due( static_cast<PHOENIX::OutputChannel>( ci ), now_active ) ) any_due = true;
                 if ( any_due ) break;
 
                 auto dt = system.p.dt;
-                if ( have_time && next_time_exact && system.p.t + system.p.dt > next_time ) {
-                    auto next_dt = next_time - system.p.t;
-                    if ( next_dt > 0 ) { system.p.dt = next_dt; force_fixed_time_step = true; }
-                }
-                if ( at_index < system.output_at_times.size() ) {
-                    const double at_dt = (double)system.output_at_times[at_index] - system.p.t;
-                    if ( at_dt > 0 && system.p.t + system.p.dt > (double)system.output_at_times[at_index] ) {
-                        system.p.dt = at_dt;
+                const double next_exact = timeline.nextExactTime();
+                solver.setNextBoundaryTime( std::isfinite( next_exact ) ? next_exact : 0.0 );
+                const double next_approximate = timeline.nextApproximateTime();
+                solver.setNextApproximateTime( std::isfinite( next_approximate ) ? next_approximate : 0.0 );
+                if ( std::isfinite( next_exact ) ) {
+                    const double tol = PHOENIX::EventTimeline::landingTolerance( next_exact );
+                    const double remaining = next_exact - system.p.t;
+                    if ( remaining > tol && system.p.t + system.p.dt > next_exact + tol ) {
+                        system.p.dt = remaining;
                         force_fixed_time_step = true;
                     }
                 }
@@ -620,11 +618,6 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                 }
 
                 if ( !result ) break;
-
-                while ( at_index < system.output_at_times.size() && system.p.t >= system.output_at_times[at_index] ) {
-                    solver.outputMatrices( 0, system.p.N_c, 0, system.p.N_r, 1u, 1u, "_at_" + std::to_string( system.p.t ) );
-                    ++at_index;
-                }
 
                 const double      hold_t    = st.hold_at_t.load();
                 const std::size_t hold_iter = st.hold_at_iteration.load();
@@ -653,6 +646,12 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                     std::chrono::duration<double>( std::chrono::steady_clock::now() - pass_start ).count();
                 bool serviced_any = false;
                 PHOENIX::Analysis::AnalysisBatch worker_batch; ///< filled locked, submitted unlocked
+                if ( pending & PHOENIX::kDumpConsumer ) {
+                    solver.outputMatrices( 0, system.p.N_c, 0, system.p.N_r, 1u, 1u, "_at_" + std::to_string( system.p.t ), "",
+                                           &system.atOutputKeys(), &system.output_plan.at_rule );
+                    pending &= ~PHOENIX::kDumpConsumer;
+                    serviced_any = true;
+                }
                 {
                     std::lock_guard<std::mutex> lk( st.display_mutex );
                     if ( channel_due( PHOENIX::OutputChannel::Gui, now_active ) ) {
@@ -697,7 +696,7 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                         serviced_any = true;
                     }
                     if ( channel_due( PHOENIX::OutputChannel::Stability, now_active ) ) {
-                        if ( !solver.checkStability() ) reportDivergence();
+                        if ( system.p.t < system.t_max && !solver.checkStability() ) reportDivergence();
                         advance_channel( PHOENIX::OutputChannel::Stability, now_active );
                         serviced_any = true;
                     }
@@ -738,7 +737,7 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
     }
     if ( !st.stop.load() ) {
         std::lock_guard<std::mutex> lk( st.display_mutex );
-        if ( !solver.checkStability() ) reportDivergence();
+        if ( !solver.checkStability( true ) ) reportDivergence();
     }
     } catch ( const FatalError& ) {
         thread_failed_.store( true );

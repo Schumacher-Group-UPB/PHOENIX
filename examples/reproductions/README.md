@@ -18,9 +18,9 @@ reimplementing the analysis in NumPy:
 | 1 — curved zigzag superlattices | `--matrixStats`, `--trackMode`, `--runs` curvature/depth campaign |
 | 2 — exceptional points | `--trackCut ... tfft`, `--matrixStats`, `--runs` batch scan |
 | 3 — vortices | `--fft`, `--trackTopology`, `--matrixStats`, `--runs` batch scan |
-| 4 — Monte Carlo | `--fft`, `--matrixStats`, `--output matrices`, `--runs` batch campaign |
-| 5 — linear response | `--fft` mask, `--output matrices` central strip, `--runs` probes |
-| 6 — phase defects in imprinted orbits | `--trackTopology` core tracks, `--output matrices` orbit window, `--runs` scans and ensembles |
+| 4 — Monte Carlo | `--fft`, `--matrixStats`, `--process output matrices`, `--runs` batch campaign |
+| 5 — linear response | `--fft` mask, `--process output matrices` central strip, `--runs` probes |
+| 6 — phase defects in imprinted orbits | `--trackTopology` core tracks, `--process output matrices` orbit window, `--runs` scans and ensembles |
 | 7 — spinor exciton vortices | custom four-component `.system`, `--imagTime` + `mu_shift` relaxation, `--matrixStats`, `--trackTopology` winding |
 
 ## Running a reproduction

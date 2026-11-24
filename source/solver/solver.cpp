@@ -13,6 +13,7 @@
 #include "core/types.hpp"
 #include "system/system_parameters.hpp"
 #include "system/change_timeline.hpp"
+#include "system/event_timeline.hpp"
 #include "system/definition/active_system.hpp"
 #include "dsl/kernel_format.hpp"
 #include "solver/device_matrix.hpp"
@@ -333,7 +334,6 @@ int Solver::computeBatchSteps( bool force_fixed_time_step ) {
     if ( system.use_imaginary_time && system.imag_time_amplitude != 0.0 ) return refuse( "imaginary-time propagation is on" );
     if ( system.evaluateStochastic() ) return refuse( "stochastic noise is enabled" );
     if ( system.benchmarkingActive() ) return refuse( "benchmarking is active" );
-    if ( !system.dt_schedule.empty() ) return refuse( "a dt schedule is in use" );
     if ( system.p.subgrids_columns * system.p.subgrids_rows > 1 ) return refuse( "the run uses more than one subgrid" );
     if ( halo_size_ > 0 ) {
         if ( system.p.periodic_boundary_x || system.p.periodic_boundary_y ) return refuse( "periodic boundaries are in use" );
@@ -382,6 +382,7 @@ int Solver::computeBatchSteps( bool force_fixed_time_step ) {
     };
 
     if ( next_boundary_time_ > 0.0 ) consider_time( next_boundary_time_, false );
+    if ( next_approximate_time_ > 0.0 ) consider_time( next_approximate_time_, true );
     if ( auto ev = system.timeline.peek() ) consider_time( ev->sim_time + system.timeline.time_offset, false );
 
     if ( system.fftScheduled() && !fft_once_applied_ ) {
@@ -409,7 +410,7 @@ int Solver::computeBatchSteps( bool force_fixed_time_step ) {
             int cand = int( std::min<long long>( kMaxBatchSteps, n_full ) );
             int d = cand;
             while ( d > 1 && ( n_full % d ) != 0 ) --d;
-            latched_batch_steps_ = ( d <= 1 ) ? cand : d;
+            latched_batch_steps_ = ( 2 * d >= cand ) ? d : cand;
         }
     }
 
@@ -422,7 +423,8 @@ int Solver::computeBatchSteps( bool force_fixed_time_step ) {
 bool Solver::iterate( bool force_fixed_time_step ) {
     {
         auto& sched = system.dt_schedule;
-        while ( dt_schedule_index_ < (int)sched.size() && system.p.t >= sched[dt_schedule_index_].first ) {
+        while ( dt_schedule_index_ < (int)sched.size() &&
+                system.p.t >= sched[dt_schedule_index_].first - EventTimeline::landingTolerance( sched[dt_schedule_index_].first ) ) {
             system.p.dt = sched[dt_schedule_index_].second;
             dt_schedule_index_++;
         }
@@ -443,7 +445,9 @@ bool Solver::iterate( bool force_fixed_time_step ) {
     regenerateRegenMatrices();
 
     const int batch = computeBatchSteps( force_fixed_time_step );
+    if ( force_fixed_time_step ) ++forced_single_steps_;
     if ( batch != batch_steps_ || Type::uint32( batch ) != dispatcher_->planBatchSteps() ) {
+        ++batch_plan_changes_;
         batch_steps_ = batch;
         dispatcher_->setPlanBatchSteps( Type::uint32( batch ) );
         parameters_are_dirty.store( true );

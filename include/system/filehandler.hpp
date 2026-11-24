@@ -57,7 +57,7 @@ class FileHandler {
     std::map<std::string, std::unique_ptr<OutputFile>> files; ///< Open output streams by name. Guarded by filesMutex.
 
     std::string outputPath, workspacePath, outputName, outputFiletype; ///< Output locations. @note `workspacePath` is the `--path` the user chose and what toRunstring() emits; useRunSubdirectory() points `outputPath` at `<workspace>/run_NNN/` so successive GUI launches do not overwrite each other. Both are equal for a headless run.
-    bool outputFiletypeExplicit = false; ///< True when `--output type` was given (then the run-mode default never applies).
+    bool outputFiletypeExplicit = false; ///< True when `--process output type` was given (then the run-mode default never applies).
     int fileout_precision = -1; ///< -1 = full precision (default); otherwise sets significant digits for txt output.
     mutable std::string matrices_batch_; ///< Resolved `matrices/<batch>/` name (empty = auto).
 

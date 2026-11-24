@@ -101,7 +101,7 @@ precision is a runtime choice, which is what allows a single binary to cover
 ./bin/PHOENIX --system gpscalar gamma_c 0.15 \
   --envelope initial_state 0.1 add width 70 70 type gauss \
   --envelope pump 100 add width 4.5 4.5 type gauss+ring \
-  --N 400 400 --L 40 40 --boundary zero --time 1000 --output mat,scalar every 5ps --path output
+  --N 400 400 --L 40 40 --boundary zero --time 1000 --process output mat,scalar every 5ps --path output
 ```
 
 ```bash

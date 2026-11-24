@@ -151,7 +151,7 @@ for lambda=lambda_min:lambda_max
     str1 = [filename, ' '];                                                                                                
     str2 = ['--N ',num2str(N),' ',num2str(N),' --L ',num2str(L),' ',num2str(L),' --boundary periodic periodic '];
     str3 = ['--time ',num2str(tmax),' step ',num2str(dt),' ' ,'--envelope fft_mask 1.0 add width 0.2 0.2 pos 0 0 exponent 6 charge none type gauss+local --fft every ',num2str(dt),'ps '];  
-    str4 = ['--output psi every ',num2str(FFT_sample_rate),'ps --output matrices every ',num2str(FFT_sample_rate),'ps zone 0 ',num2str(N),' 0 ',num2str(N),' downsample 1 1 psi ']; 
+    str4 = ['--process output psi every ',num2str(FFT_sample_rate),'ps --process output matrices every ',num2str(FFT_sample_rate),'ps zone 0 ',num2str(N),' 0 ',num2str(N),' downsample 1 1 psi ']; 
     str5 = ['--envelope potential load ',directoryPath_load,'potential_plus.txt 1 add --envelope initial_state load ',directoryPath_load,'wavefunction_plus.txt 1 add --envelope pump load ',directoryPath_load,'pump_plus.txt 1 add '];                                                                            
     str6 = ['--system gpscalar gamma_c ',num2str(gammaC),' gamma_r ',num2str(gammaR),' g_c ',num2str(gc),' g_r ',num2str(gr),' m_eff ',num2str(mc),' h_bar_s ',num2str(hbar),' R ',num2str(R),' '];                            
     str7 = ['--path ',directoryPath_result]; 
@@ -339,7 +339,7 @@ delete([directoryPath_result,'timeoutput\*.txt']);
 str1 = [filename, ' '];
 str2 = ['--N ',num2str(N),' ',num2str(N),' --L ',num2str(L),' ',num2str(L),' --boundary periodic periodic '];
 str3 = ['--time ',num2str(tmax),' step ',num2str(dt),' ' ,'--envelope fft_mask 1.0 add width 0.2 0.2 pos 0 0 exponent 6 charge none type gauss+local --fft every ',num2str(dt),'ps '];
-str4 = ['--output psi every ',num2str(FFT_sample_rate),'ps --output matrices every ',num2str(FFT_sample_rate),'ps zone 0 ',num2str(N),' 0 ',num2str(N),' downsample 1 1 psi '];
+str4 = ['--process output psi every ',num2str(FFT_sample_rate),'ps --process output matrices every ',num2str(FFT_sample_rate),'ps zone 0 ',num2str(N),' 0 ',num2str(N),' downsample 1 1 psi '];
 str5 = ['--envelope potential load ',directoryPath_load,'potential_plus.txt 1 add --envelope initial_state load ',directoryPath_load,'wavefunction_plus.txt 1 add --envelope pump load ',directoryPath_load,'pump_plus.txt 1 add '];
 str6 = ['--system gpscalar gamma_c ',num2str(gammaC),' gamma_r ',num2str(gammaR),' g_c ',num2str(gc),' g_r ',num2str(gr),' m_eff ',num2str(mc),' h_bar_s ',num2str(hbar),' R ',num2str(R),' '];
 str7 = ['--path ',directoryPath_result];

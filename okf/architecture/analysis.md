@@ -93,7 +93,7 @@ with `cacheValues()`.
 Points and cuts have their own channels and are sampled synchronously on the
 solver thread (`samplePoints`, `sampleCuts`) because they are single reads or one
 line gather. Their cadence is the `points` and `cuts` output channels, which
-default to the global `--output every` cadence and can be overridden
+default to the global `--process output every` cadence and can be overridden
 individually.
 
 ## What the engine owns
@@ -273,7 +273,7 @@ run never starts with a tracker that would sample nothing.
 
 ```bash
 PHOENIX --system gpscalar --time 200 \
-  --output stats every 1ps --output points every 1ps \
+  --process stats every 1ps --process points every 1ps \
   --trackPoint psi 200 200 tagname center \
   --trackCut psi 1 200 tagname middle \
   --matrixStats psi tagname all --path out

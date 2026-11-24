@@ -1,10 +1,12 @@
 /**
  * @file parse_output.cpp
- * @brief The `--output`, `--fft` and `--filehandler` clause parsers of SystemParameters.
- * The `--output` grammar is parsed by OutputClauseParser, one clause at a time.
+ * @brief The `--process`/`--output`, `--fft` and `--filehandler` clause parsers of SystemParameters.
+ * The `--process` grammar (`output ...` for file output, `<channel> ...` for processing channels;
+ * `--process output <rest>` is an alias of `--process output <rest>`) is parsed by OutputClauseParser, one clause at a time.
  */
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdlib>
 #include <stdexcept>
@@ -19,7 +21,9 @@
 namespace PHOENIX {
 
 using cli::appendSelectionToken;
+using cli::closestMatch;
 using cli::isBlockSeparator;
+using cli::parseAtClause;
 using cli::parseCadenceClause;
 using cli::parseSizeBytes;
 
@@ -36,7 +40,7 @@ const std::vector<std::string> kDefaultSelection = { "mat", "scalar" }; ///< Sel
 std::string normalizeFormat( const std::string& raw ) {
     Output::MatrixFormat fmt;
     if ( !Output::parseFormatToken( raw, fmt ) )
-        throw std::runtime_error( "--output type: unknown format '" + raw + "' (expected npy, ash or txt)." );
+        throw std::runtime_error( "--process output type: unknown format '" + raw + "' (expected npy, ash or txt)." );
     return Output::extensionFor( fmt );
 }
 
@@ -50,16 +54,17 @@ int parsePrecision( const std::string& raw ) {
     char* end = nullptr;
     const long v = std::strtol( raw.c_str(), &end, 10 );
     if ( end == raw.c_str() || *end != '\0' || v < -1 || v > 1000000 )
-        throw std::runtime_error( "--output precision: expected an integer >= -1, got '" + raw + "'." );
+        throw std::runtime_error( "--process output precision: expected an integer >= -1, got '" + raw + "'." );
     return (int)v;
 }
 
 /**
- * @brief Parses every `--output` clause of a command line into a SystemParameters.
- * One clause is `--output [global] type|precision ...`, `--output <WHAT> never`, or
- * `--output [<PHASE>|<CHANNEL>] [every <X>] [type <T>] [precision <P>] [<keys>]`. The
- * per-clause cursor (`i`, `block_end`, `rule`, `channel`) lives in the object so the token
- * handlers stay small.
+ * @brief Parses every `--process` and `--output` clause of a command line into a SystemParameters.
+ * A file-output clause (`--process output ...`, alias `--process output ...`) is `[global] type|precision ...`,
+ * `<WHAT> never`, or `[<PHASE>] [every <X>] [at <times>] [type <T>] [precision <P>] [<keys>]`. A channel
+ * clause (`--process <channel> ...`) is `every <X> [exactly]`, `at <times> [exactly]` or `never`, repeated
+ * for further channels. The per-clause cursor (`i`, `block_end`, `rule`) lives in the object so the
+ * token handlers stay small.
  */
 class OutputClauseParser {
 public:
@@ -73,20 +78,28 @@ public:
         : sys( system ), argc( arg_count ), argv( arg_values ) {}
 
     /**
-     * @brief Parses every `--output` (alias `--fileoutput`, `--FO`) clause in order.
+     * @brief Parses every `--process` and `--output` (aliases `--fileoutput`, `--FO`) clause in order.
      * @throws std::runtime_error on a malformed clause.
      */
     void parse() {
         int search = 0;
         for ( ;; ) {
             const int oi = PHOENIX::CLIO::findInArgv(
-                std::vector<std::string>{ "output", "fileoutput", "FO" }, argc, argv, search, "--" );
+                std::vector<std::string>{ "process", "output", "fileoutput", "FO" }, argc, argv, search, "--" );
             if ( oi == -1 ) break;
             block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, oi + 1 );
             i = oi + 1;
             i = nextNonSeparator( i );
             search = block_end;
-            if ( i < block_end ) parseClause();
+            if ( i >= block_end ) continue;
+            if ( std::string( argv[oi] ).find( "process" ) == std::string::npos ) {
+                parseClause();
+            } else if ( std::string( argv[i] ) == "output" ) {
+                i = nextNonSeparator( i + 1 );
+                if ( i < block_end ) parseClause();
+            } else {
+                parseChannelClause();
+            }
         }
     }
 
@@ -113,7 +126,7 @@ public:
 
     /**
      * @brief Whether a clause without a target set the global cadence.
-     * @return [bool] true after a bare `--output ... every <X>`.
+     * @return [bool] true after a bare `--process output ... every <X>`.
      */
     bool cadenceGiven() const { return cadence_given; }
 
@@ -124,9 +137,8 @@ private:
     int               i = 0;    ///< Cursor into argv within the current clause.
     int               block_end = 0; ///< One past the last token of the current clause.
     OutputRule*       rule = nullptr; ///< Phase rule the current clause configures, or nullptr.
-    bool              is_channel = false; ///< The current clause targets a measurement channel.
-    OutputChannel     channel = OutputChannel::Gui; ///< Channel the current clause targets.
     bool              cadence_given = false; ///< A target-less clause set the global cadence.
+    std::array<bool, kOutputChannelCount> taken{}; ///< Channels an explicit clause has already replaced the default of.
 
     /**
      * @brief Advances past config-file separator tokens.
@@ -146,18 +158,18 @@ private:
      */
     int readInt( const char* what ) {
         i = nextNonSeparator( i );
-        if ( i >= block_end ) throw std::runtime_error( std::string( "--output matrices " ) + what + " needs a value." );
+        if ( i >= block_end ) throw std::runtime_error( std::string( "--process output matrices " ) + what + " needs a value." );
         char* end = nullptr;
         const long v = std::strtol( argv[i], &end, 10 );
         if ( end == argv[i] || *end != '\0' || v < 0 )
-            throw std::runtime_error( std::string( "--output matrices " ) + what + " expects a non-negative integer." );
+            throw std::runtime_error( std::string( "--process output matrices " ) + what + " expects a non-negative integer." );
         ++i;
         return (int)v;
     }
 
     /**
      * @brief Names the phase rule a word selects.
-     * @param[in] w [const std::string&] `initial`, `final`, `interval` or `matrices`.
+     * @param[in] w [const std::string&] `initial`, `final`, `interval`, `matrices` or `at`.
      * @return [OutputRule*] The rule, or nullptr for any other word.
      */
     OutputRule* phaseRule( const std::string& w ) {
@@ -165,29 +177,48 @@ private:
         if ( w == "final" )    return &sys.output_plan.final_rule;
         if ( w == "interval" ) return &sys.output_plan.interval;
         if ( w == "matrices" ) return &sys.output_plan.matrices;
+        if ( w == "at" )       return &sys.output_plan.at_rule;
         return nullptr;
     }
 
     /**
-     * @brief Switches a measurement channel off.
-     * @param[in] ch [OutputChannel] Channel to disable.
+     * @brief Throws the error for a processing-channel keyword used inside a file-output clause.
+     * @param[in] from [int] Index of the channel keyword; the rest of the clause is quoted in the hint.
+     * @throws std::runtime_error always, naming the `--process` spelling of the clause.
      */
-    void disableChannel( OutputChannel ch ) {
-        sys.output_schedule.set( ch, Cadence{ 0.0, CadenceUnit::Seconds, false } );
+    [[noreturn]] void rejectChannelInOutput( int from ) const {
+        std::string rest;
+        for ( int j = from; j < block_end; ++j ) {
+            if ( isBlockSeparator( argv[j] ) ) continue;
+            rest += ( rest.empty() ? "" : " " ) + std::string( argv[j] );
+        }
+        throw std::runtime_error( "--output: `" + std::string( argv[from] ) + "` is a processing channel, not a file output. "
+                                  "Use `--process " + rest + "`." );
+    }
+
+    /**
+     * @brief Replaces a channel's default by the explicit clause, on the first clause that names it.
+     * @param[in] ch [OutputChannel] Channel a `--process` clause names.
+     */
+    void takeChannel( OutputChannel ch ) {
+        bool& done = taken[static_cast<std::size_t>( static_cast<int>( ch ) )];
+        if ( !done ) sys.output_schedule.takeOver( ch );
+        done = true;
     }
 
     /**
      * @brief Switches an output phase off.
-     * @param[in,out] target [OutputRule&] Phase rule to disable; disabling `matrices` also clears the history flag.
+     * @param[in,out] target [OutputRule&] Phase rule to disable; disabling `matrices` also clears the history flag and disabling `at` drops its times.
      */
     void disablePhase( OutputRule& target ) {
         target.configured = true;
         target.enabled = false;
         if ( &target == &sys.output_plan.matrices ) sys.do_output_history_matrix = false;
+        if ( &target == &sys.output_plan.at_rule ) sys.output_plan.at_times.clear();
     }
 
     /**
-     * @brief Handles a bare `--output never`: no file output at all.
+     * @brief Handles a bare `--process output never`: no file output at all.
      */
     void disableEverything() {
         sys.output_disabled = true;
@@ -197,9 +228,10 @@ private:
         sys.output_plan.final_rule.configured = true; sys.output_plan.final_rule.enabled = false;
         sys.output_plan.interval.configured = false;
         sys.output_plan.matrices.configured = false;
+        sys.output_plan.at_times.clear();
         for ( OutputChannel ch : { OutputChannel::Points, OutputChannel::Cuts, OutputChannel::Stats,
                                    OutputChannel::History, OutputChannel::Series } )
-            disableChannel( ch );
+            sys.output_schedule.disable( ch );
     }
 
     /**
@@ -228,18 +260,14 @@ private:
         }
 
         if ( first == "every" || ( !first.empty() && ( std::isdigit( (unsigned char)first[0] ) || first[0] == '.' ) ) )
-            throw std::runtime_error( "--output has moved the cadence after WHAT. "
-                                      "Use `--output <WHAT> every <X>` (e.g. `--output all every 5ps`)." );
+            throw std::runtime_error( "--process output has moved the cadence after WHAT. "
+                                      "Use `--process output <WHAT> every <X>` (e.g. `--process output all every 5ps`)." );
+        if ( isOutputChannelToken( first ) ) rejectChannelInOutput( i );
 
         int last = block_end - 1;
         while ( last > i && isBlockSeparator( argv[last] ) ) --last;
         if ( first == "never" || ( last > i && std::string( argv[last] ) == "never" ) ) {
             parseNever();
-            return;
-        }
-
-        if ( first == "at" ) {
-            parseAt();
             return;
         }
 
@@ -251,26 +279,60 @@ private:
     }
 
     /**
-     * @brief Parses `--output at <t>`: one full-matrix dump when the run reaches time @p t.
-     * @throws std::runtime_error on a missing, negative or trailing token.
+     * @brief Parses `at <times> [exactly]` of a file-output clause, appending to the `at` dump list.
+     * @throws std::runtime_error on a malformed list.
      */
-    void parseAt() {
+    void parseAtTimes() {
         ++i;
-        i = nextNonSeparator( i );
-        if ( i >= block_end ) throw std::runtime_error( "--output at needs a time value, e.g. `--output at 50ps`." );
-        const Type::real t = sys.parseQuantityArg( argv[i], Units::Dim::Time, "--output at" );
-        if ( t < Type::real( 0 ) ) throw std::runtime_error( "--output at must be >= 0." );
-        ++i;
-        i = nextNonSeparator( i );
-        if ( i < block_end )
-            throw std::runtime_error( "--output at takes a single time; repeat the clause for more (`--output at 10ps --output at 20ps`)." );
-        sys.output_at_times.push_back( t );
-        std::sort( sys.output_at_times.begin(), sys.output_at_times.end() );
-        sys.output_at_times.erase( std::unique( sys.output_at_times.begin(), sys.output_at_times.end() ), sys.output_at_times.end() );
+        i = parseAtClause( argv, i, block_end, "--process output", sys.output_plan.at_times );
     }
 
     /**
-     * @brief Parses `--output [global] type <fmt> | precision <n>`, which sets the file-handler defaults.
+     * @brief Parses one `--process <channel> ...` clause: a channel keyword followed by `every`, `at` and `never` terms, repeated for further channels.
+     * An explicit clause replaces the channel's default; `every` and `at` on one channel combine.
+     * @throws std::runtime_error on an unknown channel, a term before any channel, or a misplaced `exactly`.
+     */
+    void parseChannelClause() {
+        OutputChannel ch = OutputChannel::Gui;
+        bool have_channel = false;
+        while ( i < block_end ) {
+            if ( isBlockSeparator( argv[i] ) ) { ++i; continue; }
+            const std::string tok = argv[i];
+            OutputChannel next_ch;
+            if ( parseOutputChannel( tok, next_ch ) ) {
+                ch = next_ch;
+                have_channel = true;
+                takeChannel( ch );
+                ++i;
+            } else if ( !have_channel ) {
+                static const std::vector<std::string> kTargets = { "output", "gui", "points", "cuts", "stats", "history", "series", "stability" };
+                const std::string near = closestMatch( tok, kTargets );
+                throw std::runtime_error( "--process: unknown target '" + tok + "'; expected output, gui, points, cuts, stats, history, series or stability"
+                                          + ( near.empty() ? std::string() : " (did you mean `" + near + "`?)" ) + "." );
+            } else if ( tok == "every" ) {
+                bool found = false; Cadence parsed{};
+                const int after = parseCadenceClause( argv, i, block_end, "--process", found, parsed );
+                if ( !found ) throw std::runtime_error( std::string( "--process " ) + outputChannelName( ch ) + " every needs a cadence." );
+                sys.output_schedule.set( ch, parsed );
+                i = ( after <= i ) ? i + 1 : after;
+            } else if ( tok == "at" ) {
+                ++i;
+                i = parseAtClause( argv, i, block_end, std::string( "--process " ) + outputChannelName( ch ),
+                                   sys.output_schedule.at[static_cast<std::size_t>( static_cast<int>( ch ) )] );
+            } else if ( tok == "never" ) {
+                sys.output_schedule.disable( ch );
+                ++i;
+            } else if ( tok == "exactly" ) {
+                throw std::runtime_error( "--process `exactly` must follow an `every <X>` cadence or an `at` list." );
+            } else {
+                throw std::runtime_error( std::string( "--process " ) + outputChannelName( ch ) + ": unexpected '" + tok
+                                          + "'; expected `every <X>`, `at <times>`, `never` or another channel." );
+            }
+        }
+    }
+
+    /**
+     * @brief Parses `--process output [global] type <fmt> | precision <n>`, which sets the file-handler defaults.
      * @param[in] first [const std::string&] First token of the clause.
      * @throws std::runtime_error on an unknown keyword or a missing value.
      */
@@ -282,25 +344,25 @@ private:
             if ( kw == "type" ) {
                 ++i;
                 i = nextNonSeparator( i );
-                if ( i >= block_end ) throw std::runtime_error( "--output type needs a format (npy, ash, txt)." );
+                if ( i >= block_end ) throw std::runtime_error( "--process output type needs a format (npy, ash, txt)." );
                 sys.filehandler.outputFiletype = normalizeFormat( argv[i] );
                 sys.filehandler.outputFiletypeExplicit = true;
                 ++i;
             } else if ( kw == "precision" ) {
                 ++i;
                 i = nextNonSeparator( i );
-                if ( i >= block_end ) throw std::runtime_error( "--output precision needs an integer." );
+                if ( i >= block_end ) throw std::runtime_error( "--process output precision needs an integer." );
                 sys.filehandler.fileout_precision = parsePrecision( argv[i] );
                 ++i;
             } else {
-                throw std::runtime_error( "--output global accepts only `type` and `precision`; got '" + kw + "'." );
+                throw std::runtime_error( "--process output global accepts only `type` and `precision`; got '" + kw + "'." );
             }
         }
     }
 
     /**
-     * @brief Parses a clause that switches something off: `never`, `<PHASE> never`, `<CHANNEL> never` or `<names> never`.
-     * @throws std::runtime_error when `never` is combined with a phase or channel and further words.
+     * @brief Parses a clause that switches something off: `never`, `<PHASE> never` or `<names> never`.
+     * @throws std::runtime_error when `never` is combined with a phase and further words, or names a processing channel.
      */
     void parseNever() {
         std::vector<std::string> words;
@@ -313,22 +375,21 @@ private:
             disableEverything();
             return;
         }
-        OutputRule*   nrule = phaseRule( words[0] );
-        OutputChannel nchan{};
-        const bool    is_ch = parseOutputChannel( words[0], nchan );
+        if ( isOutputChannelToken( words[0] ) ) rejectChannelInOutput( i );
+        if ( words.size() > 1 && std::find( words.begin(), words.end(), "at" ) != words.end() )
+            throw std::runtime_error( "--process output: `never` cannot follow an `at` list; use `--process output at never`." );
+        OutputRule* nrule = phaseRule( words[0] );
         if ( words.size() > 1 ) {
-            if ( nrule || is_ch )
+            if ( nrule )
                 throw std::runtime_error(
-                    "--output " + words[0] + ": `never` must directly follow the output it "
-                    "switches off, so give it its own clause (`--output " + words[0] +
-                    " never`, or `--output stats never` for a channel). To exclude a single "
-                    "matrix from an output, use `not`: `--output " + words[0] +
+                    "--process output " + words[0] + ": `never` must directly follow the output it "
+                    "switches off, so give it its own clause (`--process output " + words[0] +
+                    " never`). To exclude a single "
+                    "matrix from an output, use `not`: `--process output " + words[0] +
                     " all not <name>`." );
             excludeKeys( words );
         } else if ( nrule ) {
             disablePhase( *nrule );
-        } else if ( is_ch ) {
-            disableChannel( nchan );
         } else {
             excludeKeys( words );
         }
@@ -336,14 +397,13 @@ private:
 
     /**
      * @brief Resolves the clause's target from its first token and consumes that token.
-     * Sets `rule` for a phase, `is_channel`/`channel` for a measurement channel, and leaves both
-     * empty for a clause that configures the global selection.
+     * Sets `rule` for a phase and leaves it empty for a clause that configures the global
+     * selection. A clause that contains an `at` list targets the `at` phase: the words before
+     * `at` select the matrices of the dumps, and `at` itself is left for parseToken().
      * @param[in] first [const std::string&] First token of the clause.
      */
     void selectTarget( const std::string& first ) {
         rule = nullptr;
-        is_channel = false;
-        channel = OutputChannel::Gui;
         if ( first == "initial" ) {
             rule = &sys.output_plan.initial; rule->configured = true; rule->enabled = true; ++i;
         } else if ( first == "final" ) {
@@ -353,8 +413,12 @@ private:
         } else if ( first == "matrices" ) {
             rule = &sys.output_plan.matrices; rule->configured = true; rule->enabled = true;
             sys.do_output_history_matrix = true; ++i;
-        } else if ( parseOutputChannel( first, channel ) ) {
-            is_channel = true; ++i;
+        } else {
+            for ( int j = i; j < block_end; ++j ) {
+                if ( std::string( argv[j] ) != "at" ) continue;
+                rule = &sys.output_plan.at_rule; rule->configured = true; rule->enabled = true;
+                break;
+            }
         }
     }
 
@@ -365,19 +429,28 @@ private:
     void parseToken() {
         const std::string tok = argv[i];
 
-        if ( switchChannel( tok ) ) return;
+        if ( isOutputChannelToken( tok ) ) {
+            const int j = nextNonSeparator( i + 1 );
+            if ( j < block_end && ( std::string( argv[j] ) == "every" || std::string( argv[j] ) == "at" || std::string( argv[j] ) == "never" ) )
+                rejectChannelInOutput( i );
+        }
+        if ( tok == "at" ) {
+            if ( rule != &sys.output_plan.at_rule )
+                throw std::runtime_error( "--process output: `at` cannot follow a phase word; give it its own clause "
+                                          "(`--process output [<selection>] at <times>`)." );
+            parseAtTimes();
+            return;
+        }
         if ( tok == "every" ) { parseEvery(); return; }
         if ( tok == "exactly" )
-            throw std::runtime_error( "--output `exactly` must follow an `every <X>` cadence." );
+            throw std::runtime_error( "--process output `exactly` must follow an `every <X>` cadence or an `at` list." );
         if ( tok == "type" || tok == "precision" ) { parseFormatOption( tok ); return; }
         if ( rule == &sys.output_plan.matrices && parseMatricesOption( tok ) ) return;
         if ( rule == &sys.output_plan.interval && tok == "matrices" ) { ++i; return; }
 
-        if ( is_channel )
-            throw std::runtime_error( "--output channel '" + tok + "' is not a channel keyword; use `every <X>` after a channel." );
         if ( tok == "never" )
-            throw std::runtime_error( "--output `never` must be the last token of its clause "
-                                      "(`--output <WHAT> never`, or `never` alone)." );
+            throw std::runtime_error( "--process output `never` must be the last token of its clause "
+                                      "(`--process output <WHAT> never`, or `never` alone)." );
 
         std::vector<std::string>& dst = rule ? rule->keys : sys.output_keys;
         if ( tok == "not" && dst.empty() ) dst = kDefaultSelection;
@@ -386,37 +459,17 @@ private:
     }
 
     /**
-     * @brief Handles a channel name inside the clause, which retargets the following `every`.
-     * @param[in] tok [const std::string&] Token at the cursor.
-     * @return [bool] true when the token was a channel name and has been consumed.
-     */
-    bool switchChannel( const std::string& tok ) {
-        if ( is_channel ) {
-            OutputChannel next_ch;
-            if ( parseOutputChannel( tok, next_ch ) ) { channel = next_ch; ++i; return true; }
-        }
-        if ( !rule && !is_channel ) {
-            OutputChannel possible;
-            if ( parseOutputChannel( tok, possible ) ) {
-                const int j = nextNonSeparator( i + 1 );
-                if ( j < block_end && std::string( argv[j] ) == "every" ) {
-                    is_channel = true; channel = possible; ++i; return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    /**
      * @brief Parses `every <X>[unit] ...` and applies it to the clause's target.
      * @throws std::runtime_error when no cadence follows `every`.
      */
     void parseEvery() {
         bool found = false; Cadence parsed{};
-        const int after = parseCadenceClause( argv, i, block_end, "--output", found, parsed );
-        if ( !found ) throw std::runtime_error( "--output every needs a cadence." );
-        if ( is_channel ) sys.output_schedule.set( channel, parsed );
-        else if ( rule == &sys.output_plan.matrices ) {
+        const int after = parseCadenceClause( argv, i, block_end, "--process output", found, parsed );
+        if ( !found ) throw std::runtime_error( "--process output every needs a cadence." );
+        if ( rule == &sys.output_plan.at_rule )
+            throw std::runtime_error( "--process output: `every` cannot be combined with `at` in one clause; "
+                                      "use `--process output <selection> every <X>` and `--process output <selection> at <times>` separately." );
+        if ( rule == &sys.output_plan.matrices ) {
             rule->cadence = parsed;
             sys.output_schedule.set( OutputChannel::History, parsed );
         } else if ( rule == &sys.output_plan.interval ) {
@@ -433,15 +486,13 @@ private:
     /**
      * @brief Parses `type <fmt>` or `precision <n>` for the clause's phase, or for the global default.
      * @param[in] tok [const std::string&] `type` or `precision`.
-     * @throws std::runtime_error on a measurement channel, a missing value or a bad value.
+     * @throws std::runtime_error on a missing value or a bad value.
      */
     void parseFormatOption( const std::string& tok ) {
-        if ( is_channel )
-            throw std::runtime_error( "--output type/precision applies to matrix outputs, not a measurement channel." );
         ++i;
         i = nextNonSeparator( i );
         if ( i >= block_end )
-            throw std::runtime_error( "--output " + tok + " needs a value." );
+            throw std::runtime_error( "--process output " + tok + " needs a value." );
         const std::string val = argv[i++];
         if ( tok == "type" ) {
             const std::string fmt = normalizeFormat( val );
@@ -487,10 +538,10 @@ private:
         if ( tok == "time" || tok == "end" ) {
             ++i;
             i = nextNonSeparator( i );
-            if ( i >= block_end ) throw std::runtime_error( "--output matrices " + tok + " needs a time value." );
-            const Type::real v = sys.parseQuantityArg( argv[i], Units::Dim::Time, ("--output matrices " + tok).c_str() );
+            if ( i >= block_end ) throw std::runtime_error( "--process output matrices " + tok + " needs a time value." );
+            const Type::real v = sys.parseQuantityArg( argv[i], Units::Dim::Time, ("--process output matrices " + tok).c_str() );
             if ( v < Type::real( 0 ) )
-                throw std::runtime_error( "--output matrices " + tok + " must be >= 0." );
+                throw std::runtime_error( "--process output matrices " + tok + " must be >= 0." );
             if ( tok == "time" ) sys.output_history_start_time = v;
             else                  sys.output_history_end_time = v;
             ++i;
@@ -499,7 +550,7 @@ private:
         if ( tok == "batch" ) {
             ++i;
             i = nextNonSeparator( i );
-            if ( i >= block_end ) throw std::runtime_error( "--output matrices batch needs a name." );
+            if ( i >= block_end ) throw std::runtime_error( "--process output matrices batch needs a name." );
             sys.output_plan.batch = argv[i++];
             return true;
         }
@@ -520,6 +571,20 @@ bool SystemParameters::parseOutputClauses( int argc, char** argv ) {
     parser.parse();
     parser.applyDefaults();
     return parser.cadenceGiven();
+}
+
+std::vector<AtTime> SystemParameters::atDumpTimes() const {
+    std::vector<AtTime> times;
+    if ( output_disabled || ( output_plan.at_rule.configured && !output_plan.at_rule.enabled ) ) return times;
+    const bool start_written = initialOutputEnabled() && initialOutputKeys() == atOutputKeys();
+    const bool end_written   = finalOutputEnabled() && finalOutputKeys() == atOutputKeys();
+    for ( const AtTime& a : output_plan.at_times ) {
+        const Type::real t = resolveAtTime( a, t_max );
+        if ( start_written && t <= Type::real( 0 ) ) continue;
+        if ( end_written && t >= t_max ) continue;
+        times.push_back( a );
+    }
+    return times;
 }
 
 void SystemParameters::finalizeHistoryZone() {

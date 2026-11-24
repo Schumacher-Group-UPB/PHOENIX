@@ -42,9 +42,9 @@ psi = runs.latest().load("psi")
   Launching and reading are separate calls, so after a kernel restart the
   analysis cells load the existing results instead of simulating again.
   History frames are grouped per solver invocation in `matrices/<batch>/`
-  (`batch_000`, `batch_001`, ...), and the periodic `--output interval` matrix
+  (`batch_000`, `batch_001`, ...), and the periodic `--process output interval` matrix
   series lands in `matrices/<batch>/series/`.
-* pyphoenix always requests NumPy output (`--output type npy`), so matrices
+* pyphoenix always requests NumPy output (`--process output type npy`), so matrices
   are loaded with `result.load("psi")` and generated input matrices are written
   with `px.save_matrix(array, "potential.npy")`.
 * pyphoenix launches headless by default: `-headless` is appended when missing.
@@ -68,9 +68,9 @@ reimplementing it in NumPy. Per-notebook coverage:
 | `reproductions/example_1` | `--matrixStats`, `--trackMode`, `--runs` curvature/depth campaign |
 | `reproductions/example_2` | `--trackCut ... tfft`, `--matrixStats`, `--runs` batch scan |
 | `reproductions/example_3` | `--fft`, `--trackTopology`, `--matrixStats`, `--runs` batch scan |
-| `reproductions/example_4` | `--fft`, `--matrixStats`, `--output matrices`, `--runs` batch campaign |
-| `reproductions/example_5` | `--fft` mask, `--output matrices` central strip, `--runs` probes |
-| `reproductions/example_6` | `--trackTopology` core tracks, `--output matrices` orbit window, `--runs` scans and ensembles |
+| `reproductions/example_4` | `--fft`, `--matrixStats`, `--process output matrices`, `--runs` batch campaign |
+| `reproductions/example_5` | `--fft` mask, `--process output matrices` central strip, `--runs` probes |
+| `reproductions/example_6` | `--trackTopology` core tracks, `--process output matrices` orbit window, `--runs` scans and ensembles |
 | `reproductions/example_7` | custom four-component `.system`, `--imagTime` + `mu_shift`, `--matrixStats`, `--trackTopology` winding |
 | `benchmark/` | `--harness` step timing, `--benchmark kernels` isolated kernel timing |
 

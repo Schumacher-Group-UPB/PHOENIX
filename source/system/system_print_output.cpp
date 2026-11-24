@@ -964,7 +964,8 @@ void PHOENIX::SystemParameters::printHelp( const HelpOptions& options ) {
     os << "         [--envelope <slot> <amp> <behaviour> [width <wx> <wy>] ...]...   (repeatable; see --help envelope)\n";
     os << "         [--time <END> [step <DT>] [at <T> step <DT>] ...]\n";
     os << "         [--solver <scheme> [fused|sequential|auto] [adaptive [tol T] [min dt] [max dt]] ...]\n";
-    os << "         [--output <WHAT> <params...>]...   (repeatable; see --help output)\n";
+    os << "         [--process output <WHAT> <params...>]...   (file output, repeatable; --output is an alias; see --help output)\n";
+    os << "         [--process <channel> every <X> | at <t>... | never]...   (repeatable; see --help output)\n";
     os << "         [--path <dir>]\n";
     os << EscapeSequence::BOLD << "QUICK START" << EscapeSequence::RESET << "  a Gaussian-pumped condensate on a periodic 256 x 256 grid, tracked at its centre\n";
     {
@@ -1117,12 +1118,17 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
        << ( output_schedule.global.exact ? " exactly" : "" ) << "\n";
     for ( int c = 0; c < kOutputChannelCount; ++c ) {
         const auto ch = static_cast<OutputChannel>( c );
-        if ( output_schedule.isOverridden( ch ) ) {
-            const Cadence& cad = output_schedule.effective( ch );
-            os << "  " << outputChannelName( ch ) << " channel every "
-               << formatCadence( cad ) << ( cad.exact ? " exactly" : "" ) << "\n";
-        }
+        const std::vector<AtTime>& at = output_schedule.at[static_cast<std::size_t>( c )];
+        if ( !output_schedule.isOverridden( ch ) && at.empty() ) continue;
+        const Cadence& cad = output_schedule.effective( ch );
+        os << "  " << outputChannelName( ch ) << " channel";
+        if ( cad.enabled ) os << " every " << formatCadence( cad ) << ( cad.exact ? " exactly" : "" );
+        if ( !at.empty() ) os << " at " << formatAtTimes( at );
+        if ( !cad.enabled && at.empty() ) os << " never";
+        os << "\n";
     }
+    if ( !output_plan.at_times.empty() )
+        os << "  output at " << formatAtTimes( output_plan.at_times ) << "\n";
     os << "Total allocated space for Device Matrices: " << DeviceMatrixBase::global_total_device_mb_max << " MB.\n";
     os << "Total allocated space for Host Matrices: " << DeviceMatrixBase::global_total_host_mb_max << " MB.\n";
     os << "Random Seed: " << random_seed << "\n";

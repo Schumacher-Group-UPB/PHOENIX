@@ -21,6 +21,9 @@ void PHOENIX::Solver::finalize() {
     if ( system.finalOutputEnabled() )
         outputMatrices( 0, system.p.N_c, 0, system.p.N_r, 1u, 1u,
                         "", "", &system.finalOutputKeys(), &system.output_plan.final_rule );
+    PHOENIX::print::debug( "Batching: " + std::to_string( batch_plan_changes_ ) + " plan re-record(s), "
+                           + std::to_string( forced_single_steps_ ) + " forced single step(s) over "
+                           + std::to_string( system.iteration ) + " iteration(s)." );
     if ( system.use_adaptive_timestep && is_adaptive_ )
         PHOENIX::print::info( "Adaptive stepping rejected " + std::to_string( adaptive_rejected_steps_ ) + " step(s)." );
     PHOENIX::print::info( "Caching to Files... " );

@@ -111,8 +111,8 @@ str4 = ['--initRandom 0 1 --envelope pump_plus ',num2str(p0),' add width 1e12 1e
 str5 = ['--system gptetm gamma_c ',num2str(gamma_C),' gamma_r ',num2str(gamma_R),' R ',num2str(R),' g_c ',num2str(gc),' g_r ',num2str(gr),' m_eff ',num2str(mc),' h_bar_s ',num2str(hbar),' delta_LT ',num2str(delta),' g_pm 0 '];   
 
 % Output settings
-str6_plus = ['--output psi_plus,psi_minus,pulse,scalar every ',num2str(FFT_sample_rate),'ps type ', outputfiletype,' --output matrices every ',num2str(FFT_sample_rate),'ps zone 0 ',num2str(N),' ',num2str(N/2),' ',num2str(N/2+1),' downsample 1 1 --path output_git_plus\ '];
-str6_minus = ['--output psi_plus,psi_minus,pulse,scalar every ',num2str(FFT_sample_rate),'ps type ', outputfiletype,' --output matrices every ',num2str(FFT_sample_rate),'ps zone 0 ',num2str(N),' ',num2str(N/2),' ',num2str(N/2+1),' downsample 1 1 --path output_git_minus\ '];
+str6_plus = ['--process output psi_plus,psi_minus,pulse,scalar every ',num2str(FFT_sample_rate),'ps type ', outputfiletype,' --process output matrices every ',num2str(FFT_sample_rate),'ps zone 0 ',num2str(N),' ',num2str(N/2),' ',num2str(N/2+1),' downsample 1 1 --path output_git_plus\ '];
+str6_minus = ['--process output psi_plus,psi_minus,pulse,scalar every ',num2str(FFT_sample_rate),'ps type ', outputfiletype,' --process output matrices every ',num2str(FFT_sample_rate),'ps zone 0 ',num2str(N),' ',num2str(N/2),' ',num2str(N/2+1),' downsample 1 1 --path output_git_minus\ '];
 
 % Probe pulse strings (ψ₊ and ψ₋)
 pstr_plus = ['--envelope pulse_plus ', num2str(E0),'i add width ', num2str(p_xw), ' ', num2str(p_xw),' pos 0 0 exponent 1 charge 0 type gauss time iexp t0 ', num2str(t0), ' sigma ',num2str(p_tw), ' freq ', num2str(omega),' '];

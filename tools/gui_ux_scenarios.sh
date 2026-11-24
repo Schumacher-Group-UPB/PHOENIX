@@ -32,7 +32,7 @@ has S1 && run S1_setup ""
 
 # S2 gpscalar pulse run with all trackers
 has S2 && run S2_gpscalar_pulse "after 5 ps" -start "${PULSE[@]}" --time 200 --N 256 256 \
-    --output points every 1 ps --output cuts every 1 ps --output stats every 1 ps "${TRACK[@]}"
+    --process points every 1 ps --process cuts every 1 ps --process stats every 1 ps "${TRACK[@]}"
 
 # S3 gptetm (launch.json args, N reduced) with FFT mask and tracker set
 has S3 && run S3_gptetm "after 12 ps" -start --precision fp32 --system gptetm gamma_c 0.15 gamma_r 0.225 g_c 3e-06 g_r 6e-06 R 0.01 \
@@ -40,7 +40,7 @@ has S3 && run S3_gptetm "after 12 ps" -start --precision fp32 --system gptetm ga
     --envelope initial_state_plus 1 add width 8.485 8.485 charge -4 type gauss+ring \
     --envelope initial_state_minus 1 add width 8.485 8.485 charge 0 type gauss+ring \
     --envelope pump_plus+pump_minus 100.0 add width 8.485 8.485 type gauss+ring \
-    --initRandom 1e-07 random --output points every 1 ps --output cuts every 1 ps --output stats every 1 ps \
+    --initRandom 1e-07 random --process points every 1 ps --process cuts every 1 ps --process stats every 1 ps \
     --trackPoint psi_plus 100 100 tagname p1 fft window 64 --trackPoint psi_minus 60 100 tagname p2 fft window 64 \
     --trackCut psi_plus x 100 tagname v sfft tfft window 64 --trackCut psi_minus y 80 tagname h sfft tfft window 64 \
     --trackTopology psi_plus tagname core --trackTopology psi_minus tagname core \
@@ -55,20 +55,20 @@ if has S4; then
 JSON
     run S4_adaptive_timeline "after 60 ps" -start "${PULSE[@]}" --N 256 256 --time 100 \
         --solver DP45 adaptive tol 1e-4 --timeline "$runs/S4_adaptive_timeline/tl.json" \
-        --output points every 1 ps --output cuts every 1 ps --output stats every 1 ps "${TRACK[@]}"
+        --process points every 1 ps --process cuts every 1 ps --process stats every 1 ps "${TRACK[@]}"
     run S4b_dt_schedule "after 60 ps" -start "${PULSE[@]}" --N 256 256 --time 100 at 10ps step 0.02ps at 30ps step 0.005ps \
         --solver RK4 --timeline "$runs/S4_adaptive_timeline/tl.json" \
-        --output points every 1 ps --output cuts every 1 ps --output stats every 1 ps "${TRACK[@]}"
+        --process points every 1 ps --process cuts every 1 ps --process stats every 1 ps "${TRACK[@]}"
 fi
 
 # S5 history output (matrices + interval movie)
 has S5 && run S5_history "after end" -start "${PULSE[@]}" --N 256 256 --time 30 \
-    --output matrices every 2 ps --output interval every 4 ps all --output points every 1 ps --output cuts every 1 ps --output stats every 1 ps \
+    --process output matrices every 2 ps --process output interval every 4 ps all --process points every 1 ps --process cuts every 1 ps --process stats every 1 ps \
     --trackPoint psi 100 100 tagname p1 fft window 64 --trackCut psi x 100 tagname v sfft tfft window 64 --trackTopology psi tagname core --matrixStats psi tagname s every 1
 
 # S6 benchmark
 has S6 && run S6_benchmark "after 20 ps" -start "${PULSE[@]}" --N 256 256 --time 60 --benchmark every 5 verbose \
-    --output points every 1 ps --output stats every 1 ps
+    --process points every 1 ps --process stats every 1 ps
 
 # S7 envelope-heavy: several envelopes of different types incl. time-dependent
 has S7 && run S7_envelopes "after 5 ps" -start --threads 8 --precision fp32 --backend cuda --seed 1 --N 192 192 --time 100 \
@@ -76,7 +76,7 @@ has S7 && run S7_envelopes "after 5 ps" -start --threads 8 --precision fp32 --ba
     add width 6 6 pos -30 20 charge -1 type ring momenta 0.1 0 \
     add width 12 4 pos 0 -30 type gauss momenta 0 0.05 \
     --envelope pump 5 add width 40 40 type gauss+ring --initRandom 1 42 \
-    --output points every 1 ps --output cuts every 1 ps --output stats every 1 ps "${TRACK[@]}"
+    --process points every 1 ps --process cuts every 1 ps --process stats every 1 ps "${TRACK[@]}"
 
 # S8 UI scale / light theme: no CLI flag exists (parity gap), so only the default theme is captured
 has S8 && echo "== S8 skipped: no CLI flag for UI scale or theme"

@@ -181,14 +181,19 @@ class Solver : public PHOENIX::Bench::Sink {
 
     double next_boundary_time_ = 0.0; ///< Caller-set output boundary (0 = none), so no sample is skipped.
 
+    double next_approximate_time_ = 0.0; ///< Caller-set time of the next approximate event (0 = none): the batch ends at the first step at or past it, and the timestep is not changed.
+
     long long next_boundary_iteration_ = -1; ///< Caller-set output boundary in iterations (-1 = none).
 
     /**
      * @brief Batch length for the next iterate: min(kMaxBatchSteps, steps to the nearest boundary), or 1.
      * Boundaries are t_max, the FFT-filter cadence, the caller's output boundary and the next
      * timeline event. Batching is also refused for adaptive stepping, imaginary time, stochastic
-     * noise, an active benchmark, a dt schedule, multiple subgrids, a kernel body referencing `t`,
-     * and an inline envelope. A periodic boundary also refuses it, but only for a scheme that carries
+     * noise, an active benchmark, multiple subgrids, a kernel body referencing `t`,
+     * and an inline envelope. A dt schedule batches: each change time is an exact boundary the
+     * session lands on, and the batch length is chosen per segment from that segment's dt. The next
+     * approximate event is a boundary rounded up to a whole step, so a batch ends on the first step at
+     * or past it without any step being shortened. A periodic boundary also refuses it, but only for a scheme that carries
      * halo rings (`halo_size_ > 0`): the wrap is realised by the halo exchange, which runs once per
      * plan. An absorber, Dirichlet or Neumann wall batches: Dispatcher::solverSequence() records the
      * ghost refill at the head of every folded step, so a batched run is bit-identical to an
@@ -224,6 +229,15 @@ class Solver : public PHOENIX::Bench::Sink {
      * @param[in] t [double] Boundary time in the solver's time unit.
      */
     void setNextBoundaryTime( double t ) { next_boundary_time_ = t; }
+
+    /**
+     * @brief Set the time of the next approximate event.
+     * The step index of the event is known for a fixed dt, so the planner ends a batch at the first
+     * step at or past @p t (rounded up, like the FFT cadence) without shortening any step; the batch
+     * length is chosen as for an exact boundary, so a regular cadence does not re-record.
+     * @param[in] t [double] Event time in ps; 0 for none.
+     */
+    void setNextApproximateTime( double t ) { next_approximate_time_ = t; }
 
     /**
      * @brief Set the caller's next boundary iteration (output / analysis cadence).
@@ -705,21 +719,22 @@ class Solver : public PHOENIX::Bench::Sink {
 
     /**
      * @brief Guards the run against divergence and keeps dt inside the nonlinear stability bound.
-     * Call it from the solver thread on the `stability` output channel's cadence and once at the end
-     * of the run. It never runs per iteration; with `--output stability never` a run is checked only
-     * by initializeStability() and the final call. It scans the host mirror of every state component
-     * for a non-finite value and, when the system declares `stability_omega`, evaluates the
-     * expression over the same mirrors (block maxima of the magnitudes, reduced to about
-     * kStabilityEvalCells cells) and lets limitTimestep() apply the result. Its cost is the
-     * cadence's business: by default ten calls per run. An
+     * Call it from the solver thread on the `stability` channel's ticks and once at the end
+     * of the run. It never runs per iteration; with `--process stability never` a run is checked only
+     * by initializeStability() and the final call. The finiteness test is a device reduction of every
+     * state component (DeviceMatrix::norm()), so a tick costs a few launches and one small readback,
+     * not a download of the state. When the system declares `stability_omega`, the expression is
+     * evaluated over the host mirrors (block maxima of the magnitudes, reduced to about
+     * kStabilityEvalCells cells) and limitTimestep() applies the result; that needs the downloads, so it runs
+     * on a tick only while the default dt may still be tightened (`do_overwrite_dt`), and for an explicit dt
+     * only in the end-of-run call, which merely warns. An
      * expression that names no matrix is constant and was applied once by initializeStability(). A dt
      * the user gave is never changed, only warned about.
+     * @param[in] end_of_run [bool] true for the call after the last step, which also evaluates `stability_omega` for an explicit dt.
      * @return [bool] false when a state component is not finite; divergence() then says when.
-     * @note Reads the mirrors through DeviceMatrix::syncDisplayAggregate(), which reuses a download
-     * the output already made in the same state generation.
      * @note Does nothing for a run without a state (before initialize()).
      */
-    bool checkStability();
+    bool checkStability( bool end_of_run = false );
 
     /**
      * @brief The divergence recorded by checkStability().
@@ -881,6 +896,9 @@ class Solver : public PHOENIX::Bench::Sink {
     uint32_t halo_size_{ 0 }; ///< How many halo rings the subgrids carry. @warning MUST cover every stage index the iterator dispatches, since each K stage consumes one ring; currentHaloFor() throws at dispatch time otherwise.
 
     int dt_schedule_index_{ 0 }; ///< Monotonically advancing cursor into system.dt_schedule; never resets within a run.
+
+    std::uint64_t batch_plan_changes_ = 0;  ///< Times the batch length changed, each re-recording the plan; reported by finalize().
+    std::uint64_t forced_single_steps_ = 0; ///< Iterations forced to a single shortened step to land on an exact event; reported by finalize().
 };
 
 /**

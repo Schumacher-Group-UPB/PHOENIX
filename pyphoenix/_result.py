@@ -382,7 +382,7 @@ class Result:
     def history_files(
         self, name: Optional[str] = None, batch: Optional[str] = None
     ) -> list[Path]:
-        """Matrix files written by ``--output matrices``, in time order.
+        """Matrix files written by ``--process output matrices``, in time order.
 
         Frames live in ``<run>/matrices/<batch>/`` (or the legacy
         ``<run>/timeoutput/``): batches are read in sorted order and, within a

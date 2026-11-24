@@ -15,14 +15,14 @@ system_parameters=(
     ############################ Basic Configuration ###########################
 
     ##-------------------------- Output Parameters ---------------------------##
-    #"--output <WHAT> <params...>"                                         # WHAT-first and repeatable
-    #"--output <tokens> every <X> [it|ps|s] [exactly]"                     # Selection + global cadence
-    #"--output <channel> every <X> [it|ps|s]"                              # gui|points|cuts|stats|history|series
-    #"--output initial|final <tokens> [type T] [precision N]"              # Explicit t = 0 / end-of-run dump
-    #"--output interval every <X> [exactly] [tokens]"                      # Periodic full-matrix series
-    #"--output matrices every <X> [zone ...] [interval n|downsample nx ny] [time t0] [end t1] [batch <name>] <tokens>"
-    #"--output type npy|ash|txt"                                           # Global matrix format
-    #"--output precision <n>"                                              # Global .txt precision
+    #"--process output <WHAT> <params...>"                                         # WHAT-first and repeatable
+    #"--process output <tokens> every <X> [it|ps|s] [exactly]"                     # Selection + global cadence
+    #"--process output <channel> every <X> [it|ps|s]"                              # gui|points|cuts|stats|history|series
+    #"--process output initial|final <tokens> [type T] [precision N]"              # Explicit t = 0 / end-of-run dump
+    #"--process output interval every <X> [exactly] [tokens]"                      # Periodic full-matrix series
+    #"--process output matrices every <X> [zone ...] [interval n|downsample nx ny] [time t0] [end t1] [batch <name>] <tokens>"
+    #"--process output type npy|ash|txt"                                           # Global matrix format
+    #"--process output precision <n>"                                              # Global .txt precision
     #"--outMat Scaling"                                                     # Output all matrices every output cycle, but scale their dimensions by the given factor
     #-nosfml                                                                # Disable SFML output
 

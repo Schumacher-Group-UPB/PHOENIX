@@ -16,7 +16,7 @@ mkdir -p "$out"
 timeout 120 "$exe" -start \
     --envelope pulse 0.01 add width 10 10 pos 30 0 charge 2 exponent 5 type gauss momenta 0 0 time iexp 500 1e5 0.1 \
     --initRandom 1 42 --seed 42 --threads 8 --time 200 --precision fp32 --backend cuda --N 256 256 \
-    --output points every 1 ps --output cuts every 1 ps --trackPoint psi 64 64 tagname p1 fft window 64 --trackCut psi x 64 tagname v sfft tfft window 64 --trackTopology psi tagname core --matrixStats psi tagname s every 1 \
+    --process points every 1 ps --process cuts every 1 ps --trackPoint psi 64 64 tagname p1 fft window 64 --trackCut psi x 64 tagname v sfft tfft window 64 --trackTopology psi tagname core --matrixStats psi tagname s every 1 \
     --path "$out" --screenshot dir "$shots" after 5 ps full hidden exit
 rc=$?
 

@@ -101,8 +101,14 @@ int main() {
     testCase( "neumann", "--boundary neumann 0.1 periodic", { "neumann 0.1 periodic" }, scratch );
     testCase( "initRandom", "--seed 7 --initRandom 0.1 7 perlin corr 2", { "--initRandom 0.1", "perlin corr 2" }, scratch );
     testCase( "size", "--L 10.5 20.25", { "--L 10.5 20.25" }, scratch );
-    testCase( "output", "--time 100 --output initial never --output interval every 5ps exactly mat type txt --output final mat",
-              { "--output initial never", "--output interval every 5ps exactly", "--output final" }, scratch );
+    testCase( "output", "--time 100 --process output initial never --process output interval every 5ps exactly mat type txt --process output final mat",
+              { "--process output initial never", "--process output interval every 5ps exactly", "--process output final" }, scratch );
+    testCase( "alias", "--time 100 --output initial never --output at 5ps", { "--process output initial never", "--process output at 5ps" }, scratch );
+    testCase( "channels", "--time 100 --process gui every 5ps exactly points at 10ps 50% exactly stats never",
+              { "--process gui every 5ps exactly", "--process points at 10ps 50% exactly", "--process stats never" }, scratch );
+    testCase( "at dumps", "--time 100 --process output psi at 5ps 12.3ps 25% exactly type npy precision 4",
+              { "--process output psi at 5ps 12.3ps 25% exactly type npy precision 4" }, scratch );
+    testCase( "stability", "--time 100 --process stability at 10% 20ps", { "--process stability at 10% 20ps" }, scratch );
 
     std::filesystem::remove_all( scratch );
     std::printf( "%d checks, %d failures\n", g_checks, g_failures );

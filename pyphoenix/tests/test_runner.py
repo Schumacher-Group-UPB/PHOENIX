@@ -23,7 +23,7 @@ def test_prepare_args_forces_npy_and_replaces_format(tmp_path):
         ["--system", "gpscalar", "--outputFileType", "txt", "--tmax", 1],
         path=tmp_path / "out",
     )
-    assert prepared[-5:] == ["--path", str(tmp_path / "out"), "--output", "type", "npy"]
+    assert prepared[-6:] == ["--path", str(tmp_path / "out"), "--process", "output", "type", "npy"]
     assert "txt" not in prepared
 
 
@@ -45,8 +45,8 @@ def test_run_builds_command_and_output_path(tmp_path, monkeypatch):
     )
 
     assert captured["command"][0] == str(binary)
-    assert captured["command"][-3:] == ["--output", "type", "npy"]
-    assert ("--path", "results") == tuple(captured["command"][-5:-3])
+    assert captured["command"][-4:] == ["--process", "output", "type", "npy"]
+    assert ("--path", "results") == tuple(captured["command"][-6:-4])
     assert result.path == str((tmp_path / "results").resolve())
     assert result.returncode == 0
     assert result.ok
@@ -132,7 +132,7 @@ def test_run_batch_writes_spec_and_returns_runs(tmp_path, monkeypatch):
     assert spec.is_file()
     lines = spec.read_text(encoding="utf-8").splitlines()
     assert len(lines) == 2
-    assert all(line.endswith("--output type npy") for line in lines)
+    assert all(line.endswith("--process output type npy") for line in lines)
     assert captured["command"][1:3] == ["--runs", str(spec)]
     assert captured["command"][3:7] == ["path", str(tmp_path / "runs"), "name", "scan"]
     assert "skip" not in captured["command"]
@@ -184,7 +184,7 @@ def test_run_batch_quotes_spec_tokens(tmp_path, monkeypatch):
     line = (tmp_path / "runs" / "scan.spec.txt").read_text(encoding="utf-8").splitlines()[0]
     assert '"has space"' in line
     assert '"a#b"' in line
-    assert split_args(line) == [*args, "-headless", "--output", "type", "npy"]
+    assert split_args(line) == [*args, "-headless", "--process", "output", "type", "npy"]
 
 
 def _completed_run(root, name, index, line):
@@ -206,8 +206,8 @@ def test_run_batch_skip_existing_marks_and_skips(tmp_path, monkeypatch):
     binary = _binary(tmp_path)
     root = tmp_path / "runs"
     lines = [
-        "--system gpscalar --tmax 1 -headless --output type npy",
-        "--system gpscalar --tmax 2 -headless --output type npy",
+        "--system gpscalar --tmax 1 -headless --process output type npy",
+        "--system gpscalar --tmax 2 -headless --process output type npy",
     ]
     root.mkdir()
     (root / "scan.spec.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -245,7 +245,7 @@ def test_run_batch_skip_existing_marks_and_skips(tmp_path, monkeypatch):
 def test_run_batch_skip_existing_launches_nothing_when_all_done(tmp_path, monkeypatch):
     binary = _binary(tmp_path)
     root = tmp_path / "runs"
-    lines = ["--system gpscalar --tmax 1 -headless --output type npy"]
+    lines = ["--system gpscalar --tmax 1 -headless --process output type npy"]
     root.mkdir()
     (root / "scan.spec.txt").write_text(lines[0] + "\n", encoding="utf-8")
     _completed_run(root, "scan", 0, lines[0])
@@ -291,7 +291,7 @@ def test_run_batch_reruns_changed_lines(tmp_path, monkeypatch):
     root = tmp_path / "runs"
     root.mkdir()
     (root / "scan.spec.txt").write_text(
-        "--system gpscalar --tmax 1 -headless --output type npy\n", encoding="utf-8"
+        "--system gpscalar --tmax 1 -headless --process output type npy\n", encoding="utf-8"
     )
     _completed_run(root, "scan", 0, "old")
 
@@ -371,7 +371,7 @@ def test_run_batch_progress_can_be_disabled(tmp_path, monkeypatch, capsys):
 def test_run_batch_reports_when_everything_is_skipped(tmp_path, monkeypatch, capsys):
     binary = _binary(tmp_path)
     root = tmp_path / "runs"
-    lines = ["--system gpscalar --tmax 1 -headless --output type npy"]
+    lines = ["--system gpscalar --tmax 1 -headless --process output type npy"]
     root.mkdir()
     (root / "scan.spec.txt").write_text(lines[0] + "\n", encoding="utf-8")
     _completed_run(root, "scan", 0, lines[0])
@@ -427,7 +427,7 @@ def test_run_batch_clean_removes_stale_outputs(tmp_path, monkeypatch):
 def test_run_batch_clean_leaves_skipped_runs_untouched(tmp_path, monkeypatch):
     binary = _binary(tmp_path)
     root = tmp_path / "runs"
-    lines = ["--system gpscalar --tmax 1 -headless --output type npy"]
+    lines = ["--system gpscalar --tmax 1 -headless --process output type npy"]
     root.mkdir()
     (root / "scan.spec.txt").write_text(lines[0] + "\n", encoding="utf-8")
     run_dir = _completed_run(root, "scan", 0, lines[0])
@@ -454,7 +454,7 @@ def test_run_batch_clean_leaves_skipped_runs_untouched(tmp_path, monkeypatch):
 def test_prepare_args_defaults_to_headless(tmp_path):
     prepared = runner.prepare(["--system", "gpscalar"], path=tmp_path / "out")
     assert "-headless" in prepared
-    assert prepared[-5:] == ["--path", str(tmp_path / "out"), "--output", "type", "npy"]
+    assert prepared[-6:] == ["--path", str(tmp_path / "out"), "--process", "output", "type", "npy"]
 
 
 def test_prepare_args_does_not_duplicate_headless(tmp_path):
@@ -479,7 +479,7 @@ def test_runstring_is_copy_pasteable(tmp_path):
     text = runner.runstring(["--system", "gpscalar"], binary=binary, path="results")
     assert str(binary) in text
     assert "-headless" in text
-    assert "--output type npy" in text
+    assert "--process output type npy" in text
 
 
 def test_run_gui_returns_the_created_run_directory(tmp_path, monkeypatch):
@@ -501,7 +501,7 @@ def test_run_gui_returns_the_created_run_directory(tmp_path, monkeypatch):
 
     assert "-start" in captured["command"]
     assert "-headless" not in captured["command"]
-    assert captured["command"][-3:] == ["--output", "type", "npy"]
+    assert captured["command"][-4:] == ["--process", "output", "type", "npy"]
     assert result.path == str((tmp_path / "results" / "run_001").resolve())
     assert (tmp_path / "results" / "run_001" / runner.SIDECAR_NAME).is_file()
     assert not (tmp_path / "results" / runner.SIDECAR_NAME).exists()

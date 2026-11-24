@@ -9,7 +9,7 @@ import pyphoenix as px
 run = px.run([
     "--system", "gpscalar", "gamma_c", 0.15,
     "--N", 128, 128, "--L", 20, 20,
-    "--time", 500, "--output", "psi,scalar", "every", "5ps",
+    "--time", 500, "--process", "output", "psi,scalar", "every", "5ps",
 ], path="results")
 
 runs = px.results("results")          # scans the directory, simulates nothing

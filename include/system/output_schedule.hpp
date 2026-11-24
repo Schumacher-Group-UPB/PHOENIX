@@ -4,14 +4,16 @@
  * @file output_schedule.hpp
  * @brief Per-channel output/measurement cadences.
  *
- * A leading `--output every <X>` clause sets the global default; a clause naming a channel
- * overrides that one channel and leaves the rest inheriting the global cadence. The
- * `stability` channel is the exception: it does not inherit the global cadence but runs
- * ten times per run (`t_max / 10` ps) until it is set.
+ * A `--process output ... every <X>` clause sets the global default; a `--process <channel>`
+ * clause overrides that one channel and leaves the rest inheriting the global cadence. A
+ * channel can also fire at explicit times (`at` list), alone or together with a cadence. The
+ * `stability` channel is the exception: it does not inherit the global cadence but fires at
+ * 5, 10, 50 and 100 percent of the run until it is set.
  */
 
 #include <array>
 #include <string>
+#include <vector>
 
 #include "core/types.hpp"
 #include "system/cadence.hpp"
@@ -72,26 +74,42 @@ inline bool isOutputChannelToken( const std::string& s ) {
 }
 
 /**
- * @brief The global cadence plus per-channel overrides.
+ * @brief The global cadence plus per-channel overrides and `at` lists.
  * @note A channel is inherited until an edit sets its `overridden` flag and stores an
- * explicit cadence.
+ * explicit cadence. An explicit clause on a channel replaces its default: a channel that is
+ * given only an `at` list has its cadence disabled, and giving `stability` any clause drops
+ * its default `at` list.
  */
 struct OutputSchedule {
-    Cadence global{ 0.5, CadenceUnit::Seconds, true };            ///< `--output every X UNIT` default
+    Cadence global{ 0.5, CadenceUnit::Seconds, true };            ///< `--process output ... every X UNIT` default
     std::array<Cadence, kOutputChannelCount> channel{};           ///< per-channel override cadences
     std::array<bool, kOutputChannelCount> overridden{};           ///< whether channel[i] is used
-    Cadence stability_default{ 0.0, CadenceUnit::Picoseconds, false }; ///< Cadence of the `stability` channel while it is not overridden: `t_max / 10` ps, set by SystemParameters::resolveTimestep(); disabled until then.
+    std::array<std::vector<AtTime>, kOutputChannelCount> at{};    ///< per-channel `at` times, in the order given; `stability` starts with 5 10 50 100 percent
+
+    /**
+     * @brief Seeds the `stability` channel with its default `at` list.
+     */
+    OutputSchedule() { at[static_cast<std::size_t>( OutputChannel::Stability )] = defaultStabilityAt(); }
+
+    /**
+     * @brief The default `at` list of the `stability` channel.
+     * @return [std::vector<AtTime>] 5, 10, 50 and 100 percent of the run, approximate.
+     */
+    static std::vector<AtTime> defaultStabilityAt() {
+        return { { 5.0, true, false }, { 10.0, true, false }, { 50.0, true, false }, { 100.0, true, false } };
+    }
 
     /**
      * @brief The cadence a channel actually runs at (override or default).
      * @param[in] c [OutputChannel] Channel to query.
-     * @return [const Cadence&] Override cadence when set, otherwise the global cadence, or
-     * `stability_default` for the `stability` channel.
+     * @return [const Cadence&] Override cadence when set, otherwise the global cadence, or a
+     * disabled cadence for the `stability` channel, which fires from its `at` list instead.
      */
     const Cadence& effective( OutputChannel c ) const {
+        static const Cadence off{ 0.0, CadenceUnit::Seconds, false };
         const int i = static_cast<int>( c );
         if ( overridden[static_cast<std::size_t>( i )] ) return channel[static_cast<std::size_t>( i )];
-        return c == OutputChannel::Stability ? stability_default : global;
+        return c == OutputChannel::Stability ? off : global;
     }
     /**
      * @brief Whether a channel has an explicit override.
@@ -114,9 +132,41 @@ struct OutputSchedule {
     /**
      * @brief Drop a channel's override so it inherits the global cadence.
      * @param[in] c [OutputChannel] Channel whose override is removed.
+     * @note The `at` list is kept; `stability` returns to its default list when it has none.
      */
     void clear( OutputChannel c ) {
-        overridden[static_cast<std::size_t>( static_cast<int>( c ) )] = false;
+        const auto i = static_cast<std::size_t>( static_cast<int>( c ) );
+        overridden[i] = false;
+        if ( c == OutputChannel::Stability && at[i].empty() ) at[i] = defaultStabilityAt();
+    }
+    /**
+     * @brief Replace a channel's default by an explicit clause: disable the inherited cadence and drop the `at` list.
+     * @param[in] c [OutputChannel] Channel an explicit clause names.
+     * @note A cadence already set explicitly is kept; call set() afterwards to give it a new one.
+     */
+    void takeOver( OutputChannel c ) {
+        const auto i = static_cast<std::size_t>( static_cast<int>( c ) );
+        if ( !overridden[i] ) set( c, Cadence{ 0.0, CadenceUnit::Seconds, false } );
+        at[i].clear();
+    }
+    /**
+     * @brief Switch a channel off: no cadence and no `at` times.
+     * @param[in] c [OutputChannel] Channel to silence.
+     */
+    void disable( OutputChannel c ) {
+        set( c, Cadence{ 0.0, CadenceUnit::Seconds, false } );
+        at[static_cast<std::size_t>( static_cast<int>( c ) )].clear();
+    }
+    /**
+     * @brief Replace a channel's `at` list, keeping an explicit cadence if one is set.
+     * @param[in] c [OutputChannel] Channel to edit.
+     * @param[in] times [const std::vector<AtTime>&] New list.
+     * @note A channel that inherited the global cadence gets its cadence disabled, as an explicit `at` clause replaces the default.
+     */
+    void setAt( OutputChannel c, const std::vector<AtTime>& times ) {
+        const auto i = static_cast<std::size_t>( static_cast<int>( c ) );
+        if ( !overridden[i] ) set( c, Cadence{ 0.0, CadenceUnit::Seconds, false } );
+        at[i] = times;
     }
 };
 

@@ -152,14 +152,17 @@ expression so that it grows with those magnitudes. An expression that names no
 matrix is constant and is applied once.
 
 `Solver::checkStability()` re-evaluates it during the run, but only on the `stability`
-output channel (`--output stability every <X>`; default every `t_end / 10` ps of simulation
-time, so ten ticks per run however fast it is, independent of the global cadence) and once at
-the end of the run. `initialize()` evaluates the host initial
+processing channel (default `--process stability at 5% 10% 50% 100%`, approximate, independent
+of the global cadence; `every <X>` or another `at` list changes it) and once at
+the end of the run; the 100% tick is the end-of-run call. `initialize()` evaluates the host initial
 conditions once, without touching the device, so the default dt is capped before the
 first step. There is no per-iteration check and no extra batching boundary; with
-`--output stability never` a run has only the initial evaluation and the final check.
-A tick costs one host download of the state plus one pass over a reduced grid, so ten of them
-are far below the noise of a run. Only increases of `omega_nl` act, so the bound tightens
+`--process stability never` a run has only the initial evaluation and the final check.
+The finiteness test of a tick is a device reduction (`DeviceMatrix::norm()` per state
+component: a few launches and one small readback, no download of the state). The expression
+needs host mirrors, one download of each named matrix plus one pass over a reduced grid, so
+it runs on a tick only while the default dt may still be tightened (`do_overwrite_dt`); with an explicit
+`step` it runs once, in the end-of-run call, where it only warns. Only increases of `omega_nl` act, so the bound tightens
 monotonically. A default dt (`do_overwrite_dt`) is lowered silently while the run
 develops and `finalize()` logs the net change once (`Default dt lowered from ... to ...`);
 an adaptive run also clamps `dt_max`; an explicit `--time ... step` is never changed and
@@ -425,9 +428,9 @@ K-stage matrices and the halo map before any plan exists; the runtime check in
 # Examples
 
 ```bash
-PHOENIX --system gpscalar --solver RK4 sequential --time 10 --output final psi
-PHOENIX --system gpscalar --solver BoSha adaptive tol 1e-5 --time 10 --output final psi
-PHOENIX --system nlse2d --solver SSFM --boundary periodic --time 10 --output final psi
+PHOENIX --system gpscalar --solver RK4 sequential --time 10 --process output final psi
+PHOENIX --system gpscalar --solver BoSha adaptive tol 1e-5 --time 10 --process output final psi
+PHOENIX --system nlse2d --solver SSFM --boundary periodic --time 10 --process output final psi
 ```
 
 The adaptive retry loop's effect on `dt`, together with the batching rules that

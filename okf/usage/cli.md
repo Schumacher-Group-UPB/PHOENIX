@@ -21,17 +21,19 @@ PHOENIX --system <name|path> [<param> <value> ...] [options]
         [--envelope <slot> <amp> <behaviour> ...]...    (repeatable)
         [--time <END> [step <DT>] [at <T> step <DT>] ...]
         [--solver <scheme> [fused|sequential|auto] [adaptive ...] ...]
-        [--output <WHAT> <params...>]...                (repeatable)
+        [--process output <WHAT> <params...>]...                (repeatable)
+        [--process <channel> every <X> | at <t>... | never]...  (repeatable)
         [--path <dir>]
 ```
 
 ### Divergence guard
 
-The `stability` output channel (`--output stability every <X> [exactly]`, default the
-`t_end / 10` ps of simulation time, i.e. ten ticks per run, `--output stability never` to switch off) scans the host state for NaN
-or infinity at each tick and re-evaluates the system's `stability_omega` to tighten a
-default step; a check also runs once at the end of the run. A run with
-`--output stability never` (or a run too short for a tick) is checked only at the end.
+The `stability` processing channel (`--process stability at 5% 10% 50% 100%` by default,
+approximate; `--process stability every <X> [exactly]` or another `at` list to change it,
+`--process stability never` to switch off) scans the host state for NaN or infinity at
+each tick and re-evaluates the system's `stability_omega` to tighten a default step; a
+check also runs once at the end of the run unless a tick already did. A run with
+`--process stability never` (or a run too short for a tick) is checked only at the end.
 
 ### Exit status
 
@@ -52,7 +54,7 @@ A first run (the QUICK START of `--help`):
 PHOENIX --system gpscalar gamma_c 0.15 \
         --N 256 256 --L 100 100 --boundary periodic \
         --envelope pump 15 add width 10 10 \
-        --time 500 --output all every 5ps exactly \
+        --time 500 --process output all every 5ps exactly \
         --path data/quickstart
 ```
 
@@ -115,7 +117,9 @@ undeclared slot name is an error.
 --time <END> [step <DT>] [at <T> step <DT>]...
 ```
 
-`--time 1000` runs to t = 1000 in the system's time unit (ps for the built-ins).
+`--time 1000` runs to t = 1000 in the system's time unit (ps for the built-ins). The end
+time is approximate like an output time: the run stops at the first step at or past it, so
+the last step can end up to one dt beyond (`--time 30 step 0.02` can report 30.02).
 `step` sets a fixed timestep; repeating the `at <T> step <DT>` pair gives a
 piecewise schedule. Without `step`, the system's `dt_default` applies — or the
 generic `0.5 * dx * dy` when it declares none.
@@ -159,24 +163,45 @@ system file.
 
 ## Output
 
-Every clause is WHAT-first and repeatable:
+`--process` is the umbrella for everything the run produces besides the integration.
+Every clause is repeatable and has a target first:
 
 ```
---output <WHAT> [params]      WHAT = initial | final | interval | matrices
-                                    | gui | points | cuts | stats | history | series | stability
-                                    | <selection> | never
---output at <t>               one full-matrix dump when the run reaches time t
+--process output <WHAT> [params]     files. WHAT = initial | final | interval | matrices
+                                     | [<selection>] at <t>... | <selection> | never
+--process <channel> every <X> [exactly]    cadence of a processing channel
+--process <channel> at <t>... [exactly]    explicit times of a processing channel
+--process <channel> never                  switch the channel off
+                                     channel = gui | points | cuts | stats | history | series | stability
+--output <rest>                      exact alias of --process output <rest>
 ```
 
 The default selection is `mat,scalar`. The old leading-cadence form
-(`--output every 5ps all`) is a syntax error. Phases, selections, formats,
-`never` and the resulting file names are described once in
+(`--process output every 5ps all`) is a syntax error, and so is a channel keyword inside
+a file-output clause (`--output gui every 5ps`): the error shows the `--process gui every 5ps` form.
+Phases, selections, formats, `never` and the resulting file names are described once in
 [output files](/usage/output-files.md).
 
-`--output at <t>` writes every selected matrix once, as `<name>_at_<t>.*`, when the
-run reaches `t`; the step lands exactly on `t` (every one of several clauses), and the clause repeats for several
-times. A time beyond `--time` is warned about and never written. It is what the GUI's "Save matrices now" does, so a GUI snapshot is
-reproducible headless; restoring one is the envelope `load` keyword.
+`at` lists take times in `fs`, `ps` or `ns` (a bare number is ps) and shares of the run
+(`50%` of `--time END`, at most 100%), mixed freely: `--process stats at 5ps 12.3ps 50%`.
+Wall-clock and iteration units are errors inside a list. `--process output [<selection>] at <t>...`
+writes the selected matrices once per time, as `<name>_at_<t>.*`; with no selection the
+global selection applies, and `--output psi at 5ps` writes only `psi`. A dump at 0% or 100%
+merges with the initial or final dump when it selects the same matrices. A time beyond
+`--time` is warned about and never written.
+
+An explicit clause on a channel replaces that channel's default (the global cadence,
+or for `stability` its default list); `every` and `at` on one channel combine, and
+`never` clears the channel. The global cadence (`--process output ... every <X>`,
+default `0.5walltime`) stays the default of every channel except `stability`.
+
+Timing is approximate by default: an event fires at the first step at or past its
+time (for example 50.014 ps for 50 ps, at most one dt late), the timestep is not changed
+and a batch of folded steps simply ends on that step. `exactly` (after `every <X>` or after an `at` list) takes one
+shorter step so the state lands on the time; to get exact times without that step, relaunch
+with a dt that divides them. Exact events closer than a hundredth of dt merge into one,
+with a warning. The mechanism is described in
+[the session](/architecture/session-and-output.md#event-timeline).
 
 `--path <dir>` (aliases `--workspace`, `--outputPath`) is the working folder for
 generated data; default `data`. A relative `--cli logfile` path is resolved
@@ -288,7 +313,7 @@ A complete scalar run:
   --envelope initial_state 0.1 add width 70 70 type gauss \
   --envelope pump 100 add width 4.5 4.5 type gauss+ring \
   --N 400 400 --L 40 40 --boundary zero --time 1000 \
-  --output mat,scalar every 5ps --path output
+  --process output mat,scalar every 5ps --path output
 ```
 
 Adaptive integration with an explicit backend and a moving pump:
@@ -298,7 +323,7 @@ Adaptive integration with an explicit backend and a moving pump:
   --envelope pump 50 add width 8 8 move linear 0.5 0 \
   --solver DP45 fused adaptive tol 1e-6 min 1e-4 max 0.5 \
   --N 512 512 --L 40 40 --boundary absorber 0.25 periodic \
-  --time 200 step 0.01 --output mat every 2ps --path out
+  --time 200 step 0.01 --process output mat every 2ps --path out
 ```
 
 Inspecting the parameter set of another system without running:

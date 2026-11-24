@@ -264,7 +264,7 @@ void PHOENIX::Solver::outputInitialMatrices() {
     }
 
     if ( selected == 0 )
-        PHOENIX::print::info( "No initial matrices selected for output (see --output / --output not initial)." );
+        PHOENIX::print::info( "No initial matrices selected for output (see --process output / --process output not initial)." );
     else
         PHOENIX::print::debug( "Initial matrix dump selected " + std::to_string( selected ) + " slot(s)." );
 }

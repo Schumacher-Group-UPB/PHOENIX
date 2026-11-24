@@ -25,7 +25,7 @@ native instrumentation instead of reimplementing the solver in Python:
 | `--envelope initial_* load ...` | the four Eq. (11) seed components |
 | `--matrixStats` | `max|psi|` / `mean|psi|` convergence per component |
 | `--trackTopology` | the loop `winding` and the detected cores |
-| `--output ... exactly` | one final state per run, plus the stats cadence |
+| `--process output ... exactly` | one final state per run, plus the stats cadence |
 
 All states are ground states of a fixed topology.  The topology is imprinted
 through Eq. (11); the imaginary-time flow then relaxes to the minimum of that

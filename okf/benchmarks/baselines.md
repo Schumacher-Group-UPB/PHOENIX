@@ -59,8 +59,8 @@ checks, in this order:
    compare the outputs:
 
    ```bash
-   <binary-a> <spec-line> -headless -start --path cmp/a --output all type txt
-   <binary-b> <spec-line> -headless -start --path cmp/b --output all type txt
+   <binary-a> <spec-line> -headless -start --path cmp/a --process output all type txt
+   <binary-b> <spec-line> -headless -start --path cmp/b --process output all type txt
    ```
 
    Files worth comparing:
@@ -71,7 +71,7 @@ checks, in this order:
    | `scalar.txt` | Modulus extrema versus time — the most sensitive single indicator. |
    | `times.txt` | The step schedule, to confirm both runs took the same steps. |
 
-   Text output is full precision by default (`--output precision -1`), so a diff
+   Text output is full precision by default (`--process output precision -1`), so a diff
    is meaningful without formatting noise. Fixed schemes and SSFM are expected to
    agree to the last printed digit; an embedded-adaptive tableau is run
    fixed-step here, so it is expected to agree the same way — its accept/retry
@@ -80,7 +80,7 @@ checks, in this order:
 
 A fused result can be read from `matrices/<batch>/` only if you asked for history
 frames; fused writes the interior once per step, so the final dump is the
-correctness check unless `--output matrices` is in the line.
+correctness check unless `--process output matrices` is in the line.
 
 Timing the A/B pair is informational:
 
@@ -147,6 +147,6 @@ bin/dsl/PHOENIX_dsl_parser_test
 
 ```bash
 # sequential vs fused, same binary, same line
-PHOENIX <spec-line> --solver RK4 sequential --path cmp/seq --output all
-PHOENIX <spec-line> --solver RK4 fused      --path cmp/fused --output all
+PHOENIX <spec-line> --solver RK4 sequential --path cmp/seq --process output all
+PHOENIX <spec-line> --solver RK4 fused      --path cmp/fused --process output all
 ```

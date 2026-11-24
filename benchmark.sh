@@ -14,12 +14,12 @@ system_parameters=(
     "--envelope pump -0.95 add+adaptive width 2.5 2.5 pos 0 -7.5 exponent 5 charge none type gauss+outerExponent" # Potential Well
     "--envelope pump -0.93 add+adaptive width 2.5 2.5 pos 0 -15 exponent 5 charge none type gauss+outerExponent" # Potential Well
     "--envelope pump 10 add width 2.5 2.5 pos 0 19 exponent 1 charge none type gauss" # Narrow
-    #"--output scalar every 200it"
+    #"--process output scalar every 200it"
     #"--envelope pulse 10 add width 2 2 pos 0 19 exponent 1 charge none type gauss time iexp t0 10 sigma 2 freq 1e-2"
     #"--envelope pulse 40 add width 2 2 pos 0 19 exponent 1 charge none type gauss time iexp t0 30 sigma 2 freq 1e-2"
     "--time 50"
     "-headless"
-    "--output psi every 200it"
+    "--process output psi every 200it"
     "--initRandom 0.5 random"
 )
 

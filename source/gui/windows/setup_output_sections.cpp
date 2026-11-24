@@ -55,8 +55,8 @@ Cadence defaultPhaseCadence( const SystemParameters& sys ) {
 bool phaseStateRow( const char* label, const char* id, OutputRule& rule ) {
     static const SegmentItem items[] = {
         { "default", Theme::accent(), "Not named on the command line: the run's global output rules apply." },
-        { "on", Theme::accent(), "Write this phase (`--output <phase> ...`)." },
-        { "never", Theme::accent(), "Do not write this phase (`--output <phase> never`)." },
+        { "on", Theme::accent(), "Write this phase (`--process output <phase> ...`)." },
+        { "never", Theme::accent(), "Do not write this phase (`--process output <phase> never`)." },
     };
     int sel = !rule.configured ? 0 : ( rule.enabled ? 1 : 2 );
     formLabel( label );
@@ -99,7 +99,7 @@ void phaseOverrideRows( const std::string& id, OutputRule& rule, std::map<std::s
             }
         ImGui::EndCombo();
     }
-    attachTooltip( "File type of this phase (`type`); inherit uses --output type." );
+    attachTooltip( "File type of this phase (`type`); inherit uses --process output type." );
 
     int precision = rule.precision_set ? rule.precision : -1;
     ImGui::SameLine();
@@ -108,13 +108,13 @@ void phaseOverrideRows( const std::string& id, OutputRule& rule, std::map<std::s
         rule.precision_set = precision >= 0;
         rule.precision     = precision >= 0 ? precision : -1;
     }
-    attachTooltip( "Text precision of this phase (`precision`); -1 inherits --output precision." );
+    attachTooltip( "Text precision of this phase (`precision`); -1 inherits --process output precision." );
 }
 
 /**
- * @brief Switches every file output off or back to the default selection, as `--output never` does.
+ * @brief Switches every file output off or back to the default selection, as `--process output never` does.
  * @param[in,out] sys [SystemParameters&] Parameters whose output state is rewritten.
- * @param[in] disabled [bool] True for `--output never`.
+ * @param[in] disabled [bool] True for `--process output never`.
  */
 void setOutputDisabled( SystemParameters& sys, bool disabled ) {
     sys.output_disabled = disabled;
@@ -141,7 +141,7 @@ void SetupWindow::renderOutputSection( GuiContext& ctx ) {
 
     bool none = sys.output_disabled;
     if ( labeledSwitch( "No file output", none, "##setup_out_never" ) ) setOutputDisabled( sys, none );
-    attachTooltip( "`--output never`: write nothing at all." );
+    attachTooltip( "`--process output never`: write nothing at all." );
     if ( none ) return;
 
     if ( phaseStateRow( "Initial state", "##setup_out_initial", plan.initial ) ) {}
@@ -164,6 +164,29 @@ void SetupWindow::renderOutputSection( GuiContext& ctx ) {
     if ( plan.final_rule.configured && plan.final_rule.enabled )
         phaseOverrideRows( "##out_final", plan.final_rule, phase_texts_ );
 
+    {
+        static std::string at_text;
+        static bool        at_editing = false;
+        if ( !at_editing ) at_text = formatAtTimes( plan.at_times );
+        formLabel( "At times" );
+        ImGui::SetNextItemWidth( 220.f );
+        (void)ImGui::InputTextWithHint( "##out_at", "5ps 12.3ps 50% exactly", &at_text );
+        at_editing = ImGui::IsItemActive();
+        attachTooltip( "`--process output at <times>`: full-matrix dumps (<name>_at_<t>) at explicit times in fs, ps or ns, or a share\n"
+                       "of the run (50%). Without `exactly` a dump is written at the first step at or past its time and the\n"
+                       "timestep is not changed; with it one shorter step lands on the time. Empty = none." );
+        if ( ImGui::IsItemDeactivatedAfterEdit() ) {
+            std::vector<AtTime> parsed;
+            if ( cli::parseAtText( at_text, parsed ) ) {
+                plan.at_times = std::move( parsed );
+                plan.at_rule.configured = !plan.at_times.empty();
+                plan.at_rule.enabled = true;
+            }
+            at_editing = false;
+        }
+        formRowEnd();
+    }
+
     if ( phaseStateRow( "History matrices", "##setup_out_matrices", plan.matrices ) ) {
         sys.do_output_history_matrix = plan.matrices.configured && plan.matrices.enabled;
         if ( sys.do_output_history_matrix && !sys.output_schedule.isOverridden( OutputChannel::History ) )
@@ -173,7 +196,7 @@ void SetupWindow::renderOutputSection( GuiContext& ctx ) {
         formLabel( "  batch" );
         ImGui::SetNextItemWidth( 160.f );
         (void)ImGui::InputTextWithHint( "##out_batch", "auto (batch_000, ...)", &plan.batch );
-        attachTooltip( "Folder name under matrices/ for this launch's history frames (`--output matrices batch <name>`)." );
+        attachTooltip( "Folder name under matrices/ for this launch's history frames (`--process output matrices batch <name>`)." );
         phaseOverrideRows( "##out_matrices", plan.matrices, phase_texts_ );
     }
 }

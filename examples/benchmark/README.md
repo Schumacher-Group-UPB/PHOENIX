@@ -92,7 +92,7 @@ configuration:
 --system nlse2d --N <n> <n> --L 20 20 --precision <fp32|fp64> --backend <cuda|vulkan>
 --solver RK4 <sequential|fused> subgrid <c> <r> <batch auto|nobatch>
 -headless --cli less --time 6.4 step 0.01
---output scalar every 320it exactly
+--process output scalar every 320it exactly
 ```
 
 The solver then reports its own steady-state rate at the end of the run:
@@ -136,7 +136,7 @@ so the runstring was re-derived from its `--help`:
 | `--system nlse2d` | *(none - one built-in polariton model, configured by flags)* |
 | `--precision fp32`, `--backend cuda` | *(build-time: single precision, CUDA only)* |
 | `--solver RK4 sequential subgrid C R batch auto` | `--iterator RK4 --subgrids C R` |
-| `--output scalar every 320it exactly` | `--outEvery 3.2 --output scalar` |
+| `--process output scalar every 320it exactly` | `--outEvery 3.2 --process output scalar` |
 | `-headless` | `-nosfml` |
 | *(default: zero boundaries)* | `--boundary zero zero` (its default is `zero periodic`) |
 | *(nothing to disable)* | `--gammaC 0 --gammaR 0 --R 0 --gr 0 --gc 1` |

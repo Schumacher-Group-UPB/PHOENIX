@@ -11,12 +11,14 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
+#include <map>
 #include <optional>
 #include <string>
 #include <variant>
 #include <vector>
 #include "imgui.h"
 #include "imspinner.h"
+#include "misc/cpp/imgui_stdlib.h"
 #include "solver/solver.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/icons.hpp"
@@ -532,7 +534,7 @@ void ControlWindow::renderOutput( GuiContext& ctx, bool save_clicked, bool open 
 
         label_cell( "Output every" );
         attachTooltip( "Global output-cycle cadence: the default for every channel below.\n"
-                       "it = iterations, ps = simulation time, s = wall-clock seconds (default 0.5 s)." );
+                       "it = iterations, ps = simulation time, walltime = wall-clock seconds (default 0.5 s)." );
         ImGui::TableSetColumnIndex( 1 );
         {
             const CadenceEdit e = cadenceEditor( "outputcad", sched.global, false, sys.p.dt );
@@ -541,7 +543,8 @@ void ControlWindow::renderOutput( GuiContext& ctx, bool save_clicked, bool open 
                                     "--outputExact" );
         }
 
-        const auto channel_row = [&]( const char* label, const char* id, const char* key, PHOENIX::OutputChannel ch ) {
+        const auto channel_row = [&]( const char* label, const char* id, const char* key, const char* at_key, PHOENIX::OutputChannel ch ) {
+            const std::string label_stem = std::string( label ).substr( 0, std::string( label ).find( " every" ) );
             const std::size_t ci     = static_cast<std::size_t>( static_cast<int>( ch ) );
             const std::string ctx_id = std::string( "##ctx" ) + id;
 
@@ -552,7 +555,7 @@ void ControlWindow::renderOutput( GuiContext& ctx, bool save_clicked, bool open 
                            ? "Overridden cadence. Edit to change it; right-click to inherit the global cadence again."
                            : "Inherits the global cadence. Drag or edit the field to override it." );
             ImGui::TableSetColumnIndex( 1 );
-            const CadenceEdit e = cadenceEditor( id, sched.channel[ci], sched.overridden[ci], sys.p.dt );
+            const CadenceEdit e = cadenceEditor( id, sched.channel[ci], sched.overridden[ci], sys.p.dt, false );
 
             if ( e.activated && !sched.overridden[ci] )
                 commitKey( ctx, key, ParamValue{ PHOENIX::formatCadenceClause( sched.channel[ci] ) } );
@@ -563,12 +566,53 @@ void ControlWindow::renderOutput( GuiContext& ctx, bool save_clicked, bool open 
                     commitKey( ctx, key, ParamValue{ std::string( "inherit" ) } );
                 ImGui::EndPopup();
             }
+
+            static std::map<std::string, std::pair<std::string, bool>> at_edit;
+            auto& [text, editing] = at_edit[id];
+            if ( !editing ) text = PHOENIX::formatAtTimes( sched.at[ci] );
+            label_cell( "  at" );
+            attachTooltip( "Explicit times, in addition to the cadence: fs, ps or ns, or a share of the run (50%),\n"
+                           "for example `5ps 12.3ps 50%`. Append `exactly` to land on them with one shorter step;\n"
+                           "without it each fires at the first step at or past its time. Empty = none." );
+            ImGui::TableSetColumnIndex( 1 );
+            ImGui::SetNextItemWidth( -ImGui::CalcTextSize( "exactly" ).x - 3.f * ImGui::GetFrameHeight() );
+            const std::string hint = label_stem + " at 5ps 50%";
+            (void)ImGui::InputTextWithHint( ( std::string( "##at" ) + id ).c_str(), hint.c_str(), &text );
+            editing = ImGui::IsItemActive();
+            if ( ImGui::IsItemDeactivatedAfterEdit() ) {
+                commitKey( ctx, at_key, ParamValue{ text } );
+                editing = false;
+            }
+
+            const PHOENIX::Cadence& cadence = sched.channel[ci];
+            const bool has_cadence = sched.overridden[ci] && cadence.enabled && cadence.unit == PHOENIX::CadenceUnit::Picoseconds;
+            const bool has_at = !sched.at[ci].empty();
+            bool exact = has_at ? std::all_of( sched.at[ci].begin(), sched.at[ci].end(), []( const PHOENIX::AtTime& a ) { return a.exact; } )
+                                : ( has_cadence && cadence.exact );
+            ImGui::SameLine();
+            ImGui::BeginDisabled( !has_cadence && !has_at );
+            if ( ImGui::Checkbox( ( std::string( "exactly##ex" ) + id ).c_str(), &exact ) ) {
+                if ( has_cadence ) {
+                    PHOENIX::Cadence next = cadence;
+                    next.exact = exact;
+                    commitKey( ctx, key, ParamValue{ PHOENIX::formatCadenceClause( next ) } );
+                }
+                if ( has_at ) {
+                    std::vector<PHOENIX::AtTime> times = sched.at[ci];
+                    for ( PHOENIX::AtTime& a : times ) a.exact = exact;
+                    commitKey( ctx, at_key, ParamValue{ PHOENIX::formatAtTimes( times ) } );
+                }
+            }
+            ImGui::EndDisabled();
+            attachTooltip( "Land exactly on this row's cadence ticks and `at` times with one shorter step.\n"
+                           "Off: each fires at the first step at or past its time; the timestep is not changed.\n"
+                           "For exact times without the extra step, relaunch with a dt that divides them." );
         };
-        channel_row( "GUI every",     "cadgui",  "--outputCadenceGui",     PHOENIX::OutputChannel::Gui );
-        channel_row( "Points every",  "cadpts",  "--outputCadencePoints",  PHOENIX::OutputChannel::Points );
-        channel_row( "Cuts every",    "cadcut",  "--outputCadenceCuts",    PHOENIX::OutputChannel::Cuts );
-        channel_row( "Stats every",   "cadstat", "--outputCadenceStats",   PHOENIX::OutputChannel::Stats );
-        channel_row( "History every", "cadhist", "--outputCadenceHistory", PHOENIX::OutputChannel::History );
+        channel_row( "GUI every",     "cadgui",  "--outputCadenceGui",     "--outputAtGui",     PHOENIX::OutputChannel::Gui );
+        channel_row( "Points every",  "cadpts",  "--outputCadencePoints",  "--outputAtPoints",  PHOENIX::OutputChannel::Points );
+        channel_row( "Cuts every",    "cadcut",  "--outputCadenceCuts",    "--outputAtCuts",    PHOENIX::OutputChannel::Cuts );
+        channel_row( "Stats every",   "cadstat", "--outputCadenceStats",   "--outputAtStats",   PHOENIX::OutputChannel::Stats );
+        channel_row( "History every", "cadhist", "--outputCadenceHistory", "--outputAtHistory", PHOENIX::OutputChannel::History );
 
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex( 0 );
@@ -577,7 +621,7 @@ void ControlWindow::renderOutput( GuiContext& ctx, bool save_clicked, bool open 
         ImGui::TextUnformatted( "FFT every" );
         ImGui::TableSetColumnIndex( 1 );
         {
-            const CadenceEdit e = cadenceEditor( "fftcad", sys.fft_cadence, false, sys.p.dt );
+            const CadenceEdit e = cadenceEditor( "fftcad", sys.fft_cadence, false, sys.p.dt, false );
             if ( e.changed ) {
                 const bool was_enabled = sys.fft_cadence.enabled;
                 commitCadenceParts( ctx, sys.fft_cadence, e.value, "--fftCadence", "--fftCadenceUnit", nullptr );

@@ -154,7 +154,6 @@ void PHOENIX::SystemParameters::resolveTimestep() {
         p.dt = magic_timestep;
     }
     base_dt = p.dt;
-    output_schedule.stability_default = Cadence{ t_max / 10, CadenceUnit::Picoseconds, t_max > 0 };
 }
 
 std::optional<PHOENIX::Type::real> PHOENIX::SystemParameters::kineticOmegaMax() const {

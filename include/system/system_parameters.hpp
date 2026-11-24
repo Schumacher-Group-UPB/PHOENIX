@@ -194,16 +194,15 @@ class SystemParameters {
 
     Type::uint32 history_matrix_start_x = 0, history_matrix_start_y = 0, history_matrix_end_x = 0, history_matrix_end_y = 0; ///< Region of the history matrix written to disk, as a half-open column range [start_x, end_x) and row range [start_y, end_y); the GUI sets it to the full grid by default.
     Type::uint32 history_matrix_output_increment = 1;   ///< GUI single subsample (sets both axes).
-    Type::uint32 history_matrix_output_increment_x = 1; ///< History x subsample (--output matrices downsample).
+    Type::uint32 history_matrix_output_increment_x = 1; ///< History x subsample (--process output matrices downsample).
     Type::uint32 history_matrix_output_increment_y = 1; ///< History y subsample.
     bool do_output_history_matrix = false;            ///< True when history matrices are written.
-    std::vector<Type::real> output_at_times;          ///< `--output at <t>`: sorted simulation times at which all selected matrices are written once.
     Type::real output_history_start_time = 0.0;       ///< Only output history matrices after this time.
     Type::real output_history_end_time = 0.0; ///< Stop outputting history matrices after this time; 0 means until the end. Registry-owned (`--historyEndTime`) and therefore initialised here rather than in init(): the registry pass runs before init()'s history block, which would otherwise clobber a command-line value.
     OutputSchedule output_schedule;           ///< Global + per-channel output/measurement cadences.
-    OutputPlan     output_plan;               ///< Structured `--output initial/final/interval/matrices` phases.
+    OutputPlan     output_plan;               ///< Structured `--process output initial/final/interval/matrices/at` phases.
 
-    bool output_cadence_explicit = false; ///< True when the user set an explicit global `--output ... every` cadence. @note Together with `do_output_history_matrix` it selects the binary default file format.
+    bool output_cadence_explicit = false; ///< True when the user set an explicit global `--process output ... every` cadence. @note Together with `do_output_history_matrix` it selects the binary default file format.
 
     bool do_overwrite_dt; ///< True when the timestep may be overwritten.
 
@@ -310,7 +309,7 @@ class SystemParameters {
     std::map<std::string, std::string> initial_envelopes_; ///< Startup envelope runstrings, captured at the end of the argv constructor so a reset can rebuild every envelope exactly as launched, keyed by its CLI key.
 
     std::vector<std::string> output_keys; ///< Requested output keys.
-    bool output_disabled = false;         ///< `--output never`: write no files at all.
+    bool output_disabled = false;         ///< `--process output never`: write no files at all.
 
     std::unordered_map<std::string, ParamValue> system_values; ///< The single store for every declared system parameter, keyed by declaration name. @note Base values come from the declared default, the `--system <name> <param> <value>` pairs and the registry setters; derived values from evaluateDerivedFormulas(). The registry's system descriptors and KernelRuntime::scalarValue() route through here.
 
@@ -365,7 +364,7 @@ class SystemParameters {
     /**
      * @brief True when the scalar series (`scalar.txt`) is selected.
      * The stats channel's own off switch wins over the selection: otherwise
-     * `--output stats never` would still flush the series at the end of the run.
+     * `--process stats never` would still flush the series at the end of the run.
      * @return [bool] true when the scalar series is written.
      * @note `scalar`, `max` and `all` imply the series; `not` is honoured, so
      * `all not scalar` is false.
@@ -460,6 +459,19 @@ class SystemParameters {
         return output_plan.interval.hasKeys() ? output_plan.interval.keys : output_keys;
     }
     /**
+     * @brief Selection used by the `at` dumps.
+     * @return [const std::vector<std::string>&] Output keys of the `at` dumps.
+     */
+    const std::vector<std::string>& atOutputKeys() const {
+        return output_plan.at_rule.hasKeys() ? output_plan.at_rule.keys : output_keys;
+    }
+    /**
+     * @brief The `at` dump times that still need their own dump.
+     * @return [std::vector<AtTime>] The `at` list, empty when output is disabled or the `at` phase is switched off; a time at the very start (or end) of the run is dropped when the initial (or final) dump is enabled with the same selection and already writes it.
+     * @note Must be called after `t_max` is known, since a percentage resolves against it.
+     */
+    std::vector<AtTime> atDumpTimes() const;
+    /**
      * @brief Selection used by the history frames.
      * @return [const std::vector<std::string>&] Output keys of the history frames.
      */
@@ -539,10 +551,10 @@ class SystemParameters {
      */
     void parseTimeClauses( int argc, char** argv );
     /**
-     * @brief Resets the output state and parses every `--output` clause.
-     * Fills the global selection, the phase rules (`initial`, `interval`, `final`, `matrices`),
-     * the per-channel cadences and the file format defaults; an unconfigured `interval` or
-     * `matrices` phase defaults to `t_max / 50`.
+     * @brief Resets the output state and parses every `--output` and `--process` clause.
+     * Fills the global selection, the phase rules (`initial`, `interval`, `final`, `matrices`, `at`),
+     * the per-channel cadences and `at` lists and the file format defaults; an unconfigured
+     * `interval` or `matrices` phase defaults to `t_max / 50`.
      * @param[in] argc [int] Argument count.
      * @param[in,out] argv [char**] Argument vector.
      * @return [bool] true when a clause without a target set the global cadence.

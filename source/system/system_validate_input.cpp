@@ -24,20 +24,12 @@ void PHOENIX::SystemParameters::validateInputs() {
             fail( what + " every must be greater than 0." );
         else if ( cad.unit == CadenceUnit::Picoseconds && cad.value < 2 * p.dt )
             PHOENIX::print::warn( what + " = " + formatCadence( cad ) + " is very small! This may lead to slower runtimes due to extensive caching." );
-        if ( cad.unit == CadenceUnit::Picoseconds && !cad.exact ) {
-            const bool is_output = ( std::string( what ) == "--output" );
-            const std::string label = what;
-            const std::string example = label + ( is_output ? " all" : "" ) + " every " + formatCadence( cad ) + " exactly";
-            PHOENIX::print::warn( label + " every " + formatCadence( cad ) +
-                                  " does not land exactly on the output interval; add the keyword 'exactly' (e.g. `"
-                                  + example + "`) to hit every output time exactly." );
-        }
     };
-    check_cadence( output_schedule.global, "--output" );
+    check_cadence( output_schedule.global, "--process output" );
     for ( int c = 0; c < kOutputChannelCount; ++c ) {
         const auto ch = static_cast<OutputChannel>( c );
         if ( output_schedule.isOverridden( ch ) )
-            check_cadence( output_schedule.effective( ch ), std::string( "--output " ) + outputChannelName( ch ) );
+            check_cadence( output_schedule.effective( ch ), std::string( "--process " ) + outputChannelName( ch ) );
     }
     if ( fft_cadence.enabled ) {
         if ( fft_cadence.value <= 0 )
@@ -69,10 +61,18 @@ void PHOENIX::SystemParameters::validateInputs() {
         PHOENIX::print::warn( "dt = " + PHOENIX::CLIO::to_str( p.dt ) + " is very large! Is this intended?" );
     }
 
-    for ( const Type::real at : output_at_times )
-        if ( at > t_max )
-            PHOENIX::print::warn( "--output at " + PHOENIX::CLIO::to_str( at ) + " is beyond the end time " +
-                                  PHOENIX::CLIO::to_str( t_max ) + " ps; that dump will not be written." );
+    const auto warn_beyond = [&]( const std::vector<AtTime>& times, const std::string& what ) {
+        for ( const AtTime& a : times ) {
+            const Type::real at = resolveAtTime( a, t_max );
+            if ( at > t_max )
+                PHOENIX::print::warn( what + " at " + PHOENIX::CLIO::to_str( at ) + " is beyond the end time " +
+                                      PHOENIX::CLIO::to_str( t_max ) + " ps; it will not fire." );
+        }
+    };
+    warn_beyond( output_plan.at_times, "--process output" );
+    for ( int c = 0; c < kOutputChannelCount; ++c )
+        warn_beyond( output_schedule.at[static_cast<std::size_t>( c )],
+                     std::string( "--process " ) + outputChannelName( static_cast<OutputChannel>( c ) ) );
 
     {
         const System::SystemDocument& doc = System::activeDocument();
@@ -97,7 +97,7 @@ void PHOENIX::SystemParameters::validateInputs() {
              ( output_plan.batch == "." || output_plan.batch == ".." ||
                output_plan.batch.find( '/' ) != std::string::npos ||
                output_plan.batch.find( '\\' ) != std::string::npos ) )
-            fail( "--output matrices batch '" + output_plan.batch + "' must be a single path component" );
+            fail( "--process output matrices batch '" + output_plan.batch + "' must be a single path component" );
     }
 
     {

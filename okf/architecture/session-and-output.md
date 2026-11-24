@@ -93,39 +93,73 @@ atomics `thread_done_` / `thread_failed_` and `join()` folds them into
 ## Cadence and scheduling
 
 Two structures describe output. `OutputSchedule`
-(`include/system/output_schedule.hpp`) holds the `Cadence` of each channel —
-`Gui`, `Points`, `Cuts`, `Stats`, `History`, `Series`, `Stability` — with a global default and
-per-channel overrides resolved by `effective(ch)`.
+(`include/system/output_schedule.hpp`) holds, per channel — `Gui`, `Points`, `Cuts`,
+`Stats`, `History`, `Series`, `Stability` — a `Cadence` and an `at` list (`AtTime`:
+a time in ps or a percentage of the run, plus its `exact` flag; `include/system/cadence.hpp`),
+with a global default and per-channel overrides resolved by `effective(ch)`. An explicit
+`--process <channel>` clause replaces the channel's default (`takeOver()`), so an `at`
+list alone disables the inherited cadence; `stability` starts with the list
+`5% 10% 50% 100%` and no cadence.
 
-`OutputPlan` (`include/system/output_plan.hpp`) holds the four WHAT-first phases
-`initial`, `final`, `interval`, `matrices`, each an `OutputRule` with its own key
-list, optional cadence, format and precision, plus the `matrices/<batch>` name.
+`OutputPlan` (`include/system/output_plan.hpp`) holds the WHAT-first phases
+`initial`, `final`, `interval`, `matrices` and `at`, each an `OutputRule` with its own key
+list, optional cadence, format and precision, plus the `matrices/<batch>` name and the
+`at` times of the file dumps (`at_times`, filtered by `SystemParameters::atDumpTimes()`
+so a dump at 0% or 100% that the initial or final dump already writes is dropped).
 A `type` or `precision` clause outside any phase is held in
 `OutputPlan::global_format` / `global_precision` and applies to every phase that
 does not override it.
 
-The solver thread keeps one clock per channel (`last_t`, `last_iter`,
-`last_active`). Each outer pass:
+### Event timeline
 
-1. computes the earliest due boundary across all enabled channels and hands it to
-   the solver with `setNextBoundaryTime()` / `setNextBoundaryIteration()`, so a
-   batched plan lands on the tightest one instead of overshooting it;
-2. iterates until a channel is due, a pause is requested, `t >= t_max`, or
-   `iterate()` reports the end;
-3. lands exactly on a `ps` boundary only when that cadence carries `exact` —
-   otherwise the step runs its full length and the channel is serviced at the
-   first step at or past the boundary;
-4. services due channels under `display_mutex`, in a fixed order so later
+`EventTimeline` (`include/system/event_timeline.hpp`) is the only place where
+simulation-time events are resolved. It holds entries `{t, exact, consumers}` for the
+`at` lists (percentages resolved against `t_max`), the file-output `at` dumps and the
+`dt_schedule` changes, plus a lazy tick grid for every channel whose cadence is in `ps`
+(anchored at the start of the run, or at the time of the last edit of that cadence;
+nothing is materialised). `consumers` is a bit mask: one bit per channel, one for the
+`at` dumps, one for a dt change. Walltime and iteration cadences and adaptive dt stay
+dynamic and are not part of it. The session builds the timeline when the solver thread
+starts and calls `sync()` once per outer pass, which rebuilds it when the schedule, the
+`at` lists, the dt schedule or `t_max` changed (live edits from the GUI included).
+
+An event is approximate unless it carries `exact`:
+
+- an **approximate** event fires at the first step at or past its time (within a
+  float tolerance) and changes no timestep. For a fixed dt its step index is known, so
+  `nextApproximateTime()` gives the solver a boundary rounded up to a whole step: a batch ends
+  on that step, at most one dt late, and no step is shortened;
+- an **exact** event is reported by `nextExactTime()`: the session passes it to the solver
+  as the next boundary, and shortens the step that would cross it to land on it
+  (one single step, `force_fixed_time_step`). A dt-schedule change is always exact, so the
+  new dt starts at its trigger time;
+- exact events closer than a hundredth of dt merge into one (the session warns), equal times
+  merge silently.
+
+The solver thread keeps one clock per channel (`last_iter`, `last_active`) for the
+iteration and wall-clock cadences and a mask of timeline consumers that fired but are not
+served yet. Each outer pass:
+
+1. calls `sync()` and hands the next iteration boundary to the solver with
+   `setNextBoundaryIteration()`;
+2. iterates until a channel or the `at` dump is due, a pause is requested, `t >= t_max`,
+   or `iterate()` reports the end. Before every step it asks the timeline for the next
+   exact time, re-reading it so a boundary that was just served is never reused, hands
+   it to the solver with `setNextBoundaryTime()` and shortens the step that would cross it;
+   after every step `advance(t)` moves the cursors and sets the bits of the events that fired;
+3. services the `at` dumps (`Solver::outputMatrices` with the `at` rule's selection and
+   format) and then the due channels under `display_mutex`, in a fixed order so later
    channels read fresh data: `Gui` (`syncDisplayMatrices`) → `Stats`
    (`cacheValues`, `sampleStats`, snapshot collection) → `Points` → `Cuts` →
    `History` (`cacheMatrices`) → `Series` (`outputIntervalMatrices`) → `Stability`
    (`Solver::checkStability()`, which reuses the host mirrors the earlier channels
-   downloaded); `Stability` sets no boundary, so a batched plan is never cut for it and a
-   tick is served at the first batch end past its time;
-5. submits the analysis batch to the worker **outside** the lock.
+   downloaded; the end-of-run check is skipped when a tick already ran at the final time);
+4. submits the analysis batch to the worker **outside** the lock.
 
 A wall-clock (`walltime`) cadence cannot be predicted, so it sets no boundary and
-is checked once per batch: it can overshoot by at most one batch. A collection
+is checked once per batch: it can overshoot by at most one batch. Events that only the
+`stability` channel waits for set no boundary at all. An event at `t_max` fires only once the
+run has ended, so an `at 100%` dump is taken on the final step, together with the `final` dump. A collection
 event from `--timeline` is applied between steps; a change that may have flipped a
 guard either reconciles inline (headless) or sets
 `structural_reconcile_requested` for the GUI thread to handle under a pause.
@@ -156,7 +190,7 @@ matricesOutputPrefix("series")  -> "matrices/<batch>/series/"
 ```
 
 `matricesBatch()` resolves `batch_000`, `batch_001`, … once per run by scanning
-the directory, and `--output matrices batch <name>` pins it through
+the directory, and `--process output matrices batch <name>` pins it through
 `setMatricesBatch()`, which rejects anything that is not a single path component.
 The point of the folder is that a rerun with a different grid or cadence appends a
 new batch instead of mixing incompatible files.
@@ -208,7 +242,7 @@ spectrum. Both are stated once, with the rest of the format rules, in
 
 `RunManifest::writeRunManifest()` writes `<outputPath>/manifest.json` twice — the
 identity half at solver init and the output half at `finish()` — and returns false
-rather than failing the run. `--output never` short-circuits it, as it does
+rather than failing the run. `--process output never` short-circuits it, as it does
 `times.txt` and the analysis export.
 
 # Why
@@ -227,7 +261,7 @@ A complete headless run and what it produces:
 
 ```bash
 PHOENIX --system gpscalar --N 256 256 --L 40 40 --time 100 \
-  --output final psi --output interval every 5ps psi --path out
+  --process output final psi --process output interval every 5ps psi --path out
 ```
 
 ```

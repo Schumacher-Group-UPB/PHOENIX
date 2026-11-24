@@ -147,8 +147,36 @@ inline void setChannelCadenceText( OutputSchedule& sch, OutputChannel ch, const 
     for ( auto& w : words ) argv.push_back( w.data() );
     bool    found = false;
     Cadence parsed{};
-    PHOENIX::cli::parseCadenceClause( argv.data(), 0, (int)argv.size(), "--output", found, parsed );
+    PHOENIX::cli::parseCadenceClause( argv.data(), 0, (int)argv.size(), "--process", found, parsed );
     if ( found ) sch.set( ch, parsed );
+}
+
+/**
+ * @brief Text form of a channel's `at` list, as `--process <channel> at ...` takes it.
+ * @param[in] sch [const OutputSchedule&] Schedule that holds the channel.
+ * @param[in] ch [OutputChannel] Channel to describe.
+ * @return [std::string] `5ps 50%` style text, empty when the channel has no `at` list; setChannelAtText() reads it back.
+ */
+inline std::string channelAtText( const OutputSchedule& sch, OutputChannel ch ) {
+    return formatAtTimes( sch.at[static_cast<std::size_t>( static_cast<int>( ch ) )] );
+}
+
+/**
+ * @brief Applies an `at` list text typed in the GUI or produced by channelAtText().
+ * An empty text clears the list, and a channel whose cadence was only disabled to make room for it inherits the global cadence again. Text that does not parse leaves the channel unchanged.
+ * @param[in,out] sch [OutputSchedule&] Schedule that holds the channel.
+ * @param[in] ch [OutputChannel] Channel to set.
+ * @param[in] text [const std::string&] `at` list text; the word `at` may separate groups.
+ */
+inline void setChannelAtText( OutputSchedule& sch, OutputChannel ch, const std::string& text ) {
+    std::vector<AtTime> times;
+    if ( !PHOENIX::cli::parseAtText( text, times ) ) return;
+    if ( times.empty() ) {
+        sch.at[static_cast<std::size_t>( static_cast<int>( ch ) )].clear();
+        if ( sch.isOverridden( ch ) && !sch.effective( ch ).enabled ) sch.clear( ch );
+        return;
+    }
+    sch.setAt( ch, times );
 }
 
 /**
@@ -172,6 +200,30 @@ inline ParameterDescriptor channelCadenceRow( const char* key, const char* name,
     };
     d.cli_arg        = false;
     d.arg_signature  = "inherit|never|<X><unit> [exactly]";
+    return d;
+}
+
+/**
+ * @brief Builds the registry row of one channel's `at` list.
+ * @param[in] key [const char*] CLI key of the row, e.g. `--outputAtGui`.
+ * @param[in] name [const char*] Display name.
+ * @param[in] ch [OutputChannel] Channel the row edits.
+ * @return [ParameterDescriptor] A string row (`<t>... [exactly]`, empty for none) for the Control window's `at` field.
+ */
+inline ParameterDescriptor channelAtRow( const char* key, const char* name, OutputChannel ch ) {
+    ParameterDescriptor d;
+    d.cli_key           = key;
+    d.display_name      = name;
+    d.tooltip           = "Explicit times of one output channel: <t>... [exactly], each in fs/ps/ns or % of the run (empty = none)";
+    d.category          = ParamCategory::Output;
+    d.type              = ParamType::String;
+    d.runtime_updatable = true;
+    d.get = [ch]( SystemParameters& s ) { return ParamValue{ channelAtText( s.output_schedule, ch ) }; };
+    d.set = [ch]( SystemParameters& s, const ParamValue& v ) {
+        setChannelAtText( s.output_schedule, ch, std::get<std::string>( v ) );
+    };
+    d.cli_arg        = false;
+    d.arg_signature  = "<t>... [exactly]";
     return d;
 }
 
@@ -280,8 +332,8 @@ const std::vector<ParameterDescriptor>& generalParameters() {
           .get = []( S& s ) { return ParamValue{ s.filehandler.fileout_precision }; },
           .cli_arg = false,
           .arg_signature = "<int>",
-          .details = "Number of significant digits used when writing text (.txt) output files; -1 is full precision. The GUI edits this field; the command-line spelling is `--output precision <n>`.",
-          .examples = "--output precision 6\n--output precision -1",
+          .details = "Number of significant digits used when writing text (.txt) output files; -1 is full precision. The GUI edits this field; the command-line spelling is `--process output precision <n>`.",
+          .examples = "--process output precision 6\n--process output precision -1",
           .default_text = "-1" },
 
         { .cli_key = "--outputFileType",
@@ -292,8 +344,8 @@ const std::vector<ParameterDescriptor>& generalParameters() {
           .get = []( S& s ) { return ParamValue{ s.filehandler.outputFiletype }; },
           .cli_arg = false,
           .arg_signature = "<string>",
-          .details = "The GUI edits this field; the command-line spelling is `--output type <fmt>`. 'phoenix'/'ash', 'numpy'/'npy' and 'text'/'txt' are accepted; MATLAB is not supported.",
-          .examples = "--output type txt\n--output type npy",
+          .details = "The GUI edits this field; the command-line spelling is `--process output type <fmt>`. 'phoenix'/'ash', 'numpy'/'npy' and 'text'/'txt' are accepted; MATLAB is not supported.",
+          .examples = "--process output type txt\n--process output type npy",
           .default_text = "txt" },
 
         { .cli_key = "-norender",
@@ -325,7 +377,7 @@ const std::vector<ParameterDescriptor>& generalParameters() {
           .arg_signature = "<END> [end|stop <END>] [step <DT>] [at <T> step <DT>]...",
           .unit = "ps",
           .unit_dim = (int)Units::Dim::Time,
-          .details = "Sets the simulation end time and, optionally, the timestep schedule in one block. END is positional (the first bare value) or `end <END>`/`stop <END>`; END is the absolute stop time. `step <DT>` pins the fixed timestep. `at <T> step <DT>` is repeatable: at simulation time T the step becomes DT. Units are accepted on every time value (fs/ps/ns/us/ms/s). END may be omitted when at least one other clause is present, so `--time step 0.01` sets only the timestep. Multiple --time blocks: the last END/step wins; `at` entries accumulate. There is no start-time clause: PHOENIX always begins at t = 0. `--solver <scheme> adaptive` overrides the step per step; `step` then only seeds the first step.",
+          .details = "Sets the simulation end time and, optionally, the timestep schedule in one block. END is positional (the first bare value) or `end <END>`/`stop <END>`; END is the absolute stop time, approximate in the same way an output time is: the run stops at the first step at or past END, so the last step can end up to one dt beyond it (a `--time 30 step 0.02` run can report 30.02). `step <DT>` pins the fixed timestep. `at <T> step <DT>` is repeatable: at simulation time T the step becomes DT. Units are accepted on every time value (fs/ps/ns/us/ms/s). END may be omitted when at least one other clause is present, so `--time step 0.01` sets only the timestep. Multiple --time blocks: the last END/step wins; `at` entries accumulate. There is no start-time clause: PHOENIX always begins at t = 0. `--solver <scheme> adaptive` overrides the step per step; `step` then only seeds the first step.",
           .examples = "--time 1000\n--time 1ns\n--time 1000 step 0.01\n--time at 5ps step 0.005ps at 12ps step 0.02ps\n--time end 2ns step 1fs",
           .default_fn = []( S& s ) {
               std::string v = formatRealShort( s.t_max );
@@ -458,6 +510,11 @@ const std::vector<ParameterDescriptor>& generalParameters() {
         channelCadenceRow( "--outputCadenceCuts", "Cuts cadence", OutputChannel::Cuts ),
         channelCadenceRow( "--outputCadenceStats", "Stats cadence", OutputChannel::Stats ),
         channelCadenceRow( "--outputCadenceHistory", "History cadence", OutputChannel::History ),
+        channelAtRow( "--outputAtGui", "GUI at times", OutputChannel::Gui ),
+        channelAtRow( "--outputAtPoints", "Points at times", OutputChannel::Points ),
+        channelAtRow( "--outputAtCuts", "Cuts at times", OutputChannel::Cuts ),
+        channelAtRow( "--outputAtStats", "Stats at times", OutputChannel::Stats ),
+        channelAtRow( "--outputAtHistory", "History at times", OutputChannel::History ),
 
         { .cli_key = "--rkvdt",
           .display_name = "Adaptive \xCE\x94t range",
@@ -506,7 +563,7 @@ const std::vector<ParameterDescriptor>& generalParameters() {
 
         { .cli_key = "--outputExact",
           .display_name = "Output exactly",
-          .tooltip = "Shorten one step to land exactly on each `ps` output time (the `exactly` keyword of `--output every <X> ps exactly`).",
+          .tooltip = "Shorten one step to land exactly on each `ps` output time (the `exactly` keyword of `--process output every <X> ps exactly`).",
           .category = ParamCategory::Time,
           .type = ParamType::Bool,
           .runtime_updatable = true,
@@ -514,7 +571,7 @@ const std::vector<ParameterDescriptor>& generalParameters() {
           .set = []( S& s, const ParamValue& v ) { s.output_schedule.global.exact = std::get<bool>( v ); },
           .cli_arg = false,
           .arg_signature = "no arguments",
-          .details = "When on, the integrator shortens the step that would cross a `ps` output boundary so the run lands exactly on every output time (equivalent to adding the `exactly` keyword: `--output every 1 ps exactly`). When off (default), output fires at the first step at or after the boundary, so ps output is only approximately on the requested interval. No effect on `it` or `s` cadences." },
+          .details = "When on, the integrator shortens the step that would cross a `ps` output boundary so the run lands exactly on every output time (equivalent to adding the `exactly` keyword: `--process output every 1 ps exactly`). When off (default), output fires at the first step at or after the boundary, so ps output is only approximately on the requested interval. No effect on `it` or `s` cadences." },
 
         { .cli_key = "--solver",
           .display_name = "Solver",
@@ -741,9 +798,37 @@ const std::vector<ParameterDescriptor>& generalParameters() {
           .examples = "-bake\n-bake --jit stall (never step on stale baked constants)",
           .default_text = "off" },
 
+        { .cli_key = "--process",
+          .display_name = "Process: file output and processing channels",
+          .tooltip = "What the run produces besides the integration, one decision per clause: `output` writes files (what, when, in which format; same grammar as --output) and the processing channels gui, points, cuts, stats, history, series and stability each run on a cadence (`every`) and/or at explicit times (`at`). Repeatable.",
+          .category = ParamCategory::Output,
+          .type = ParamType::String,
+          .multi_value = true,
+          .arg_signature = "output <file clause> | <channel> every <X[unit]> [exactly] | <channel> at <t>... [exactly] | <channel> never; channel = gui|points|cuts|stats|history|series|stability",
+          .details =
+              "Processing is everything the run does besides the integration: writing files and the channels that sample the state. `--process output <clause>` is the file-output grammar (`--output <clause>` is an exact alias, see --help output). `--process <channel> ...` sets when one channel runs; several channels can share a clause: `--process gui every 5ps points every 1ps`. Giving a channel keyword to `--output` is an error that names the `--process` spelling.\n"
+              "CHANNELS - gui refreshes the display, points/cuts/stats feed the analysis trackers (--trackPoint, --trackCut, --matrixStats, ...), history is the clock of `output matrices`, series the clock of `output interval`, stability the clock of the divergence guard.\n"
+              "WHEN - `every <X>[unit] [exactly]` is a cadence: magnitude and unit are one token (`5ps`, `10it`, `0.5walltime`); time units mean SIMULATION time. `at <t> <t> ... [exactly]` lists explicit times, each in fs, ps or ns (a bare number is ps) or as a percentage of the run (`50%`, resolved against the end time; more than 100% is an error); wall-clock and iteration units are not allowed in a list. `never` switches the channel off.\n"
+              "COMBINING - an explicit clause on a channel replaces that channel's default (the global cadence, or for stability its default list), so `--process stats at 10ps` runs stats only at 10ps. `every` and `at` on one channel combine. The global cadence (`--process output ... every <X>`, default 0.5walltime) is the default of every channel except stability.\n"
+              "APPROXIMATE vs EXACT - without `exactly` an event fires at the first step at or past its time (for example at 50.014 ps for 50 ps): the timestep is not changed, and a batch of folded steps simply ends on that step, so it costs next to nothing. With `exactly` the run takes one shorter step to land on the time (one extra single step per event). To get exact times without that extra step, relaunch with a dt that divides them (`--time END step DT`). Exact events closer than a hundredth of dt are merged into one, with a warning. Wall-clock and iteration cadences and adaptive timesteps are decided while the run goes; only exact events shorten a step.\n"
+              "STABILITY - at each tick the host state is scanned for NaN/inf (a diverged run stops with exit status 3) and the system's stability_omega is re-evaluated to tighten a default dt (an explicit step is only warned about). Default: `at 5% 10% 50% 100%`, approximate (not the global cadence). `--process stability never` switches the in-run checks off; the initial evaluation and a check at the end of the run remain. A run that ends before its first tick is checked only at the end.",
+          .examples = "--process gui every 5ps\n--process gui every 5ps points every 1ps cuts every 2ps stats every 1it history every 10ps series every 2ps\n--process stability at 5% 10% 50% 100%\n--process stability every 5ps exactly\n--process stability never\n--process stats at 10ps 20ps exactly\n--process points every 1ps at 50%\n--process cuts never\n--process output all every 1ps exactly\n--process output psi at 5ps 12.3ps 50%\n--process output never",
+          .sub_rows =
+              "output <clause>\tFile output, same grammar as --output (what is written, when, in which format)\n"
+              "<channel> every <X> [exactly]\tCadence in it, ps or walltime; `exactly` lands each ps tick with one shorter step\n"
+              "<channel> at <t>... [exactly]\tExplicit times in fs, ps, ns or % of the run\n"
+              "<channel> never\tSwitch the channel off\n"
+              "gui\tDisplay refresh\n"
+              "points\tPoint trackers\n"
+              "cuts\tCut trackers\n"
+              "stats\tMatrix statistics, observables, topology and mode trackers\n"
+              "history\tClock of `output matrices`\n"
+              "series\tClock of `output interval`\n"
+              "stability\tNaN/inf scan and stability_omega re-evaluation (default at 5% 10% 50% 100%)" },
+
         { .cli_key = "--output",
           .display_name = "Output: what, where, how often",
-          .tooltip = "What gets written and how often, one decision per clause: matrix phases (initial, final, interval, matrices), measurement-channel cadences (gui, points, cuts, stats, history, series), a matrix selection, or `never` to switch an output off. Repeatable; every clause is WHAT-first.",
+          .tooltip = "File output, an exact alias of `--process output`: what is written to disk, when and in which format. Matrix phases (initial, final, interval, matrices, at), a matrix selection, a file format, or `never` to switch an output off. Repeatable; every clause is WHAT-first.",
           .category = ParamCategory::Output,
           .type = ParamType::String,
           .runtime_updatable = true,
@@ -751,10 +836,9 @@ const std::vector<ParameterDescriptor>& generalParameters() {
           .set = []( S& s, const ParamValue& v ) { s.output_keys = splitComma( std::get<std::string>( v ) ); },
           .multi_value = true,
           .aliases = "output fileoutput FO",
-          .arg_signature = "<WHAT> <params...>; WHAT = initial|final|interval|matrices|at <t>|gui|points|cuts|stats|history|series|stability|<selection>|never; params = every <X[unit]> [exactly], type <npy|ash|txt>, precision <int>, zone <sx> <ex> <sy> <ey>, downsample <nx> [ny], time <t>, end <t>, batch <name>",
+          .arg_signature = "<WHAT> <params...>; WHAT = initial|final|interval|matrices|[<selection>] at <t>...|<selection>|never; params = every <X[unit]> [exactly], type <npy|ash|txt>, precision <int>, zone <sx> <ex> <sy> <ey>, downsample <nx> [ny], time <t>, end <t>, batch <name>",
           .details =
-              "Selects what is written and how often. One clause per --output; clauses accumulate, and "
-              "every clause is WHAT-first.\n"
+              "Selects what is written and how often. `--output <rest>` is `--process output <rest>`. One clause per flag; clauses accumulate, and every clause is WHAT-first. Measurement and processing channels (gui, points, cuts, stats, history, series, stability) are set with `--process <channel> ...`; naming one here is an error that shows the `--process` form.\n"
               "INTENTS - the leading WHAT decides what the clause means:\n"
               "initial [keys] [type T] [precision N] - one dump at t=0 (initial_<name>.*)\n"
               "final [keys] [type T] [precision N] - one dump at the end (<name>.*)\n"
@@ -762,25 +846,19 @@ const std::vector<ParameterDescriptor>& generalParameters() {
               "matrices [every <X>] [zone sx ex sy ey] [downsample nx [ny]] [time t] [end t] "
               "[batch name] [keys] - history frames (matrices/<batch>/). "
               "`interval n` is still accepted as an alias for `downsample n n`\n"
-              "at <t> - one full-matrix dump (<name>_at_<t>.*, the selection of `--output <selection>`) when the run reaches time t; the step lands exactly on t. "
-              "Repeat the clause for several times. It is what the GUI's \"Save matrices now\" and a snapshot do, so a GUI snapshot is reproducible headless\n"
-              "gui|points|cuts|stats|history|series|stability [every <X>] - measurement cadences. `history` is "
-              "the clock of `matrices`, `series` the clock of `interval`, `stability` the clock of the divergence guard\n"
-              "STABILITY - at each `stability` tick the host state is scanned for NaN/inf (a diverged run stops with exit "
-              "status 3) and the system's stability_omega is re-evaluated to tighten a default dt (an explicit step is "
-              "only warned about). Default cadence: every t_end/10 ps of simulation time (ten ticks per run, not the global cadence). `--output stability never` switches "
-              "the in-run checks off; the initial evaluation and a check at the end of the run remain. A run that ends "
-              "before its first tick is checked only at the end\n"
+              "[keys] at <t>... [exactly] [type T] [precision N] - full-matrix dumps (<name>_at_<t>.*) of the matrices in keys (default: the selection of `--output <selection>`). Times take fs, ps or ns, or % of the run (`at 5ps 12.3ps 50%`). Without `exactly` a dump is written at the first step at or past its time and the timestep is not changed; `exactly` takes one shorter step to land on the time (to get exact times without that step, relaunch with a dt that divides them). A dump at 0% or 100% merges with the initial or final dump when it selects the same matrices\n"
               "<selection> [every <X>] - which matrices the phases write, plus the global "
-              "measurement cadence\n"
+              "cadence (the default of every `--process` channel)\n"
               "type T | precision N | global ... - run-wide file format and text precision\n"
               "DEFAULTS - the selection is `mat scalar`; the initial and final dumps are ON (they "
               "follow the selection); interval and matrices are OFF unless named; the global cadence "
               "is 0.5walltime (WALL clock, so a short run samples rarely - use `every <X>ps` for "
               "simulation time). A phase without `every` uses t_max/50 ps, `exactly`.\n"
+              "CADENCE - magnitude+unit is one token (`5ps`, `10it`, `0.5walltime`); time units mean "
+              "SIMULATION time; without `exactly` a tick fires at the first step at or past it, `exactly` lands the integrator on each ps boundary with one shorter step.\n"
               "TURNING OUTPUT OFF - the one word `never` switches off whatever it follows, and it "
               "must be the last token of its clause:\n"
-              "--output never - write NO files at all (no matrices, no scalar series, no times.txt, "
+              "--process output never - write NO files at all (no matrices, no scalar series, no times.txt, "
               "no manifest.json); analysis trackers are not sampled either. It cannot be undone by a "
               "later clause, so give it alone. --benchmark and --jit debug reports are separate "
               "flags and are not affected.\n"
@@ -790,18 +868,16 @@ const std::vector<ParameterDescriptor>& generalParameters() {
               "--output final never - no end-of-run dump\n"
               "--output matrices never - no history frames\n"
               "--output interval never - no full-matrix movie\n"
-              "--output <channel> never - silence gui/points/cuts/stats/history/series\n"
+              "--output at never - no `at` dumps\n"
               "`not <pat>` is the OTHER word: it excludes one matrix from a selection (`--output all "
               "not fft*`). A list that starts with `not` subtracts from the inherited/default "
               "selection instead of replacing it.\n"
               "SELECTION - declared matrix names, on-disk names, or globs (`*`/`?`); keywords all, "
               "mat, scalar, max. An explicit list replaces the default. RESERVED first tokens: "
-              "global, type, precision, never. RESERVED inside a clause: every, exactly, zone, "
+              "global, type, precision, never. RESERVED inside a clause: every, at, exactly, zone, "
               "downsample, time, end, batch, not, never. A matrix with one of those names must be "
-              "selected via all/mat/a glob.\n"
-              "CADENCE - magnitude+unit is one token (`5ps`, `10it`, `0.5walltime`); time units mean "
-              "SIMULATION time; `exactly` lands the integrator on each ps boundary.",
-          .examples = "--output stability every 5ps\n--output stability never\n--output at 50ps\n--output at 20ps --output at 80ps\n--output never\n--output mat never\n--output scalar never\n--output initial never\n--output initial psi type txt precision 4\n--output final psi,n type npy precision 10\n--output all every 1ps exactly\n--output all not n*\n--output interval every 5ps exactly psi\n--output matrices every 10ps exactly zone 0 16 0 16 downsample 2 4 time 5ps end 90ps batch scan_1 psi,n\n--output gui every 5ps exactly points every 1ps exactly cuts every 2ps exactly stats every 1it history every 10ps exactly series every 2ps exactly\n--output type npy\n--output precision 6\n--output psi,n",
+              "selected via all/mat/a glob.",
+          .examples = "--output at 50ps\n--output psi at 5ps 12.3ps 50%\n--output psi at 25% 75% exactly type npy\n--output at 20ps --output at 80ps\n--output never\n--output mat never\n--output scalar never\n--output initial never\n--output initial psi type txt precision 4\n--output final psi,n type npy precision 10\n--output all every 1ps exactly\n--output all not n*\n--output interval every 5ps exactly psi\n--output matrices every 10ps exactly zone 0 16 0 16 downsample 2 4 time 5ps end 90ps batch scan_1 psi,n\n--output type npy\n--output precision 6\n--output psi,n",
           .sub_rows =
               "never\tWrite no output files at all (no times.txt / manifest.json either)\n"
               "mat never\tMatrix files off, scalar series only (== --output scalar)\n"
@@ -810,10 +886,10 @@ const std::vector<ParameterDescriptor>& generalParameters() {
               "final never\tNo end-of-run dump\n"
               "matrices never\tNo history frames\n"
               "interval never\tNo full-matrix movie\n"
-              "<channel> never\tSilence gui, points, cuts, stats, history, series or stability\n"
+              "at never\tNo `at` dumps\n"
               "matrices every <X>\tHistory frames, matrices/<batch>/\n"
               "interval every <X>\tMatrix movie, matrices/<batch>/series/\n"
-              "<channel> every <X>\tMeasurement cadence (default: the global cadence)\n"
+              "[<selection>] at <t>... [exactly]\tFull-matrix dumps at the given times (fs, ps, ns or % of the run)\n"
               "<selection>\tNames, on-disk names, globs, all, mat, scalar; `not <pat>` excludes a matrix\n"
               "type / precision\tGlobal file format (npy/ash/txt) and text precision",
           .default_fn = []( S& s ) { return joinComma( s.output_keys ) + " every " + formatCadence( s.output_schedule.global ); } },
@@ -844,7 +920,7 @@ const std::vector<ParameterDescriptor>& generalParameters() {
 
         { .cli_key = "--historyMatrix",
           .display_name = "Output history matrix",
-          .tooltip = "Write history frames each output step to matrices/<batch>/ (command line: --output matrices)",
+          .tooltip = "Write history frames each output step to matrices/<batch>/ (command line: --process output matrices)",
           .category = ParamCategory::Output,
           .type = ParamType::Bool,
           .runtime_updatable = true,
@@ -854,8 +930,8 @@ const std::vector<ParameterDescriptor>& generalParameters() {
           .cli_arg = false,
           .use_toggle = true,
           .arg_signature = "[zone <sx> <ex> <sy> <ey>] [interval <incr>] [downsample <nx> [ny]] [time <start>] [end <endT>] [batch <name>] [<matrix...>]",
-          .details = "GUI/timeline switch for the history frames of the matrices named in --output, written to matrices/<batch>/. The command-line spelling is `--output matrices every <X> [zone ...] [interval n|downsample nx [ny]] [time ...] [end ...] [batch ...] [keys]`.",
-          .examples = "--output matrices every 10ps zone 0 100 0 100 interval 1 psi\n--output matrices every 10ps downsample 2 4 batch scan_1 psi" },
+          .details = "GUI/timeline switch for the history frames of the matrices named in --output, written to matrices/<batch>/. The command-line spelling is `--process output matrices every <X> [zone ...] [interval n|downsample nx [ny]] [time ...] [end ...] [batch ...] [keys]`.",
+          .examples = "--process output matrices every 10ps zone 0 100 0 100 interval 1 psi\n--process output matrices every 10ps downsample 2 4 batch scan_1 psi" },
 
         { .cli_key = "--historyStartTime",
           .display_name = "History start time [ps]",

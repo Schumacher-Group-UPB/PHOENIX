@@ -27,9 +27,14 @@
 
                 # Output
                 [ValueParameter]@{ 
+                    Keys = @("--process"); 
+                    Name = "process"; 
+                    Description = "'output <WHAT> every <X> [exactly]' for files ('type npy|ash|txt', 'precision <n>'), '<channel> every <X> [exactly]' or '<channel> at <t>... [exactly]' for gui|points|cuts|stats|history|series|stability.";
+                },
+                [ValueParameter]@{ 
                     Keys = @("--output"); 
                     Name = "output"; 
-                    Description = "WHAT-first output: '<WHAT> every <X> [exactly]', '<channel> every <X>', 'type npy|ash|txt', 'precision <n>'.";
+                    Description = "Alias of '--process output': '<WHAT> every <X> [exactly]', 'type npy|ash|txt', 'precision <n>'.";
                 },
                 # Grid and Time Settings
                 [ValueParameter]@{ 

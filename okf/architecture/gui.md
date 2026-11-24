@@ -229,14 +229,17 @@ Setup builds the runstring the next launch runs; it adds no grammar of its own.
   offers the descriptor's `choices`.
 * **Output card.** The phase table (`initial`, `interval`, `final`, history `matrices` with `batch`, and
   `never`) edits `SystemParameters::output_plan` and the series cadence directly; toRunstring() writes
-  them as `--output` clauses.
+  them as `--process output` clauses; "At times" edits `OutputPlan::at_times`
+  (`--process output at <t>...`, parsed by `cli::parseAtText()`).
 * **Initial state card.** `--initRandom` (amplitude, seed through the `--seed` descriptor,
   `cli::kInitNoiseTypes`, perlin correlation length).
 * **Load Config...** replaces the runstring with a config file and re-seeds the structural rows from
   it; the text is then what Launch runs.
 
-The Control window's cadence rows are registry rows too (`--outputCadence*`, `--fftCadence*`,
-`--fftOnce`, `--fftEnabled`) and are committed through `ParametersWindow::commitParameter()`, so
+The Control window's cadence rows are registry rows too (`--outputCadence*`, `--outputAt*`,
+`--fftCadence*`, `--fftOnce`, `--fftEnabled`); a ps cadence carries an "exactly" toggle
+and each channel row has an `at` text field (`5ps 12.3ps 50% [exactly]`) that edits the channel's
+`OutputSchedule::at` list. They are committed through `ParametersWindow::commitParameter()`, so
 they are timeline-recorded. The envelope editor carries `load <file>`, `time load <file>` and
 `cache_after`; Apply keeps loaded terms because `appendComponentToEnvelope()` writes them back and
 `loadEnvelopeFiles()` fills the host caches for the preview.
@@ -275,7 +278,7 @@ a host-side fallback). The Time Evolution FFT popout mirrors the engine as follo
 * The Run Summary window shows the `RunSummary` that `captureRunSummary()` also writes as
   the `summary` object of `manifest.json`; the window adds only its matrix rows and result
   panels. "Save matrices now" is `Solver::outputMatrices( ..., "_manual" )`; headless the
-  same dump is `--output at <t>`. The Snapshot Compare metrics are `compareFields()` and
+  same dump is `--process output at <t>`. The Snapshot Compare metrics are `compareFields()` and
   `buildDeltaField()`, the functions `--compare` runs on files.
 
 The time-series mirror of a point (`TrackedPoint::times`, `values_*`) is a display

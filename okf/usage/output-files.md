@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: Output files
-description: The grid convention, the --output phases, the matrices/<batch>/ layout, and every file a run writes.
+description: The grid convention, the --process output phases, the matrices/<batch>/ layout, and every file a run writes.
 resource: source/solver/solver_output_matrices.cpp
 tags: [output, files, formats, manifest]
 status: stable
@@ -45,36 +45,39 @@ it means every grid matrix, so the initial files also include the envelope input
 
 | Clause | Writes |
 | --- | --- |
-| `--output initial [keys] [type T] [precision N]` | One dump at `t = 0`: state components as `initial_<name>.<ext>`, allocated envelope inputs under their own name. On by default. |
-| `--output final [keys] [type T] [precision N]` | One dump at the end, named `<name>.<ext>`. On by default. |
-| `--output interval [every <X>] [keys]` | A full-matrix movie into `matrices/<batch>/series/<name>_<t>.<ext>`. Off unless named. |
-| `--output matrices [every <X>] [zone ...] [downsample nx [ny]] [time <t>] [end <t>] [batch <name>] [keys]` | History frames into `matrices/<batch>/<name>_<t>.<ext>`. Off unless named. |
-| `--output <selection>` | Which matrices the phases write, plus the global measurement cadence. |
-| `--output type <npy\|ash\|txt>`, `--output precision <n>` | Run-wide format and text precision. |
-| `--output gui\|points\|cuts\|stats\|history\|series\|stability [every <X>]` | Measurement cadences only. `history` clocks `matrices`, `series` clocks `interval`, `stability` clocks the divergence guard (no file; default every `t_end/10` ps, unlike the others it does not inherit the global cadence). |
+| `--process output initial [keys] [type T] [precision N]` | One dump at `t = 0`: state components as `initial_<name>.<ext>`, allocated envelope inputs under their own name. On by default. |
+| `--process output final [keys] [type T] [precision N]` | One dump at the end, named `<name>.<ext>`. On by default. |
+| `--process output interval [every <X>] [keys]` | A full-matrix movie into `matrices/<batch>/series/<name>_<t>.<ext>`. Off unless named. |
+| `--process output matrices [every <X>] [zone ...] [downsample nx [ny]] [time <t>] [end <t>] [batch <name>] [keys]` | History frames into `matrices/<batch>/<name>_<t>.<ext>`. Off unless named. |
+| `--process output <selection>` | Which matrices the phases write, plus the global measurement cadence. |
+| `--process output type <npy\|ash\|txt>`, `--process output precision <n>` | Run-wide format and text precision. |
+| `--process output [<selection>] at <t>... [exactly] [type T] [precision N]` | Full-matrix dumps `<name>_at_<t>.<ext>` at explicit times (see below). |
+| `--process gui\|points\|cuts\|stats\|history\|series\|stability every <X> \| at <t>... \| never` | Processing channels, not file output (see [the CLI](/usage/cli.md#output)). `history` clocks `matrices`, `series` clocks `interval`, `stability` clocks the divergence guard (no file; default `at 5% 10% 50% 100%`, unlike the others it does not inherit the global cadence). |
 
 Rules that are easy to get wrong:
 
-- An explicit key list **replaces** the default, so `--output final psi` writes
-  only `psi`, and `--output mat` drops `scalar.txt`.
+- An explicit key list **replaces** the default, so `--process output final psi` writes
+  only `psi`, and `--process output mat` drops `scalar.txt`.
 - A list starting with `not` subtracts from the inherited selection:
-  `--output not fft*`, `--output final not pump`.
-- A cadence on a bare selection (`--output psi,fft every 5ps`) sets the global
+  `--process output not fft*`, `--process output final not pump`.
+- A cadence on a bare selection (`--process output psi,fft every 5ps`) sets the global
   measurement cadence and the initial/final selection; it does **not** write a
-  movie. Use `--output interval every 5ps psi,fft` for that.
+  movie. Use `--process output interval every 5ps psi,fft` for that.
 - A `type`/`precision` after a WHAT overrides the global setting for that clause:
-  `--output final psi,fft type npy precision 10`.
-- `--output every 5ps all` is a syntax error; the WHAT must come first.
+  `--process output final psi,fft type npy precision 10`.
+- `--process output every 5ps all` is a syntax error; the WHAT must come first.
 - `never` switches off whatever precedes it and must be the last token of its
-  clause. `--output never` writes no files at all — no matrices, no scalar series,
+  clause. `--process output never` writes no files at all — no matrices, no scalar series,
   no `times.txt`, no `manifest.json` — and cannot be undone by a later clause.
   `mat never` leaves only the scalar series, `scalar never` leaves only the
-  matrices, `<phase> never` removes that phase, `<channel> never` silences
-  that channel.
-- A cadence without `exactly` is a magnitude plus unit in one token (`5ps`,
-  `10it`, `0.5walltime`). Time units mean simulation time; `walltime` means
-  seconds of wall clock. A phase without `every` uses `t_max/50 ps` with
-  `exactly`.
+  matrices, `<phase> never` removes that phase. A processing channel is silenced
+  with `--process <channel> never`; a channel keyword inside `--process output`
+  (`--output stats never`) is an error that names the `--process` form.
+- A cadence is a magnitude plus unit in one token (`5ps`, `10it`,
+  `0.5walltime`). Time units mean simulation time; `walltime` means
+  seconds of wall clock. Without `exactly` a tick is written at the first step
+  at or past its time; `exactly` takes one shorter step to land on it. A phase
+  without `every` uses `t_max/50 ps` with `exactly`.
 
 ## `matrices/<batch>/`
 
@@ -84,10 +87,10 @@ History and series frames are grouped per solver invocation:
 <path>/
   matrices/
     batch_000/
-      psi_1.500000.npy        history frame (--output matrices)
+      psi_1.500000.npy        history frame (--process output matrices)
       n_1.500000.npy
       series/
-        psi_0.500000.npy      movie frame (--output interval)
+        psi_0.500000.npy      movie frame (--process output interval)
         psi_1.000000.npy
     batch_001/
 ```
@@ -109,11 +112,11 @@ subsamples the two axes independently (`interval n` is an alias for
 | `npy` | `.npy` | NumPy v1.0 array, `f8` or `c16`, C order. |
 | `ash` | `.ash` | Byte-identical to `.npy` except for the magic `\x93PHOENIX`, so it is never mistaken for a `.npy`. |
 
-MATLAB `.mat` is deliberately not supported. `--output type` selects the matrix
+MATLAB `.mat` is deliberately not supported. `--process output type` selects the matrix
 format; `.txt` also carries the geometry in its header (`LX ... LY ... DX ... DY
-... TIME ...`). Without an explicit `--output type`, the default is `txt` for a
-one-shot run and `ash` when the run writes history frames (`--output matrices`) or sets a global `--output ... every` cadence
-(`FileHandler::resolveDefaultFiletype`). The `--output interval` phase on its own
+... TIME ...`). Without an explicit `--process output type`, the default is `txt` for a
+one-shot run and `ash` when the run writes history frames (`--process output matrices`) or sets a global `--process output ... every` cadence
+(`FileHandler::resolveDefaultFiletype`). The `--process output interval` phase on its own
 does not change the default.
 
 Per-frame suffixes use the simulation time with six decimals
@@ -185,7 +188,7 @@ window emits them as clauses; only the Overview matrix readouts are transient an
 never written.
 
 Trackers are sampled on the output cadence, so they need `--output` to write
-anything at all; `--output never` also disables them.
+anything at all; `--process output never` also disables them.
 
 ## `manifest.json`
 
@@ -209,11 +212,16 @@ was launched with. See [pyphoenix](/interfaces/pyphoenix.md).
 
 ## Matrices at a chosen time
 
-`--output at <t>` writes every selected matrix once when the run reaches `t`, named
-`<name>_at_<t>.<ext>` next to the final dump. The GUI's "Save matrices now" calls the
-same writer with the suffix `_manual`, and a GUI snapshot's state files are the
-same format, so either can be compared later with `--compare` or fed back through an
-envelope `load`.
+`--process output [<selection>] at <t>... [exactly]` writes the selected matrices once per
+time, named `<name>_at_<t>.<ext>` next to the final dump. Times are in `fs`/`ps`/`ns` or a
+share of the run (`50%`). The selection is the words before `at` (`--output psi at 5ps`
+writes only `psi`), else the global selection. Without `exactly` the dump is taken at the
+first step at or past the time, so `<t>` in the file name is the time actually reached
+(for example `12.320000` for a request of 12.3 ps); with `exactly` it is the requested time.
+A dump at `0%` or `100%` is dropped when the initial or final dump already writes the same
+selection. The GUI's "Save matrices now" calls the same writer with the suffix `_manual`, and
+a GUI snapshot's state files are the same format, so either can be compared later with
+`--compare` or fed back through an envelope `load`.
 
 ## Folder layout of a typical run
 
@@ -254,20 +262,20 @@ A periodic movie plus a final dump, as NumPy:
 
 ```bash
 ./bin/PHOENIX --system gpscalar --N 256 256 --L 20 20 --time 100 \
-  --output interval every 2ps psi,n --output final psi type npy --path out
+  --process output interval every 2ps psi,n --process output final psi type npy --path out
 ```
 
 A windowed history for a smaller on-disk footprint:
 
 ```bash
 ./bin/PHOENIX --system gptetm --N 512 512 --L 40 40 --time 500 \
-  --output matrices every 5ps zone 100 400 100 400 downsample 2 2 batch scan_a psi_plus \
+  --process output matrices every 5ps zone 100 400 100 400 downsample 2 2 batch scan_a psi_plus \
   --path out
 ```
 
 Text output at reduced precision, no scalar series:
 
 ```bash
-./bin/PHOENIX --system gpscalar --time 20 --output final all type txt precision 6 \
-  --output scalar never --path out
+./bin/PHOENIX --system gpscalar --time 20 --process output final all type txt precision 6 \
+  --process output scalar never --path out
 ```

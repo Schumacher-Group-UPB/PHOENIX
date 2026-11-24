@@ -29,16 +29,16 @@ namespace {
  */
 void emitGridAndTime( const SystemParameters& sys, std::ostringstream& ss ) {
     ss << "--N " << sys.p.N_c << " " << sys.p.N_r << "\n";
-    ss << "--L " << sys.p.L_x << " " << sys.p.L_y << "\n";
+    ss << "--L " << formatRealShort( (double)sys.p.L_x ) << " " << formatRealShort( (double)sys.p.L_y ) << "\n";
 
-    ss << "--time " << sys.t_max;
+    ss << "--time " << formatRealShort( (double)sys.t_max );
     if ( !sys.do_overwrite_dt )
-        ss << " step " << sys.base_dt;
+        ss << " step " << formatRealShort( (double)sys.base_dt );
     for ( const auto& [t, dt] : sys.dt_schedule )
-        ss << " at " << t << " step " << dt;
+        ss << " at " << formatRealShort( (double)t ) << " step " << formatRealShort( (double)dt );
     ss << "\n";
     if ( sys.fftScheduled() ) {
-        ss << "--fft every " << sys.fft_cadence.value << cadenceUnitName( sys.fft_cadence.unit );
+        ss << "--fft every " << formatRealShort( (double)sys.fft_cadence.value ) << cadenceUnitName( sys.fft_cadence.unit );
         if ( sys.fft_cadence.exact ) ss << " exactly";
         if ( sys.fft_cadence.once ) ss << " once";
         ss << "\n";
@@ -87,7 +87,7 @@ void emitRuntime( const SystemParameters& sys, std::ostringstream& ss ) {
 }
 
 /**
- * @brief Emits `--path`, `--name` and the per-phase `--output initial|interval|final` clauses.
+ * @brief Emits `--path`, `--name` and the per-phase `--process output initial|interval|final` clauses.
  * @param[in] sys [const SystemParameters&] Parameters to serialise.
  * @param[in,out] ss [std::ostringstream&] Runstring under construction.
  */
@@ -97,21 +97,21 @@ void emitOutputFiles( const SystemParameters& sys, std::ostringstream& ss ) {
     if ( !sys.filehandler.outputName.empty() )
         ss << "--name " << PHOENIX::CLIO::quoteArg( sys.filehandler.outputName ) << "\n";
     if ( sys.filehandler.outputFiletypeExplicit )
-        ss << "--output type " << sys.filehandler.outputFiletype << "\n";
+        ss << "--process output type " << sys.filehandler.outputFiletype << "\n";
     if ( sys.filehandler.fileout_precision != -1 )
-        ss << "--output precision " << sys.filehandler.fileout_precision << "\n";
+        ss << "--process output precision " << sys.filehandler.fileout_precision << "\n";
     auto append_rule_fmt = [&]( const OutputRule& r ) {
         if ( r.format_set ) ss << " type " << r.format;
         if ( r.precision_set ) ss << " precision " << r.precision;
     };
     if ( sys.output_disabled ) {
-        ss << "--output never\n";
+        ss << "--process output never\n";
     } else {
         if ( sys.output_plan.initial.configured ) {
             if ( !sys.output_plan.initial.enabled ) {
-                ss << "--output initial never\n";
+                ss << "--process output initial never\n";
             } else {
-                ss << "--output initial";
+                ss << "--process output initial";
                 if ( sys.output_plan.initial.hasKeys() ) ss << " " << joinComma( sys.output_plan.initial.keys );
                 append_rule_fmt( sys.output_plan.initial );
                 ss << "\n";
@@ -119,10 +119,10 @@ void emitOutputFiles( const SystemParameters& sys, std::ostringstream& ss ) {
         }
         if ( sys.output_plan.interval.configured ) {
             if ( !sys.output_plan.interval.enabled ) {
-                ss << "--output interval never\n";
+                ss << "--process output interval never\n";
             } else {
                 const Cadence& ic = sys.output_schedule.effective( OutputChannel::Series );
-                ss << "--output interval every " << ic.value << cadenceUnitName( ic.unit );
+                ss << "--process output interval every " << formatRealShort( (double)ic.value ) << cadenceUnitName( ic.unit );
                 if ( ic.exact ) ss << " exactly";
                 if ( sys.output_plan.interval.hasKeys() ) ss << " " << joinComma( sys.output_plan.interval.keys );
                 append_rule_fmt( sys.output_plan.interval );
@@ -131,9 +131,9 @@ void emitOutputFiles( const SystemParameters& sys, std::ostringstream& ss ) {
         }
         if ( sys.output_plan.final_rule.configured ) {
             if ( !sys.output_plan.final_rule.enabled ) {
-                ss << "--output final never\n";
+                ss << "--process output final never\n";
             } else {
-                ss << "--output final";
+                ss << "--process output final";
                 if ( sys.output_plan.final_rule.hasKeys() ) ss << " " << joinComma( sys.output_plan.final_rule.keys );
                 append_rule_fmt( sys.output_plan.final_rule );
                 ss << "\n";
@@ -143,7 +143,7 @@ void emitOutputFiles( const SystemParameters& sys, std::ostringstream& ss ) {
 }
 
 /**
- * @brief Emits the global `--output` selection, the per-channel cadences and the `--output matrices` clause.
+ * @brief Emits the global `--process output` selection, the `--process <channel>` clauses, the `at` dumps and the `matrices` clause.
  * @param[in] sys [const SystemParameters&] Parameters to serialise.
  * @param[in,out] ss [std::ostringstream&] Runstring under construction.
  */
@@ -158,10 +158,10 @@ void emitOutputSelection( const SystemParameters& sys, std::ostringstream& ss ) 
                                      !g.exact;
         const bool global_fmt = sys.output_plan.global_format_set || sys.output_plan.global_precision_set;
         if ( !sys.output_keys.empty() && ( !keys_default || !cadence_default || global_fmt ) ) {
-            ss << "--output ";
+            ss << "--process output ";
             if ( !keys_default ) ss << joinComma( sys.output_keys ) << " ";
             else                 ss << "mat,scalar ";
-            ss << "every " << g.value << cadenceUnitName( g.unit );
+            ss << "every " << formatRealShort( (double)g.value ) << cadenceUnitName( g.unit );
             if ( g.exact ) ss << " exactly";
             if ( sys.output_plan.global_format_set ) ss << " type " << sys.output_plan.global_format;
             if ( sys.output_plan.global_precision_set ) ss << " precision " << sys.output_plan.global_precision;
@@ -170,24 +170,26 @@ void emitOutputSelection( const SystemParameters& sys, std::ostringstream& ss ) 
         for ( int c = 0; c < kOutputChannelCount; ++c ) {
             const auto ch = static_cast<OutputChannel>( c );
             if ( !sys.output_schedule.isOverridden( ch ) ) continue;
-            if ( ch == OutputChannel::Series && sys.output_plan.interval.configured ) continue;
-            if ( ch == OutputChannel::History && ( sys.output_plan.matrices.configured || sys.do_output_history_matrix ) ) continue;
+            const std::vector<AtTime>& at = sys.output_schedule.at[static_cast<std::size_t>( c )];
+            const bool phase_clock = ( ch == OutputChannel::Series && sys.output_plan.interval.configured ) ||
+                                     ( ch == OutputChannel::History && ( sys.output_plan.matrices.configured || sys.do_output_history_matrix ) );
             const Cadence& cad = sys.output_schedule.effective( ch );
-            if ( !cad.enabled ) {
-                ss << "--output " << outputChannelName( ch ) << " never\n";
-                continue;
+            if ( phase_clock && at.empty() ) continue;
+            ss << "--process " << outputChannelName( ch );
+            if ( cad.enabled && !phase_clock ) {
+                ss << " every " << formatRealShort( (double)cad.value ) << cadenceUnitName( cad.unit );
+                if ( cad.exact ) ss << " exactly";
             }
-            ss << "--output " << outputChannelName( ch ) << " every " << cad.value
-               << cadenceUnitName( cad.unit );
-            if ( cad.exact ) ss << " exactly";
+            if ( !at.empty() ) ss << " at " << formatAtTimes( at );
+            else if ( !cad.enabled ) ss << " never";
             ss << "\n";
         }
     }
 
     if ( !sys.output_disabled && sys.do_output_history_matrix ) {
-        std::string hline = "--output matrices";
+        std::string hline = "--process output matrices";
         const Cadence& hc = sys.output_schedule.effective( OutputChannel::History );
-        hline += " every " + PHOENIX::CLIO::to_str( hc.value ) + cadenceUnitName( hc.unit );
+        hline += " every " + formatRealShort( (double)hc.value ) + cadenceUnitName( hc.unit );
         if ( hc.exact ) hline += " exactly";
         const Type::uint32 inc_x = sys.history_matrix_output_increment_x == 0 ? 1u : sys.history_matrix_output_increment_x;
         const Type::uint32 inc_y = sys.history_matrix_output_increment_y == 0 ? 1u : sys.history_matrix_output_increment_y;
@@ -200,9 +202,9 @@ void emitOutputSelection( const SystemParameters& sys, std::ostringstream& ss ) 
             if ( inc_x != inc_y ) hline += " " + std::to_string( inc_y );
         }
         if ( sys.output_history_start_time > 0.0 )
-            hline += " time " + PHOENIX::CLIO::to_str( sys.output_history_start_time );
+            hline += " time " + formatRealShort( (double)sys.output_history_start_time );
         if ( sys.output_history_end_time > 0.0 )
-            hline += " end " + PHOENIX::CLIO::to_str( sys.output_history_end_time );
+            hline += " end " + formatRealShort( (double)sys.output_history_end_time );
         if ( !sys.output_plan.batch.empty() )
             hline += " batch " + sys.output_plan.batch;
         if ( sys.output_plan.matrices.hasKeys() )
@@ -211,8 +213,16 @@ void emitOutputSelection( const SystemParameters& sys, std::ostringstream& ss ) 
         if ( sys.output_plan.matrices.precision_set ) hline += " precision " + std::to_string( sys.output_plan.matrices.precision );
         ss << hline << "\n";
     }
-    for ( const Type::real t : sys.output_at_times )
-        ss << "--output at " << PHOENIX::CLIO::to_str( t ) << "\n";
+    if ( !sys.output_disabled && sys.output_plan.at_rule.configured && !sys.output_plan.at_rule.enabled ) {
+        ss << "--process output at never\n";
+    } else if ( !sys.output_disabled && !sys.output_plan.at_times.empty() ) {
+        ss << "--process output ";
+        if ( sys.output_plan.at_rule.hasKeys() ) ss << joinComma( sys.output_plan.at_rule.keys ) << " ";
+        ss << "at " << formatAtTimes( sys.output_plan.at_times );
+        if ( sys.output_plan.at_rule.format_set ) ss << " type " << sys.output_plan.at_rule.format;
+        if ( sys.output_plan.at_rule.precision_set ) ss << " precision " << sys.output_plan.at_rule.precision;
+        ss << "\n";
+    }
 }
 
 /**

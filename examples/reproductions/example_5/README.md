@@ -2,7 +2,7 @@
 
 This section demonstrates how PHOENIX can be used to calculate the linear response of microresonator systems. The example shows how exceptional rings emerge in spin-orbit coupled planar microresonators exhibiting circular dichroism.
 
-The Python port is [`example.ipynb`](example.ipynb); the original MATLAB script is kept alongside it as [`example.m`](example.m). The notebook launches both probe polarizations through one PHOENIX `--runs` batch, records only a central strip with `--output matrices`, and reads the actual probe time profile back from the scalar output. It reproduces the dispersion surfaces and spectral cuts below, with the eigenvalues of the $2\times2$ model overlaid.
+The Python port is [`example.ipynb`](example.ipynb); the original MATLAB script is kept alongside it as [`example.m`](example.m). The notebook launches both probe polarizations through one PHOENIX `--runs` batch, records only a central strip with `--process output matrices`, and reads the actual probe time profile back from the scalar output. It reproduces the dispersion surfaces and spectral cuts below, with the eigenvalues of the $2\times2$ model overlaid.
 
 
 We simulate the complex spatio-temporal dynamics of the cavity fields in

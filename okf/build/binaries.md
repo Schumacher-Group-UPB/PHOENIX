@@ -82,7 +82,7 @@ bundled copy therefore wins without any setup.
 ./bin/PHOENIX_GUI_cuda_vulkan --help
 ./bin/PHOENIX_GUI_cuda_vulkan --list-devices json
 ./bin/PHOENIX_GUI_cuda_vulkan -headless --system gpscalar \
-  --N 256 256 --L 20 20 --time 100 --output mat,scalar every 5ps --path results
+  --N 256 256 --L 20 20 --time 100 --process output mat,scalar every 5ps --path results
 ```
 
 On Windows the same with `.exe`. `-headless` implies `-norender` and a linear
@@ -146,5 +146,5 @@ cache:
 ```bash
 ./PHOENIX_GUI_cuda_vulkan -headless --system gptetm \
   --N 512 512 --L 40 40 --time 1000 --solver DP45 adaptive tol 1e-6 \
-  --output mat every 10ps --path $SCRATCH/run1 --jit cache $SCRATCH/jit
+  --process output mat every 10ps --path $SCRATCH/run1 --jit cache $SCRATCH/jit
 ```

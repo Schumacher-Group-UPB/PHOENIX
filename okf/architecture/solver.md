@@ -141,7 +141,7 @@ mirrors: `Solver::outputMatrices()` gathers the requested region **on device**
 
 `Solver::iterate(force_fixed_time_step)` does, in order:
 
-1. advance `system.p.dt` through any due `system.dt_schedule` entry;
+1. advance `system.p.dt` through any due `system.dt_schedule` entry (an entry is due within a float tolerance of its trigger, because the session lands a step exactly on it);
 2. warn and clear `use_adaptive_timestep` when the scheme is fixed-step;
 3. return `false` when `t >= t_max` (this is the run's termination condition);
 4. install/clear the benchmark sink for this step and reset its cursors;
@@ -167,7 +167,7 @@ finiteness check of the state components and the evaluation of
 the system's `stability_omega` (see
 [integrators](/architecture/integrators.md#the-nonlinear-frequency)). A non-finite
 state ends the run and `SimulationSession` reports it as a divergence. Both run only on the
-`stability` output channel and at the end of the run, never per iteration.
+`stability` processing channel and at the end of the run, never per iteration.
 
 Adaptive retries live inside `step()`: it records the adaptive plan (stages, error
 accumulation and the two error reductions), replays it, calls
@@ -190,21 +190,29 @@ plan, so one submission advances the state `k` steps and amortizes the per-submi
 driver latency. The default is `batch auto`. `computeBatchSteps()` returns 1 (and warns once if the user asked
 for a fixed size) for every case where folding would be wrong: adaptive stepping
 actually engaged, a scheme that does not fold (`batchesFixedSteps() == false`; none
-of the shipped schemes), a non-positive `dt`, imaginary time, stochastic noise, benchmarking, a
-`dt` schedule, more than one subgrid (halos are exchanged once per plan), a
+of the shipped schemes), a non-positive `dt`, imaginary time, stochastic noise, benchmarking, more than one subgrid (halos are exchanged once per plan), a
 periodic boundary on a scheme that carries halo rings (the wrap is realised by the
 halo exchange; SSFM has no halos and realises its walls inside the FFT step, so it
 batches under any boundary), a kernel body that references `t`,
 an inline (moving) envelope, or a chained envelope.
 
-Otherwise it takes the nearest boundary in steps — `t_max`, the next output or
-analysis boundary set by the caller via `setNextBoundaryTime()` /
-`setNextBoundaryIteration()`, the next FFT boundary, and the next timeline event —
+Otherwise it takes the nearest boundary in steps — `t_max`, the next exact event
+(an `exactly` output or `at` time, or a dt-schedule change) set by the session via
+`setNextBoundaryTime()`, an iteration boundary via `setNextBoundaryIteration()`, the next FFT
+boundary, and the next `--timeline` event —
 and picks one length per interval, held until the boundary changes. A time
-boundary is landed (floor) for output and `t_max` and crossed (ceil) for the ps
-FFT cadence; an iteration boundary is always landed exactly. Auto mode picks the
-largest length at most the cap that divides the interval, so no tail batch is
-needed.
+boundary is landed (floor) for exact events and `t_max` and crossed (ceil) for the ps
+FFT cadence; an iteration boundary is always landed exactly. The next approximate event
+(`setNextApproximateTime()`) is crossed (ceil) like the FFT cadence: the batch ends on the first
+step at or past it and no step is shortened. Auto mode picks the
+largest divisor of the interval up to the cap when it is at least half the cap, so no tail batch is
+needed, and otherwise the cap itself with a shorter tail batch (a poor divisor such as 2 would cost more
+submissions than the tail re-record). A dt schedule batches: every change time is an exact boundary that the session
+lands on with one shortened step, and the length of each segment is chosen from that
+segment's own dt. `dt` is a runtime parameter, so a change of dt re-records nothing; only a
+change of the batch length does. `finalize()` logs, at debug level, how many times the batch
+length changed (each re-recording the plan) and how many iterations were forced to a single
+shortened step.
 
 ## The threading contract with the GUI
 
@@ -292,8 +300,8 @@ case where folding would silently change the answer rather than just the timing.
 # Examples
 
 ```bash
-PHOENIX --system gpscalar --solver RK4 fused batch 32 --time 100 --output final psi
-PHOENIX --system gpscalar --solver DP45 adaptive tol 1e-6 --time 20 --output final psi
+PHOENIX --system gpscalar --solver RK4 fused batch 32 --time 100 --process output final psi
+PHOENIX --system gpscalar --solver DP45 adaptive tol 1e-6 --time 20 --process output final psi
 ```
 
 The next layer down is [integrators](/architecture/integrators.md); the loop that

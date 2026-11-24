@@ -144,7 +144,7 @@ that would break a user's file breaks a built-in first.
 # Run the plain NLSE with a Gaussian initial state
 ./bin/PHOENIX --system nlse2d g 1.0 m 1.0 \
   --envelope initial_state 1 add width 3 3 \
-  --N 256 256 --L 20 20 --time 50 --output mat,scalar every 1ps --path nlse
+  --N 256 256 --L 20 20 --time 50 --process output mat,scalar every 1ps --path nlse
 
 # Run a custom file that declares an extra parameter
 ./bin/PHOENIX --system ./my.system my_gain 2.5 --N 256 256 --L 20 20 --time 100 --path out

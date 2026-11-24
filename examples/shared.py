@@ -128,6 +128,9 @@ def identity_args(args) -> list[str]:
         if token == "--output" and index + 2 < len(tokens) and tokens[index + 1] == "type":
             index += 3
             continue
+        if token == "--process" and index + 3 < len(tokens) and tokens[index + 1] == "output" and tokens[index + 2] == "type":
+            index += 4
+            continue
         out.append(token)
         index += 1
     return out
@@ -620,7 +623,7 @@ def interval_times(result) -> tuple:
 
     ``times.txt`` has one row per **output sample**, not per solver iteration:
     ``Main-Loop`` is the wall time of that sample's interval.  With
-    ``--output <WHAT> every <n> it`` each row is exactly ``n`` steps, so
+    ``--process output <WHAT> every <n> it`` each row is exactly ``n`` steps, so
     ``microseconds / n`` is the time per step and ``sample_index * n`` is the
     step number.
     """
@@ -680,7 +683,7 @@ def kspace(ax, field, length, title="|FFT|^2", native: bool = True, shift: bool 
 
 
 def waterfall(ax, result, name: str, axis: str = "x", reduce: str = "mean", title=None):
-    """Space-time image of ``--output matrices`` frames: one spatial axis vs time."""
+    """Space-time image of ``--process output matrices`` frames: one spatial axis vs time."""
     frames = result.history(name)
     stamps = result.history_times(name)
     if not frames:

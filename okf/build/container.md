@@ -99,7 +99,7 @@ docker run --rm phoenix:vulkan --list-devices json
 mkdir -p out
 docker run --rm --gpus all -e NVIDIA_DRIVER_CAPABILITIES=all \
   -v "$PWD/out:/work/out" phoenix:cuda -headless --backend cuda \
-  --system gpscalar --N 256 256 --L 40 40 --time 100 --output mat,scalar every 5ps \
+  --system gpscalar --N 256 256 --L 40 40 --time 100 --process output mat,scalar every 5ps \
   --path /work/out
 ```
 

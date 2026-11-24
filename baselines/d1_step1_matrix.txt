@@ -10,7 +10,7 @@
 #
 # Usage (manual physics comparison -- see baselines/d1_equivalence.md):
 #   run ONE line below with the pre-D1 binary and again with the post-D1 binary, e.g.
-#     PHOENIX <line> -headless -start --path <out-dir> --output all
+#     PHOENIX <line> -headless -start --path <out-dir> --process output all
 #   then diff <out-dir>/run_*/ (wavefunction, scalar, ...) between the two runs.
 #
 # The lines use `--solver <scheme>` (sequential, fixed-step).

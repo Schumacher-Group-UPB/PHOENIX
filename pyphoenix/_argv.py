@@ -66,7 +66,7 @@ def _prepare_args(args: Sequence[object], path: Optional[PathLike], *, gui: bool
     if path is not None:
         prepared = _strip_flag(prepared, _PATH_FLAGS)
         prepared.extend(["--path", os.fspath(path)])
-    prepared.extend(["--output", "type", "npy"])
+    prepared.extend(["--process", "output", "type", "npy"])
     return prepared
 
 

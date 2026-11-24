@@ -33,7 +33,7 @@ Everything else lives in the knowledge base, starting at **[okf/index.md](okf/in
 ```bash
 ./bin/PHOENIX --system gpscalar gamma_c 0.15 \
   --envelope initial_state 0.1 add width 70 70 type gauss \
-  --N 400 400 --L 40 40 --boundary zero --time 1000 --output mat,scalar every 5ps --path output
+  --N 400 400 --L 40 40 --boundary zero --time 1000 --process output mat,scalar every 5ps --path output
 ```
 
 `--system gpscalar` and `--system gptetm` select the built-in exciton-polariton
@@ -53,7 +53,7 @@ tracker tables. Releases also ship the package standalone:
 import pyphoenix as px
 
 px.run(["--headless", "--system", "gpscalar", "--N", 256, 256, "--L", 20, 20,
-        "--time", 500, "--output", "psi,scalar", "every", "5ps"], path="results")
+        "--time", 500, "--process", "output", "psi,scalar", "every", "5ps"], path="results")
 
 psi = px.results("results").latest().load("psi")
 ```
