@@ -19,6 +19,7 @@
 #include "misc/benchmark_export.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
+#include "misc/shortest_real.hpp"
 #include "misc/kernel_cost.hpp"
 #include "misc/timeit.hpp"
 #include "solver/solver.hpp"
@@ -485,6 +486,7 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
     timeline.reset( system.p.t );
     std::uint32_t pending = 0;       ///< Consumer bits of timeline events that fired and are not served yet.
     std::size_t   merged_warned = 0; ///< Merge count already reported to the log.
+    bool          snapshot_warned = false; ///< The missing snapshot sink was already reported.
     std::array<ChannelClock, PHOENIX::kOutputChannelCount> clocks{};
     for ( auto& c : clocks )
         c.last_iter = system.iteration;
@@ -527,8 +529,8 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
         divergence_message_ = "state became non-finite at t = " + PHOENIX::CLIO::to_str( d.t )
             + " ps (iteration " + std::to_string( d.iteration ) + ", last finite check at t = "
             + PHOENIX::CLIO::to_str( d.last_finite_t ) + " ps); the step dt = " + PHOENIX::CLIO::to_str( system.p.dt )
-            + " is too large for this run. Reduce it with --time " + PHOENIX::CLIO::to_str( system.t_max )
-            + " step " + PHOENIX::CLIO::to_str( solver.suggestedTimestep() );
+            + " is too large for this run. Reduce it with --time " + PHOENIX::shortestReal( system.t_max )
+            + " step " + PHOENIX::shortestReal( solver.suggestedTimestep() );
         PHOENIX::print::error( divergence_message_, PHOENIX::print::Style::ColorText );
         diverged_.store( true, std::memory_order_release );
         st.stop.store( true );
@@ -700,6 +702,15 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                         advance_channel( PHOENIX::OutputChannel::Stability, now_active );
                         serviced_any = true;
                     }
+                    if ( channel_due( PHOENIX::OutputChannel::Snapshot, now_active ) ) {
+                        if ( snapshot_sink_ ) snapshot_sink_( solver );
+                        else if ( !snapshot_warned ) {
+                            snapshot_warned = true;
+                            PHOENIX::print::warn( "--process snapshot: snapshots are held by the GUI; this run has none, so the events are skipped." );
+                        }
+                        advance_channel( PHOENIX::OutputChannel::Snapshot, now_active );
+                        serviced_any = true;
+                    }
                 }
                 if ( !worker_batch.empty() )
                     worker_.submit( std::move( worker_batch ) );
@@ -813,6 +824,10 @@ void SimulationSession::setProjectExport( std::string path, PhoenixProfile profi
 
 void SimulationSession::setProjectExportExtras( std::function<void( PhoenixSaveData& )> extras ) {
     project_export_extras_ = std::move( extras );
+}
+
+void SimulationSession::setSnapshotSink( std::function<void( Solver& )> sink ) {
+    snapshot_sink_ = std::move( sink );
 }
 
 void SimulationSession::finish() {

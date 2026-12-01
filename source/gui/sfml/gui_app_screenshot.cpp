@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <cstdint>
+#include <cstring>
 #include <set>
 
 #include <nlohmann/json.hpp>
@@ -39,13 +40,21 @@ std::string normalizeName( const std::string& s ) {
 
 /**
  * @brief File-name stem for a window or tab label.
- * Drops the ImGui id suffix and every byte outside [A-Za-z0-9+._-], mapping the rest to '_'.
+ * Drops the ImGui id suffix, writes the Greek capital delta as "d" (so the "Ît Schedule" window becomes "dt_Schedule"),
+ * drops every other non-ASCII byte and maps everything outside [A-Za-z0-9+._-] to '_'.
  * @param[in] label [const std::string&] Window label or tab label.
  * @return [std::string] A stem safe in a file name; "window" when nothing printable remains.
  */
 std::string fileStem( const std::string& label ) {
-    std::string out;
-    for ( const unsigned char c : stripImGuiId( label ) ) {
+    const std::string text = stripImGuiId( label );
+    std::string       out;
+    for ( std::size_t i = 0; i < text.size(); ++i ) {
+        const unsigned char c = static_cast<unsigned char>( text[i] );
+        if ( c == 0xCE && i + 1 < text.size() && static_cast<unsigned char>( text[i + 1] ) == 0x94 ) {
+            out.push_back( 'd' );
+            ++i;
+            continue;
+        }
         if ( c >= 128 ) continue;
         out.push_back( ( std::isalnum( c ) || c == '+' || c == '.' || c == '-' ) ? (char)c : '_' );
     }
@@ -53,13 +62,13 @@ std::string fileStem( const std::string& label ) {
 }
 
 /**
- * @brief True when the normalised filter key @p key names @p e by label or by id.
+ * @brief True when the normalised filter key @p key names @p e by label (with or without its id suffix) or by id.
  * @param[in] key [const std::string&] Normalised filter key.
  * @param[in] e [const WindowEntry&] Table entry under test.
  * @return [bool] Whether the key matches the entry's label or id.
  */
 bool names( const std::string& key, const WindowEntry& e ) {
-    return key == normalizeName( e.label ) || key == normalizeName( e.id );
+    return key == normalizeName( e.label ) || key == normalizeName( stripImGuiId( e.label ) ) || key == normalizeName( e.id );
 }
 
 /**
@@ -86,8 +95,52 @@ bool GuiApp::cliShotConditionHolds() const {
     return false;
 }
 
+void GuiApp::applyCliOpenWindows() {
+    const WindowTable        table = buildWindowTable( ctx_, true );
+    std::vector<std::string> unmatched;
+    for ( const auto& name : cli_shot_.open_windows ) {
+        constexpr const char* kEditorPrefix = "Envelope Editor:";
+        if ( name.rfind( kEditorPrefix, 0 ) == 0 ) {
+            std::string target = name.substr( std::strlen( kEditorPrefix ) );
+            target.erase( 0, target.find_first_not_of( ' ' ) );
+            ctx_.env_editors.add( ctx_, target );
+            continue;
+        }
+        const std::string key = normalizeName( name );
+        if ( key == "timeevolutionfft" ) {
+            ctx_.windows.tracked_points.show_fft_ = true;
+            continue;
+        }
+        if ( key == "envelopeeditor" || key == "modereference" ) {
+            const bool reference = key == "modereference";
+            const bool exists    = std::any_of( ctx_.env_editors.panels.begin(), ctx_.env_editors.panels.end(),
+                                                [&]( const auto& p ) { return p.reference_mode == reference; } );
+            if ( !exists ) {
+                ctx_.request_mode_build = reference;
+                ctx_.env_editors.add( ctx_ );
+            }
+            continue;
+        }
+        const auto it = std::find_if( table.begin(), table.end(), [&]( const WindowEntry& e ) { return names( key, e ); } );
+        if ( it == table.end() )
+            unmatched.push_back( name );
+        else if ( it->open )
+            *it->open = true;
+    }
+    if ( unmatched.empty() ) return;
+    std::string available, missing;
+    for ( const auto& e : table ) available += ( available.empty() ? "" : ", " ) + stripImGuiId( e.label );
+    for ( const auto& w : unmatched ) missing += ( missing.empty() ? "" : ", " ) + w;
+    PHOENIX::print::warn( "--screenshot open: no such window: " + missing + ". Available now: " + available +
+                          ", Envelope Editor, Mode Reference, Time Evolution FFT" );
+}
+
 void GuiApp::armCliScreenshot() {
     if ( !cli_shot_.enabled || cli_shot_phase_ == CliShotPhase::Fired ) return;
+    if ( !cli_open_applied_ ) {
+        cli_open_applied_ = true;
+        applyCliOpenWindows();
+    }
 
     if ( cli_shot_phase_ == CliShotPhase::Staged ) {
         ctx_.pending_screenshot = ScreenshotRequest{ cli_shot_.dir, cli_shot_.windows, cli_shot_.full,

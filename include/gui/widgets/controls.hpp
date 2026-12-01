@@ -146,13 +146,13 @@ struct SegmentItem {
  * @param[in] label [const char*] Text drawn before the field.
  * @param[in] id [const char*] ImGui id of the field.
  * @param[in,out] v [float*] Edited value.
- * @param[in] width [float] Field width in pixels.
+ * @param[in] width [float] Field width in pixels; zero selects Layout::fieldSm().
  * @param[in] fmt [const char*] printf-style display format.
  * @return [bool] True when the value changed.
  * @note Delegates to dragOrEdit*(), so drag, double-click-to-type and shift-fine behave
  * exactly as elsewhere.
  */
-[[nodiscard]] bool inlineFloat( const char* label, const char* id, float* v, float width = 90.f,
+[[nodiscard]] bool inlineFloat( const char* label, const char* id, float* v, float width = 0.f,
                                 const char* fmt = "%.3f" );
 /**
  * @brief Compact labelled numeric field for toolbars/tables: the label, then a
@@ -160,13 +160,13 @@ struct SegmentItem {
  * @param[in] label [const char*] Text drawn before the field.
  * @param[in] id [const char*] ImGui id of the field.
  * @param[in,out] v [double*] Edited value.
- * @param[in] width [float] Field width in pixels.
+ * @param[in] width [float] Field width in pixels; zero selects Layout::fieldSm().
  * @param[in] fmt [const char*] printf-style display format.
  * @return [bool] True when the value changed.
  * @note Delegates to dragOrEdit*(), so drag, double-click-to-type and shift-fine behave
  * exactly as elsewhere.
  */
-[[nodiscard]] bool inlineDouble( const char* label, const char* id, double* v, float width = 90.f,
+[[nodiscard]] bool inlineDouble( const char* label, const char* id, double* v, float width = 0.f,
                                  const char* fmt = "%.3e" );
 /**
  * @brief Compact labelled numeric field for toolbars/tables: the label, then a
@@ -176,14 +176,14 @@ struct SegmentItem {
  * @param[in,out] v [int*] Edited value.
  * @param[in] min [int] Minimum accepted value.
  * @param[in] max [int] Maximum accepted value.
- * @param[in] width [float] Field width in pixels.
+ * @param[in] width [float] Field width in pixels; zero selects Layout::fieldXs().
  * @param[in] fmt [const char*] printf-style display format.
  * @return [bool] True when the value changed.
  * @note Delegates to dragOrEdit*(), so drag, double-click-to-type and shift-fine behave
  * exactly as elsewhere.
  */
 [[nodiscard]] bool inlineInt( const char* label, const char* id, int* v, int min, int max,
-                              float width = 70.f, const char* fmt = "%d" );
+                              float width = 0.f, const char* fmt = "%d" );
 
 /**
  * @brief Quiet, secondary action button (Reset view, etc.), sized to its label.
@@ -198,8 +198,8 @@ struct SegmentItem {
  * filled with Theme::cardBg() and a 1px border, with inner padding. Pair with
  * sectionCardEnd() unconditionally, as with BeginChild.
  * @param[in] id [const char*] ImGui id of the card's child window.
- * @param[in] pad_x [float] Horizontal inner padding in pixels.
- * @param[in] pad_y [float] Vertical inner padding in pixels.
+ * @param[in] pad_x [float] Horizontal inner padding in design pixels; scaled with the UI scale.
+ * @param[in] pad_y [float] Vertical inner padding in design pixels; scaled with the UI scale.
  * @param[in] height [float] Fixed inner height in pixels; 0 auto-sizes.
  * @return [bool] Return value of the underlying BeginChild; sectionCardEnd() is required regardless.
  * @note Pass a positive @p height to force a fixed inner height (to line up paired
@@ -245,113 +245,6 @@ struct SectionHeaderResult {
                                                       const char* action_label     = nullptr,
                                                       const char* action_tooltip   = nullptr,
                                                       bool        action_enabled   = true );
-
-/**
- * @brief Form-row switch with a two-line label: the switch on the left, a bright
- * title over a dim subtitle to its right. @p v already reflects the new state.
- * @param[in] id [const char*] ImGui id of the switch.
- * @param[in,out] v [bool&] State toggled on click.
- * @param[in] title [const char*] Bright first-line label.
- * @param[in] subtitle [const char*] Dimmer second-line label.
- * @param[in] tooltip [const char*] Optional hover text, or nullptr.
- * @return [bool] True when the state changed this frame.
- */
-[[nodiscard]] bool switchControlTitled( const char* id, bool& v, const char* title,
-                                        const char* subtitle, const char* tooltip = nullptr );
-
-/**
- * @brief How clicking a bubble reveals its group.
- *
- *   - InlineOriginal – the group expands in place with its controls on one row.
- *   - Inline         – the group expands in place with its controls stacked.
- *   - FloatingPanel  – the group opens as a detached, draggable panel that stays
- *                      open while the user interacts with the view.
- */
-enum class ToolbarExpandMode { InlineOriginal, Inline, FloatingPanel };
-
-/**
- * @brief Begin a row of collapsed toolbar bubbles. Bubbles are icon-over-label so
- * the bar keeps a constant height whether or not any group is expanded.
- * @param[in] mode [ToolbarExpandMode] How a bubble's group is revealed.
- */
-void toolbarBubbleBarBegin( ToolbarExpandMode mode = ToolbarExpandMode::InlineOriginal );
-
-/**
- * @brief The mode the current bubble bar was begun with.
- * @return [ToolbarExpandMode] The mode passed to toolbarBubbleBarBegin().
- */
-[[nodiscard]] ToolbarExpandMode toolbarBubbleMode();
-
-/**
- * @brief One collapsed group bubble: icon on top, label beneath. @p label may
- * carry a "##id" suffix. @p active tints the bubble with the theme accent, to flag
- * a group whose settings differ from the defaults or that is open.
- *
- * Returns true when clicked; the caller toggles its group flag and then renders the
- * group inline or as a floating panel, per toolbarBubbleMode().
- * @param[in] icon [const char*] Icon glyph drawn above the label.
- * @param[in] label [const char*] Bubble label; may carry a "##id" suffix.
- * @param[in] active [bool] True draws the bubble highlighted.
- * @return [bool] True when the bubble was clicked.
- */
-[[nodiscard]] bool toolbarBubble( const char* icon, const char* label, bool active = false );
-
-/**
- * @brief End the bubble row started with toolbarBubbleBarBegin().
- */
-void toolbarBubbleBarEnd();
-
-/**
- * @brief Screen position just below the last rendered bubble (for placing its panel).
- * @return [ImVec2] Screen-space position below the bubble.
- */
-[[nodiscard]] ImVec2 toolbarLastBubblePos();
-
-/**
- * @brief Begin the small floating panel for a group, toggled by its bubble.
- *
- * Styled to match the card look (no docking, no saved settings, auto-resizing).
- * Returns false when the panel is closed via its close button; in that case still
- * call endToolbarPanel(), as with ImGui::Begin. @p p_open is the group's open flag.
- * @param[in] id [const char*] ImGui id of the panel.
- * @param[in,out] p_open [bool*] Open flag of the group; cleared by the panel's close button.
- * @return [bool] False when the panel is closed, true while it is shown.
- * @note Several panels may be open at once, and unlike a popup a panel stays open
- * while the user interacts with the matrix.
- */
-[[nodiscard]] bool beginToolbarPanel( const char* id, bool* p_open );
-
-/**
- * @brief End the panel begun with beginToolbarPanel().
- */
-void endToolbarPanel();
-
-/**
- * @brief Begin a toolbar row of bordered cards. Pushes the tighter inline
- * ItemSpacing used inside the cards; pair with toolbarEnd().
- */
-void toolbarBegin();
-
-/**
- * @brief Begin a bordered card group with an optional leading icon glyph.
- * @param[in] icon [const char*] Optional leading icon glyph, or nullptr.
- * @param[in] title [const char*] Card title.
- */
-void toolbarCard( const char* icon, const char* title );
-
-/**
- * @brief End the current card, draw its background + border behind the content,
- * and return true when the header close button was clicked (so the caller can
- * clear the group's open flag).
- * The close button is handled after the content because only then is the card's width known.
- * @return [bool] true when the close button was clicked.
- */
-[[nodiscard]] bool toolbarCardEnd();
-
-/**
- * @brief End the toolbar row started with toolbarBegin().
- */
-void toolbarEnd();
 
 }
 

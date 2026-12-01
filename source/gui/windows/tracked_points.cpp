@@ -8,12 +8,15 @@
 #include "gui/windows/tracked_points.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include "solver/solver.hpp"
 #include "analysis/series.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/core/solver_control.hpp"
 #include "gui/widgets/gui_widgets.hpp"
+#include "gui/widgets/value_format.hpp"
+#include "gui/core/theme_palette.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -60,11 +63,16 @@ void mirrorSeries( TrackedPoint& tp, const PHOENIX::Analysis::PointSeries& s, si
 
 }
 
+std::string pointDisplayName( GuiContext& ctx, const TrackedPoint& tp ) {
+    const std::string& mat = ctx.matrices.validIndex( tp.matrix_idx ) ? ctx.matrices[tp.matrix_idx].label
+                                                                       : std::string( "?" );
+    char buf[96];
+    std::snprintf( buf, sizeof( buf ), "%s (%.1f, %.1f) %s", mat.c_str(), (double)tp.x_phys, (double)tp.y_phys, Unit::kUm );
+    return buf;
+}
+
 void TrackedPointSeries::add( TrackedPoint tp, GuiContext* ctx, int engine_idx ) {
-    float r, g, b;
-    ImGui::ColorConvertHSVtoRGB(
-        (float)( points.size() % 8 ) / 8.0f, 0.85f, 1.0f, r, g, b );
-    tp.color = ImVec4( r, g, b, 1.f );
+    tp.color = Theme::seriesColor( (int)points.size() );
 
     if ( ctx && engine_idx < 0 ) {
         if ( auto* eng = ctx->analysisEngine() ) {
@@ -88,8 +96,8 @@ void TrackedPointSeries::sample( GuiContext& ctx ) {
     auto* eng = ctx.analysisEngine();
     if ( points.empty() || !eng ) return;
 
-    std::unique_lock<std::mutex> lock;
-    if ( !ctx.solver_ctl.lockDisplay( lock ) ) return;
+    const auto display_guard = ctx.solver_ctl.scopedDisplay();
+    if ( !display_guard ) return;
     const size_t cap = (size_t)std::max( 10, max_hist );
 
     for ( auto& tp : points ) {

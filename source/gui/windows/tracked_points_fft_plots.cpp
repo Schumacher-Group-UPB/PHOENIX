@@ -33,6 +33,7 @@
 #include "gui/render/panel_export.hpp"
 #include "gui/windows/detail/fft_window_util.hpp"
 #include "gui/windows/tracked_points.hpp"
+#include "gui/widgets/value_format.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -85,10 +86,10 @@ void TrackedPointsWindow::renderFftSubplots( GuiContext& ctx, int n_rows, float 
         if ( fft_ui_.show_peak_track_fft )
             plotFftPeakFft( points );
         if ( fft_ui_.show_fwhm )
-            plotFftTrackSeries( points, "##fft_fwhm", "Time (ps)", "FWHM (1/ps)", fft_ui_.fwhm_follow,
+            plotFftTrackSeries( points, "##fft_fwhm", axisLabel( "Time", Unit::Kind::Time ).c_str(), axisLabel( "FWHM", Unit::Kind::Frequency ).c_str(), fft_ui_.fwhm_follow,
                                 &PointPeakTrack::fwhm );
         if ( fft_ui_.show_relpow )
-            plotFftTrackSeries( points, "##fft_relpow", "Time (ps)", "rel. power", fft_ui_.relpow_follow,
+            plotFftTrackSeries( points, "##fft_relpow", axisLabel( "Time", Unit::Kind::Time ).c_str(), "rel. power", fft_ui_.relpow_follow,
                                 &PointPeakTrack::rel_power );
         if ( fft_ui_.show_spacing )
             plotFftSpacing( points );
@@ -100,7 +101,7 @@ void TrackedPointsWindow::plotFftSpectrum( const std::vector<TrackedPoint>& poin
     if ( ImPlot::BeginPlot( "##fft_spec", ImVec2( -1.f, 0 ) ) ) {
         ImPlotAxisFlags xf = 0, yf = 0;
         applyAxisFollow( fft_ui_.fft_follow, xf, yf );
-        ImPlot::SetupAxis( ImAxis_X1, "Frequency (1/ps)", xf );
+        ImPlot::SetupAxis( ImAxis_X1, axisLabel( "Frequency", Unit::Kind::Frequency ).c_str(), xf );
         ImPlot::SetupAxis( ImAxis_Y1, "|Amplitude|", yf );
         ImPlot::SetupAxisFormat( ImAxis_Y1, "%.2e" );
         if ( fft_ui_.db_mode == 1 )
@@ -111,13 +112,13 @@ void TrackedPointsWindow::plotFftSpectrum( const std::vector<TrackedPoint>& poin
             const float xs[2] = { (float)fft_ui_.band_lo, (float)fft_ui_.band_hi };
             const float ys[2] = { (float)lims.Y.Max, (float)lims.Y.Max };
             ImPlotSpec bs;
-            bs.FillColor  = ImVec4( 1.f, 1.f, 1.f, 0.12f );
-            bs.LineColor  = ImVec4( 0.f, 0.f, 0.f, 0.f );
+            bs.FillColor  = Theme::withAlpha( Theme::text(), 0.12f );
+            bs.LineColor  = Theme::withAlpha( Theme::text(), 0.f );
             ImPlot::PlotShaded( "##band", xs, ys, 2, lims.Y.Min, bs );
-            ImPlot::DragLineX( 1, &fft_ui_.band_lo, ImVec4( 0.9f, 0.9f, 0.9f, 0.9f ), 1.4f );
-            ImPlot::DragLineX( 2, &fft_ui_.band_hi, ImVec4( 0.9f, 0.9f, 0.9f, 0.9f ), 1.4f );
+            ImPlot::DragLineX( 1, &fft_ui_.band_lo, Theme::withAlpha( Theme::text(), 0.9f ), 1.4f );
+            ImPlot::DragLineX( 2, &fft_ui_.band_hi, Theme::withAlpha( Theme::text(), 0.9f ), 1.4f );
         }
-        ImPlot::DragLineX( 0, &fft_ui_.cursor_f, ImVec4( 0.85f, 0.6f, 0.2f, 1.f ), 1.2f );
+        ImPlot::DragLineX( 0, &fft_ui_.cursor_f, Theme::warning(), 1.2f );
 
         for ( int i = 0; i < (int)points.size(); ++i ) {
             const auto& tp = points[i];
@@ -133,7 +134,7 @@ void TrackedPointsWindow::plotFftSpectrum( const std::vector<TrackedPoint>& poin
             for ( const auto& [bit, fm] : c.spectrum.comps ) {
                 const std::vector<float> disp = displayMag( fm.second, fft_ui_.db_mode );
                 ImPlotSpec _s;
-                _s.LineColor = ImVec4( tp.color.x, tp.color.y, tp.color.z, 0.9f );
+                _s.LineColor = Theme::withAlpha( tp.color, 0.9f );
                 const std::string lbl = c.point_name + " " + standardComponents()[compIndex( bit )].suffix;
                 ImPlot::PlotLine( lbl.c_str(), fm.first.data(), disp.data(), (int)disp.size(), _s );
             }
@@ -145,7 +146,7 @@ void TrackedPointsWindow::plotFftSpectrum( const std::vector<TrackedPoint>& poin
                     const float y = ( fft_ui_.db_mode == 2 )
                         ? toDb( p.amplitude, prim_max ) : p.amplitude;
                     ImPlot::Annotation( p.freq, y,
-                                        ImVec4( tp.color.x, tp.color.y, tp.color.z, 1.f ),
+                                        Theme::withAlpha( tp.color, 1.f ),
                                         ImVec2( 0.f, -6.f ), true, "%s", ann );
                 }
             }
@@ -159,9 +160,10 @@ void TrackedPointsWindow::plotFftPeakTrack( const std::vector<TrackedPoint>& poi
     if ( ImPlot::BeginPlot( "##fft_ptrack", ImVec2( -1.f, 0 ) ) ) {
         ImPlotAxisFlags xf = 0, yf = 0;
         applyAxisFollow( fft_ui_.peak_follow, xf, yf );
-        ImPlot::SetupAxis( ImAxis_X1, "Time (ps)", xf );
+        ImPlot::SetupAxis( ImAxis_X1, axisLabel( "Time", Unit::Kind::Time ).c_str(), xf );
         ImPlot::SetupAxis( ImAxis_Y1, ( fft_ui_.peak_track_mode == 1 )
-            ? "Peak freq (1/ps)  \xc2\xb7  colour = amplitude" : "Peak freq (1/ps)", yf );
+            ? ( axisLabel( "Peak freq", Unit::Kind::Frequency ) + "  \xc2\xb7  colour = amplitude" ).c_str()
+            : axisLabel( "Peak freq", Unit::Kind::Frequency ).c_str(), yf );
         ImPlot::SetupAxisFormat( ImAxis_Y1, "%.4e" );
 
         if ( fft_ui_.peak_track_mode == 1 ) {
@@ -224,14 +226,14 @@ void TrackedPointsWindow::plotFftPeakTrack( const std::vector<TrackedPoint>& poi
                         ImPlot::SetAxis( ImAxis_Y2 );
                         ImPlotSpec _s2 = _s;
                         _s2.LineWeight = 1.f;
-                        _s2.LineColor = ImVec4( tcol.x, tcol.y, tcol.z, 0.35f );
+                        _s2.LineColor = Theme::withAlpha( tcol, 0.35f );
                         ImPlot::PlotLine( ( lbl + " amp" ).c_str(), tt.data(), ta.data(), (int)ta.size(), _s2 );
                         ImPlot::SetAxis( ImAxis_Y1 );
                     }
                     if ( fft_ui_.overlay_chirp ) {
                         const auto fit = fitline( tt, tf );
                         plotFitLine( ( lbl + " chirp" ).c_str(), tr, fit,
-                                     ImVec4( 1.f, 1.f, 1.f, 0.75f ) );
+                                     Theme::withAlpha( Theme::text(), 0.75f ) );
                     }
                     if ( fft_ui_.overlay_growth ) {
                         const GrowthFit gf = growthFit( tr );
@@ -240,7 +242,7 @@ void TrackedPointsWindow::plotFftPeakTrack( const std::vector<TrackedPoint>& poi
                             ImPlot::SetAxis( ImAxis_Y2 );
                             ImPlotSpec _s2 = _s;
                             _s2.LineWeight = 1.f;
-                            _s2.LineColor = ImVec4( 1.f, 1.f, 1.f, 0.75f );
+                            _s2.LineColor = Theme::withAlpha( Theme::text(), 0.75f );
                             ImPlot::PlotLine( ( lbl + " growth" ).c_str(),
                                               tt.data(), yfit.data(), (int)yfit.size(), _s2 );
                             ImPlot::SetAxis( ImAxis_Y1 );
@@ -258,7 +260,7 @@ void TrackedPointsWindow::plotFftPeakFft( const std::vector<TrackedPoint>& point
     if ( ImPlot::BeginPlot( "##fft_pfft", ImVec2( -1.f, 0 ) ) ) {
         ImPlotAxisFlags xf = 0, yf = 0;
         applyAxisFollow( fft_ui_.peakfft_follow, xf, yf );
-        ImPlot::SetupAxis( ImAxis_X1, "Freq of peak drift (1/ps)", xf );
+        ImPlot::SetupAxis( ImAxis_X1, axisLabel( "Freq of peak drift", Unit::Kind::Frequency ).c_str(), xf );
         ImPlot::SetupAxis( ImAxis_Y1, "|Amp|", yf );
         ImPlot::SetupAxisFormat( ImAxis_Y1, "%.2e" );
         if ( fft_ui_.db_mode == 1 )
@@ -322,8 +324,8 @@ void TrackedPointsWindow::plotFftSpacing( const std::vector<TrackedPoint>& point
     if ( ImPlot::BeginPlot( "##fft_spacing", ImVec2( -1.f, 0 ) ) ) {
         ImPlotAxisFlags xf = 0, yf = 0;
         applyAxisFollow( fft_ui_.spacing_follow, xf, yf );
-        ImPlot::SetupAxis( ImAxis_X1, "Time (ps)", xf );
-        ImPlot::SetupAxis( ImAxis_Y1, "\xce\x94""f (1/ps)", yf );
+        ImPlot::SetupAxis( ImAxis_X1, axisLabel( "Time", Unit::Kind::Time ).c_str(), xf );
+        ImPlot::SetupAxis( ImAxis_Y1, axisLabel( "\xce\x94""f", Unit::Kind::Frequency ).c_str(), yf );
         ImPlot::SetupAxisFormat( ImAxis_Y1, "%.3e" );
 
         const auto it = fft_ui_.cache.find( fft_ui_.space_point );
@@ -340,7 +342,7 @@ void TrackedPointsWindow::plotFftSpacing( const std::vector<TrackedPoint>& point
                 trackSpacing( *a, *b, ts, sp );
                 if ( sp.size() >= 2 ) {
                     ImPlotSpec _s;
-                    _s.LineColor = ImVec4( 1.f, 1.f, 1.f, 0.9f );
+                    _s.LineColor = Theme::withAlpha( Theme::text(), 0.9f );
                     _s.LineWeight = 1.6f;
                     ImPlot::PlotLine( "\xce\x94""f", ts.data(), sp.data(), (int)sp.size(), _s );
                 }

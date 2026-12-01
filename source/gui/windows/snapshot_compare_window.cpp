@@ -31,6 +31,10 @@
 #include "gui/widgets/zoom_pan.hpp"
 #include "gui/widgets/image_overlays.hpp"
 #include "gui/windows/snapshot_manager.hpp"
+#include "gui/core/layout_tokens.hpp"
+#include "gui/widgets/layout_widgets.hpp"
+#include "gui/widgets/value_format.hpp"
+#include "gui/render/grid_sampling.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -122,24 +126,10 @@ bool SnapshotCompareWindow::resolveSide( GuiContext& ctx, const Side& s, const s
 Type::host_vector<Type::complex> SnapshotCompareWindow::makeDisplayField(
     const Type::host_vector<Type::complex>& full, std::size_t N_c, std::size_t N_r,
     int& ds_c, int& ds_r ) const {
-    ds_c = (int)N_c;
-    ds_r = (int)N_r;
-    const std::size_t mx = std::max( N_c, N_r );
-    if ( mx > kMaxDim_ ) {
-        ds_c = (int)( N_c * kMaxDim_ / mx );
-        ds_r = (int)( N_r * kMaxDim_ / mx );
-        if ( ds_c < 1 ) ds_c = 1;
-        if ( ds_r < 1 ) ds_r = 1;
-    }
-    Type::host_vector<Type::complex> out( (std::size_t)ds_c * ds_r );
-    for ( int rd = 0; rd < ds_r; ++rd ) {
-        const std::size_t sr = std::min<std::size_t>( (std::size_t)rd * N_r / ds_r, N_r - 1 );
-        for ( int cd = 0; cd < ds_c; ++cd ) {
-            const std::size_t sc = std::min<std::size_t>( (std::size_t)cd * N_c / ds_c, N_c - 1 );
-            out[(std::size_t)rd * ds_c + cd] = full[sr * N_c + sc];
-        }
-    }
-    return out;
+    fitGrid( N_c, N_r, kMaxDim_, ds_c, ds_r );
+    const auto grid = downsampleNearest<Type::complex>(
+        [&]( std::size_t r, std::size_t c ) { return full[r * N_c + c]; }, N_c, N_r, ds_c, ds_r );
+    return Type::host_vector<Type::complex>( grid.begin(), grid.end() );
 }
 
 DisplayMode SnapshotCompareWindow::deltaDisplayMode() const {
@@ -254,7 +244,7 @@ bool SnapshotCompareWindow::renderSourceCombo( GuiContext& ctx, const char* id, 
         if ( types[i] == side.type && idxs[i] == side.index ) { cur = (int)i; break; }
 
     bool changed = false;
-    ImGui::SetNextItemWidth( 220.f );
+    ImGui::SetNextItemWidth( Layout::fieldXl() );
     if ( ImGui::BeginCombo( id, names[cur].c_str() ) ) {
         for ( int i = 0; i < (int)names.size(); ++i ) {
             const bool sel = ( i == cur );
@@ -331,256 +321,231 @@ void SnapshotCompareWindow::renderFieldCanvas( GuiContext& ctx, PixelImage& img,
         if ( !data.empty() ) {
             const size_t idx = (size_t)ri * img.width + ci;
             const double val = complexComponent( data[idx], mode );
-            const double x_phys = ( ci + 0.5 ) * (double)ctx.system().p.L_x / img.width - 0.5 * (double)ctx.system().p.L_x;
-            const double y_phys = ( ri + 0.5 ) * (double)ctx.system().p.L_y / img.height - 0.5 * (double)ctx.system().p.L_y;
-            ImGui::SetTooltip( "x = %.3f\ny = %.3f\nval = %.4e", x_phys, y_phys, val );
+            const double x_phys = cellCentre( ci, (double)ctx.system().p.L_x / img.width, (double)ctx.system().p.L_x );
+            const double y_phys = cellCentre( ri, (double)ctx.system().p.L_y / img.height, (double)ctx.system().p.L_y );
+            showTooltipf( "x = %s\ny = %s\nval = %s", formatValue( x_phys, Unit::Kind::Length ).c_str(),
+                          formatValue( y_phys, Unit::Kind::Length ).c_str(), formatValue( val, Unit::Kind::Amplitude, false ).c_str() );
         }
     }
+}
+
+bool SnapshotCompareWindow::renderSourceRow( GuiContext& ctx ) {
+    bool changed = false;
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted( "A" );
+    ImGui::SameLine();
+    changed |= renderSourceCombo( ctx, "##cmp_srca", side_a_ );
+    ImGui::SameLine();
+    ImGui::TextUnformatted( "B" );
+    ImGui::SameLine();
+    changed |= renderSourceCombo( ctx, "##cmp_srcb", side_b_ );
+
+    const std::vector<FieldEntry> fields = buildFieldEntries();
+    int cur = 0;
+    for ( int i = 0; i < (int)fields.size(); ++i )
+        if ( fields[i].name == field_ ) { cur = i; break; }
+    if ( !fields.empty() && field_.empty() ) field_ = fields[cur].name;
+
+    ImGui::SameLine();
+    ImGui::TextUnformatted( "Field" );
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth( Layout::fieldLg() );
+    if ( !fields.empty() && ImGui::BeginCombo( "##cmp_field", fields[cur].label.c_str() ) ) {
+        for ( int i = 0; i < (int)fields.size(); ++i ) {
+            const bool sel = ( i == cur );
+            if ( ImGui::Selectable( fields[i].label.c_str(), sel ) ) {
+                field_  = fields[i].name;
+                changed = true;
+            }
+            if ( sel ) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+    attachTooltip( "Which state component is compared." );
+    return changed;
+}
+
+bool SnapshotCompareWindow::renderViewBody( GuiContext& ctx ) {
+    bool changed = false;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted( "Colormap" );
+    ImGui::SameLine();
+    if ( ctx.colormaps.combo( "##cmp_cmap", colormap_idx_ ) ) changed = true;
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted( "Show" );
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth( Layout::fieldSm() );
+    if ( displayModeCombo( "##cmp_dmode", display_mode_ ) ) changed = true;
+    attachTooltip( "How to visualize the complex field" );
+
+    if ( toggleChip( "Log", log_scale_, Theme::accent() ) ) changed = true;
+    ImGui::SameLine();
+    if ( toggleChip( "FFT shift", fft_shift_, Theme::accent() ) ) changed = true;
+    ImGui::SameLine();
+    if ( toggleChip( "Colorbar", show_colorbar_, Theme::accent() ) ) changed = true;
+    ImGui::SameLine();
+    if ( toggleChip( "Axes", show_axis_ticks_, Theme::accent() ) ) changed = true;
+    if ( toggleChip( "Square pixels", square_aspect_, Theme::accent() ) ) changed = true;
+    attachTooltip( "Letterbox so grid pixels stay square (vs. stretching to fill)" );
+    ImGui::SameLine();
+    if ( ghostButton( ICON_ROTATE_LEFT "  Reset zoom##cmprv" ) ) { zoom_ = 1.f; pan_u_ = pan_v_ = 0.f; }
+    return changed;
+}
+
+bool SnapshotCompareWindow::renderDifferenceBody() {
+    bool changed = false;
+    static const char* delta_names[] = { "A - B", "|A| - |B|", "phase A - phase B", "|A|^2 - |B|^2" };
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted( "Difference" );
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth( Layout::fieldLg() );
+    if ( ImGui::Combo( "##cmp_deltakind", &delta_kind_, delta_names, 4 ) ) changed = true;
+    if ( ( (Analysis::DeltaKind)delta_kind_ ) == Analysis::DeltaKind::Complex ) {
+        static const char* delta_disp[] = { "|.|", "|.|^2", "Re" };
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted( "Show" );
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth( Layout::fieldMd() );
+        if ( ImGui::Combo( "##cmp_deltadisp", &delta_display_, delta_disp, 3 ) ) changed = true;
+    }
+    if ( toggleChip( "Normalize", normalize_, Theme::accent() ) ) changed = true;
+    attachTooltip( "Normalize scales the difference by the larger amplitude so it reads as a\n"
+                   "relative change (absolute values still label the colorbar)." );
+    return changed;
+}
+
+void SnapshotCompareWindow::renderLiveBody( bool has_solver, bool has_live ) {
+    ScopedDisabled lock( !has_solver );
+    constexpr float kSpinR = 6.f;
+    const ImVec2    row    = ImGui::GetCursorScreenPos();
+    const bool      spinning = live_refresh_ && has_live;
+    spinner_nextdot_ -= spinning ? 0.07f : 0.010f;
+    const ImColor spin_col = spinning ? ImColor( Theme::withAlpha( Theme::text(), 0.95f ) )
+                                      : ImColor( Theme::withAlpha( Theme::textDim(), 0.8f ) );
+    spinner_phase_ += ImGui::GetIO().DeltaTime * ( spinning ? 2.f : 0.35f );
+    const double now   = ImGui::GetTime();
+    const float  speed = ( now > 1e-4 ) ? (float)( spinner_phase_ / now ) : 0.f;
+    ImGui::SetCursorScreenPos( ImVec2( row.x, row.y + ImGui::GetFrameHeight() * 0.5f - kSpinR - ImGui::GetStyle().FramePadding.y ) );
+    ImSpinner::SpinnerDots( "##cmp_refresh_spinner", &spinner_nextdot_, kSpinR, 2.f, spin_col, speed, 8 );
+    ImGui::SetCursorScreenPos( ImVec2( row.x + 2.f * kSpinR + ImGui::GetStyle().ItemSpacing.x, row.y ) );
+
+    if ( toggleChip( "Follow the live state##cmplive", live_refresh_, Theme::accent() ) ) {
+        if ( live_refresh_ ) refresh_last_ = FftClock::now();
+    }
+    attachTooltip( "Automatically re-sample a Live source under a solver pause. Stored "
+                   "snapshots are static and re-read only on a source change." );
+    (void)fftCadenceRow( "##cmprefresh_cad", refresh_cadence_ );
+    attachTooltip( "Refresh cadence for a Live source: every rendered frame, or on an interval (seconds)." );
+    if ( ghostButton( "Refresh now##cmprefresh" ) ) dirty_ = true;
+    attachTooltip( "Re-sample a Live source under a solver pause. Stored snapshots are static and "
+                   "re-read from RAM on the next rebuild." );
+}
+
+void SnapshotCompareWindow::renderCanvases( GuiContext& ctx, ImVec2 plot_region ) {
+    const float third_w  = ( plot_region.x - 2.f * ImGui::GetStyle().ItemSpacing.x ) / 3.f;
+    const float canvas_h = std::max( 80.f, plot_region.y * plot_split_ );
+    const ImVec2 sub( third_w, canvas_h );
+
+    ImGui::TextDisabled( "A: %s  [%zu x %zu]", a_label_.empty() ? "no source" : a_label_.c_str(), a_N_, a_Nr_ );
+    ImGui::SameLine();
+    ImGui::TextDisabled( "  B: %s  [%zu x %zu]", b_label_.empty() ? "no source" : b_label_.c_str(), b_N_, b_Nr_ );
+    ImGui::SameLine();
+    if ( has_delta_ )
+        ImGui::TextDisabled( "  Difference: up to %s", formatValue( delta_raw_max_, Unit::Kind::Amplitude, false ).c_str() );
+    if ( show_colorbar_ ) ImGui::Dummy( ImVec2( 0.f, ImGui::GetTextLineHeight() ) );
+
+    ImGui::PushID( 1 );
+    renderFieldCanvas( ctx, img_a_, sub, true, a_disp_, a_raw_min_, a_raw_max_, (DisplayMode)display_mode_ );
+    ImGui::PopID();
+    ImGui::SameLine();
+    ImGui::PushID( 2 );
+    renderFieldCanvas( ctx, img_b_, sub, false, b_disp_, b_raw_min_, b_raw_max_, (DisplayMode)display_mode_ );
+    ImGui::PopID();
+    ImGui::SameLine();
+    ImGui::PushID( 3 );
+    if ( has_delta_ )
+        renderFieldCanvas( ctx, img_delta_, sub, true, delta_disp_, delta_raw_min_, delta_raw_max_, deltaDisplayMode() );
+    else
+        ImGui::TextWrapped( "The difference appears when A and B are both set and use the same grid." );
+    ImGui::PopID();
+
+    if ( has_a_ && has_b_ && ( a_N_ != b_N_ || a_Nr_ != b_Nr_ ) )
+        ImGui::TextWrapped( "Grid sizes differ (A: %zu x %zu, B: %zu x %zu): the difference panel and metrics need equal grids.",
+                            a_N_, a_Nr_, b_N_, b_Nr_ );
+
+    ImGui::InvisibleButton( "##cmp_splitter", ImVec2( -1.f, 8.f ) );
+    if ( ImGui::IsItemActive() && plot_region.y > 0.f ) plot_split_ -= ImGui::GetIO().MouseDelta.y / plot_region.y;
+    plot_split_ = std::clamp( plot_split_, 0.15f, 0.85f );
+    if ( ImGui::IsItemHovered() ) ImGui::SetMouseCursor( ImGuiMouseCursor_ResizeNS );
+    ImGui::Separator();
+}
+
+void SnapshotCompareWindow::renderMetrics() const {
+    if ( !metrics_valid_ ) return;
+    if ( !ImGui::CollapsingHeader( "Metrics", ImGuiTreeNodeFlags_DefaultOpen ) ) return;
+
+    if ( beginDataTable( "##cmp_metrics", { { "Metric" }, { "Value" } } ) ) {
+        const auto row = [&]( const char* name, const std::string& value ) {
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex( 0 );
+            ImGui::TextUnformatted( name );
+            ImGui::TableSetColumnIndex( 1 );
+            ImGui::TextUnformatted( value.c_str() );
+        };
+        const auto num = []( double v ) { return formatValue( v, Unit::Kind::Amplitude, false ); };
+        row( "Distance ||A - B||", num( metrics_.l2_diff ) );
+        row( "Norm ||A||", num( metrics_.l2_norm_a ) );
+        row( "Norm ||B||", num( metrics_.l2_norm_b ) );
+        row( "Largest deviation", num( metrics_.max_abs_dev ) );
+        row( "Overlap |<A|B>|^2", formatNumber( metrics_.overlap, "%.6f" ) );
+        row( "Energy difference", metrics_.has_energy ? num( metrics_.energy_diff ) : std::string( "n/a" ) );
+        endDataTable();
+    }
+    ImGui::TextDisabled( metrics_.has_energy ? "Identical fields give overlap 1 and distance 0. Energy uses a documented GP approximation."
+                                             : "Identical fields give overlap 1 and distance 0. This system declares no energy functional." );
 }
 
 void SnapshotCompareWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
 
-    ImGui::SetNextWindowSize( ImVec2( 780.f, 660.f ), ImGuiCond_FirstUseEver );
-    if ( !beginWindow( ctx, "Snapshot Compare##snapcmp", &open, ImGuiWindowFlags_NoScrollWithMouse ) ) {
+    if ( !beginWindow( ctx, "Snapshot Compare##snapcmp", &open, ImGuiWindowFlags_NoScrollWithMouse, WindowSize::Large ) ) {
         endWindow();
         return;
     }
 
-    bool changed = false;
-
     const bool has_live   = ( side_a_.type == SourceType::Live ) || ( side_b_.type == SourceType::Live );
     const bool has_solver = ctx.hasSolver();
 
-    auto body_sources = [&]() {
-        changed |= renderSourceCombo( ctx, "##cmp_srca", side_a_ );
-        changed |= renderSourceCombo( ctx, "##cmp_srcb", side_b_ );
+    bool changed = renderSourceRow( ctx );
 
-        const std::vector<FieldEntry> fields = buildFieldEntries();
-        int cur = 0;
-        for ( int i = 0; i < (int)fields.size(); ++i )
-            if ( fields[i].name == field_ ) { cur = i; break; }
-        if ( !fields.empty() && field_.empty() ) field_ = fields[cur].name;
+    windowToolbarBegin();
+    toolbarPopover( "view", ICON_EYE, "View", [&] { changed |= renderViewBody( ctx ); }, ToolbarSide::Left,
+                    "Colormap, component, log scale, axes, zoom" );
+    toolbarPopover( "diff", ICON_CHART_SIMPLE, "Difference", [&] { changed |= renderDifferenceBody(); }, ToolbarSide::Left,
+                    "How A and B are subtracted" );
+    toolbarPopover( "live", ICON_PLAY, "Live", [&] { renderLiveBody( has_solver, has_live ); }, ToolbarSide::Right,
+                    "Keep a live source up to date" );
+    windowToolbarEnd();
 
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted( "Field" );
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth( 150.f );
-        if ( !fields.empty() && ImGui::BeginCombo( "##cmp_field", fields[cur].label.c_str() ) ) {
-            for ( int i = 0; i < (int)fields.size(); ++i ) {
-                const bool sel = ( i == cur );
-                if ( ImGui::Selectable( fields[i].label.c_str(), sel ) ) {
-                    field_  = fields[i].name;
-                    changed = true;
-                }
-                if ( sel ) ImGui::SetItemDefaultFocus();
-            }
-            ImGui::EndCombo();
-        }
-    };
-
-    auto body_display = [&]() {
-        if ( ctx.colormaps.combo( "##cmp_cmap", colormap_idx_ ) ) changed = true;
-        ImGui::SameLine();
-        {
-            ImGui::SetNextItemWidth( 90.f );
-            if ( displayModeCombo( "##cmp_dmode", display_mode_ ) ) changed = true;
-            attachTooltip( "How to visualize the complex field" );
-        }
-        ImGui::SameLine();
-        if ( toggleChip( "Square", square_aspect_, Theme::accent() ) ) changed = true;
-        attachTooltip( "Letterbox so grid pixels stay square (vs. stretching to fill)" );
-
-        ImGui::TextDisabled( "View" );
-        ImGui::SameLine();
-        if ( toggleChip( "Log", log_scale_, Theme::accent() ) ) changed = true;
-        ImGui::SameLine();
-        if ( toggleChip( "FFT shift", fft_shift_, Theme::accent() ) ) changed = true;
-        ImGui::SameLine();
-        if ( toggleChip( "Colorbar", show_colorbar_, Theme::accent() ) ) changed = true;
-        ImGui::SameLine();
-        if ( toggleChip( "Axes", show_axis_ticks_, Theme::accent() ) ) changed = true;
-        ImGui::SameLine();
-        if ( ghostButton( ICON_ROTATE_LEFT "  Reset view##cmprv" ) ) { zoom_ = 1.f; pan_u_ = pan_v_ = 0.f; }
-        ImGui::SameLine();
-        if ( ghostButton( "Refresh sources##cmprefresh" ) ) dirty_ = true;
-        attachTooltip( "Re-sample a Live source under a solver pause. Stored snapshots are static and "
-                       "re-read from RAM on the next rebuild." );
-    };
-
-    auto body_live = [&]() {
-        {
-            ScopedDisabled lock( !has_solver );
-            constexpr float kSpinR = 6.f;
-            const ImVec2    row    = ImGui::GetCursorScreenPos();
-            const bool      spinning = live_refresh_ && has_live;
-            spinner_nextdot_ -= spinning ? 0.07f : 0.010f;
-            const ImColor spin_col = spinning ? ImColor( Theme::withAlpha( Theme::text(), 0.95f ) )
-                                             : ImColor( Theme::withAlpha( Theme::textDim(), 0.8f ) );
-            spinner_phase_ += ImGui::GetIO().DeltaTime * ( spinning ? 2.f : 0.35f );
-            const double now   = ImGui::GetTime();
-            const float  speed = ( now > 1e-4 ) ? (float)( spinner_phase_ / now ) : 0.f;
-            ImGui::SetCursorScreenPos(
-                ImVec2( row.x, row.y + ImGui::GetFrameHeight() * 0.5f - kSpinR -
-                                    ImGui::GetStyle().FramePadding.y ) );
-            ImSpinner::SpinnerDots( "##cmp_refresh_spinner", &spinner_nextdot_, kSpinR, 2.f,
-                                    spin_col, speed, 8 );
-            ImGui::SetCursorScreenPos(
-                ImVec2( row.x + 2.f * kSpinR + ImGui::GetStyle().ItemSpacing.x, row.y ) );
-
-            if ( toggleChip( "Live refresh##cmplive", live_refresh_, Theme::accent() ) ) {
-                if ( live_refresh_ ) refresh_last_ = FftClock::now();
-            }
-            attachTooltip( "Automatically re-sample a Live source under a solver pause. Stored "
-                           "snapshots are static and re-read only on a source change." );
-        }
-
-        ImGui::SameLine();
-        if ( fftCadenceRow( "##cmprefresh_cad", refresh_cadence_ ) ) { }
-        attachTooltip( "Refresh cadence for a Live source: every rendered frame, or on an "
-                       "interval (seconds)." );
-    };
-
-    auto body_difference = [&]() {
-        static const char* delta_names[] = { "A - B", "|A| - |B|", "phaseA - phaseB", "|A|^2 - |B|^2" };
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted( "Delta" );
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth( 150.f );
-        if ( ImGui::Combo( "##cmp_deltakind", &delta_kind_, delta_names, 4 ) ) changed = true;
-        if ( ( (Analysis::DeltaKind)delta_kind_ ) == Analysis::DeltaKind::Complex ) {
-            static const char* delta_disp[] = { "|.|", "|.|^2", "Re" };
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth( 110.f );
-            if ( ImGui::Combo( "##cmp_deltadisp", &delta_display_, delta_disp, 3 ) ) changed = true;
-        }
-        ImGui::SameLine();
-        if ( toggleChip( "Normalize", normalize_, Theme::accent() ) ) changed = true;
-        attachTooltip( "Normalize scales the difference by the larger amplitude so it reads as a\n"
-                       "relative change (absolute values still label the colorbar)." );
-    };
-
-    ImGui::SeparatorText( "Sources" );
-    body_sources();
-
-    ImGui::SeparatorText( "Display" );
-    body_display();
-
-    ImGui::SeparatorText( "Live refresh" );
-    body_live();
-
-    ImGui::SeparatorText( "Difference" );
-    body_difference();
-
-    if ( live_refresh_ && has_live && has_solver &&
-         fftCadenceDue( refresh_cadence_, refresh_last_, false ) )
-        dirty_ = true;
+    if ( live_refresh_ && has_live && has_solver && fftCadenceDue( refresh_cadence_, refresh_last_, false ) ) dirty_ = true;
 
     if ( dirty_ || changed ) {
         rebuild( ctx );
         dirty_ = false;
     }
 
-    const ImVec2 plot_region = ImGui::GetContentRegionAvail();
-
-    {
-        const float third_w  = ( plot_region.x - 2.f * ImGui::GetStyle().ItemSpacing.x ) / 3.f;
-        const float canvas_h = std::max( 80.f, plot_region.y * plot_split_ );
-        const ImVec2 sub( third_w, canvas_h );
-
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted( "A" );
-        ImGui::SameLine();
-        ImGui::TextDisabled( "%s", a_label_.empty() ? "no source" : a_label_.c_str() );
-        ImGui::SameLine();
-        ImGui::TextDisabled( "[%zu x %zu]", a_N_, a_Nr_ );
-        ImGui::SameLine();
-        ImGui::TextUnformatted( "B" );
-        ImGui::SameLine();
-        ImGui::TextDisabled( "%s", b_label_.empty() ? "no source" : b_label_.c_str() );
-        ImGui::SameLine();
-        ImGui::TextDisabled( "[%zu x %zu]", b_N_, b_Nr_ );
-        ImGui::SameLine();
-        ImGui::TextUnformatted( "\xCE\x94" );
-        ImGui::SameLine();
-        if ( has_delta_ )
-            ImGui::TextDisabled( "max %.3e", delta_raw_max_ );
-        else
-            ImGui::TextDisabled( "n/a" );
-
-        ImGui::PushID( 1 );
-        renderFieldCanvas( ctx, img_a_, sub, true, a_disp_, a_raw_min_, a_raw_max_,
-                           (DisplayMode)display_mode_ );
-        ImGui::PopID();
-        ImGui::SameLine();
-        ImGui::PushID( 2 );
-        renderFieldCanvas( ctx, img_b_, sub, false, b_disp_, b_raw_min_, b_raw_max_,
-                           (DisplayMode)display_mode_ );
-        ImGui::PopID();
-        ImGui::SameLine();
-        ImGui::PushID( 3 );
-        if ( has_delta_ )
-            renderFieldCanvas( ctx, img_delta_, sub, true, delta_disp_,
-                               delta_raw_min_, delta_raw_max_, deltaDisplayMode() );
-        else
-            ImGui::TextWrapped( "Select two compatible sources (equal grid) to compute a difference." );
-        ImGui::PopID();
-
-        if ( has_a_ && has_b_ && ( a_N_ != b_N_ || a_Nr_ != b_Nr_ ) )
-            ImGui::TextWrapped( "Grid sizes differ (A: %zu x %zu, B: %zu x %zu) — the difference panel "
-                                "and metrics require equal grids.",
-                                a_N_, a_Nr_, b_N_, b_Nr_ );
-
-        ImGui::InvisibleButton( "##cmp_splitter", ImVec2( -1.f, 8.f ) );
-        if ( ImGui::IsItemActive() && plot_region.y > 0.f )
-            plot_split_ -= ImGui::GetIO().MouseDelta.y / plot_region.y;
-        plot_split_ = std::clamp( plot_split_, 0.15f, 0.85f );
-        if ( ImGui::IsItemHovered() )
-            ImGui::SetMouseCursor( ImGuiMouseCursor_ResizeNS );
-        ImGui::Separator();
+    if ( !has_a_ && !has_b_ ) {
+        (void)emptyState( ICON_LAYER_GROUP,
+                          "Pick the two states to compare above. A snapshot, the live state or a project snapshot works on either side. "
+                          "Taking a snapshot in the Snapshots window and pressing Compare fills A for you." );
+        endWindow();
+        return;
     }
 
-    if ( metrics_valid_ ) {
-        if ( ImGui::CollapsingHeader( "Metrics", ImGuiTreeNodeFlags_DefaultOpen ) ) {
-            if ( ImGui::BeginTable( "##cmp_metrics", 2, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg ) ) {
-                ImGui::TableSetupColumn( "Metric", ImGuiTableColumnFlags_WidthStretch );
-                ImGui::TableSetupColumn( "Value", ImGuiTableColumnFlags_WidthStretch );
-                ImGui::TableHeadersRow();
-
-                auto row = [&]( const char* name, const char* fmt, double v ) {
-                    ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex( 0 );
-                    ImGui::TextUnformatted( name );
-                    ImGui::TableSetColumnIndex( 1 );
-                    char buf[64];
-                    snprintf( buf, sizeof( buf ), fmt, v );
-                    ImGui::TextUnformatted( buf );
-                };
-
-                row( "L2 diff ||A-B||",   "%.6e", metrics_.l2_diff );
-                row( "L2 norm ||A||",     "%.6e", metrics_.l2_norm_a );
-                row( "L2 norm ||B||",     "%.6e", metrics_.l2_norm_b );
-                row( "Max abs deviation", "%.6e", metrics_.max_abs_dev );
-                row( "Overlap |<A|B>|^2", "%.8f", metrics_.overlap );
-                if ( metrics_.has_energy ) {
-                    row( "Energy difference", "%.6e", metrics_.energy_diff );
-                } else {
-                    ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex( 0 );
-                    ImGui::TextUnformatted( "Energy difference" );
-                    ImGui::TableSetColumnIndex( 1 );
-                    ImGui::TextDisabled( "n/a" );
-                }
-                ImGui::EndTable();
-            }
-        }
-        if ( metrics_.has_energy )
-            ImGui::TextDisabled( "overlap = 1 and diff = 0 for identical fields; energy uses a documented "
-                                 "GP approximation." );
-        else
-            ImGui::TextDisabled( "overlap = 1 and diff = 0 for identical fields; this system declares no "
-                                 "energy functional, so the energy row is omitted." );
-    }
+    renderCanvases( ctx, ImGui::GetContentRegionAvail() );
+    renderMetrics();
 
     endWindow();
 }

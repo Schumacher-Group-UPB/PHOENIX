@@ -33,8 +33,9 @@ class EnvelopeEditorManager {
      * valid target so the preview and polarization work. Seeding from the target reads
      * host data, which downloads from the device, so the solver is parked around it.
      * @param[in,out] ctx [GuiContext&] GUI context supplying the registries and the default dock node.
+     * @param[in] target_label [const std::string&] Label of the envelope target to open on (case-insensitive, for example `pulse`); empty or unknown selects the first available target.
      */
-    void add( GuiContext& ctx );
+    void add( GuiContext& ctx, const std::string& target_label = {} );
 
     /**
      * @brief Renames each editor after the envelope it currently targets.
@@ -94,6 +95,44 @@ class EnvelopeEditorManager {
      * @param[in,out] p [EnvelopeEditorPanel&] Panel being edited.
      */
     void renderLeftColumn( GuiContext& ctx, EnvelopeEditorPanel& p );
+
+    /**
+     * @brief Draws the target matrix selector and the compute strategy.
+     * Switching the target reloads the components from the target's envelope under a solver pause.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the envelope registry.
+     * @param[in,out] p [EnvelopeEditorPanel&] Panel being edited.
+     */
+    void renderTargetControls( GuiContext& ctx, EnvelopeEditorPanel& p );
+
+    /**
+     * @brief Draws the component table (enabled, index, amplitude, position, size) with add and remove.
+     * @param[in,out] p [EnvelopeEditorPanel&] Panel whose components are listed and edited.
+     */
+    void renderComponentList( EnvelopeEditorPanel& p );
+
+    /**
+     * @brief Draws the pinned apply bar: Apply to matrix, the Live chip, Revisions and the state sentence.
+     * In reference mode it offers Save as mode reference instead.
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     * @param[in,out] p [EnvelopeEditorPanel&] Panel being applied.
+     */
+    void renderApplyBar( GuiContext& ctx, EnvelopeEditorPanel& p );
+
+    /**
+     * @brief Draws the revisions popup opened from the apply bar.
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     * @param[in,out] p [EnvelopeEditorPanel&] Panel whose revisions are listed.
+     */
+    void renderRevisionsPopover( GuiContext& ctx, EnvelopeEditorPanel& p );
+
+    /**
+     * @brief Records the just-applied envelope and its noise layers as timeline events.
+     * The envelope is recorded under the slot name with the polarization suffix stripped, so a later
+     * replay targets the same slot.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the timeline recorder.
+     * @param[in] p [const EnvelopeEditorPanel&] Panel that was applied.
+     */
+    void recordApply( GuiContext& ctx, const EnvelopeEditorPanel& p );
     /**
      * @brief Renders the selected component's form, one collapsible section per group.
      * The section open flags are per panel rather than per component, so the layout a

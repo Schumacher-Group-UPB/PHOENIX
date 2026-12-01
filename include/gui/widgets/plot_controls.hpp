@@ -122,13 +122,13 @@ struct HistoryWindowControl {
  * behaviour when doubling.
  * @param[in] id [const char*] ImGui id prefix of the row's widgets.
  * @param[in,out] h [HistoryWindowControl&] Window and capacity settings edited in place.
- * @param[in] slider_width [float] Slider width in pixels; negative values reserve that much space on the right.
+ * @param[in] slider_width [float] Slider width in pixels; zero selects Layout::fieldXl(); negative values reserve that much space on the right.
  * @return [bool] True when the window or capacity changed.
  * @p slider_width goes straight to SetNextItemWidth: negative means "fill to the
  * right edge minus that amount"; a positive value pins the slider to a fixed width.
  */
 [[nodiscard]] bool historyWindowRow( const char* id, HistoryWindowControl& h,
-                                     float slider_width = -205.f );
+                                     float slider_width = 0.f );
 
 /**
  * @brief The "Max: N  [×2]  [÷2]" capacity widget of historyWindowRow, isolated so a
@@ -269,14 +269,6 @@ void endToolbarGroup();
  * first when that group would not fit; nullptr disables wrapping.
  */
 void toolbarSeparator( const char* next_label = nullptr );
-
-/**
- * @brief Starts a new toolbar row if the group would not fit in the remaining width.
- * @param[in] estimated_width [float] Estimated width of the next group in pixels.
- * @note Only for callers that already know the group's width; normal flow precedes each
- * group with toolbarSeparator(next_label), which wraps on the measured width.
- */
-void toolbarGroupBreakIfNeeded( float estimated_width );
 
 /**
  * @brief Draggable horizontal splitter between a pane above and a pane below.
@@ -452,12 +444,27 @@ std::string exportFileName( const std::string& window, const std::string& matrix
 using PHOENIX::Analysis::uniqueExportPath; ///< "<dir>/<name>" with "_2", "_3", ... inserted before the extension while the target exists; defined once in analysis/csv.hpp.
 
 /**
- * @brief Render a short-lived export-status line under the enclosing control.
- * @param[in,out] msg [std::string&] per-window message, kept by the caller.
- * @param[in,out] age [float&] per-window float kept by the caller; advanced here each frame.
- * The message clears itself after ~5 s.
+ * @brief Short-lived export-status line: set it when an export finishes, draw it every frame.
+ * The message clears itself after about 5 s. One member per window replaces the former message and age pair.
  */
-void exportStatusLine( std::string& msg, float& age );
+struct ExportStatus {
+    std::string message; ///< Text shown under the export controls; empty when nothing is pending.
+    float       age = 0.f; ///< Seconds since the message was set.
+
+    /**
+     * @brief Replaces the message and restarts its display time.
+     * @param[in] text [std::string] New message.
+     */
+    void set( std::string text ) {
+        message = std::move( text );
+        age     = 0.f;
+    }
+
+    /**
+     * @brief Draws the message as dim text and expires it after about 5 s; call once per frame.
+     */
+    void draw();
+};
 
 using PHOENIX::Analysis::writeCsvFile; ///< The single shared RFC-4180 CSV writer, defined in analysis/csv.hpp.
 

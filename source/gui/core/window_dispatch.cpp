@@ -168,6 +168,9 @@ WindowTable buildWindowTable( GuiContext& ctx, bool include_other_mode ) {
     table.push_back( { "Snapshot Compare##snapcmp", "Snapshot Compare",
                        []( GuiContext& c ) { c.windows.snapshot_compare.render( c ); },
                        &w.snapshot_compare.open } );
+    table.push_back( { "Keyboard Shortcuts##keys", "Keyboard Shortcuts",
+                       []( GuiContext& c ) { c.windows.shortcuts.render( c ); },
+                       &w.shortcuts.open } );
 
     return table;
 }

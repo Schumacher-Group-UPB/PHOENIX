@@ -12,6 +12,7 @@
 #ifdef SFML_RENDER
 
 #include <string>
+#include <vector>
 
 namespace PHOENIX::Gui {
 
@@ -27,11 +28,10 @@ class ObservablesWindow {
     bool open = false; ///< whether the window is shown
 
     /**
-     * @brief Draws the define form and the accumulated series.
+     * @brief Draws the empty state or the series table and plot, with the define form above.
      * A successfully added observable also turns on the stats output channel, so a
-     * short or steady run still samples it. The status line is coloured by matching
-     * the engine's error wording, which is the only failure signal the add call
-     * returns.
+     * short or steady run still samples it. The status line is coloured by whether the
+     * add call returned an index.
      * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void render( GuiContext& ctx );
@@ -46,12 +46,50 @@ class ObservablesWindow {
     int         key_       = 0;     ///< 0=scalar 1=analysis
     int         every_     = 1;     ///< analysis-key sample cadence
     std::string status_;            ///< last add status
+    bool        status_is_error_ = false; ///< whether status_ reports a failed add
 
     /**
-     * @brief Render the series plot and per-observable selection state.
+     * @brief One observable's recorded series, copied under the display lock.
+     */
+    struct ObsData {
+        int                 index = -1;       ///< Engine row of the observable.
+        std::string         name, reducer, key; ///< Name, reducer and output key.
+        std::vector<double> times, values;    ///< Newest samples of the series.
+    };
+
+    /**
+     * @brief Draws the define form: aligned labelled fields and the Add button.
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     */
+    void renderDefineForm( GuiContext& ctx );
+
+    /**
+     * @brief Registers the observable described by the form with the analysis engine.
+     * Updates status_ with the engine's message, clears the name on success and turns on
+     * the stats output channel.
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     */
+    void addObservable( GuiContext& ctx );
+
+    /**
+     * @brief Draws the bounded table of defined observables with a remove button per row.
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     * @param[in] data [const std::vector<ObsData>&] Series snapshot to list.
+     * @return [bool] True when a row was removed this frame, so the caller skips the rest of the frame.
+     */
+    bool renderTable( GuiContext& ctx, const std::vector<ObsData>& data );
+
+    /**
+     * @brief Draws the series plot: one selected observable or all overlaid.
+     * @param[in] data [const std::vector<ObsData>&] Series snapshot to plot.
+     */
+    void renderPlot( const std::vector<ObsData>& data );
+
+    /**
+     * @brief Render the series table and plot.
      * Every series is snapshotted under the display lock before the table is drawn,
      * so a row can be deleted safely once the table is closed; only the newest
-     * kMaxPlotSamples samples are plotted.
+     * kMaxPlotSamples samples are plotted. Requires an engine with at least one observable.
      * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderSeries( GuiContext& ctx );

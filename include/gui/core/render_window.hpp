@@ -10,6 +10,7 @@
 #include <SFML/Graphics.hpp>
 #include <SFML/Window.hpp>
 
+#include "imgui.h"
 #include "gui/sfml/app_icon.hpp"
 
 namespace PHOENIX::Gui {
@@ -57,6 +58,15 @@ struct RenderWindow {
         return dt;
     }
 };
+
+/**
+ * @brief Clear colour of a GUI surface: the window background of the active theme.
+ * @return [sf::Color] Opaque colour read from the current ImGui style.
+ */
+inline sf::Color themeClearColor() {
+    const ImVec4 bg = ImGui::GetStyleColorVec4( ImGuiCol_WindowBg );
+    return sf::Color( (std::uint8_t)( bg.x * 255.f ), (std::uint8_t)( bg.y * 255.f ), (std::uint8_t)( bg.z * 255.f ) );
+}
 
 }
 

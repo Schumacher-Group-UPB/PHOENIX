@@ -21,6 +21,8 @@
 #include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/plot_controls.hpp"
+#include "gui/core/layout_tokens.hpp"
+#include "gui/widgets/value_format.hpp"
 
 namespace PHOENIX::Gui::setup_form {
 
@@ -111,7 +113,7 @@ bool stagedAdaptiveRows( SystemParameters& s ) {
         if ( s.use_adaptive_timestep ) {
             double tol = (double)s.tolerance;
             formLabel( "Tolerance" );
-            ImGui::SetNextItemWidth( 120.f );
+            ImGui::SetNextItemWidth( Layout::fieldMd() );
             if ( dragOrEditDouble( "##setup_solver_tol", &tol, 1e-5f, 1e-12, 1.0, "%.1e" ) ) {
                 s.tolerance = (Type::real)tol;
                 changed     = true;
@@ -120,8 +122,8 @@ bool stagedAdaptiveRows( SystemParameters& s ) {
             formRowEnd();
 
             double dt_min = (double)s.dt_min;
-            formLabel( "Min \xCE\x94t [ps]" );
-            ImGui::SetNextItemWidth( 120.f );
+            formLabel( axisLabel( "Min \xCE\x94t", Unit::Kind::Time ).c_str() );
+            ImGui::SetNextItemWidth( Layout::fieldMd() );
             if ( dragOrEditDouble( "##setup_solver_dtmin", &dt_min, 1e-4f, 0.0, 1e6 ) ) {
                 s.dt_min = (Type::real)dt_min;
                 changed  = true;
@@ -130,8 +132,8 @@ bool stagedAdaptiveRows( SystemParameters& s ) {
             formRowEnd();
 
             double dt_max = s.dt_max_explicit ? (double)s.dt_max : 0.0;
-            formLabel( "Max \xCE\x94t [ps]" );
-            ImGui::SetNextItemWidth( 120.f );
+            formLabel( axisLabel( "Max \xCE\x94t", Unit::Kind::Time ).c_str() );
+            ImGui::SetNextItemWidth( Layout::fieldMd() );
             if ( dragOrEditDouble( "##setup_solver_dtmax", &dt_max, 1e-2f, 0.0, 1e9 ) ) {
                 s.dt_max_explicit = dt_max > 0.0;
                 if ( s.dt_max_explicit ) s.dt_max = (Type::real)dt_max;
@@ -169,7 +171,7 @@ bool stagedBlockRow( SystemParameters& s, int auto_block ) {
     if ( am == 1 ) {
         int bs = (int)s.block_size;
         ImGui::SameLine();
-        ImGui::SetNextItemWidth( 120.f );
+        ImGui::SetNextItemWidth( Layout::fieldMd() );
         if ( dragOrEditInt( "##setup_solver_bs", &bs, 1.f, 1, 4096 ) ) {
             s.block_size = (Type::uint32)bs;
             changed      = true;
@@ -213,10 +215,10 @@ bool stagedPairRow( const char* label, const std::string& id, const char* auto_t
     if ( am == 1 ) {
         int ci = (int)c, ri = (int)r;
         ImGui::SameLine();
-        ImGui::SetNextItemWidth( 90.f );
+        ImGui::SetNextItemWidth( Layout::fieldSm() );
         if ( dragOrEditInt( ( id + "_c" ).c_str(), &ci, 1.f, 1, 1024 ) ) { c = (Type::uint32)ci; changed = true; }
         ImGui::SameLine();
-        ImGui::SetNextItemWidth( 90.f );
+        ImGui::SetNextItemWidth( Layout::fieldSm() );
         if ( dragOrEditInt( ( id + "_r" ).c_str(), &ri, 1.f, 1, 1024 ) ) { r = (Type::uint32)ri; changed = true; }
         attachTooltip( "%s", field_tip );
     } else {
@@ -249,7 +251,7 @@ bool stagedBatchRow( SystemParameters& s ) {
     if ( s.batch_explicit && s.batch_mode == BatchMode::Fixed ) {
         int steps = (int)s.batch_steps;
         ImGui::SameLine();
-        ImGui::SetNextItemWidth( 120.f );
+        ImGui::SetNextItemWidth( Layout::fieldMd() );
         if ( dragOrEditInt( "##setup_solver_batch_n", &steps, 1.f, 1, 1000000 ) ) {
             s.batch_steps = (Type::uint32)steps;
             changed       = true;
@@ -288,55 +290,100 @@ bool stagedStencilRow( SystemParameters& s ) {
     return changed;
 }
 
+/**
+ * @brief The values the manual launch-shape fields are seeded with when "auto" is switched to "manual".
+ */
+struct AutoShape {
+    int block  = 256; ///< Threads per block.
+    int sub_c  = 1;   ///< Subgrid columns.
+    int sub_r  = 1;   ///< Subgrid rows.
+    int tile_c = 1;   ///< Fused tile columns.
+    int tile_r = 1;   ///< Fused tile rows.
+};
+
+/**
+ * @brief Resolves what "auto" currently means for each launch-shape field.
+ * @param[in] sys [const SystemParameters&] Live parameters holding the tuner's last resolved values.
+ * @param[in] s [const SystemParameters&] Parsed solver clause, whose explicit subgrids bound the tile.
+ * @return [AutoShape] The seed values of the manual fields.
+ */
+AutoShape resolveAutoShape( const SystemParameters& sys, const SystemParameters& s ) {
+    AutoShape a;
+    a.block = sys.block_size > 0 ? (int)sys.block_size : 256;
+    a.sub_c = std::max( 1, (int)sys.p.subgrids_columns );
+    a.sub_r = std::max( 1, (int)sys.p.subgrids_rows );
+    const int base_c = s.subgrids_explicit ? (int)s.p.subgrids_columns : a.sub_c;
+    const int base_r = s.subgrids_explicit ? (int)s.p.subgrids_rows : a.sub_r;
+    a.tile_c         = std::min( 64, std::max( 1, base_c ) );
+    a.tile_r         = std::min( 64, std::max( 1, base_r ) );
+    if ( sys.fused_tile_c > 0 && sys.fused_tile_r > 0 ) {
+        a.tile_c = (int)sys.fused_tile_c;
+        a.tile_r = (int)sys.fused_tile_r;
+    }
+    return a;
 }
 
-void stagedSolverSection( GuiContext& ctx ) {
+/**
+ * @brief Draws one part of the staged `--solver` clause and writes the clause back when it changed.
+ * @param[in,out] ctx [GuiContext&] Context whose setup model holds the staged `--solver` value.
+ * @param[in] draw_rows [bool (*)( SystemParameters&, const AutoShape& )] Draws the rows of one part; returns true when a value changed.
+ */
+void editStagedSolver( GuiContext& ctx, bool ( *draw_rows )( SystemParameters&, const AutoShape& ) ) {
     static ClauseDraft draft;
 
-    std::string&      value   = ctx.setup.staged["--solver"];
-    SystemParameters& s       = stagedClauseDraft( draft, "--solver", value, &SystemParameters::parseSolverClause );
-    bool              changed = false;
+    std::string&      value = ctx.setup.staged["--solver"];
+    SystemParameters& s     = stagedClauseDraft( draft, "--solver", value, &SystemParameters::parseSolverClause );
 
-    auto& sys = ctx.system();
-
-    const int auto_block = sys.block_size > 0 ? (int)sys.block_size : 256;
-    int       auto_sub_c = (int)sys.p.subgrids_columns;
-    int       auto_sub_r = (int)sys.p.subgrids_rows;
-    if ( auto_sub_c <= 0 ) auto_sub_c = 1;
-    if ( auto_sub_r <= 0 ) auto_sub_r = 1;
-    const int base_c      = s.subgrids_explicit ? (int)s.p.subgrids_columns : auto_sub_c;
-    const int base_r      = s.subgrids_explicit ? (int)s.p.subgrids_rows : auto_sub_r;
-    int       auto_tile_c = std::min( 64, std::max( 1, base_c ) );
-    int       auto_tile_r = std::min( 64, std::max( 1, base_r ) );
-    if ( sys.fused_tile_c > 0 && sys.fused_tile_r > 0 ) {
-        auto_tile_c = (int)sys.fused_tile_c;
-        auto_tile_r = (int)sys.fused_tile_r;
-    }
-
-    if ( stagedSchemeRow( s ) ) changed = true;
-    if ( stagedModeRow( s ) ) changed = true;
-    if ( stagedAdaptiveRows( s ) ) changed = true;
-    if ( stagedBlockRow( s, auto_block ) ) changed = true;
-    if ( stagedPairRow( "Subgrids", "##setup_solver_sg",
-                        "Auto: 1x1 for fused/auto, otherwise the grid's own divisor.",
-                        "Manual: split the main grid into C x R subgrids (both must divide the grid).",
-                        "Subgrid columns C and rows R.", s.subgrids_explicit, s.p.subgrids_columns,
-                        s.p.subgrids_rows, auto_sub_c, auto_sub_r ) )
-        changed = true;
-    if ( s.execution_mode != ExecutionMode::Sequential &&
-         stagedPairRow( "Fused tile", "##setup_solver_tile",
-                        "Auto: fit probe / --autotune picks the interior tile.",
-                        "Manual: interior tile (cells) of the fused kernel.",
-                        "Fused tile columns and rows (cells).", s.fused_tile_explicit, s.fused_tile_c,
-                        s.fused_tile_r, auto_tile_c, auto_tile_r ) )
-        changed = true;
-    if ( stagedBatchRow( s ) ) changed = true;
-    if ( stagedStencilRow( s ) ) changed = true;
-
-    if ( changed ) {
+    if ( draw_rows( s, resolveAutoShape( ctx.system(), s ) ) ) {
         value      = s.toSolverClause();
         draft.text = value;
     }
+}
+
+/**
+ * @brief Draws the scheme, execution-mode and adaptive-timestep rows.
+ * @param[in,out] s [SystemParameters&] Parsed solver clause; edited in place.
+ * @return [bool] true when any value changed.
+ */
+bool drawSchemeRows( SystemParameters& s, const AutoShape& ) {
+    bool changed = stagedSchemeRow( s );
+    changed      = stagedModeRow( s ) || changed;
+    changed      = stagedAdaptiveRows( s ) || changed;
+    return changed;
+}
+
+/**
+ * @brief Draws the block, subgrid, fused-tile, batch and stencil rows.
+ * @param[in,out] s [SystemParameters&] Parsed solver clause; edited in place.
+ * @param[in] a [const AutoShape&] Seeds of the manual fields.
+ * @return [bool] true when any value changed.
+ */
+bool drawShapeRows( SystemParameters& s, const AutoShape& a ) {
+    bool changed = stagedBlockRow( s, a.block );
+    changed      = stagedPairRow( "Subgrids", "##setup_solver_sg",
+                                  "Auto: 1x1 for fused/auto, otherwise the grid's own divisor.",
+                                  "Manual: split the main grid into C x R subgrids (both must divide the grid).",
+                                  "Subgrid columns C and rows R.", s.subgrids_explicit, s.p.subgrids_columns,
+                                  s.p.subgrids_rows, a.sub_c, a.sub_r ) || changed;
+    if ( s.execution_mode != ExecutionMode::Sequential )
+        changed = stagedPairRow( "Fused tile", "##setup_solver_tile",
+                                 "Auto: fit probe / --autotune picks the interior tile.",
+                                 "Manual: interior tile (cells) of the fused kernel.",
+                                 "Fused tile columns and rows (cells).", s.fused_tile_explicit, s.fused_tile_c,
+                                 s.fused_tile_r, a.tile_c, a.tile_r ) || changed;
+    changed = stagedBatchRow( s ) || changed;
+    changed = stagedStencilRow( s ) || changed;
+    return changed;
+}
+
+}
+
+void stagedSolverSection( GuiContext& ctx ) {
+    editStagedSolver( ctx, &drawSchemeRows );
+}
+
+void stagedLaunchShapeSection( GuiContext& ctx ) {
+    editStagedSolver( ctx, &drawShapeRows );
 }
 
 }

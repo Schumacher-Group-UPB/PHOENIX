@@ -6,6 +6,7 @@
 #ifdef SFML_RENDER
 
 #include "gui/sfml/detail/gui_app.hpp"
+#include "gui/render/grid_sampling.hpp"
 
 #include <cstdio>
 #include <filesystem>
@@ -87,6 +88,10 @@ int findMatrixRow( const GuiContext& ctx, const std::string& name ) {
 void GuiApp::onSessionLaunched() {
     auto& sys = session_->system();
 
+    session_->setSnapshotSink( [this]( Solver& solver ) {
+        snapshots_.enqueue( SnapshotManager::capture( solver, snapshots_.storage_mode ) );
+    } );
+
     windows_.run_summary.reset();
 
     catalog_.noteActive( sys.system_name, PHOENIX::System::activeSystemText() );
@@ -98,6 +103,11 @@ void GuiApp::onSessionLaunched() {
 
     env_histories_.build( sys );
     matrix_stats_.rebuild( ctx_ );
+
+    if ( session_->hasSolver() && !hub_opened_ ) {
+        hub_opened_            = true;
+        windows_.overview.open = true;
+    }
 
     if ( !layout_autoloaded_ ) {
         layout_autoloaded_        = true;
@@ -147,8 +157,8 @@ void GuiApp::registerCliAnalysis() {
         tp.engine_idx = (int)si;
         tp.col        = spec.col;
         tp.row        = spec.row;
-        tp.x_phys     = (float)( ( spec.col + 0.5 ) * (double)sys.p.dx - 0.5 * (double)sys.p.L_x );
-        tp.y_phys     = (float)( ( spec.row + 0.5 ) * (double)sys.p.dy - 0.5 * (double)sys.p.L_y );
+        tp.x_phys     = (float)( cellCentre( spec.col, (double)sys.p.dx, (double)sys.p.L_x ) );
+        tp.y_phys     = (float)( cellCentre( spec.row, (double)sys.p.dy, (double)sys.p.L_y ) );
         if ( !spec.tag.empty() ) {
             tp.label = spec.tag;
         } else {

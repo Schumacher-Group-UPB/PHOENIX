@@ -1,6 +1,6 @@
 /**
  * @file envelope_preview.cpp
- * @brief The editor's right column: preview controls, temporal plot and spatial drag canvas.
+ * @brief The editor's right column: preview toolbar, temporal plot and spatial drag canvas.
  */
 
 #ifdef SFML_RENDER
@@ -24,107 +24,136 @@
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/image_overlays.hpp"
 #include "gui/widgets/zoom_pan.hpp"
+#include "gui/core/layout_tokens.hpp"
+#include "gui/widgets/layout_widgets.hpp"
+#include "gui/widgets/value_format.hpp"
 
 namespace PHOENIX::Gui {
+
+namespace {
+
+/**
+ * @brief View popover of the spatial preview: component, colormap, scale and zoom reset.
+ * @param[in,out] ctx [GuiContext&] GUI context supplying the colormaps.
+ * @param[in,out] p [EnvelopeEditorPanel&] Panel whose preview options are edited.
+ * @param[in] is_complex_target [bool] The target matrix is complex, so the component selector is shown.
+ */
+void spatialViewBody( GuiContext& ctx, EnvelopeEditorPanel& p, bool is_complex_target ) {
+    if ( is_complex_target ) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted( "Show" );
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth( Layout::fieldSm() );
+        int mode_int = (int)p.preview_mode;
+        if ( displayModeCombo( "##previewmode", mode_int ) ) {
+            p.preview_mode  = (DisplayMode)mode_int;
+            p.preview_dirty = true;
+        }
+    }
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted( "Colormap" );
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth( Layout::fieldLg() );
+    if ( ctx.colormaps.combo( "##envpcmap", p.colormap_idx ) ) p.preview_dirty = true;
+
+    if ( toggleChip( "Log##envplog", p.log_scale, Theme::accent() ) ) p.preview_dirty = true;
+    ImGui::SameLine();
+    if ( toggleChip( "Fixed range##envpfr", p.use_manual_range, Theme::accent() ) ) p.preview_dirty = true;
+    ImGui::SameLine();
+    (void)toggleChip( "Square##envsq", p.square_aspect, Theme::accent() );
+    attachTooltip( "Force square pixels (letterbox to N_c:N_r aspect ratio)" );
+    if ( p.use_manual_range ) {
+        if ( inlineDouble( "min", "##envpmin", &p.manual_min, Layout::fieldSm(), "%.2e" ) ) p.preview_dirty = true;
+        ImGui::SameLine();
+        if ( inlineDouble( "max", "##envpmax", &p.manual_max, Layout::fieldSm(), "%.2e" ) ) p.preview_dirty = true;
+    }
+    if ( ghostButton( ICON_ROTATE_LEFT "  Reset zoom##envrv" ) ) {
+        p.zoom_scale = 1.f;
+        p.pan_u = p.pan_v = 0.f;
+    }
+    attachTooltip( "Reset zoom and pan (double-clicking the preview also works)" );
+}
+
+/**
+ * @brief Row under the toolbar that weights the spatial preview by the temporal envelopes at a chosen time.
+ * @param[in] sys [const SystemParameters&] System supplying the simulation time and the end time.
+ * @param[in,out] p [EnvelopeEditorPanel&] Panel whose preview time options are edited.
+ */
+void previewTimeRow( const SystemParameters& sys, EnvelopeEditorPanel& p ) {
+    if ( toggleChip( "Weight by time##envptime", p.preview_time_mode, Theme::accent() ) ) p.preview_dirty = true;
+    attachTooltip( "Preview the superposition the simulation sees: each temporal group is weighted by\n"
+                   "its temporal envelope at a chosen time. Off = static sum of the raw spatial parts\n"
+                   "(all groups weight 1)." );
+    if ( !p.preview_time_mode ) return;
+    const float tmax = (float)( sys.t_max > 0.0 ? sys.t_max : 1.0 );
+    if ( p.preview_follow_sim ) p.preview_time = (float)sys.p.t;
+    p.preview_time = std::clamp( p.preview_time, 0.f, tmax );
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth( Layout::fieldXl() );
+    if ( ImGui::SliderFloat( "##envpt", &p.preview_time, 0.f, tmax, p.preview_follow_sim ? "t = %.4g ps (live)" : "t = %.4g ps" ) ) {
+        p.preview_follow_sim = false;
+        p.preview_dirty      = true;
+    }
+    attachTooltip( "Preview time from 0 to t_max. With a movement this is the envelope's position at that time." );
+    ImGui::SameLine();
+    if ( toggleChip( "Follow run##envptfollow", p.preview_follow_sim, Theme::accent() ) ) p.preview_dirty = true;
+    attachTooltip( "Track the live simulation time." );
+}
+
+/**
+ * @brief Axis popover of the temporal preview: time range, visible curves and sample count.
+ * @param[in] sys [const SystemParameters&] System supplying dt and the end time for the sample cap.
+ * @param[in,out] p [EnvelopeEditorPanel&] Panel whose temporal options are edited.
+ */
+void temporalViewBody( const SystemParameters& sys, EnvelopeEditorPanel& p ) {
+    (void)labeledSwitch( "Fit time range automatically", p.temporal_auto_range, "##tpauto" );
+    attachTooltip( "Auto-fit time axis to component extents" );
+    if ( !p.temporal_auto_range ) {
+        (void)inlineFloat( axisLabel( "From", Unit::Kind::Time ).c_str(), "##tplo", &p.temporal_t_lo, Layout::fieldSm(), "%.2f" );
+        ImGui::SameLine();
+        (void)inlineFloat( "to", "##tphi", &p.temporal_t_hi, Layout::fieldSm(), "%.2f" );
+    }
+    ImGui::TextDisabled( "Curves" );
+    (void)toggleChip( "|A|##tpabs", p.temporal_show_abs, Theme::accent() );
+    ImGui::SameLine();
+    (void)toggleChip( "Re##tpre", p.temporal_show_re, Theme::accent() );
+    ImGui::SameLine();
+    (void)toggleChip( "Im##tpim", p.temporal_show_im, Theme::accent() );
+    ImGui::SameLine();
+    (void)toggleChip( "Sum##tpsum", p.temporal_show_superpos, Theme::accent() );
+    attachTooltip( "Sum overlays the superposition: the complex sum of all components' temporal envelopes" );
+    const int n_steps_max = ( sys.p.dt > 0.0 ) ? std::max( 200, (int)( ( sys.t_max - sys.p.t ) / sys.p.dt ) ) : 2000;
+    ImGui::SetNextItemWidth( Layout::fieldLg() );
+    if ( ImGui::SliderInt( "Samples per curve##tmpsteps", &p.temporal_n_steps, 10, n_steps_max ) )
+        p.temporal_n_steps = std::clamp( p.temporal_n_steps, 10, n_steps_max );
+}
+
+}
 
 void EnvelopeEditorManager::renderPreviewColumn( GuiContext& ctx, EnvelopeEditorPanel& p ) {
     ImGui::BeginChild( "##enved_right", ImVec2( 0, 0 ), false );
 
-    auto& sys = ctx.system();
-    const bool is_complex_target = ctx.envelopes.validIndex( p.selected_target )
-                                   ? ctx.envelopes[p.selected_target].is_complex : false;
+    auto&      sys                = ctx.system();
+    const bool is_complex_target = ctx.envelopes.validIndex( p.selected_target ) ? ctx.envelopes[p.selected_target].is_complex : false;
+    const bool spatial           = p.active_preview_tab == EnvelopeEditorPanel::PreviewTab::Spatial;
 
-    {
-        const SegmentItem tab_items[] = { { "Spatial", Theme::accent() }, { "Temporal", Theme::accent() } };
-        int tab_int = (int)p.active_preview_tab;
-        if ( segmentedSingle( "##envtab", tab_items, 2, tab_int ) )
-            p.active_preview_tab = (EnvelopeEditorPanel::PreviewTab)tab_int;
-    }
-    ImGui::SameLine();
+    windowToolbarBegin();
+    if ( toolbarButton( ICON_IMAGE, "Spatial##envtab_s", "Where the envelope is, as an image", ToolbarSide::Left, spatial ) )
+        p.active_preview_tab = EnvelopeEditorPanel::PreviewTab::Spatial;
+    if ( toolbarButton( ICON_CHART_LINE, "Temporal##envtab_t", "How the components vary in time", ToolbarSide::Left, !spatial ) )
+        p.active_preview_tab = EnvelopeEditorPanel::PreviewTab::Temporal;
+    if ( spatial )
+        toolbarPopover( "view", ICON_EYE, "View", [&] { spatialViewBody( ctx, p, is_complex_target ); }, ToolbarSide::Right,
+                        "Component, colormap, scale, zoom" );
+    else
+        toolbarPopover( "axis", ICON_SLIDERS, "Axis", [&] { temporalViewBody( sys, p ); }, ToolbarSide::Right,
+                        "Time range, curves, samples" );
+    windowToolbarEnd();
 
-    if ( p.active_preview_tab == EnvelopeEditorPanel::PreviewTab::Spatial ) {
-        if ( is_complex_target ) {
-            ImGui::SetNextItemWidth( 90.f );
-            int mode_int = (int)p.preview_mode;
-            if ( displayModeCombo( "##previewmode", mode_int ) ) {
-                p.preview_mode  = (DisplayMode)mode_int;
-                p.preview_dirty = true;
-            }
-            ImGui::SameLine();
-        }
-        {
-            ImGui::SetNextItemWidth( 90.f );
-            if ( ctx.colormaps.combo( "##envpcmap", p.colormap_idx ) )
-                p.preview_dirty = true;
-            ImGui::SameLine();
-        }
-        {
-            if ( toggleChip( "Log##envplog", p.log_scale, Theme::accent() ) ) p.preview_dirty = true;
-            ImGui::SameLine();
-            if ( toggleChip( "Fix range##envpfr", p.use_manual_range, Theme::accent() ) ) p.preview_dirty = true;
-            ImGui::SameLine();
-            (void)toggleChip( "Square##envsq", p.square_aspect, Theme::accent() );
-            attachTooltip( "Force square pixels (letterbox to N_c:N_r aspect ratio)" );
-            ImGui::SameLine();
-            if ( toggleChip( "Time##envptime", p.preview_time_mode, Theme::accent() ) ) p.preview_dirty = true;
-            attachTooltip( "Preview the superposition the simulation sees: each temporal group is weighted by\n"
-                           "its temporal envelope at a chosen time. Off = static sum of the raw spatial parts\n"
-                           "(all groups weight 1)." );
-            ImGui::SameLine();
-            if ( ghostButton( ICON_ROTATE_LEFT "  Reset view##envrv" ) ) { p.zoom_scale = 1.f; p.pan_u = p.pan_v = 0.f; }
-            attachTooltip( "Reset zoom and pan to default (double-click preview also works)" );
-            if ( p.use_manual_range ) {
-                ImGui::SameLine();
-                if ( inlineDouble( "min", "##envpmin", &p.manual_min, 70.f, "%.2e" ) ) p.preview_dirty = true;
-                ImGui::SameLine();
-                if ( inlineDouble( "max", "##envpmax", &p.manual_max, 70.f, "%.2e" ) ) p.preview_dirty = true;
-            }
-            {
-                const float tmax = (float)( sys.t_max > 0.0 ? sys.t_max : 1.0 );
-                if ( p.preview_follow_sim ) p.preview_time = (float)sys.p.t;
-                p.preview_time = std::clamp( p.preview_time, 0.f, tmax );
-                ImGui::SetNextItemWidth( 180.f );
-                if ( ImGui::SliderFloat( "##envpt", &p.preview_time, 0.f, tmax,
-                                         p.preview_follow_sim ? "t=%.4g (sim)" : "t=%.4g ps" ) ) {
-                    p.preview_follow_sim = false;
-                    p.preview_dirty      = true;
-                }
-                attachTooltip( "Preview time from 0 to t_max. With a movement this is the\n"
-                               "envelope's position at that time." );
-                ImGui::SameLine();
-                if ( toggleChip( "Follow t##envptfollow", p.preview_follow_sim, Theme::accent() ) )
-                    p.preview_dirty = true;
-                attachTooltip( "Track the live simulation time." );
-            }
-        }
-
+    if ( spatial ) {
+        previewTimeRow( sys, p );
         renderSpatialCanvas( ctx, p );
     } else {
-        (void)labeledSwitch( "Auto", p.temporal_auto_range, "##tpauto" );
-        attachTooltip( "Auto-fit time axis to component extents" );
-        if ( !p.temporal_auto_range ) {
-            ImGui::SameLine();
-            (void)inlineFloat( "t_lo", "##tplo", &p.temporal_t_lo, 60.f, "%.2f" );
-            ImGui::SameLine();
-            (void)inlineFloat( "t_hi", "##tphi", &p.temporal_t_hi, 60.f, "%.2f" );
-        }
-        ImGui::SameLine();
-        (void)toggleChip( "|A|##tpabs", p.temporal_show_abs, Theme::accent() ); ImGui::SameLine();
-        (void)toggleChip( "Re##tpre",   p.temporal_show_re,  Theme::accent() ); ImGui::SameLine();
-        (void)toggleChip( "Im##tpim",   p.temporal_show_im,  Theme::accent() );
-        ImGui::SameLine();
-        (void)toggleChip( "Σ##tpsum",   p.temporal_show_superpos, Theme::accent() );
-        attachTooltip( "Overlay the superposition: complex sum of all components' temporal envelopes" );
-        ImGui::SameLine();
-        {
-            const int n_steps_max = ( sys.p.dt > 0.0 )
-                ? std::max( 200, (int)( ( sys.t_max - sys.p.t ) / sys.p.dt ) )
-                : 2000;
-            ImGui::SetNextItemWidth( 150.f );
-            if ( ImGui::SliderInt( "Steps##tmpsteps", &p.temporal_n_steps, 10, n_steps_max ) )
-                p.temporal_n_steps = std::clamp( p.temporal_n_steps, 10, n_steps_max );
-        }
-
         renderTemporalPlot( ctx, p );
     }
 
@@ -195,15 +224,8 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
     const int N_plot = std::max( 2, p.temporal_n_steps );
     const ImVec2 avail_tp = ImGui::GetContentRegionAvail();
 
-    static const ImVec4 comp_colors[] = {
-        { 0.3f, 0.8f, 1.0f, 1.f }, { 1.0f, 0.6f, 0.1f, 1.f },
-        { 0.4f, 1.0f, 0.4f, 1.f }, { 1.0f, 0.3f, 0.5f, 1.f },
-        { 0.8f, 0.5f, 1.0f, 1.f }, { 1.0f, 1.0f, 0.3f, 1.f },
-    };
-    constexpr int n_colors = (int)( sizeof( comp_colors ) / sizeof( comp_colors[0] ) );
-
     if ( ImPlot::BeginPlot( "##tenv_main", avail_tp, ImPlotFlags_NoTitle ) ) {
-        ImPlot::SetupAxes( "t (ps)", "amplitude" );
+        ImPlot::SetupAxes( axisLabel( "t", Unit::Kind::Time ).c_str(), "amplitude" );
         ImPlot::SetupAxisLimits( ImAxis_X1, t_lo, t_hi, ImPlotCond_Always );
         ImPlot::SetupAxisLimits( ImAxis_Y1, -1.15, 1.15, ImPlotCond_Always );
 
@@ -230,12 +252,12 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
                 yim[k]  = (float)Math::imag( v );
                 yabs[k] = (float)Math::sqrt( Math::abs2( v ) );
             }
-            const ImVec4& col = comp_colors[ci % n_colors];
+            const ImVec4 col = Theme::seriesColor( ci );
             char lbl[40];
 
             if ( p.temporal_show_abs ) {
                 snprintf( lbl, sizeof( lbl ), "[%d] |A|", ci );
-                ImPlotSpec _s; _s.LineColor = ImVec4( col.x * 0.7f, col.y * 0.7f, col.z * 0.7f, 0.7f ); _s.LineWeight = 1.2f;
+                ImPlotSpec _s; _s.LineColor = Theme::withAlpha( Theme::shade( col, 0.7f ), 0.7f ); _s.LineWeight = 1.2f;
                 ImPlot::PlotLine( lbl, xs.data(), yabs.data(), N_plot, _s );
             }
             if ( p.temporal_show_re ) {
@@ -245,7 +267,7 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
             }
             if ( p.temporal_show_im && has_imag ) {
                 snprintf( lbl, sizeof( lbl ), "[%d] Im", ci );
-                ImPlotSpec _s; _s.LineColor = ImVec4( col.x * 0.6f, col.y + 0.3f * ( 1.f - col.y ), col.z * 0.6f, 0.85f ); _s.LineWeight = 1.2f;
+                ImPlotSpec _s; _s.LineColor = Theme::withAlpha( Theme::mix( col, Theme::success(), 0.45f ), 0.85f ); _s.LineWeight = 1.2f;
                 ImPlot::PlotLine( lbl, xs.data(), yim.data(), N_plot, _s );
             }
 
@@ -263,7 +285,7 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
                     p.preview_dirty = true;
                 }
 
-                ImVec4 sigma_col( col.x, col.y, col.z, 0.55f );
+                const ImVec4 sigma_col = Theme::withAlpha( col, 0.55f );
                 bool sl = ImPlot::DragLineX( ci * 3 + 1, &sigma_lo, sigma_col, 1.5f );
                 if ( sl ) {
                     t.sigma = (float)( (double)t.t0 - sigma_lo );
@@ -281,21 +303,21 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
 
         if ( p.temporal_show_superpos ) {
             if ( p.temporal_show_abs ) {
-                ImPlotSpec _s; _s.LineColor = ImVec4( 1.f, 1.f, 1.f, 1.f ); _s.LineWeight = 2.f;
+                ImPlotSpec _s; _s.LineColor = Theme::text(); _s.LineWeight = 2.f;
                 ImPlot::PlotLine( "Σ |A|", xs.data(), s_abs.data(), N_plot, _s );
             }
             if ( p.temporal_show_re ) {
-                ImPlotSpec _s; _s.LineColor = ImVec4( 0.9f, 0.2f, 0.9f, 1.f ); _s.LineWeight = 2.f;
+                ImPlotSpec _s; _s.LineColor = Theme::seriesColor( 3 ); _s.LineWeight = 2.f;
                 ImPlot::PlotLine( "Σ Re", xs.data(), s_re.data(), N_plot, _s );
             }
             if ( p.temporal_show_im ) {
-                ImPlotSpec _s; _s.LineColor = ImVec4( 0.9f, 0.6f, 0.2f, 1.f ); _s.LineWeight = 2.f;
+                ImPlotSpec _s; _s.LineColor = Theme::seriesColor( 1 ); _s.LineWeight = 2.f;
                 ImPlot::PlotLine( "Σ Im", xs.data(), s_im.data(), N_plot, _s );
             }
         }
 
         double t_now_d = (double)cur_t;
-        { ImPlotSpec _s; _s.LineColor = ImVec4( 1.f, 0.2f, 0.2f, 0.9f ); _s.LineWeight = 1.5f;
+        { ImPlotSpec _s; _s.LineColor = Theme::withAlpha( Theme::danger(), 0.9f ); _s.LineWeight = 1.5f;
           ImPlot::PlotInfLines( "t_now", &t_now_d, 1, _s ); }
 
         ImPlot::EndPlot();

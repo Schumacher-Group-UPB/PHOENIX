@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # GUI UX baseline: runs scenarios S1-S8 with `--screenshot ... full hidden exit`.
-# Usage: tools/gui_ux_scenarios.sh [S1 S2 ...]   (default: all)  env: SHOTS_DIR, RUN_DIR
+# Usage: tools/gui_ux_scenarios.sh [-o <shots dir>] [S1 S2 ...]   (default: all, into shots/baseline)
+# env: SHOTS_DIR (same as -o), RUN_DIR (run outputs and console logs)
 set -u
 root="$(cd "$(dirname "$0")/.." && pwd)"
 exe="$root/bin/PHOENIX_GUI.exe"
 shots="${SHOTS_DIR:-$root/output/gui_ux_shots/baseline}"
+if [ "${1:-}" = "-o" ]; then shots="$2"; shift 2; fi
 runs="${RUN_DIR:-${TMPDIR:-/tmp}/gui_ux_runs}"
 [ -x "$exe" ] || { echo "missing $exe" >&2; exit 2; }
 
@@ -78,5 +80,14 @@ has S7 && run S7_envelopes "after 5 ps" -start --threads 8 --precision fp32 --ba
     --envelope pump 5 add width 40 40 type gauss+ring --initRandom 1 42 \
     --process points every 1 ps --process cuts every 1 ps --process stats every 1 ps "${TRACK[@]}"
 
-# S8 UI scale / light theme: no CLI flag exists (parity gap), so only the default theme is captured
-has S8 && echo "== S8 skipped: no CLI flag for UI scale or theme"
+has S7 && run S7b_envelope_editor "after 5 ps open Envelope Editor:pulse,Mode Reference" -start "${PULSE[@]}" --N 192 192 --time 100 \
+    --process points every 1 ps --process stats every 1 ps
+
+# S8 UI scale 1.5 and the light theme (`--ui-scale`, `--theme`)
+if has S8; then
+    run S8_scale15 "after 5 ps" -start "${PULSE[@]}" --N 256 256 --time 100 --ui-scale 1.5 \
+        --process points every 1 ps --process cuts every 1 ps --process stats every 1 ps "${TRACK[@]}"
+    run S8b_light "after 5 ps" -start "${PULSE[@]}" --N 256 256 --time 100 --theme light \
+        --process points every 1 ps --process cuts every 1 ps --process stats every 1 ps "${TRACK[@]}"
+    run S8c_setup_scale15_light "" --ui-scale 1.5 --theme light
+fi

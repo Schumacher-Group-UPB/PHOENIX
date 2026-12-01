@@ -13,13 +13,16 @@
 namespace PHOENIX::Gui {
 
 void handleShortcut( sf::Keyboard::Key key, GuiContext& ctx ) {
-    switch ( key ) {
-        case sf::Keyboard::Key::Space: ctx.solver_ctl.togglePaused();  break;
-        case sf::Keyboard::Key::S:     ctx.shortcuts.snapshot   = true; break;
-        case sf::Keyboard::Key::T:     ctx.shortcuts.tile       = true; break;
-        case sf::Keyboard::Key::N:     ctx.shortcuts.new_panel  = true; break;
-        case sf::Keyboard::Key::E:     ctx.shortcuts.env_editor = true; break;
-        default: break;
+    for ( const auto& s : kShortcuts ) {
+        if ( s.key != key ) continue;
+        switch ( s.action ) {
+            case ShortcutAction::PauseResume:    ctx.solver_ctl.togglePaused();  break;
+            case ShortcutAction::Snapshot:       ctx.shortcuts.snapshot   = true; break;
+            case ShortcutAction::TileViews:      ctx.shortcuts.tile       = true; break;
+            case ShortcutAction::NewView:        ctx.shortcuts.new_panel  = true; break;
+            case ShortcutAction::EnvelopeEditor: ctx.shortcuts.env_editor = true; break;
+        }
+        return;
     }
 }
 

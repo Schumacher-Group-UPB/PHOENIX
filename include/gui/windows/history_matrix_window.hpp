@@ -18,7 +18,7 @@ struct GuiContext;
 /**
  * @brief "History Matrix" panel: the tabbed container for the history feature.
  *
- * Its two tabs are Record (enable, region, subsample, cadence) and Browse (the frame
+ * Its two tabs are Record (enable, region, subsample, time window) and Browse (the frame
  * browser).
  * @note The ImGui window id stays exactly "History Matrix##histmat": renaming it would
  * break users' imgui.ini dock layouts.
@@ -55,6 +55,21 @@ class HistoryMatrixWindow {
      * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderRecordTab( GuiContext& ctx );
+
+    /**
+     * @brief Draws one history parameter as a table row: name, editor, unit.
+     * The unit is taken from the bracket suffix of the descriptor's display name.
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     * @param[in] key [const char*] CLI key of the parameter, for example "--historyStartX".
+     * @return [bool] False when the parameter does not exist or is not editable in the current mode.
+     */
+    bool renderParameterRow( GuiContext& ctx, const char* key );
+
+    /**
+     * @brief Draws the recording status: off, waiting for the time window, or recording with a spinner.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the system.
+     */
+    void renderRecordingState( GuiContext& ctx );
 
     HistoryViewerWindow viewer_; ///< Browse tab body (owns its own index/load state)
 

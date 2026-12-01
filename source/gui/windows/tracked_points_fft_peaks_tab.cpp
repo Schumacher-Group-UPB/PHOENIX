@@ -34,6 +34,9 @@
 #include "gui/render/panel_export.hpp"
 #include "gui/windows/detail/fft_window_util.hpp"
 #include "gui/windows/tracked_points.hpp"
+#include "gui/core/layout_tokens.hpp"
+#include "gui/widgets/value_format.hpp"
+#include "gui/widgets/layout_widgets.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -44,7 +47,6 @@ void TrackedPointsWindow::writePointFiles( GuiContext& ctx, std::initializer_lis
     auto* eng = ctx.analysisEngine();
     const auto& points = ctx.tracked_points.points;
     const std::string dir = exportDir( ctx.system(), ExportKind::Csv );
-    last_export_age_ = 0.f;
     int written = 0;
     if ( eng ) {
         auto lock = ctx.solver_ctl.displayLock();
@@ -54,8 +56,8 @@ void TrackedPointsWindow::writePointFiles( GuiContext& ctx, std::initializer_lis
                 if ( !eng->writePointFile( points[i].engine_idx, kind, dir ).empty() ) ++written;
         }
     }
-    last_export_ = written > 0 ? ( "Saved " + std::to_string( written ) + " file(s) to " + dir )
-                               : "No data to export";
+    last_export_.set( written > 0 ? ( "Saved " + std::to_string( written ) + " file(s) to " + dir )
+                : "No data to export" );
 }
 
 void TrackedPointsWindow::exportPeakGraph( GuiContext& ctx, PeakGraph graph ) {
@@ -67,10 +69,9 @@ void TrackedPointsWindow::exportPeakGraph( GuiContext& ctx, PeakGraph graph ) {
         default:                  writePointFiles( ctx, { PointFile::Peaks } );        return;
     }
 
-    last_export_age_ = 0.f;
     const auto it = fft_ui_.cache.find( fft_ui_.space_point );
     if ( it == fft_ui_.cache.end() ) {
-        last_export_ = "No data to export";
+        last_export_.set( "No data to export" );
         return;
     }
     const PointPeakTrack* a = nullptr;
@@ -89,13 +90,13 @@ void TrackedPointsWindow::exportPeakGraph( GuiContext& ctx, PeakGraph graph ) {
         rows.push_back( { tb, db } );
     }
     if ( rows.empty() ) {
-        last_export_ = "No data to export";
+        last_export_.set( "No data to export" );
         return;
     }
     const std::string dir   = exportDir( ctx.system(), ExportKind::Csv );
     const std::string fname = uniqueExportPath( dir, sanitiseFileComponent( it->second.point_name ) + "_spacing.csv" );
-    last_export_ = PHOENIX::Analysis::writeCsvFile( fname, { "t", "df_1ps" }, rows ) ? ( "Saved: " + fname )
-                                                                  : ( "ERROR: could not write " + fname );
+    last_export_.set( PHOENIX::Analysis::writeCsvFile( fname, { "t", "df_1ps" }, rows ) ? ( "Saved: " + fname )
+                : ( "ERROR: could not write " + fname ) );
 }
 
 void TrackedPointsWindow::renderPeaksTab( GuiContext& ctx ) {
@@ -103,19 +104,19 @@ void TrackedPointsWindow::renderPeaksTab( GuiContext& ctx ) {
 
     auto body_peaks = [&]() {
         SpectralConfig edit = spectral_cfg_;
-        (void)inlineFloat( "Threshold", "##pk_thr", &edit.threshold_rel, 180.f, "%.2f" );
+        (void)inlineFloat( "Threshold", "##pk_thr", &edit.threshold_rel, Layout::fieldXl(), "%.2f" );
         edit.threshold_rel = std::clamp( edit.threshold_rel, 0.01f, 0.5f );
         attachTooltip( "Peak detection threshold, relative to the spectrum maximum" );
         ImGui::SameLine();
-        (void)inlineInt( "Max", "##pk_mx", &edit.max_peaks, 1, 32, 60.f );
+        (void)inlineInt( "Max", "##pk_mx", &edit.max_peaks, 1, 32, Layout::fieldXs() );
         edit.max_peaks = std::clamp( edit.max_peaks, 1, 32 );
         ImGui::SameLine();
-        (void)inlineFloat( "Tol", "##pk_tol", &edit.track_tolerance, 100.f, "%.4f" );
+        (void)inlineFloat( "Tol", "##pk_tol", &edit.track_tolerance, Layout::fieldMd(), "%.4f" );
         edit.track_tolerance = std::clamp( edit.track_tolerance, 0.f, 5.f );
         attachTooltip( "Association window for frequency-continuation tracking (1/ps).\n"
                        "0 = automatic, 2.5\xc3\x97" " the spectrum resolution (df)." );
         ImGui::SameLine();
-        (void)inlineInt( "Gap", "##pk_gap", &edit.max_gap, 1, 100, 60.f );
+        (void)inlineInt( "Gap", "##pk_gap", &edit.max_gap, 1, 100, Layout::fieldXs() );
         attachTooltip( "Frames a track survives unmatched before it is dropped." );
         ImGui::SameLine();
         (void)labeledSwitch( "Auto track new peaks", edit.auto_track_new, "##pk_auto" );
@@ -138,47 +139,43 @@ void TrackedPointsWindow::renderPeaksTab( GuiContext& ctx ) {
                        "Peak detection parameters are left unchanged." );
     };
 
-    toolbarBubbleBarBegin( ToolbarExpandMode::InlineOriginal );
-    auto item = [&]( const char* name, bool* flag, const char* icon, const char* label, auto&& body ) {
-        if ( !*flag ) {
-            if ( toolbarBubble( icon, label ) ) *flag = true;
-        } else {
-            toolbarCard( icon, name );
-            body();
-            if ( toolbarCardEnd() ) *flag = false;
-        }
-    };
-    item( "Peaks", &fft_card_peaks_, ICON_NODES, "Peaks##bb_fft_peaks", body_peaks );
-    toolbarBubbleBarEnd();
+    windowToolbarBegin();
+    toolbarPopover( "peaks", ICON_NODES, "Detection", body_peaks, ToolbarSide::Left,
+                    "Peak detection and tracking parameters" );
+    windowToolbarEnd();
 
-    ImGui::TextDisabled( "Click the \xe2\x80\x98Track\xe2\x80\x98 toggle on a peak to follow it over time "
-                         "(frequency-continuation). Up to %d peaks per point.", spectral_cfg_.max_tracks );
-    ImGui::Separator();
+    ImGui::PushTextWrapPos( 0.f );
+    ImGui::TextDisabled( "Switch a peak on in the Follow column to track it over time by frequency continuity "
+                         "(up to %d peaks per point).", spectral_cfg_.max_tracks );
+    ImGui::PopTextWrapPos();
 
-    bool any_spacing = false;
     for ( const auto& [i, c] : fft_ui_.cache ) {
         const auto& peaks = c.peaks;
         if ( peaks.size() >= 2 ) {
             ImGui::TextDisabled( "%s: \xce\x94""f = %.4g 1/ps", c.point_name.c_str(),
                                  (double)std::fabs( peaks[0].freq - peaks[1].freq ) );
-            any_spacing = true;
         }
     }
-    if ( !any_spacing )
-        ImGui::TextDisabled( "Detect at least two peaks to see their spacing." );
 
-    if ( ImGui::BeginTable( "##pk_tbl", 7,
-            ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
-            ImGuiTableFlags_ScrollX ) ) {
-        ImGui::TableSetupScrollFreeze( 0, 1 );
-        ImGui::TableSetupColumn( "Track" );
-        ImGui::TableSetupColumn( "Point" );
-        ImGui::TableSetupColumn( "Freq (1/ps)" );
-        ImGui::TableSetupColumn( "|Amp|" );
-        ImGui::TableSetupColumn( "FWHM (1/ps)" );
-        ImGui::TableSetupColumn( "Q" );
-        ImGui::TableSetupColumn( "rel. power" );
-        ImGui::TableHeadersRow();
+    bool any_peaks = false;
+    for ( const auto& [i, c] : fft_ui_.cache )
+        if ( !c.peaks.empty() ) { any_peaks = true; break; }
+    if ( !any_peaks ) {
+        (void)emptyState( ICON_CHART_LINE, "No peaks detected yet. Peaks appear once the spectrum has a line above the "
+                                           "detection threshold; lower it under Detection, or let the run record more samples." );
+        return;
+    }
+
+    if ( beginDataTable( "##pk_tbl", {
+            { "Follow" },
+            { "Point" },
+            { axisLabel( "Freq", Unit::Kind::Frequency ).c_str() },
+            { "Amplitude" },
+            { axisLabel( "FWHM", Unit::Kind::Frequency ).c_str() },
+            { "Q" },
+            { "Relative power" } },
+            ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX,
+            ImVec2( 0.f, std::max( Layout::px( 120.f ), ImGui::GetContentRegionAvail().y ) ) ) ) {
         for ( const auto& [i, c] : fft_ui_.cache ) {
             if ( i < 0 || i >= (int)points.size() ) continue;
             const auto& peaks = c.peaks;
@@ -194,11 +191,10 @@ void TrackedPointsWindow::renderPeaksTab( GuiContext& ctx ) {
                 std::snprintf( idbuf, sizeof( idbuf ), "##pk_trk_%d_%d", i, p.bin );
                 if ( toggleChip( idbuf, tracked_state, Theme::accent() ) && ( times_ok || !tracked_state ) )
                     setPeakFollowed( ctx, i, p, tracked_state );
-                if ( ImGui::IsItemHovered() )
-                    ImGui::SetTooltip( tracked_now
+                attachTooltip( tracked_now
                         ? "Stop tracking this peak." : "Track this peak over time." );
                 if ( ImGui::IsItemHovered() && !tracked_now && !times_ok )
-                    ImGui::SetTooltip( "No sample time yet \xe2\x80\x94 wait for the point to record data." );
+                    showTooltipf( "No sample time yet \xe2\x80\x94 wait for the point to record data." );
 
                 ImGui::TableSetColumnIndex( 1 );
                 ImGui::PushStyleColor( ImGuiCol_Text, c.col );
@@ -211,7 +207,7 @@ void TrackedPointsWindow::renderPeaksTab( GuiContext& ctx ) {
                 ImGui::TableSetColumnIndex( 6 ); ImGui::Text( "%.2f", (double)p.rel_power );
             }
         }
-        ImGui::EndTable();
+        endDataTable();
     }
 }
 

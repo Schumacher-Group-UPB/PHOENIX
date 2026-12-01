@@ -117,12 +117,6 @@ class GuiApp {
     bool update();
 
     /**
-     * @brief Whether the run is currently paused.
-     * @return [bool] True while the solver control reports a pause.
-     */
-    bool paused() const { return solver_ctl_.paused(); }
-
-    /**
      * @brief Process exit code the run should report.
      * @return [int] 0 unless a `--screenshot ... exit` capture wrote nothing or failed to write a file.
      */
@@ -187,6 +181,7 @@ class GuiApp {
     GuiContext ctx_; ///< Aggregated references handed to every render()/sample() call; initialised after all the members it references.
 
     bool layout_autoloaded_ = false; ///< True once the default layout has been auto-loaded for this process.
+    bool hub_opened_        = false; ///< True once the Overview hub was opened for the first live run of this process; later runs respect the user closing it.
 
     bool cli_analysis_registered_ = false; ///< True once the CLI analysis specs have been turned into tracked entities.
 
@@ -202,6 +197,7 @@ class GuiApp {
     ScreenshotDirective cli_shot_;                              ///< The boot `--screenshot` directive, copied at init() because a Launch replaces the session it came from.
     CliShotPhase        cli_shot_phase_ = CliShotPhase::Waiting; ///< Progress of the directive.
     int                 cli_shot_settle_ = 0;                   ///< Consecutive frames the trigger condition has held.
+    bool                cli_open_applied_ = false;              ///< Whether the directive's `open` list was applied (once, at the first frame).
     bool                grab_workspace_ = false;                ///< Set for one frame: read the main window between Render and display into workspace_image_.
     sf::Image           workspace_image_;                       ///< The grabbed docked workspace, consumed by the next batch.
     std::optional<sf::Event> pending_event_; ///< Event received by the idle wait in update(); doFrame() handles it first.
@@ -219,7 +215,8 @@ class GuiApp {
      * process-level state. The default layout is auto-loaded once per process, not once per
      * session, because loadLayout() rebuilds the panel set and would throw away the previous
      * run's retained result panels. A live view is added only when a solver exists and no live
-     * panel survived; retained result panels must not count as live ones.
+     * panel survived; retained result panels must not count as live ones. Also routes the
+     * session's `snapshot` channel events into snapshots_.
      */
     void onSessionLaunched();
 
@@ -306,6 +303,14 @@ class GuiApp {
      * condition holds at once, so a run without `-start` captures the Setup workspace.
      */
     void armCliScreenshot();
+
+    /**
+     * @brief Opens the windows named by the directive's `open` list.
+     * Names are matched like the `windows` filter (case, spaces and underscores ignored). Singleton windows get
+     * their open flag set; `Envelope Editor` and `Mode Reference` create an editor panel when none of that kind exists;
+     * `Time Evolution FFT` shows the spectral popout. A name that matches nothing is reported with the available ones.
+     */
+    void applyCliOpenWindows();
 
     /**
      * @brief Whether the `--screenshot` trigger condition currently holds.

@@ -33,6 +33,7 @@
 #include "gui/render/panel_export.hpp"
 #include "gui/windows/detail/fft_window_util.hpp"
 #include "gui/windows/tracked_points.hpp"
+#include "gui/widgets/layout_widgets.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -44,8 +45,7 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
     auto& points = ctx.tracked_points.points;
     if ( points.empty() ) return;
 
-    ImGui::SetNextWindowSize( ImVec2( 760, 620 ), ImGuiCond_FirstUseEver );
-    if ( !beginWindow( ctx, kTimeEvolutionFftWindowId, &show_fft_ ) ) {
+    if ( !beginWindow( ctx, kTimeEvolutionFftWindowId, &show_fft_, 0, WindowSize::Medium ) ) {
         endWindow();
         return;
     }
@@ -56,7 +56,6 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
     }
 
     renderFftToolbar( ctx );
-    ImGui::Separator();
 
     syncSpectral( ctx );
     const bool inputs_changed = fft_ui_.cache.empty() || fft_ui_.dirty ||
@@ -80,8 +79,6 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
     renderFftSubplots( ctx, n_rows, sub_h );
 
     (void)draggableSplitterV( "##tevfft_split", fft_ui_.subplot_h, 100.f, max_sub );
-
-    ImGui::Separator();
 
     tabBar( ctx, "##tevfft_tabs", fftTabs( ctx ) );
 
@@ -127,46 +124,31 @@ void TrackedPointsWindow::renderFftToolbar( GuiContext& ctx ) {
     };
 
     auto body_export = [&]() {
-        ImGui::TextDisabled( "Export:" );
-        ImGui::SameLine();
+        ImGui::TextDisabled( "Folder: %s", exportDir( ctx.system(), ExportKind::Csv ).c_str() );
         if ( ghostButton( "Spectrum CSV##gev_spec" ) )
             exportPeakGraph( ctx, PeakGraph::Spectrum );
-        if ( fft_ui_.show_peak_track ) {
-            ImGui::SameLine();
-            const bool scat = fft_ui_.peak_track_mode == 1;
-            if ( ghostButton( scat ? "Scatter CSV##gev_scat" : "Track CSV##gev_trk" ) )
-                exportPeakGraph( ctx, scat ? PeakGraph::Scatter : PeakGraph::PeakTrack );
-        }
-        if ( fft_ui_.show_peak_track_fft ) {
-            ImGui::SameLine();
-            if ( ghostButton( "Peak FFT CSV##gev_pfft" ) )
-                exportPeakGraph( ctx, PeakGraph::PeakFft );
-        }
-        if ( fft_ui_.show_fwhm ) {
-            ImGui::SameLine();
-            if ( ghostButton( "FWHM CSV##gev_fwhm" ) )
-                exportPeakGraph( ctx, PeakGraph::Fwhm );
-        }
-        if ( fft_ui_.show_relpow ) {
-            ImGui::SameLine();
-            if ( ghostButton( "Share CSV##gev_rel" ) )
-                exportPeakGraph( ctx, PeakGraph::RelPow );
-        }
-        if ( fft_ui_.show_spacing ) {
-            ImGui::SameLine();
-            if ( ghostButton( "Spacing CSV##gev_sp" ) )
-                exportPeakGraph( ctx, PeakGraph::Spacing );
-        }
-        ImGui::SameLine();
-        if ( ghostButton( "Save PNG##tevfft_png" ) ) {
+        attachTooltip( "Each point's frequency, magnitude and phase (primary FFT component)" );
+        if ( ghostButton( "Detected peaks CSV##gev_pks" ) )
+            writePointFiles( ctx, { PointFile::Scatter } );
+        attachTooltip( "Every detected peak over time: frequency, amplitude, FWHM, Q, relative power" );
+        if ( ghostButton( "Peak tracks CSV##gev_tracks" ) )
+            writePointFiles( ctx, { PointFile::Peaks, PointFile::Tracks } );
+        attachTooltip( "Every followed peak's tracked series, with its chirp, growth rate, onset time and mean linewidth" );
+        if ( fft_ui_.show_peak_track_fft && ghostButton( "Peak FFT CSV##gev_pfft" ) )
+            exportPeakGraph( ctx, PeakGraph::PeakFft );
+        if ( fft_ui_.show_fwhm && ghostButton( "FWHM CSV##gev_fwhm" ) )
+            exportPeakGraph( ctx, PeakGraph::Fwhm );
+        if ( fft_ui_.show_relpow && ghostButton( "Share CSV##gev_rel" ) )
+            exportPeakGraph( ctx, PeakGraph::RelPow );
+        if ( fft_ui_.show_spacing && ghostButton( "Spacing CSV##gev_sp" ) )
+            exportPeakGraph( ctx, PeakGraph::Spacing );
+        if ( accentButton( ICON_FLOPPY "  Save PNG##tevfft_png" ) ) {
             const std::string saved = saveWindowPng( ctx, "fft", "time_evolution",
                                                      "spectrum", (double)ctx.system().p.t );
-            last_export_age_ = 0.f;
-            last_export_     = saved.empty() ? "ERROR: could not write FFT PNG" : ( "Saved: " + saved );
+            last_export_.set( saved.empty() ? "ERROR: could not write FFT PNG" : ( "Saved: " + saved ) );
         }
-        if ( ImGui::IsItemHovered() )
-            ImGui::SetTooltip( "Save the FFT window to a PNG (captures the whole window)" );
-        exportStatusLine( last_export_, last_export_age_ );
+        attachTooltip( "Save the FFT window to a PNG (captures the whole window)" );
+        last_export_.draw();
     };
 
     auto body_plot = [&]() {
@@ -211,7 +193,7 @@ void TrackedPointsWindow::renderFftToolbar( GuiContext& ctx ) {
         int& max_hist = ctx.tracked_points.max_hist;
         HistoryWindowControl h{ hist_window_, max_hist };
         const int old_max = max_hist;
-        if ( historyWindowRow( "##tevfft_win", h, 220.f ) ) {
+        if ( historyWindowRow( "##tevfft_win", h ) ) {
             hist_window_ = h.window;
             markSpectralEdited( false );
             ctx.tracked_points.setMaxHist( ctx, h.max );
@@ -220,21 +202,14 @@ void TrackedPointsWindow::renderFftToolbar( GuiContext& ctx ) {
         }
     };
 
-    toolbarBubbleBarBegin( ToolbarExpandMode::InlineOriginal );
-    auto item = [&]( const char* name, bool* flag, const char* icon, const char* label, auto&& body ) {
-        if ( !*flag ) {
-            if ( toolbarBubble( icon, label ) ) *flag = true;
-        } else {
-            toolbarCard( icon, name );
-            body();
-            if ( toolbarCardEnd() ) *flag = false;
-        }
-    };
-    item( "Spectrum", &fft_card_spectrum_, ICON_CHART_LINE,   "Spectrum##bb_fft_spec",   body_spectrum );
-    item( "Plot",     &fft_card_plot_,     ICON_CHART_SIMPLE, "Plot##bb_fft_plot",       body_plot );
-    item( "Buffer",   &fft_card_buffer_,   ICON_CROP,         "Buffer##bb_fft_buffer",   body_buffer );
-    item( "Export",   &fft_card_export_,   ICON_DOWNLOAD,     "Export##bb_fft_export",   body_export );
-    toolbarBubbleBarEnd();
+    windowToolbarBegin();
+    toolbarPopover( "spectrum", ICON_CHART_LINE, "Spectrum", body_spectrum );
+    toolbarPopover( "plot", ICON_CHART_SIMPLE, "Plot", body_plot );
+    toolbarPopover( "window", ICON_SLIDERS, "Window", [this] { renderWindowFnMenu(); }, ToolbarSide::Left,
+                    "Window function applied before the FFT" );
+    toolbarPopover( "buffer", ICON_CROP, "Buffer", body_buffer );
+    toolbarPopover( "export", ICON_DOWNLOAD, "Export", body_export, ToolbarSide::Right );
+    windowToolbarEnd();
 }
 
 std::vector<TabPage> TrackedPointsWindow::fftTabs( GuiContext& ctx ) {
@@ -243,7 +218,6 @@ std::vector<TabPage> TrackedPointsWindow::fftTabs( GuiContext& ctx ) {
         { "Peaks",    [this]( GuiContext& c ) { renderPeaksTab( c ); } },
         { "Cursor",   [this]( GuiContext& c ) { renderCursorTab( c ); } },
         { "Analysis", [this]( GuiContext& c ) { renderAnalysisTab( c ); } },
-        { "Window",   [this]( GuiContext& ) { renderWindowFnPanel(); } },
     };
 }
 

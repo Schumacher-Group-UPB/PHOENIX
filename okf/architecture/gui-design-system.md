@@ -1,0 +1,106 @@
+---
+type: Architecture
+title: GUI design system and layout
+description: The Phase B tokens and widgets every window is built from, the scale and theme stores, the colormap store and the default dock layout with layout I/O.
+resource: include/gui/core
+tags: [gui, theme, layout, docking, widgets]
+status: stable
+generated: { by: agent:phoenix-docs/1.0, at: 2026-11-25T00:00:00Z }
+---
+
+# What
+
+Every GUI window is built from the same tokens and widgets, so one change to a token changes
+the whole interface: scale-aware sizes, theme roles, one unit scheme, the compact toolbar, data
+tables, empty states and banners. This concept also holds the default dock tree, the layout files
+and the colormap store, because they decide where and how the windows appear.
+
+# How
+
+## Themes and colormaps
+
+`applyGuiTheme()` (`include/gui/core/phoenix_theme.hpp`) is chosen at compile time
+by the CMake option `THEME` (`PHOENIX` default, or the vendored `spectrum`). It
+resets and rebuilds `ImGuiStyle` per ImGui context, so every surface applies it in
+its own `create()`. No widget names a colour: `PHOENIX::Gui::Theme`
+(`theme_palette.hpp`) reads the live `ImGuiStyle::Colors` and derives roles
+(`accent()`, `surface()`, `cardBg()`, `trackOff()`, `contrastOn()`), so a control
+follows whichever theme is active. Success / warning / danger are the only
+constants, because ImGui has no semantic names for them.
+
+`ColormapStore` owns the compiled-in palettes and registers them with ImPlot
+(heatmaps) and ImPlot3D (surfaces); each popout re-registers them into its own
+plot contexts. The index convention is uniform across the GUI: `-1` means auto
+(`vik` for amplitude, `viko` for phase), `>= 0` an explicit palette.
+
+## Design system
+
+Every window is built from the same tokens and widgets, so a change to one of them changes the whole GUI.
+
+* **Scale.** `--ui-scale` and `--theme` fill `GuiAppearance` (`phoenix_theme.hpp`) before the first surface exists; `applyGuiTheme()` sets `FontGlobalScale`, scales the style and picks the dark or light colour table, in the main window and in every popout. `Layout::px()` and `Theme::em()` convert design pixels to the current font size.
+* **Size tokens** (`include/gui/core/layout_tokens.hpp`). Widths are `Layout::fieldXs/Sm/Md/Lg/Xl/Xxl()` (72, 96, 120, 160, 224, 280 px at scale 1), buttons `Layout::buttonSm..Xxl()`, vertical gaps `Layout::Space::Xs..Lg` through `Layout::gap()`. A window must not write a pixel literal for a width, a button or a gap.
+* **Window classes.** `beginWindow( ctx, id, &open, flags, WindowSize )` takes `Small` (440x600, min 340x240: Parameters, Setup, Snapshots), `Medium` (720x520, min 480x320: Control, Overview, Keyboard Shortcuts, Run Summary, Timeline, Δt Schedule) or `Large` (900x700, min 640x420: Kymograph, Benchmarking, Developer, Envelope Editor, Snapshot Compare) and sets first-use size and minimum size, scaled. Windows no longer call `SetNextWindowSize`. A popout host ignores the class. Ids are unchanged; use `###` when a visible title changes.
+* **Colours** (`theme_palette.hpp`). Roles come from the style: `accent()`, `surface()`, `textDim()`, `border()`. `success()`, `warning()` and `danger()` have a dark and a light variant (`isLight()`). `seriesColor( i )` is the eight-colour plot palette. `Theme::Overlay` (`overlay()`, `overlayU32()`) names the marks drawn over image data (selection, probe, anchor, vortex charge, scrim, guide, frame). Windows contain no `IM_COL32` or `ImVec4` colour literals. Availability is never shown with `danger()`: the Setup backend cards are all accent cards.
+* **Units and numbers** (`widgets/value_format.hpp`). `Units::kPs`, `kPerPs`, `kUm`, `kPerUm`; `axisLabel( "Time", Units::Kind::Time )` gives `Time (ps)`; `formatValue( v, Kind )` prints four significant digits, scientific notation for extreme amplitudes, fs below 0.1 ps, percentages for fractions. Axis labels, table headers and hover readouts use them.
+* **Widgets** (`widgets/layout_widgets.hpp`): `sectionHeader()` (the only heading), `emptyState( icon, sentence, action )`, the compact toolbar (`windowToolbarBegin()`, `toolbarButton()`, `toolbarPopover()`, `windowToolbarEnd()`: primary actions left, `ToolbarSide::Right` for export and settings; a popover holds the settings group of what used to be a tile), `beginDataTable()` / `endDataTable()` (rows use the compact `Layout::tableCellPadY()`), and `statusBanner()`. Tooltips go through `attachTooltip()` / `showTooltipf()`, which wrap at 35 em. Icons are `ICON_*` macros only.
+* **Shared helpers.** `SolverControl::scopedDisplay()` (RAII display lock), `cellCentre()`, `fitGrid()` and `downsampleNearest()` (`render/grid_sampling.hpp`), `ExportStatus` (the export message line).
+* **Divergence banner.** While `SimulationSession::diverged()` holds, `statusBanner()` shows "Run stopped: the state became non-finite" with the solver message in a strip directly under the menu bar; its button opens the Run Summary. The strip is an ImGui viewport side bar, so it shrinks the dockspace instead of floating over docked windows (its height follows the wrapped message and takes effect on the next frame). It stays until the next launch and is the only place the divergence message is shown outside the Run Summary: no toast repeats it.
+* **Toasts** (`renderNotifications()`). Info, Warning and Error notifications are auto-sized windows (340 design px wrap width, no scrollbar, a Dismiss button) stacked upward from the bottom-right corner of the work area, so they never cover a window toolbar. They expire after six seconds.
+* **Toolbar overflow.** A `ToolbarSide::Right` item that would overlap the last Left item (a narrow window or a large `--ui-scale`) starts a second row instead of being drawn over it.
+* **Capture flags.** `--ui-scale`, `--theme` and `--screenshot ... open <windows>` (see [CLI](/usage/cli.md)) make a window reproducible at any scale and theme; see [GUI capture](/architecture/gui-capture.md).
+
+## Docking and layout I/O
+
+`DockLayout` owns the transparent fullscreen dockspace host and the default tree. Windows
+are docked by title (`DockBuilderDockWindow`), so one that is closed now lands in its slot
+when it is opened instead of floating. One tree serves both modes:
+
+| Node | Windows |
+| --- | --- |
+| Left column, top (28 % wide, 62 % high: the processing table is tall and the window scrolls) | Control |
+| Left column, bottom | tabbed hub: Overview, Snapshots, Parameters |
+| Centre (`default_dock_id`, 64 % of the right area) | matrix views; Setup before a run (Control and Setup are mode-exclusive) |
+| Bottom of the right area (36 %) | tabbed analysis dock: Time Evolution (+FFT), Kymograph, Topology, Observables, Mode, Run Summary, Timeline, History Matrix, Snapshot Compare and Preview, Δt Schedule, Runstring, Benchmarking, Developer |
+
+`renderDockspaceHost( panel_titles )` builds the tree on the first frame when the restored
+`imgui.ini` has no node (a restored layout is left alone) and on `resetToDefault()` (View →
+Layout → Reset Layout); it returns true after a rebuild so `GuiApp` re-points the cached
+`saved_dock_id` of panels and editors. Without a rebuild it re-reads `default_dock_id` every frame
+from the central node of the dockspace, so a layout restored from an `imgui.ini` written by another
+run (for example one that never had a matrix view) still sends new matrix views into the centre
+instead of leaving them floating. `tileViews()` re-tiles every open panel into a balanced
+split of the centre node. New panels auto-dock there. The first live launch opens the Overview
+(the hub) unless a `default.layout` says otherwise.
+
+`LayoutState` (`include/gui/core/layout_io.hpp`) is everything a workspace has:
+
+| Field | Contents |
+| --- | --- |
+| `imgui_ini_snapshot` | raw `imgui.ini` — window geometry and docking |
+| `panels` | one `PanelLayoutState` per panel: matrix label, view/display mode, colormap, log scale, manual range, slice axis/index, curve visibility, zoom/pan, aspect, FFT shift, freeze, linked zoom, colorbar, ticks, download cadence, 3D stride |
+| `windows_open` | singleton-window open flags |
+| `history` | `HistoryBufferState`: the retained-buffer caps and the per-plot display windows |
+
+`captureLayout()` runs after `ImGui::Render()` so the geometry is the finished
+frame's; `applyLayoutState()` runs before the next `ImGui::NewFrame()`, because
+`imgui.ini` is read there. `panelLayoutStateFrom` / `applyPanelLayoutState` are
+the only field-by-field conversion, so adding a panel setting means touching one
+pair of functions. A `.layout` file is JSON; inside a `.phoenix` project the same
+data travels split: panel content and open flags as `panels.json`
+(`serializePortableLayout` / `deserializePortableLayout`) and the ini as
+`layout.ini`. File dialogs are NFD-backed helpers in the same header
+(`pickLayoutSavePath`, `pickProjectOpenPath`, `pickMatrixSavePath`, …).
+
+# Why
+
+Windows name no pixel, colour or unit because those were the three sources of inconsistency in
+the first GUI: a width written in pixels breaks at another UI scale, a colour literal breaks the
+light theme, and a hand-written unit drifts from the backend's. Docking every window by title
+instead of at first sight means a window opened later lands in its slot, so one default tree serves
+setup and run mode.
+
+# Related
+
+- [The GUI](/architecture/gui.md) - the shell the windows run in.
+- [GUI windows](/architecture/gui-windows.md) - the windows built from these widgets.
+- [GUI capture](/architecture/gui-capture.md) - how a layout, scale or theme is reproduced in a screenshot.

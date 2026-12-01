@@ -259,6 +259,7 @@ void testParityClauses( const std::filesystem::path& scratch ) {
         { "--process", "points", "every", "1ps", "at", "50%", "90ps", "5fs" },
         { "--process", "cuts", "never" },
         { "--process", "stability", "every", "5ps", "exactly" },
+        { "--process", "snapshot", "at", "10ps", "50%" },
         { "--process", "output", "psi", "at", "5ps", "12.3ps", "50%" },
         { "--output", "psi", "at", "5ps", "at", "10ps", "exactly", "type", "npy" },
         { "--process", "output", "at", "never" },

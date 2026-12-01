@@ -17,6 +17,7 @@
 #include "gui/core/solver_control.hpp"
 #include "gui/panels/matrix_panel_window.hpp"
 #include "gui/render/value_transform.hpp"
+#include "gui/render/grid_sampling.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -51,8 +52,8 @@ void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p ) {
     const double dy_phys = L_y / H;
     for ( int ri = 0; ri < rows_3d; ri++ ) {
         for ( int ci = 0; ci < cols_3d; ci++ ) {
-            xs[ri * cols_3d + ci] = ( ci * stride + 0.5 ) * dx_phys - 0.5 * L_x;
-            ys[ri * cols_3d + ci] = ( ri * stride + 0.5 ) * dy_phys - 0.5 * L_y;
+            xs[ri * cols_3d + ci] = cellCentre( ci * stride, dx_phys, L_x );
+            ys[ri * cols_3d + ci] = cellCentre( ri * stride, dy_phys, L_y );
         }
     }
 
@@ -84,8 +85,8 @@ void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p ) {
                 rdata = p.result_real.data();
             }
         } else {
-            std::unique_lock<std::mutex> lock;
-            if ( !ctx.solver_ctl.lockDisplay( lock ) ) return;
+            const auto display_guard = ctx.solver_ctl.scopedDisplay();
+            if ( !display_guard ) return;
             const auto& desc = ctx.matrices[p.selected];
             if ( is_cmplx && desc.complex_mat ) {
                 const auto& hd = desc.complex_mat->getDisplayData();

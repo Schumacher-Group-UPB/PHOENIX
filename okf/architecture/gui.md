@@ -1,9 +1,9 @@
 ---
 type: Architecture
 title: GUI
-description: The SFML/ImGui application shell, its window and panel model, docking and layout I/O, theme and colormap stores, projects and snapshots, the timeline recorder, and the solver-pause contract.
+description: The SFML/ImGui application shell: the frame loop, the window table and panel model, the solver-pause contract, launch and stop, and the SFML/ImGui boundary.
 resource: include/gui/phoenix_gui.hpp
-tags: [gui, imgui, sfml, docking, snapshots, projects, threading]
+tags: [gui, imgui, sfml, threading]
 status: stable
 generated: { by: agent:phoenix-docs/1.0, at: 2026-11-10T00:00:00Z }
 ---
@@ -25,7 +25,11 @@ run is headless. Every header in `include/gui/` carries that guard.
 The run itself, its thread and its files are [sessions and output](/architecture/session-and-output.md);
 the pause handshake's solver side is [the solver](/architecture/solver.md); the
 parameter table the windows edit is
-[the parameter registry](/architecture/parameter-registry.md).
+[the parameter registry](/architecture/parameter-registry.md). This concept is the shell;
+the rest of the GUI is split by concern: [windows](/architecture/gui-windows.md) (Setup, Control, hub),
+[analysis and data windows](/architecture/gui-analysis.md), the
+[design system and layout](/architecture/gui-design-system.md), [state](/architecture/gui-state.md)
+(matrices, projects, snapshots) and [capture](/architecture/gui-capture.md).
 
 # How
 
@@ -70,7 +74,7 @@ reference into — which may only happen with no ImGui frame open on any surface
 Two disjoint sets of things are drawn:
 
 - **Singleton windows**, one instance each, aggregated in `WindowRegistry`
-  (`include/gui/windows/window_registry.hpp`): `menu_bar`, `control`, `setup`,
+  (`include/gui/windows/window_registry.hpp`): `menu_bar`, `control`, `setup`, `shortcuts`,
   `snapshots`, `parameters`, `dt_schedule`, `overview`, `run_summary`,
   `observables`, `topology`, `mode`, `tracked_points`, `tracked_cuts`,
   `benchmark`, `developer`, `runstring`, `projects`, `timeline`,
@@ -110,196 +114,6 @@ flag.
 `PopoutManager` hosts a popped-out window in its own OS window. It is not an
 ImGui viewport: the window simply stops being submitted on the main surface and
 starts being submitted, filling the viewport, on its own `ImGuiSurface`.
-
-## Docking and layout I/O
-
-`DockLayout` owns the transparent fullscreen dockspace host, the initial split
-(Control on a left node at 22%, the first matrix view on the right) and
-`tileViews()`, which re-tiles every open panel into a balanced split of the right
-node (`default_dock_id`). New panels auto-dock there.
-
-`LayoutState` (`include/gui/core/layout_io.hpp`) is everything a workspace has:
-
-| Field | Contents |
-| --- | --- |
-| `imgui_ini_snapshot` | raw `imgui.ini` — window geometry and docking |
-| `panels` | one `PanelLayoutState` per panel: matrix label, view/display mode, colormap, log scale, manual range, slice axis/index, curve visibility, zoom/pan, aspect, FFT shift, freeze, linked zoom, colorbar, ticks, download cadence, 3D stride |
-| `windows_open` | singleton-window open flags |
-| `history` | `HistoryBufferState`: the retained-buffer caps and the per-plot display windows |
-
-`captureLayout()` runs after `ImGui::Render()` so the geometry is the finished
-frame's; `applyLayoutState()` runs before the next `ImGui::NewFrame()`, because
-`imgui.ini` is read there. `panelLayoutStateFrom` / `applyPanelLayoutState` are
-the only field-by-field conversion, so adding a panel setting means touching one
-pair of functions. A `.layout` file is JSON; inside a `.phoenix` project the same
-data travels split: panel content and open flags as `panels.json`
-(`serializePortableLayout` / `deserializePortableLayout`) and the ini as
-`layout.ini`. File dialogs are NFD-backed helpers in the same header
-(`pickLayoutSavePath`, `pickProjectOpenPath`, `pickMatrixSavePath`, …).
-
-## Themes and colormaps
-
-`applyGuiTheme()` (`include/gui/core/phoenix_theme.hpp`) is chosen at compile time
-by the CMake option `THEME` (`PHOENIX` default, or the vendored `spectrum`). It
-resets and rebuilds `ImGuiStyle` per ImGui context, so every surface applies it in
-its own `create()`. No widget names a colour: `PHOENIX::Gui::Theme`
-(`theme_palette.hpp`) reads the live `ImGuiStyle::Colors` and derives roles
-(`accent()`, `surface()`, `cardBg()`, `trackOff()`, `contrastOn()`), so a control
-follows whichever theme is active. Success / warning / danger are the only
-constants, because ImGui has no semantic names for them.
-
-`ColormapStore` owns the compiled-in palettes and registers them with ImPlot
-(heatmaps) and ImPlot3D (surfaces); each popout re-registers them into its own
-plot contexts. The index convention is uniform across the GUI: `-1` means auto
-(`vik` for amplitude, `viko` for phase), `>= 0` an explicit palette.
-
-## Matrices and panels
-
-`MatrixRegistry` (`include/gui/core/matrix_registry.hpp`) holds one
-`MatrixDescriptor` per displayable matrix, built from the active system
-document's declared slots. A descriptor points **straight at** the solver's
-`DeviceMatrix<Type::complex>` / `<Type::real>` objects. That is why `detach()` is
-mandatory before the solver is destroyed: a dangling descriptor is a read of
-freed memory, not a blank panel. `MatrixDescriptor::displayView()` returns a `DisplayView` (complex or real pointer plus size) over the host display mirror; callers hold the display lock while reading it. `PanelManager::updateAll()` refreshes textures
-once per published frame, gated on `FrameStats::mirror_serial`, honours each
-panel's freeze and `download_every`, and takes the display lock through
-`SolverControl::lockDisplay()` — non-blocking, 1 ms budget, skip the frame on
-failure. After a stop the panels keep working from buffers they own
-(`addResult`, `refreshResultIfDirty`, `retainedResultBytes`).
-
-## Projects
-
-`PhoenixProject` (`include/system/phoenix_project.hpp`) is the `.phoenix`
-reader/writer and is deliberately GUI-free so a headless build can consume it.
-The archive is a zip of manifest, `config.runstring`, `state.json`, `matrices/`,
-and the optional `layout.ini`, `panels.json`, `timeline.json`, `provenance.json`,
-`snapshots/` and `system.definition`. `phoenix_project.cpp` holds `save()`,
-`load()` and the single-member readers, `phoenix_manifest.cpp` the manifest and
-provenance JSON codec, and `phoenix_matrix_members.cpp` the matrix and snapshot
-member I/O; they share `include/system/detail/phoenix_project_internal.hpp` and
-the zip wrapper `phoenix_archive.hpp`.
-
-`PhoenixSaveData` is the whole input: the runstring (authoritative — the rest of
-the manifest is provenance), version/git/host/backend/device/precision, iterator
-and RNG engine, seed and step, grid and boundaries, the matrix container format,
-optional resume state, and the embedded system definition with its FNV-1a hash.
-`PhoenixProfile` chooses how much of it is written: `ConfigOnly`, `ConfigState`
-or `Full`. On the GUI side a save or load is a *request*, not a call:
-`ProjectSaveRequest` / `SetupImportRequest` are queued and consumed at the frame
-boundary, saves after `Render()` (accurate geometry) and loads at the
-session-replacing boundary.
-
-## Snapshots
-
-`SnapshotManager` (`include/gui/windows/snapshot_manager.hpp`) captures the full
-simulation state, not just the wavefunction: per-component host vectors keyed by
-declared state name (`states`, or `state_paths` for disk-backed), the grid it was
-taken on, the envelope runstrings, the `KernelParameters`, and the declared system
-values. `SnapshotStorage` is `RAM`, `Disk` (under `<outputPath>/snapshots/`, written
-by a background task) or `Both`; `max_snapshots` bounds the RAM set and drops the oldest.
-The files are written by `Output::writeMatrixFile()` (`include/misc/matrix_io.hpp`)
-at full round-trip precision with the `LX LY DX DY TIME` header the solver's own
-matrix output uses, and read back through `probeMatrixFile()` / `loadMatrixFromFile()`.
-The write tasks are `std::future`s owned by the manager: it joins them before
-deleting a snapshot's files and when it is destroyed. `HistoryIndex` reads the
-same header through `probeMatrixFile()` (`MatrixProbe::has_geometry`, `Lx`, `Ly`,
-`dx`, `dy`, `t`), so no GUI file parses a matrix header by hand.
-`restoreSelected()` refuses a grid of a different shape rather than resizing.
-`restoreInitial()` is the Reset path and touches exactly what its
-`SystemParameters::ResetFlag` bitmask names (matrices / params / envelopes).
-
-Snapshots are taken, restored and reset under a `ScopedSolverPause`; the `S`
-shortcut, the Control window and `snapshot_compare` all go through the same
-calls. `toPhoenixSnapshot` / `fromPhoenixSnapshot` convert to and from the
-project representation, whose snapshots carry a generic matrix list instead.
-
-## Setup: launch configuration
-
-Setup builds the runstring the next launch runs; it adds no grammar of its own.
-
-* **Structural clauses are parsed by the CLI.** `--solver` and `--boundary` stay staged as text
-  (`SetupModel::staged`), but the Setup rows read them with `stagedClauseDraft()`, which feeds the
-  text to `SystemParameters::parseSolverClause()` / `parseBoundaryClause()`, and write them back with
-  `SystemParameters::toSolverClause()` / `formatBoundarySpec()`. A keyword the CLI knows (`hamilton`,
-  `batch`, `absorber <c>`, `dirichlet <v>`, `neumann [<g>]`) therefore survives an edit of any
-  other row. The choices are the parser's own tables (`DSL::hamiltonianStencilNames()`,
-  `boundaryKindName()`, `SolverFactory`).
-* **Grid rows.** Labels, units and tooltips of `--N` and `--L` come from their `ParameterDescriptor`;
-  `--L` keeps fractional values (the seed is the descriptor's `default_fn`). The precision selector
-  offers the descriptor's `choices`.
-* **Output card.** The phase table (`initial`, `interval`, `final`, history `matrices` with `batch`, and
-  `never`) edits `SystemParameters::output_plan` and the series cadence directly; toRunstring() writes
-  them as `--process output` clauses; "At times" edits `OutputPlan::at_times`
-  (`--process output at <t>...`, parsed by `cli::parseAtText()`).
-* **Initial state card.** `--initRandom` (amplitude, seed through the `--seed` descriptor,
-  `cli::kInitNoiseTypes`, perlin correlation length).
-* **Load Config...** replaces the runstring with a config file and re-seeds the structural rows from
-  it; the text is then what Launch runs.
-
-The Control window's cadence rows are registry rows too (`--outputCadence*`, `--outputAt*`,
-`--fftCadence*`, `--fftOnce`, `--fftEnabled`); a ps cadence carries an "exactly" toggle
-and each channel row has an `at` text field (`5ps 12.3ps 50% [exactly]`) that edits the channel's
-`OutputSchedule::at` list. They are committed through `ParametersWindow::commitParameter()`, so
-they are timeline-recorded. The envelope editor carries `load <file>`, `time load <file>` and
-`cache_after`; Apply keeps loaded terms because `appendComponentToEnvelope()` writes them back and
-`loadEnvelopeFiles()` fills the host caches for the preview.
-
-## Analysis in the GUI
-
-The GUI computes no analysis numbers of its own. Every tracked point, cut, topology
-and matrix-statistics series is an entity of the session's `AnalysisEngine`
-(`GuiContext::analysisEngine()` is non-null whenever a solver exists, so no window has
-a host-side fallback). The Time Evolution FFT popout mirrors the engine as follows:
-
-* `TrackedPointsWindow::syncSpectral()` pushes the window's settings
-  (`SpectralConfig`: window function, smoothing, threshold, peak count, tolerance,
-  gap, auto-track, onset fraction, FFT depth; per-point component mask) to the
-  engine with `setPointSpectral()`. The engine's spectrum is enabled only while the
-  popout is open. Until the user edits a setting each point keeps the settings it
-  was created with, so a CLI-seeded point shows exactly what the CLI computes.
-* `refreshFftCache()` copies `PointSpectrum` and `PeakTracker` of a point whenever
-  the point's engine version changed (gated by the popout's cadence) and derives
-  the peaks (`detectPeaks`) and the drift spectra (`trackDriftSpectra`) outside the
-  display lock.
-* The Cursor tab calls `cursorReadout()` and `bandStats()` and caches the result by
-  cursor, band and snapshot version; the Analysis tab calls `summarizeTrack()`,
-  `growthFit()` and `trackSpacing()`; following or releasing a peak is
-  `addPointPeak()` / `removePointPeak()`.
-* Every export (series, spectrum, peaks, scatter, tracks, peak FFT) is
-  `AnalysisEngine::writePointFile()` into `exportDir()`, the same writer the CLI
-  uses.
-* Trackers added in the windows are part of the run, not previews: before the Runstring
-  window, `Save Config`, a project save or the end-of-run manifest reads
-  `toRunstring()`, `GuiContext::syncAnalysisSpecs()` (`SimulationSession::syncAnalysisSpecs()`)
-  copies the engine's specs into `SystemParameters`, so they come out as
-  `--trackPoint`/`--trackCut`/`--trackTopology`/`--trackMode` clauses and replay
-  headless. Only the Overview matrix readouts and a mode track with a snapshot,
-  live-state or history reference stay transient (`runtime_only`).
-* The Run Summary window shows the `RunSummary` that `captureRunSummary()` also writes as
-  the `summary` object of `manifest.json`; the window adds only its matrix rows and result
-  panels. "Save matrices now" is `Solver::outputMatrices( ..., "_manual" )`; headless the
-  same dump is `--process output at <t>`. The Snapshot Compare metrics are `compareFields()` and
-  `buildDeltaField()`, the functions `--compare` runs on files.
-
-The time-series mirror of a point (`TrackedPoint::times`, `values_*`) is a display
-copy: `mirrorSeries()` appends only the samples newer than its last one.
-
-Other frame-loop costs: a matrix view that was not drawn last frame
-(`MatrixPanel::visible`, set from `beginWindow()`) is not re-colourised, and
-refreshes when shown again; `pixelBlit()` colourises its rows in parallel; while the
-run is paused and no event arrived for `kIdleFrames` frames `GuiApp::update()` waits
-for window events with a timeout instead of redrawing at 60 Hz (not while a
-`--screenshot` directive is active).
-
-## Timeline recorder
-
-`TimelineRecorder` (`include/gui/core/timeline_recorder.hpp`) writes GUI-driven
-changes into the backend-owned `ChangeTimeline` (`SystemParameters::timeline`), so
-`--timeline` replay, the Timeline window and recording all share one instance.
-`record()` appends a discrete event and marks it already applied, because a
-live-recorded change *was* applied when it was made. `beginOrContinueGesture()` /
-`endGesture()` coalesce a slider drag or a typed field into exactly one event by
-overwriting the last entry while the gesture is held.
 
 ## The solver-pause contract
 
@@ -346,44 +160,9 @@ rebuilds the registries and attaches the solver to `SolverControl`. A natural
 end-of-run (`threadFinished()`) funnels into the same `pending_stop` request an
 explicit Stop raises, so both leave the GUI in the same state: results retained,
 window open. The frame joins the finished thread first, so a run stopped by the
-non-finite guard (`SimulationSession::diverged()`) is already `Failed`: an Error
-notification carries the message and the Run Summary window opens with its "Run
-failed" banner and the same text, which stays until the next launch.
-
-## Screenshots
-
-`runPendingScreenshot()` renders every `WindowEntry` and each of its tabs
-offscreen through `PanelExporter::captureWindow()` and writes `<dir>/<window>.png`
-and `<dir>/<window>_<tab>.png` (names are unique), plus `screenshots.json`
-(`t`, `iteration`, `dir`, `entries` with `id`, `title`, `tab`, `file`, `w`, `h`,
-`content_w`, `content_h`, `truncated`, and `skipped` / `failed` lists). The
-Developer Capture button and the CLI share it through `ScreenshotRequest`.
-
-A capture never trusts a window's default size. The canvas is the GPU's maximum
-texture size capped at 4096 px. Each window starts from the size it took on its
-first capture, with scroll reset, and is drawn until its size and content size
-are stable (3 to 12 frames); while `ScrollMax` is positive it is enlarged and
-settled again (3 rounds). `truncated` is set when it still scrolls by more than
-16 px afterwards: at the canvas limit, or because its content tracks the window
-size (`overflow_w` / `overflow_h` in the manifest give the remainder). The mouse is parked off-canvas.
-
-`--screenshot` (see [CLI](/usage/cli.md)) is parsed into `SystemParameters::screenshot`
-and copied into `GuiApp` at `init()`. `armCliScreenshot()` waits until the
-`after` condition has held for 8 frames. For `after <T> ps` / `steps <N>`
-`init()` arms `SolverThreadState::hold_at_t` / `hold_at_iteration` before the
-solver thread starts; the thread refreshes the display mirrors at that step and
-parks (`hold`) until the batch has been written, so the capture shows exactly
-that point. A run without a solver, i.e. without `-start`, qualifies at once, so
-it captures Setup, grabs the docked main window
-for `full`, then raises the request. With `exit` the batch sets
-`exitCode()` (1 when nothing was captured or a file failed) and `doFrame()`
-closes the window, so shutdown takes the normal path. `hidden` hides the main
-window at `init()`.
-
-Window titles are the text before `###`; the id after it is stable. Popout OS
-windows are titled `PHOENIX | <title>`. Matrix views, Kymograph FFT windows,
-envelope editors and Parameters follow this rule; duplicate matrix views are
-numbered (`psi_plus (2)`).
+non-finite guard (`SimulationSession::diverged()`) is already `Failed`: the divergence banner under
+the menu bar carries the message (there is no toast), its button opens the Run Summary window with
+its "Run failed" card and the same text, and both stay until the next launch.
 
 ## The SFML / ImGui boundary
 
@@ -437,8 +216,13 @@ into it, so those transitions are queued and executed where nothing is rendering
 
 # Related
 
-- [Sessions and output](/architecture/session-and-output.md) — the session the GUI drives.
-- [Solver](/architecture/solver.md) — the pause handshake's other side.
-- [Parameter registry](/architecture/parameter-registry.md) — the table the editor renders.
-- [Analysis](/architecture/analysis.md) — the series the windows plot.
-- [Output files](/usage/output-files.md) — where snapshots and exports land.
+- [GUI windows](/architecture/gui-windows.md) - Setup, Control, the hub, Parameters and Runstring.
+- [GUI analysis and data windows](/architecture/gui-analysis.md) - the tracker, snapshot, history and tool windows.
+- [GUI design system and layout](/architecture/gui-design-system.md) - tokens, widgets, docking and layout files.
+- [GUI state](/architecture/gui-state.md) - matrices and panels, projects, snapshots, the timeline recorder.
+- [GUI capture](/architecture/gui-capture.md) - scripted screenshots.
+- [Sessions and output](/architecture/session-and-output.md) - the session the GUI drives.
+- [Solver](/architecture/solver.md) - the pause handshake's other side.
+- [Parameter registry](/architecture/parameter-registry.md) - the table the editor renders.
+- [Analysis](/architecture/analysis.md) - the series the windows plot.
+- [Output files](/usage/output-files.md) - where snapshots and exports land.

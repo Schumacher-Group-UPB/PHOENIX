@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include "imgui.h"
+#include "gui/core/layout_tokens.hpp"
 #include "gui/core/theme_palette.hpp"
 #include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
@@ -31,10 +32,63 @@ std::vector<GuiNotification> NotificationCenter::drain() {
     return out;
 }
 
-void renderNotifications( NotificationCenter& center ) {
-    static constexpr float kToastLifetime = 6.0f;
-    static constexpr float kToastWidth    = 360.0f;
+namespace {
 
+constexpr float kToastLifetime = 6.0f; ///< Seconds a toast stays when it is not dismissed.
+
+/**
+ * @brief Accent colour of a toast by severity.
+ * @param[in] level [NotificationLevel] Severity of the toast.
+ * @return [ImVec4] Border and title colour.
+ */
+ImVec4 toastTint( NotificationLevel level ) {
+    switch ( level ) {
+        case NotificationLevel::Info:    return Theme::accent();
+        case NotificationLevel::Warning: return Theme::warning();
+        case NotificationLevel::Error:   return Theme::danger();
+        default:                         return Theme::text();
+    }
+}
+
+/**
+ * @brief Draws one toast sized to its content, with its bottom-right corner at @p anchor.
+ * @param[in] n [const GuiNotification&] Notification shown.
+ * @param[in] index [std::size_t] Position in the stack, which keeps the ImGui window ids apart.
+ * @param[in] anchor [ImVec2] Screen position of the toast's bottom-right corner.
+ * @param[out] height [float&] Receives the window height, so the next toast stacks above it.
+ * @return [bool] false once the user dismissed the toast.
+ */
+bool renderToast( const GuiNotification& n, std::size_t index, ImVec2 anchor, float& height ) {
+    const ImVec4 tint = toastTint( n.level );
+    ImGui::SetNextWindowPos( anchor, ImGuiCond_Always, ImVec2( 1.f, 1.f ) );
+    ImGui::SetNextWindowBgAlpha( 0.92f );
+    ImGui::PushStyleVar( ImGuiStyleVar_WindowRounding, 6.f );
+    ImGui::PushStyleVar( ImGuiStyleVar_WindowBorderSize, 1.f );
+    ImGui::PushStyleColor( ImGuiCol_Border, Theme::withAlpha( tint, 0.6f ) );
+
+    bool        open = true;
+    const std::string id = "##toast_" + std::to_string( index );
+    if ( ImGui::Begin( id.c_str(), &open,
+                       ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
+                           ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoDocking |
+                           ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoScrollbar |
+                           ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing ) ) {
+        ImGui::PushTextWrapPos( ImGui::GetCursorPosX() + Layout::px( 340.f ) );
+        ImGui::TextColored( tint, "%s", n.title.c_str() );
+        ImGui::TextWrapped( "%s", n.message.c_str() );
+        ImGui::PopTextWrapPos();
+        if ( ghostButton( "Dismiss##toast" ) ) open = false;
+        height = ImGui::GetWindowHeight();
+    }
+    ImGui::End();
+    ImGui::PopStyleColor( 1 );
+    ImGui::PopStyleVar( 2 );
+    return open;
+}
+
+}
+
+void renderNotifications( NotificationCenter& center ) {
     static std::vector<GuiNotification> toasts;
     static std::vector<GuiNotification> modals;
 
@@ -52,47 +106,15 @@ void renderNotifications( NotificationCenter& center ) {
 
     if ( !toasts.empty() ) {
         const ImGuiViewport* vp  = ImGui::GetMainViewport();
-        const float          pad = 12.0f;
-        float                y   = vp->WorkPos.y + pad;
-        for ( size_t i = 0; i < toasts.size(); ++i ) {
-            const auto& n = toasts[i];
-            ImGui::SetNextWindowPos( ImVec2( vp->WorkPos.x + vp->WorkSize.x - pad, y ),
-                                     ImGuiCond_Always, ImVec2( 1.f, 0.f ) );
-            ImGui::SetNextWindowContentSize( ImVec2( kToastWidth, 0 ) );
-            ImGui::SetNextWindowBgAlpha( 0.92f );
-
-            ImVec4 tint;
-            switch ( n.level ) {
-                case NotificationLevel::Info:    tint = Theme::accent();  break;
-                case NotificationLevel::Warning: tint = Theme::warning(); break;
-                case NotificationLevel::Error:   tint = Theme::danger();  break;
-                default:                         tint = Theme::text();    break;
-            }
-
-            const std::string id = "##toast_" + std::to_string( i );
-            ImGui::PushStyleVar( ImGuiStyleVar_WindowRounding, 6.f );
-            ImGui::PushStyleVar( ImGuiStyleVar_WindowBorderSize, 1.f );
-            ImGui::PushStyleColor( ImGuiCol_Border, ImVec4( tint.x, tint.y, tint.z, 0.6f ) );
-            bool open = true;
-            float h = 0.f;
-            if ( ImGui::Begin( id.c_str(), &open,
-                               ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
-                               ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar |
-                               ImGuiWindowFlags_NoDocking ) ) {
-                ImGui::TextColored( tint, "%s", n.title.c_str() );
-                ImGui::TextWrapped( "%s", n.message.c_str() );
-                if ( ghostButton( "Dismiss##toast" ) ) open = false;
-                h = ImGui::GetWindowHeight();
-            }
-            ImGui::End();
-            ImGui::PopStyleColor( 1 );
-            ImGui::PopStyleVar( 2 );
-
-            if ( !open ) {
-                toasts.erase( toasts.begin() + i );
+        const float          pad = Layout::px( 12.f );
+        float                y   = vp->WorkPos.y + vp->WorkSize.y - pad;
+        for ( std::size_t i = 0; i < toasts.size(); ++i ) {
+            float height = 0.f;
+            if ( !renderToast( toasts[i], i, ImVec2( vp->WorkPos.x + vp->WorkSize.x - pad, y ), height ) ) {
+                toasts.erase( toasts.begin() + (std::ptrdiff_t)i );
                 --i;
             } else {
-                y += h + 8.0f;
+                y -= height + Layout::px( 8.f );
             }
         }
     }

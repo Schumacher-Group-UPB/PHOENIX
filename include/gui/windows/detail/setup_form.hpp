@@ -12,12 +12,15 @@
 
 #ifdef SFML_RENDER
 
+#include <algorithm>
 #include <optional>
 #include <string>
 
 #include "imgui.h"
 
 #include "system/system_parameters.hpp"
+#include "gui/core/layout_tokens.hpp"
+#include "gui/widgets/layout_widgets.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -34,7 +37,28 @@ namespace PHOENIX::Gui::setup_form {
 inline float formLeft() { return ImGui::GetCursorStartPos().x; }
 
 /**
- * @brief Draws a row label at the left margin, with the control at column 150.
+ * @brief The x offset of the control column, at the current UI scale.
+ * @return [float] Window-local x at which row controls start.
+ */
+inline float formControlColumn() { return Layout::px( 150.f ); }
+
+/**
+ * @brief Column count and card width of a row of equally wide selector cards.
+ * Cards share the available width, so a card never shows a clipped description: the row
+ * holds as many cards as fit at @p min_design_px each and stretches them to fill it.
+ * @param[in] min_design_px [float] Narrowest acceptable card width at the 18 px design font.
+ * @param[out] columns [int&] Receives the number of cards per row, at least one.
+ * @return [float] Width of each card in pixels.
+ */
+inline float cardRowLayout( float min_design_px, int& columns ) {
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    const float avail   = ImGui::GetContentRegionAvail().x;
+    columns             = std::max( 1, (int)( ( avail + spacing ) / ( Layout::px( min_design_px ) + spacing ) ) );
+    return ( avail - spacing * (float)( columns - 1 ) ) / (float)columns;
+}
+
+/**
+ * @brief Draws a row label at the left margin, with the control at the control column.
  * segmentedSingle() and segmentedMulti() finish by leaving the cursor at the bar's
  * own left edge and skipping the inter-item gap, so a row drawn straight after one
  * would put its label at column 150 and stack without padding; formRowEnd()
@@ -45,7 +69,7 @@ inline void formLabel( const char* label ) {
     ImGui::SetCursorPosX( formLeft() );
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted( label );
-    ImGui::SameLine( 150.f );
+    ImGui::SameLine( formControlColumn() );
 }
 
 /**
@@ -56,12 +80,12 @@ inline void formRowEnd() {
 }
 
 /**
- * @brief A section separator, forced back to the content-left.
+ * @brief A section header (see sectionHeader()), forced back to the content-left.
  * @param[in] label [const char*] Section title.
  */
-inline void sectionHeader( const char* label ) {
+inline void formSectionHeader( const char* label ) {
     ImGui::SetCursorPosX( formLeft() );
-    ImGui::SeparatorText( label );
+    sectionHeader( label );
 }
 
 /**
@@ -89,8 +113,8 @@ SystemParameters& stagedClauseDraft( ClauseDraft& draft, const char* flag, const
                                      void ( SystemParameters::*parse )( int, char** ) );
 
 /**
- * @brief Draws the scheme, mode, adaptive and launch-shape rows of `--solver`.
- * Every keyword the CLI parses under `--solver` is editable here, and the staged
+ * @brief Draws the scheme, execution-mode and adaptive-timestep rows of `--solver`.
+ * Every keyword the CLI parses under `--solver` is editable here or in stagedLaunchShapeSection(), and the staged
  * token string is parsed and rebuilt by the CLI's own clause parser and serialiser,
  * and only rewritten when something changed. The manual fields are
  * seeded with what "auto" currently resolves to: block size and subgrid survive a
@@ -100,6 +124,13 @@ SystemParameters& stagedClauseDraft( ClauseDraft& draft, const char* flag, const
  * @param[in,out] ctx [GuiContext&] Context whose setup model holds the staged `--solver` value.
  */
 void stagedSolverSection( GuiContext& ctx );
+
+/**
+ * @brief Draws the launch-shape rows of `--solver`: threads per block, subgrids, fused tile, batch and stencil.
+ * Same staged value and parser as stagedSolverSection(), so an edit in either is visible in both.
+ * @param[in,out] ctx [GuiContext&] Context whose setup model holds the staged `--solver` value.
+ */
+void stagedLaunchShapeSection( GuiContext& ctx );
 
 }
 

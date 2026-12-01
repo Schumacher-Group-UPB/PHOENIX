@@ -172,7 +172,7 @@ Every clause is repeatable and has a target first:
 --process <channel> every <X> [exactly]    cadence of a processing channel
 --process <channel> at <t>... [exactly]    explicit times of a processing channel
 --process <channel> never                  switch the channel off
-                                     channel = gui | points | cuts | stats | history | series | stability
+                                     channel = gui | points | cuts | stats | history | series | stability | snapshot
 --output <rest>                      exact alias of --process output <rest>
 ```
 
@@ -193,7 +193,18 @@ merges with the initial or final dump when it selects the same matrices. A time 
 An explicit clause on a channel replaces that channel's default (the global cadence,
 or for `stability` its default list); `every` and `at` on one channel combine, and
 `never` clears the channel. The global cadence (`--process output ... every <X>`,
-default `0.5walltime`) stays the default of every channel except `stability`.
+default `0.5walltime`) stays the default of every channel except `stability` and `snapshot`.
+Observables, topology and mode trackers are sampled on the `stats` channel, so their sample
+times follow its cadence: with the default walltime cadence they differ from run to run and
+between a GUI and a headless run; give the channel `ps` times (`--process stats every 1ps`)
+for reproducible sample times.
+
+`--process snapshot at <t>... [exactly]` (or `every <X>`) takes the in-memory GUI snapshot
+at the given times, the same one the Snapshot button and the `S` key take; it never fires
+unless it is given times. The snapshots appear in the Snapshots, Snapshot Compare and
+Snapshot Preview windows (stored per the GUI storage mode), so `--screenshot` captures those
+windows with data. Only a GUI session holds snapshots: a run without the GUI warns once and
+skips the events.
 
 Timing is approximate by default: an event fires at the first step at or past its
 time (for example 50.014 ps for 50 ps, at most one dt late), the timestep is not changed
@@ -285,7 +296,9 @@ GUI Snapshot Compare window uses.
 | `--autotune [off\|on\|force] [blocks <b> ...] [warmup <n>] [reps <n>] [path <dir>]` | Sweep block size and subgrid layout once per device and cache the winner. |
 | `--cli [...]` | Verbosity, progress style, colour, cadence and log file. |
 | `--filehandler [threads <n>] [lru <size>]` | Matrix read pool and history-frame cache budget. |
-| `--screenshot [dir <path>] [windows <a,b,...>] [after <T> ps\|steps <N>\|end] [full] [hidden] [exit]` | Scripted GUI capture: one PNG per window and tab plus `screenshots.json` (and `workspace.png` with `full`). Needs the GUI, so no `-headless`; add `-start` to populate the analysis windows, otherwise only Setup is captured. `after <T> ps` / `after steps <N>` park the solver at that point, capture, then resume (or quit with `exit`); `after end` captures the stopped session. The `windows` list is comma-separated only: a name keeps its spaces (`windows Time Evolution,Setup`), is trimmed and matches case-insensitively, also in the file-name form (`Time_Evolution`). A `windows` name that matches nothing is warned about and listed as `unmatched`. `hidden` hides the main window, `exit` quits afterwards (exit code 1 when nothing was written, a file failed or a name was unmatched). Unknown keywords are errors. |
+| `--screenshot [dir <path>] [windows <a,b,...>] [open <a,b,...>] [after <T> ps\|steps <N>\|end] [full] [hidden] [exit]` | Scripted GUI capture: one PNG per window and tab plus `screenshots.json` (and `workspace.png` with `full`). Needs the GUI, so no `-headless`; add `-start` to populate the analysis windows, otherwise only Setup is captured. `after <T> ps` / `after steps <N>` park the solver at that point, capture, then resume (or quit with `exit`); `after end` captures the stopped session. The `windows` list is comma-separated only: a name keeps its spaces (`windows Time Evolution,Setup`), is trimmed and matches case-insensitively, also in the file-name form (`Time_Evolution`). A `windows` name that matches nothing is warned about and listed as `unmatched`. `open <a,b,...>` opens windows before the capture (same naming rules as `windows`), including the on-demand ones: `Envelope Editor` (`Envelope Editor:<label>`, for example `Envelope Editor:pulse`, opens it on that target), `Mode Reference` and `Time Evolution FFT`. `hidden` hides the main window, `exit` quits afterwards (exit code 1 when nothing was written, a file failed or a name was unmatched). Unknown keywords are errors. |
+| `--ui-scale <factor>` | GUI only. Scales the font and every layout size (0.5 to 3, default 1) in the main window and every popout; applies to Setup and to `-start` runs. Use it with `--screenshot` to check a layout at 1.5. |
+| `--theme dark\|light` | GUI only. Colour theme of every GUI window (default `dark`). `light` swaps window, text and status colours and keeps the accent. |
 | `--project import\|export\|none` | Resume from, or write, a `.phoenix` archive; `none` suppresses the end-of-run save. |
 | `-headless`, `-nosfml`/`-norender`, `-start` | No window; no live graphics; skip the launcher screen. These live in the `gui` help topic. |
 | `--name <prefix>` | Prefix of every output file name. |

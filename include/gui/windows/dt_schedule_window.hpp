@@ -36,13 +36,14 @@ class DtScheduleWindow {
     bool open = false; ///< whether the window is open
 
     /**
-     * @brief Draws the action bar, the schedule plot and the trigger table.
+     * @brief Draws the toolbar, the schedule plot and the trigger table.
      * The buffer is reseeded on every fresh open, since the live value can change
      * while the window is closed (config load, Revert to Default). The plot rebinds
      * ImPlot's click-to-fit to middle-double-click so left-double-click can add a
      * point, and restores the binding unconditionally after the plot. Triggers left
      * of the cursor are shown greyed: the solver's cursor is monotonic, so they
-     * cannot take effect this run.
+     * cannot take effect this run. Without triggers the table gives way to an empty
+     * state that names the next action.
      * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void render( GuiContext& ctx );
@@ -77,6 +78,40 @@ class DtScheduleWindow {
      * @param[in,out] ctx [GuiContext&] GUI context supplying the parameters and solver control.
      */
     void commit( GuiContext& ctx );
+
+    /**
+     * @brief Draws the toolbar (add point, load current, reset view, clear) and the one-line status.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the live parameters.
+     * @param[in,out] changed [bool&] Set when the buffer was edited and must be committed.
+     */
+    void renderToolbar( GuiContext& ctx, bool& changed );
+
+    /**
+     * @brief Draws the schedule staircase with draggable trigger handles, then handles click, double-click and right-click.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the live parameters.
+     * @param[in,out] changed [bool&] Set when a handle moved or a point was added.
+     */
+    void renderPlot( GuiContext& ctx, bool& changed );
+
+    /**
+     * @brief Draws, inside the open plot, the passed-time band, the staircase, the base dt line and the current-time line.
+     * @param[in] ctx [GuiContext&] GUI context supplying the live parameters.
+     * @param[in] x_hi [double] Right end of the time axis in ps; the staircase extends to it.
+     */
+    void plotCurves( GuiContext& ctx, double x_hi ) const;
+
+    /**
+     * @brief Draws the right-click menu of the plot (add a point here, delete the point under the cursor).
+     * @param[in,out] changed [bool&] Set when the menu edited the buffer.
+     */
+    void renderContextPopup( bool& changed );
+
+    /**
+     * @brief Draws the trigger table, one editable row per trigger, or the empty state.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the current time.
+     * @param[in,out] changed [bool&] Set when a row was edited or deleted.
+     */
+    void renderTriggerTable( GuiContext& ctx, bool& changed );
 };
 
 }

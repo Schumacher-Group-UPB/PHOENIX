@@ -18,6 +18,8 @@
 #include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/plot_controls.hpp"
+#include "gui/core/layout_tokens.hpp"
+#include "gui/widgets/layout_widgets.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -47,10 +49,10 @@ std::string gridLabel( const PhoenixManifest& m ) {
 }
 
 void SetupWindow::renderProjectTab( GuiContext& ctx ) {
-    ImGui::SeparatorText( "Import project" );
+    sectionHeader( "Import project" );
     renderImportSection( ctx );
 
-    ImGui::SeparatorText( "Export at end" );
+    sectionHeader( "Export at end" );
     renderExportSection( ctx );
 }
 
@@ -61,7 +63,7 @@ void SetupWindow::renderImportSection( GuiContext& ctx ) {
         ImGui::TextDisabled( "The project config is the base; it is overlaid by these CLI arguments and your "
                              "edits. Edits to the grid rescale the restored matrices on Launch." );
         if ( !ctx.setup.import_diff.empty() ) {
-            ImGui::SeparatorText( "What changed" );
+            sectionHeader( "What changed" );
             for ( const auto& l : ctx.setup.import_diff )
                 ImGui::BulletText( "%s", l.c_str() );
         }
@@ -79,9 +81,10 @@ void SetupWindow::renderImportSection( GuiContext& ctx ) {
         return;
     }
 
-    ImGui::InputText( "File##setup_import_path", import_path_, sizeof( import_path_ ) );
+    ImGui::SetNextItemWidth( -Layout::buttonMd().x - ImGui::GetStyle().ItemSpacing.x );
+    ImGui::InputTextWithHint( "##setup_import_path", "Path to a .phoenix project", import_path_, sizeof( import_path_ ) );
     ImGui::SameLine();
-    if ( ghostButton( "Browse...##setup_import_browse" ) ) {
+    if ( ghostButton( "Browse...##setup_import_browse", Layout::buttonMd() ) ) {
         const std::string p = pickProjectOpenPath( ctx.system().filehandler.workspacePath );
         if ( !p.empty() ) setPathBuf( import_path_, sizeof( import_path_ ), p );
     }
@@ -95,7 +98,7 @@ void SetupWindow::renderImportSection( GuiContext& ctx ) {
         if ( !m.backend.empty() )
             ImGui::TextWrapped( "Backend: %s   |   Device: %s", m.backend.c_str(), m.device.c_str() );
 
-        ImGui::SeparatorText( "Restore" );
+        sectionHeader( "Restore" );
         {
             ScopedDisabled lock( import_mode_ != 0 );
             if ( !m.matrices.empty() )
@@ -112,7 +115,7 @@ void SetupWindow::renderImportSection( GuiContext& ctx ) {
         if ( !m.snapshots.empty() )
             (void)labeledSwitch( "Snapshots", import_restore_snapshots_, "##import_snapshots" );
 
-        ImGui::SeparatorText( "Mode" );
+        sectionHeader( "Mode" );
         const SegmentItem mode_items[] = { { "Resume (continue from saved state)", Theme::accent() },
                                            { "Replay from t=0", Theme::accent() } };
         (void)segmentedSingle( "##import_mode", mode_items, 2, import_mode_ );
@@ -123,15 +126,17 @@ void SetupWindow::renderImportSection( GuiContext& ctx ) {
     } else if ( import_path_[0] ) {
         ImGui::TextColored( Theme::danger(), "%s",
                             "Pick a valid .phoenix project to review it." );
+    } else {
+        ImGui::TextDisabled( "Choose a .phoenix project file to review what it restores, then import it." );
     }
 
     ImGui::Separator();
     {
         ScopedDisabled lock( !import_manifest_loaded_ );
-        if ( ghostButton( "Import (stage)##setup_import_stage", ImVec2( 150.f, 0.f ) ) )
+        if ( ghostButton( "Import (stage)##setup_import_stage", Layout::buttonLg() ) )
             raiseImport( ctx, false );
         ImGui::SameLine();
-        if ( accentButton( "Import & run now##setup_import_run", ImVec2( 150.f, 0.f ) ) )
+        if ( accentButton( "Import & run now##setup_import_run", Layout::buttonLg() ) )
             raiseImport( ctx, true );
     }
     attachTooltip( "Import stages the project into this configuration (review the diff).\n"
@@ -149,11 +154,12 @@ void SetupWindow::renderExportSection( GuiContext& ctx ) {
             setPathBuf( export_buf_, sizeof( export_buf_ ), setup.export_path );
             export_synced_ = true;
         }
+        ImGui::TextDisabled( "Project file (empty = <workspace>/<name>.phoenix)" );
         ImGui::SetNextItemWidth( -1.f );
         if ( ImGui::InputText( "##setup_export_path", export_buf_, sizeof( export_buf_ ) ) )
             setup.export_path = export_buf_;
     }
-    attachTooltip( "Empty = <--path>/<name>.phoenix" );
+    attachTooltip( "Where the project is written when the run ends." );
 }
 
 void SetupWindow::raiseImport( GuiContext& ctx, bool run_now ) {

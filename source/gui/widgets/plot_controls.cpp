@@ -29,6 +29,8 @@
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/theme_palette.hpp"
 #include "gui/widgets/controls.hpp"
+#include "gui/core/layout_tokens.hpp"
+#include "gui/widgets/gui_widgets.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -125,15 +127,15 @@ bool scaleControlsRow( const char* id, const ColormapStore& colormaps, ScaleCont
         first = false;
         if ( s.fix_range ) {
             ImGui::SameLine();
-            changed |= inlineFloat( "min", "##min", &s.vmin, 90.f, "%.3e" );
+            changed |= inlineFloat( "min", "##min", &s.vmin, Layout::fieldSm(), "%.3e" );
             ImGui::SameLine();
-            changed |= inlineFloat( "max", "##max", &s.vmax, 90.f, "%.3e" );
+            changed |= inlineFloat( "max", "##max", &s.vmax, Layout::fieldSm(), "%.3e" );
         }
     }
 
     if ( show_mask & ScaleShowColormap ) {
         if ( !first ) ImGui::SameLine();
-        ImGui::SetNextItemWidth( 90.f );
+        ImGui::SetNextItemWidth( Layout::fieldSm() );
         changed |= colormaps.combo( "##cmap", s.colormap );
     }
 
@@ -151,7 +153,7 @@ bool bufferCapRow( int& cap ) {
     attachTooltip( "Retained-buffer capacity per tracked series.\n"
                    "When full the OLDEST entry is dropped (FIFO) - memory is the only practical bound." );
     ImGui::SameLine();
-    ImGui::SetNextItemWidth( 70.f );
+    ImGui::SetNextItemWidth( Layout::fieldXs() );
     changed |= dragOrEditInt( "##max", &cap, 0.f, kMinHistoryWindow, kMaxCapacity );
 
     ImGui::SameLine();
@@ -195,7 +197,7 @@ bool historyWindowRow( const char* id, HistoryWindowControl& h, float slider_wid
     char wlabel[32];
     if ( h.window >= h.max ) std::snprintf( wlabel, sizeof( wlabel ), "Window: All" );
     else                     std::snprintf( wlabel, sizeof( wlabel ), "Window: %d", h.window );
-    ImGui::SetNextItemWidth( slider_width );
+    ImGui::SetNextItemWidth( slider_width != 0.f ? slider_width : Layout::fieldXl() );
     changed |= ImGui::SliderInt( "##win", &h.window, kMinHistoryWindow, h.max, wlabel );
     attachTooltip( "Samples shown in the plot and used for the FFT" );
 
@@ -223,7 +225,7 @@ bool fftCadenceRow( const char* id, FftCadence& c ) {
                    "accurate but costly on large windows." );
 
     ImGui::SameLine();
-    if ( inlineFloat( "Recompute", "##ivl", &c.interval_s, 130.f, "%.2fs" ) )
+    if ( inlineFloat( "Recompute", "##ivl", &c.interval_s, Layout::fieldMd(), "%.2fs" ) )
         changed = true;
     c.interval_s = std::clamp( c.interval_s, 0.05f, 10.0f );
 
@@ -357,11 +359,6 @@ float toolbarGroupWidth( const char* label, ImGuiID key ) {
 
 }
 
-void toolbarGroupBreakIfNeeded( float estimated_width ) {
-    if ( ImGui::GetContentRegionAvail().x < estimated_width )
-        ImGui::NewLine();
-}
-
 void beginToolbarGroup( const char* label ) {
     ToolbarRowState& row = toolbarRow();
     if ( !row.placed )
@@ -403,9 +400,9 @@ bool draggableSplitterV( const char* id, float& pane_h, float min_h, float max_h
     const ImVec2 p   = ImGui::GetItemRectMin();
     const ImVec2 q   = ImGui::GetItemRectMax();
     const float  y   = 0.5f * ( p.y + q.y );
-    const ImU32  col = active ? IM_COL32( 210, 210, 210, 230 )
-                     : ImGui::IsItemHovered() ? IM_COL32( 180, 180, 180, 190 )
-                                              : IM_COL32( 120, 120, 120, 150 );
+    const ImU32  col = ImGui::GetColorU32( active ? Theme::text()
+                                           : ImGui::IsItemHovered() ? Theme::withAlpha( Theme::text(), 0.75f )
+                                                                    : Theme::withAlpha( Theme::textDim(), 0.7f ) );
     ImGui::GetWindowDrawList()->AddLine( ImVec2( p.x, y ), ImVec2( q.x, y ), col, active ? 2.f : 1.f );
     return active;
 }
@@ -531,14 +528,14 @@ std::string exportFileName( const std::string& window, const std::string& matrix
     return fname;
 }
 
-void exportStatusLine( std::string& msg, float& age ) {
-    if ( msg.empty() ) return;
+void ExportStatus::draw() {
+    if ( message.empty() ) return;
     age += ImGui::GetIO().DeltaTime;
     if ( age >= 5.f ) {
-        msg.clear();
+        message.clear();
         return;
     }
-    ImGui::TextDisabled( "%s", msg.c_str() );
+    ImGui::TextDisabled( "%s", message.c_str() );
 }
 
 }

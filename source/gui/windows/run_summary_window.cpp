@@ -21,6 +21,7 @@
 #include "compute/device.hpp"
 #include "dsl/kernel_format.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/icons.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/core/solver_control.hpp"
 #include "gui/core/theme_palette.hpp"
@@ -28,6 +29,8 @@
 #include "gui/panels/panel_manager.hpp"
 #include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
+#include "gui/widgets/layout_widgets.hpp"
+#include "gui/core/layout_tokens.hpp"
 #include "misc/timeit.hpp"
 #include "session/simulation_session.hpp"
 #include "solver/device_matrix_base.hpp"
@@ -105,6 +108,7 @@ void RunSummaryWindow::capture( GuiContext& ctx, const std::vector<int>& frozen_
     static_cast<PHOENIX::RunSummary&>( data_ ) = PHOENIX::captureRunSummary(
         sys, ctx.session && ctx.session->state() == SimulationSession::State::Failed,
         ctx.session ? ctx.session->error() : std::string() );
+    data_.diverged       = ctx.session && ctx.session->diverged();
     data_.retained_bytes = ctx.panels.retainedResultBytes();
 
     data_.related_panels = frozen_panels;
@@ -147,134 +151,251 @@ void RunSummaryWindow::reset() {
     data_ = RunSummaryData{};
 }
 
-void RunSummaryWindow::renderRow( const char* label, const std::string& value, const char* tooltip ) {
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex( 0 );
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled( "%s", label );
-    if ( tooltip ) attachTooltip( "%s", tooltip );
+namespace {
 
-    ImGui::TableSetColumnIndex( 1 );
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextWrapped( "%s", value.c_str() );
+/**
+ * @brief One label/value pair of a key-value table.
+ */
+struct KeyValue {
+    const char* label;         ///< Dim label.
+    std::string value;         ///< Value text; wraps inside its cell.
+    const char* tip = nullptr; ///< Hover text of the label, or null.
+};
+
+/**
+ * @brief Draws label/value pairs as a borderless table, @p pairs pairs per row.
+ * @param[in] id [const char*] ImGui id of the table.
+ * @param[in] pairs [int] Label/value pairs per row: 2 for short values, 1 for long ones such as paths.
+ * @param[in] rows [const std::vector<KeyValue>&] Pairs in reading order.
+ */
+void keyValueTable( const char* id, int pairs, const std::vector<KeyValue>& rows ) {
+    const ImGuiTableFlags flags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerH;
+    ImGui::PushStyleVar( ImGuiStyleVar_CellPadding, ImVec2( ImGui::GetStyle().CellPadding.x, Layout::tableCellPadY() ) );
+    const bool visible = ImGui::BeginTable( id, 2 * pairs, flags );
+    if ( !visible ) {
+        ImGui::PopStyleVar();
+        return;
+    }
+    for ( int p = 0; p < pairs; ++p ) {
+        ImGui::TableSetupColumn( "label", ImGuiTableColumnFlags_WidthFixed, Layout::px( pairs > 1 ? 104.f : 112.f ) );
+        ImGui::TableSetupColumn( "value", ImGuiTableColumnFlags_WidthStretch );
+    }
+    for ( std::size_t i = 0; i < rows.size(); ++i ) {
+        if ( i % pairs == 0 ) ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex( 2 * (int)( i % pairs ) );
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled( "%s", rows[i].label );
+        if ( rows[i].tip ) attachTooltip( "%s", rows[i].tip );
+        ImGui::TableSetColumnIndex( 2 * (int)( i % pairs ) + 1 );
+        ImGui::AlignTextToFramePadding();
+        if ( pairs > 1 ) ImGui::TextUnformatted( rows[i].value.c_str() );
+        else             ImGui::TextWrapped( "%s", rows[i].value.c_str() );
+    }
+    ImGui::EndTable();
+    ImGui::PopStyleVar();
+}
+
+/**
+ * @brief Colour that signals how a run ended.
+ * @param[in] d [const RunSummaryData&] Captured run.
+ * @return [ImVec4] Danger for a failure, success for a completed run, warning for an early stop.
+ */
+ImVec4 outcomeColor( const RunSummaryData& d ) {
+    return d.failed ? Theme::danger() : d.completed ? Theme::success() : Theme::warning();
+}
+
+/**
+ * @brief Headline of the outcome card.
+ * @param[in] d [const RunSummaryData&] Captured run.
+ * @return [const char*] "Run diverged", "Run failed", "Run completed" or "Run stopped early".
+ */
+const char* outcomeTitle( const RunSummaryData& d ) {
+    return d.diverged ? "Run diverged" : d.failed ? "Run failed" : d.completed ? "Run completed" : "Run stopped early";
+}
+
+}
+
+void RunSummaryWindow::renderOutcome() {
+    const ImVec4 col = outcomeColor( data_ );
+    ImGui::PushStyleColor( ImGuiCol_Border, col );
+    ImGui::PushStyleColor( ImGuiCol_ChildBg, Theme::mix( Theme::cardBg(), col, 0.14f ) );
+    ImGui::PushStyleVar( ImGuiStyleVar_ChildRounding, Layout::px( 8.f ) );
+    ImGui::PushStyleVar( ImGuiStyleVar_ChildBorderSize, 1.5f );
+    ImGui::PushStyleVar( ImGuiStyleVar_WindowPadding, ImVec2( Layout::px( 14.f ), Layout::px( 10.f ) ) );
+    ImGui::BeginChild( "##runsum_outcome", ImVec2( 0.f, 0.f ), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY );
+
+    const char* icon = data_.failed ? ICON_TRIANGLE_EXCLAMATION : data_.completed ? ICON_CHECK : ICON_PAUSE;
+    ImGui::TextColored( col, "%s  %s", icon, outcomeTitle( data_ ) );
+    const double share = data_.t_max > 0.0 ? 100.0 * data_.t_reached / data_.t_max : 0.0;
+    ImGui::TextDisabled( "reached %s of %s (%.0f%%)", fmtSimTime( data_.t_reached ).c_str(),
+                         fmtSimTime( data_.t_max ).c_str(), share );
+    if ( data_.diverged ) {
+        ImGui::Spacing();
+        ImGui::TextWrapped( "%s", data_.error.c_str() );
+    } else if ( data_.failed && !data_.error.empty() ) {
+        ImGui::Spacing();
+        ImGui::TextWrapped( "%s", data_.error.c_str() );
+    }
+
+    ImGui::EndChild();
+    ImGui::PopStyleVar( 3 );
+    ImGui::PopStyleColor( 2 );
+}
+
+void RunSummaryWindow::renderRunFigures() {
+    std::string rate = "--";
+    if ( data_.steady_iters > 0 ) {
+        char buf[96];
+        std::snprintf( buf, sizeof( buf ), "%.3f ms/it", data_.wall_s * 1e3 / (double)data_.steady_iters );
+        rate = buf;
+        if ( data_.wall_s > 0.0 ) {
+            std::snprintf( buf, sizeof( buf ), "  |  %.4g ps/s", data_.steady_sim_s / data_.wall_s );
+            rate += buf;
+        }
+    }
+
+    char retained[32];
+    std::snprintf( retained, sizeof( retained ), "%.1f MB", (double)data_.retained_bytes / ( 1024.0 * 1024.0 ) );
+
+    sectionHeader( "Clock" );
+    keyValueTable( "##runsum_clock", 2,
+                   { { "Final dt", fmtSimTime( data_.dt ) },
+                     { "Iterations", std::to_string( data_.iterations ) },
+                     { "Preparation", fmtWall( data_.preparation_s ),
+                       "First output step: first-use JIT compilation and warm-up." },
+                     { "Steady runtime", fmtWall( data_.wall_s ),
+                       "Wall clock after the preparation step was excluded." } } );
+    keyValueTable( "##runsum_rate", 1, { { "Rate", rate } } );
+
+    sectionHeader( "Memory" );
+    keyValueTable( "##runsum_mem", 2,
+                   { { "Device", fmtSci( data_.device_mb ) + " MB",
+                       "Peak device allocation for matrices, same source as the CLI summary." },
+                     { "Host", fmtSci( data_.host_mb ) + " MB",
+                       "Peak host allocation for matrices, same source as the CLI summary." },
+                     { "Result panels", retained, "Host memory retained by frozen result panels." } } );
+}
+
+void RunSummaryWindow::renderConfiguration() {
+    sectionHeader( "Configuration" );
+    keyValueTable( "##runsum_cfg", 2,
+                   { { "Grid", std::to_string( data_.N_c ) + " x " + std::to_string( data_.N_r ) },
+                     { "Subgrids", std::to_string( data_.subgrid_c ) + " x " + std::to_string( data_.subgrid_r ) },
+                     { "Backend", data_.backend + "  (" + data_.precision + ")" },
+                     { "Seed / RNG", data_.random_seed + "  /  " + data_.rng_engine } } );
+    keyValueTable( "##runsum_cfg_long", 1,
+                   { { "Device", data_.device_name }, { "Output folder", data_.output_path } } );
 }
 
 void RunSummaryWindow::renderMatrices( GuiContext& ctx ) {
+    sectionHeader( "Matrices" );
     if ( data_.rows.empty() ) {
-        ImGui::TextDisabled( "No matrices were available at the end of the run." );
+        (void)emptyState( ICON_TABLE_CELLS, "No matrices were available at the end of the run." );
         return;
     }
 
-    ImGui::SetNextItemWidth( 180.f );
-    ImGui::InputTextWithHint( "##runsum_filter", "Search matrices...", matrix_filter_,
-                              sizeof( matrix_filter_ ) );
+    ImGui::SetNextItemWidth( Layout::fieldXl() );
+    ImGui::InputTextWithHint( "##runsum_filter", "Search matrices...", matrix_filter_, sizeof( matrix_filter_ ) );
 
-    ImGui::BeginChild( "##runsum_mtx_scroll", ImVec2( 0.f, 280.f ), ImGuiChildFlags_Borders );
+    const float height = std::max( Layout::px( 140.f ), ImGui::GetContentRegionAvail().y );
+    if ( !beginDataTable( "##runsum_mtx",
+                          { { "Matrix", ImGuiTableColumnFlags_WidthStretch, 1.2f },
+                            { "Kind", ImGuiTableColumnFlags_WidthFixed, 40.f },
+                            { "Peak", ImGuiTableColumnFlags_WidthFixed, 72.f },
+                            { "Mean", ImGuiTableColumnFlags_WidthFixed, 72.f },
+                            { "Re range", ImGuiTableColumnFlags_WidthStretch, 1.4f },
+                            { "Im range", ImGuiTableColumnFlags_WidthStretch, 1.4f },
+                            { "View", ImGuiTableColumnFlags_WidthFixed, 80.f } },
+                          ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2( 0.f, height ) ) )
+        return;
 
-    const ImGuiTableFlags flags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg |
-                                  ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_PadOuterX;
-    if ( ImGui::BeginTable( "##runsum_mtx", 7, flags ) ) {
-        ImGui::TableSetupColumn( "Matrix", ImGuiTableColumnFlags_WidthStretch, 1.0f );
-        ImGui::TableSetupColumn( "Kind", ImGuiTableColumnFlags_WidthFixed, 40.f );
-        ImGui::TableSetupColumn( "Peak", ImGuiTableColumnFlags_WidthFixed, 84.f );
-        ImGui::TableSetupColumn( "Mean", ImGuiTableColumnFlags_WidthFixed, 84.f );
-        ImGui::TableSetupColumn( "Re range", ImGuiTableColumnFlags_WidthFixed, 126.f );
-        ImGui::TableSetupColumn( "Im range", ImGuiTableColumnFlags_WidthFixed, 126.f );
-        ImGui::TableSetupColumn( "View", ImGuiTableColumnFlags_WidthFixed, 64.f );
-        ImGui::TableHeadersRow();
+    const std::string needle = Str::toLower( matrix_filter_ );
+    for ( std::size_t i = 0; i < data_.rows.size(); ++i ) {
+        auto& row = data_.rows[i];
+        if ( !needle.empty() && Str::toLower( row.label ).find( needle ) == std::string::npos ) continue;
 
-        for ( std::size_t i = 0; i < data_.rows.size(); ++i ) {
-            auto& row = data_.rows[i];
-
-            if ( matrix_filter_[0] != '\0' ) {
-                if ( Str::toLower( row.label ).find( Str::toLower( matrix_filter_ ) ) == std::string::npos ) continue;
-            }
-
-            ImGui::PushID( (int)i );
-            ImGui::TableNextRow();
-
-            ImGui::TableSetColumnIndex( 0 );
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted( row.label.c_str() );
-
-            ImGui::TableSetColumnIndex( 1 );
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextDisabled( "%s", row.is_complex ? "C" : "R" );
-            attachTooltip( row.is_complex ? "Complex-valued matrix" : "Real-valued matrix" );
-
-            ImGui::TableSetColumnIndex( 2 );
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted( fmtSci( row.stats.max_abs ).c_str() );
-            if ( row.is_complex )
-                attachTooltip( "max |z| = %s\nmax |z|^2 = %s",
-                               fmtSci( row.stats.max_abs ).c_str(),
-                               fmtSci( row.stats.max_abs2 ).c_str() );
-            else
-                attachTooltip( "max |v| of this real-valued matrix" );
-
-            ImGui::TableSetColumnIndex( 3 );
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted( fmtSci( row.stats.mean_abs ).c_str() );
-
-            ImGui::TableSetColumnIndex( 4 );
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted( fmtRange( row.stats.min_re, row.stats.max_re ).c_str() );
-            if ( !row.is_complex ) attachTooltip( "Value range of this real-valued matrix" );
-
-            ImGui::TableSetColumnIndex( 5 );
-            ImGui::AlignTextToFramePadding();
-            if ( row.is_complex )
-                ImGui::TextUnformatted( fmtRange( row.stats.min_im, row.stats.max_im ).c_str() );
-            else
-                ImGui::TextDisabled( "\xE2\x80\x94" );
-
-            ImGui::TableSetColumnIndex( 6 );
-            MatrixPanel* existing = nullptr;
-            if ( row.panel_id != 0 ) {
-                for ( auto& panel : ctx.panels.panels ) {
-                    if ( panel.panel_id == row.panel_id && panel.open ) {
-                        existing = &panel;
-                        break;
-                    }
-                }
-                if ( !existing ) row.panel_id = 0;
-            }
-
-            const bool has_data = !row.complex_data.empty() || !row.real_data.empty();
-            if ( existing ) {
-                if ( ghostButton( "Show" ) )
-                    ImGui::SetWindowFocus( existing->title.c_str() );
-                attachTooltip( "Focus the result panel showing this matrix" );
-            } else if ( has_data ) {
-                if ( accentButton( "View" ) ) {
-                    const int id = ctx.panels.addResult(
-                        ctx, row.label, std::move( row.complex_data ), std::move( row.real_data ),
-                        row.is_complex, data_.N_c, data_.N_r, data_.L_x, data_.L_y,
-                        data_.t_reached );
-                    if ( id != 0 ) {
-                        row.panel_id = id;
-                        data_.related_panels.push_back( id );
-                    }
-                }
-                attachTooltip( "Open a result panel for this matrix" );
-            } else {
-                ImGui::BeginDisabled();
-                ImGui::Button( "Closed" );
-                ImGui::EndDisabled();
-                attachTooltip( "This result panel was closed; its retained data was released." );
-            }
-
-            ImGui::PopID();
-        }
-        ImGui::EndTable();
+        ImGui::PushID( (int)i );
+        ImGui::TableNextRow();
+        renderMatrixStats( row );
+        ImGui::TableSetColumnIndex( 6 );
+        renderMatrixView( ctx, row );
+        ImGui::PopID();
     }
-    ImGui::EndChild();
+    endDataTable();
+}
+
+void RunSummaryWindow::renderMatrixStats( const RunSummaryMatrixRow& row ) {
+    ImGui::TableSetColumnIndex( 0 );
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted( row.label.c_str() );
+
+    ImGui::TableSetColumnIndex( 1 );
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled( "%s", row.is_complex ? "C" : "R" );
+    attachTooltip( row.is_complex ? "Complex-valued matrix" : "Real-valued matrix" );
+
+    ImGui::TableSetColumnIndex( 2 );
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted( fmtSci( row.stats.max_abs ).c_str() );
+    if ( row.is_complex )
+        attachTooltip( "max |z| = %s\nmax |z|^2 = %s", fmtSci( row.stats.max_abs ).c_str(),
+                       fmtSci( row.stats.max_abs2 ).c_str() );
+    else
+        attachTooltip( "max |v| of this real-valued matrix" );
+
+    ImGui::TableSetColumnIndex( 3 );
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted( fmtSci( row.stats.mean_abs ).c_str() );
+
+    ImGui::TableSetColumnIndex( 4 );
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted( fmtRange( row.stats.min_re, row.stats.max_re ).c_str() );
+    if ( !row.is_complex ) attachTooltip( "Value range of this real-valued matrix" );
+
+    ImGui::TableSetColumnIndex( 5 );
+    ImGui::AlignTextToFramePadding();
+    if ( row.is_complex ) ImGui::TextUnformatted( fmtRange( row.stats.min_im, row.stats.max_im ).c_str() );
+    else                  ImGui::TextDisabled( "\xE2\x80\x94" );
+}
+
+void RunSummaryWindow::renderMatrixView( GuiContext& ctx, RunSummaryMatrixRow& row ) {
+    MatrixPanel* existing = nullptr;
+    if ( row.panel_id != 0 ) {
+        for ( auto& panel : ctx.panels.panels ) {
+            if ( panel.panel_id == row.panel_id && panel.open ) {
+                existing = &panel;
+                break;
+            }
+        }
+        if ( !existing ) row.panel_id = 0;
+    }
+
+    if ( existing ) {
+        if ( ghostButton( "Show" ) ) ImGui::SetWindowFocus( existing->title.c_str() );
+        attachTooltip( "Focus the result panel showing this matrix" );
+    } else if ( !row.complex_data.empty() || !row.real_data.empty() ) {
+        if ( accentButton( "View" ) ) {
+            const int id = ctx.panels.addResult( ctx, row.label, std::move( row.complex_data ),
+                                                 std::move( row.real_data ), row.is_complex, data_.N_c, data_.N_r,
+                                                 data_.L_x, data_.L_y, data_.t_reached );
+            if ( id != 0 ) {
+                row.panel_id = id;
+                data_.related_panels.push_back( id );
+            }
+        }
+        attachTooltip( "Open a result panel for this matrix" );
+    } else {
+        ImGui::BeginDisabled();
+        (void)ImGui::Button( "Closed" );
+        ImGui::EndDisabled();
+        attachTooltip( "This result panel was closed; its retained data was released." );
+    }
 }
 
 std::string RunSummaryWindow::toText() const {
     std::string s;
     s += "PHOENIX run summary\n";
-    s += "State: " + std::string( data_.failed ? "failed" : data_.completed ? "completed" : "stopped early" ) + "\n";
+    s += "State: " + std::string( data_.diverged ? "diverged" : data_.failed ? "failed" : data_.completed ? "completed" : "stopped early" ) + "\n";
     if ( !data_.error.empty() ) s += "Error: " + data_.error + "\n";
     s += "t: " + fmtSimTime( data_.t_reached ) + " / " + fmtSimTime( data_.t_max ) + "\n";
     s += "dt: " + fmtSimTime( data_.dt ) + "\n";
@@ -310,9 +431,8 @@ void RunSummaryWindow::render( GuiContext& ctx ) {
         return;
     }
 
-    ImGui::SetNextWindowSize( ImVec2( 780, 620 ), ImGuiCond_FirstUseEver );
     ImGui::SetNextWindowPos( ImVec2( 520, 60 ), ImGuiCond_FirstUseEver );
-    beginWindow( ctx, "Run Summary##runsum", &open );
+    beginWindow( ctx, "Run Summary##runsum", &open, 0, WindowSize::Medium );
 
     if ( !open ) {
         reset();
@@ -321,86 +441,31 @@ void RunSummaryWindow::render( GuiContext& ctx ) {
     }
 
     if ( !data_.valid ) {
-        ImGui::TextDisabled( ctx.hasSolver() ? "Run in progress. Statistics are captured when the run ends."
-                                             : "No finished run yet." );
+        if ( ctx.hasSolver() ) {
+            if ( emptyState( ICON_PLAY, "Run in progress. The final statistics appear here when the run ends or is stopped.",
+                             "Stop run", "End the run now and capture its statistics." ) )
+                ctx.pending_stop = true;
+        } else {
+            (void)emptyState( ICON_CHART_SIMPLE,
+                              "No finished run yet. Launch one from Setup; its final statistics appear here when it ends." );
+        }
         endWindow();
         return;
     }
 
-    const ImVec4 col = data_.failed    ? Theme::danger()
-                       : data_.completed ? Theme::success()
-                                         : Theme::warning();
-    ImGui::PushStyleColor( ImGuiCol_Text, col );
-    ImGui::TextUnformatted( data_.failed    ? "Run failed"
-                            : data_.completed ? "Run completed"
-                                              : "Run stopped early" );
-    ImGui::PopStyleColor();
-    if ( data_.failed && !data_.error.empty() )
-        ImGui::TextWrapped( "%s", data_.error.c_str() );
-
-    if ( ghostButton( "Copy summary##runsum_copy" ) )
+    windowToolbarBegin();
+    if ( toolbarButton( ICON_FLOPPY, "Copy summary##runsum_copy", "Copy the whole summary as plain text." ) )
         ImGui::SetClipboardText( toText().c_str() );
-    attachTooltip( "Copy the whole summary as plain text" );
+    const bool dismiss = toolbarButton( ICON_XMARK, "Dismiss run##runsum_dismiss",
+                                        "Close this summary and every result view belonging to this run.\n"
+                                        "The run's retained data is released.",
+                                        ToolbarSide::Right );
+    windowToolbarEnd();
 
-    ImGui::SameLine();
-    const bool dismiss = dangerButton( "Dismiss run##runsum_dismiss" );
-    attachTooltip( "Close this summary and every result view belonging to this run.\n"
-                   "The run's retained data is released." );
-
-    ImGui::Spacing();
-    sectionCardBegin( "##runsum_run" );
-    if ( ImGui::BeginTable( "##runsum_rows", 2,
-                            ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerH |
-                                ImGuiTableFlags_PadOuterX ) ) {
-        ImGui::TableSetupColumn( "label", ImGuiTableColumnFlags_WidthFixed, 122.f );
-        ImGui::TableSetupColumn( "value", ImGuiTableColumnFlags_WidthStretch );
-
-        renderRow( "Simulation time", fmtSimTime( data_.t_reached ) + " / " + fmtSimTime( data_.t_max ) );
-        renderRow( "Final dt", fmtSimTime( data_.dt ) );
-        renderRow( "Iterations", std::to_string( data_.iterations ) );
-        renderRow( "Preparation", fmtWall( data_.preparation_s ),
-                   "First output step: first-use JIT compilation and warm-up." );
-        renderRow( "Steady runtime", fmtWall( data_.wall_s ),
-                   "Wall clock after the preparation step was excluded." );
-
-        std::string rate;
-        if ( data_.steady_iters > 0 ) {
-            char buf[128];
-            std::snprintf( buf, sizeof( buf ), "%.3f ms/it", data_.wall_s * 1e3 / (double)data_.steady_iters );
-            rate = buf;
-        } else {
-            rate = "--";
-        }
-        if ( data_.wall_s > 0.0 ) {
-            char buf[64];
-            std::snprintf( buf, sizeof( buf ), "  |  %.4g ps/s", data_.steady_sim_s / data_.wall_s );
-            rate += buf;
-        }
-        renderRow( "Rate", rate );
-
-        renderRow( "Grid", std::to_string( data_.N_c ) + " x " + std::to_string( data_.N_r ) );
-        renderRow( "Subgrids", std::to_string( data_.subgrid_c ) + " x " + std::to_string( data_.subgrid_r ) );
-        renderRow( "Device memory", fmtSci( data_.device_mb ) + " MB",
-                   "Peak device allocation for matrices, same source as the CLI summary." );
-        renderRow( "Host memory", fmtSci( data_.host_mb ) + " MB",
-                   "Peak host allocation for matrices, same source as the CLI summary." );
-
-        char ret[64];
-        std::snprintf( ret, sizeof( ret ), "%.1f MB", (double)data_.retained_bytes / ( 1024.0 * 1024.0 ) );
-        renderRow( "Result panels", ret, "Host memory retained by frozen result panels." );
-        renderRow( "Backend", data_.backend + "  (" + data_.precision + ")" );
-        renderRow( "Device", data_.device_name );
-        renderRow( "Seed / RNG", data_.random_seed + "  /  " + data_.rng_engine );
-        renderRow( "Output", data_.output_path );
-        ImGui::EndTable();
-    }
-    sectionCardEnd();
-
-    ImGui::Spacing();
-    sectionCardBegin( "##runsum_matrices" );
-    if ( ImGui::CollapsingHeader( "Matrices##runsum_mtx_hdr", ImGuiTreeNodeFlags_DefaultOpen ) )
-        renderMatrices( ctx );
-    sectionCardEnd();
+    renderOutcome();
+    renderRunFigures();
+    renderConfiguration();
+    renderMatrices( ctx );
 
     if ( dismiss ) {
         for ( auto& panel : ctx.panels.panels ) {

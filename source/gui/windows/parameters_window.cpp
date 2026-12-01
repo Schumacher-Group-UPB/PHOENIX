@@ -8,10 +8,10 @@
 #include "gui/windows/parameters_window.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <variant>
 #include "imgui.h"
-#include "imspinner.h"
 #include "compute/device.hpp"
 #include "solver/solver.hpp"
 #include "solver/solver_factory.hpp"
@@ -28,6 +28,8 @@
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/mini_plot.hpp"
 #include "gui/widgets/plot_controls.hpp"
+#include "gui/widgets/layout_widgets.hpp"
+#include "gui/core/layout_tokens.hpp"
 #include "gui/windows/window_registry.hpp"
 
 namespace PHOENIX::Gui {
@@ -73,6 +75,44 @@ bool isCadenceKey( const char* cli_key ) {
         if ( std::strcmp( cli_key, k ) == 0 ) return true;
     return false;
 }
+
+/**
+ * @brief Case-insensitive substring test.
+ * @param[in] haystack [const char*] Text searched; may be null.
+ * @param[in] needle [const std::string&] Lower-case text looked for.
+ * @return [bool] true when @p needle occurs in @p haystack, or when @p needle is empty.
+ */
+bool containsLower( const char* haystack, const std::string& needle ) {
+    if ( needle.empty() ) return true;
+    if ( !haystack ) return false;
+    std::string h( haystack );
+    std::transform( h.begin(), h.end(), h.begin(), []( unsigned char c ) { return (char)std::tolower( c ); } );
+    return h.find( needle ) != std::string::npos;
+}
+
+/**
+ * @brief Whether a parameter belongs to the filtered view.
+ * @param[in] d [const ParameterDescriptor&] Descriptor to test.
+ * @param[in] needle [const std::string&] Lower-case filter text; empty matches everything.
+ * @return [bool] true when the name, CLI key or section title contains the filter text.
+ */
+bool matchesFilter( const ParameterDescriptor& d, const std::string& needle ) {
+    return containsLower( d.display_name, needle ) || containsLower( d.cli_key, needle ) ||
+           containsLower( categoryTitle( d.category ), needle );
+}
+
+/**
+ * @brief The row label without a trailing "[unit]" that the unit column already shows.
+ * @param[in] d [const ParameterDescriptor&] Descriptor whose display name is shortened.
+ * @param[in] unit [const std::string&] Unit shown in the unit column; empty keeps the name unchanged.
+ * @return [std::string] The display name, minus a trailing bracketed unit when @p unit is non-empty.
+ */
+std::string rowLabel( const ParameterDescriptor& d, const std::string& unit ) {
+    std::string name = d.display_name ? d.display_name : "";
+    const auto  open = name.rfind( " [" );
+    if ( !unit.empty() && open != std::string::npos && name.back() == ']' ) name.erase( open );
+    return name;
+}
 }
 
 std::string ParametersWindow::keyOf( const ParameterDescriptor& d ) {
@@ -93,15 +133,14 @@ const ParamValue* ParametersWindow::stagedValue( const ParameterDescriptor& d ) 
     return it == pending_.end() ? nullptr : &it->second;
 }
 
-void ParametersWindow::renderParamLabel( const ParameterDescriptor& d, float label_col ) {
+void ParametersWindow::renderParamLabel( const ParameterDescriptor& d, const std::string& label, float label_col ) {
     ImGui::TableSetColumnIndex( 0 );
     ImGui::AlignTextToFramePadding();
-    const char* full = d.display_name ? d.display_name : "";
-    const bool  truncated = ImGui::CalcTextSize( full ).x > label_col;
+    const bool truncated = ImGui::CalcTextSize( label.c_str() ).x > label_col;
     if ( !truncated ) {
-        ImGui::TextUnformatted( full );
+        ImGui::TextUnformatted( label.c_str() );
     } else {
-        std::string s = full;
+        std::string s = label;
         const float ell_w = ImGui::CalcTextSize( "\xe2\x80\xa6" ).x;
         while ( !s.empty() && ImGui::CalcTextSize( s.c_str() ).x + ell_w > label_col )
             s.pop_back();
@@ -109,51 +148,40 @@ void ParametersWindow::renderParamLabel( const ParameterDescriptor& d, float lab
         ImGui::TextUnformatted( s.c_str() );
     }
     if ( !ImGui::IsItemHovered() ) return;
-    if ( truncated && d.tooltip ) ImGui::SetTooltip( "%s\n%s", full, d.tooltip );
-    else if ( truncated )         ImGui::SetTooltip( "%s", full );
-    else if ( d.tooltip )         ImGui::SetTooltip( "%s", d.tooltip );
+    if ( truncated && d.tooltip ) showTooltipf( "%s\n%s", label.c_str(), d.tooltip );
+    else if ( truncated )         showTooltipf( "%s", label.c_str() );
+    else if ( d.tooltip )         showTooltipf( "%s", d.tooltip );
 }
 
-void ParametersWindow::renderLiveApplyHeader( GuiContext& ctx ) {
-    constexpr float kSpinR  = 7.f;
-    const float     spacing = ImGui::GetStyle().ItemSpacing.x;
-    const float     frame_h = ImGui::GetFrameHeight();
-    const ImVec2    row     = ImGui::GetCursorScreenPos();
-    const bool      on      = live_apply_;
+void ParametersWindow::renderEditModeBar( GuiContext& ctx ) {
+    ImGui::SetNextItemWidth( -1.f );
+    (void)ImGui::InputTextWithHint( "##param_filter", "Filter by name, CLI key or section", filter_,
+                                    sizeof( filter_ ) );
 
-    spinner_nextdot_ -= on ? 0.07f : 0.010f;
-    const ImColor spin_col = on ? ImColor( Theme::success() )
-                                : ImColor( Theme::withAlpha( Theme::textDim(), 0.85f ) );
-    ImGui::SetCursorScreenPos(
-        ImVec2( row.x, row.y + frame_h * 0.5f - kSpinR - ImGui::GetStyle().FramePadding.y ) );
-    ImSpinner::SpinnerDots( "##live_apply_spin", &spinner_nextdot_, kSpinR, 2.f, spin_col,
-                            on ? 2.0f : 0.35f, 8 );
-    if ( ImGui::IsItemHovered() )
-        ImGui::SetTooltip( on ? "Live Apply is on: edits apply immediately"
-                              : "Live Apply is off: edits are staged" );
-    ImGui::SetCursorScreenPos( ImVec2( row.x + 2.f * kSpinR + spacing, row.y ) );
-
-    const bool changed = switchControlTitled(
-        "##live_apply", live_apply_, "Live Apply",
-        on ? "Edits apply to the running solver immediately"
-           : "Edits are staged until you press Apply Now",
-        "When on, parameter edits are applied to the running solver immediately.\n"
-        "When off, edits are staged (soft yellow) until you press Apply Now." );
-    if ( changed && live_apply_ ) applyPending( ctx );
-
-    ImGui::Spacing();
-    const bool has_pending = !pending_.empty();
-    {
-        ScopedDisabled lock( !has_pending );
-        if ( accentButton( "Apply Now" ) ) applyPending( ctx );
+    static const SegmentItem kModes[] = {
+        { "Staged", Theme::accent(), "Edits are held (tinted) until you press Apply." },
+        { "Live", Theme::success(), "Every edit is applied to the solver immediately." },
+    };
+    int mode = live_apply_ ? 1 : 0;
+    if ( segmentedSingle( "##param_mode", kModes, 2, mode ) ) {
+        live_apply_ = ( mode == 1 );
+        if ( live_apply_ ) applyPending( ctx );
     }
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled( "%s", live_apply_ ? "edits apply immediately" : "edits wait for Apply" );
+
+    if ( pending_.empty() ) return;
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored( Theme::warning(), "%d change%s staged", (int)pending_.size(),
+                        pending_.size() == 1 ? "" : "s" );
+    ImGui::SameLine();
+    if ( accentButton( "Apply##param_apply" ) ) applyPending( ctx );
     attachTooltip( "Apply every staged parameter change at once." );
-
-    if ( has_pending ) {
-        ImGui::SameLine();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextColored( Theme::warning(), "%d staged", (int)pending_.size() );
-    }
+    ImGui::SameLine();
+    if ( ghostButton( "Discard##param_discard" ) ) pending_.clear();
+    attachTooltip( "Drop every staged change and keep the applied values." );
 }
 
 void ParametersWindow::proposeParameter( GuiContext& ctx, const ParameterDescriptor& d,
@@ -276,30 +304,30 @@ void ParametersWindow::renderUnitEditor( GuiContext& ctx, const ParameterDescrip
     ImGui::PopID();
 }
 
-void ParametersWindow::render( GuiContext& ctx ) {
-    if ( !open ) return;
+void ParametersWindow::renderUnitCell( GuiContext& ctx, const ParameterDescriptor& d, const std::string& unit ) {
+    if ( unit.empty() ) return;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled( "%s", unit.c_str() );
+    if ( d.type != ParamType::Real || !d.set || !d.get || !ctx.system().unitsReady() ) return;
 
-    auto& sys = ctx.system();
+    const std::string popup = "##unitpop_" + keyOf( d );
+    if ( ImGui::IsItemHovered() )
+        showTooltipf( "Click to enter a value with its own unit, e.g. 1 %s", unit.c_str() );
+    if ( ImGui::IsItemClicked() ) ImGui::OpenPopup( popup.c_str() );
+    ImGui::SetNextWindowSize( ImVec2( Layout::px( 260.f ), 0.f ) );
+    if ( ImGui::BeginPopup( popup.c_str() ) ) {
+        renderUnitEditor( ctx, d );
+        ImGui::EndPopup();
+    }
+}
 
-    ImGui::SetNextWindowSize( ImVec2( 460, 680 ), ImGuiCond_FirstUseEver );
-    ImGui::SetNextWindowSizeConstraints( ImVec2( 380, 240 ), ImVec2( 10000, 10000 ) );
-    beginWindow( ctx, "Parameters###params", &open );
-
-    if ( saved_defaults_.empty() )
-        captureDefaults( sys );
-
+std::vector<ParametersWindow::Group> ParametersWindow::collectGroups( GuiContext& ctx ) const {
+    auto&                  sys      = ctx.system();
     const ParamEditContext edit_ctx = ctx.paramEditContext();
+    std::string            needle( filter_ );
+    std::transform( needle.begin(), needle.end(), needle.begin(),
+                    []( unsigned char c ) { return (char)std::tolower( c ); } );
 
-    sectionCardBegin( "##edit_card" );
-    renderLiveApplyHeader( ctx );
-    sectionCardEnd();
-
-    ImGui::BeginChild( "##params_body", ImVec2( 0, 0 ), ImGuiChildFlags_None );
-
-    struct Group {
-        ParamCategory                    cat;
-        std::vector<const ParameterDescriptor*> rows;
-    };
     std::vector<Group> groups;
     for ( const auto& d : ParameterRegistry::all() ) {
         if ( !editableIn( d, edit_ctx ) ) continue;
@@ -310,125 +338,112 @@ void ParametersWindow::render( GuiContext& ctx ) {
         if ( !sys.use_adaptive_timestep &&
              ( std::strcmp( d.cli_key, "--rkvdt" ) == 0 || std::strcmp( d.cli_key, "--tol" ) == 0 ) )
             continue;
+        if ( !matchesFilter( d, needle ) ) continue;
 
         if ( groups.empty() || groups.back().cat != d.category )
             groups.push_back( { d.category, {} } );
         groups.back().rows.push_back( &d );
     }
+    return groups;
+}
 
-    bool        any_invalid = false;
-    const float char_w      = ImGui::CalcTextSize( "M" ).x;
+void ParametersWindow::renderValueCell( GuiContext& ctx, const ParameterDescriptor& d, bool& any_invalid ) {
+    auto&             sys       = ctx.system();
+    const ParamValue* staged    = stagedValue( d );
+    const bool        is_staged = staged != nullptr;
+    const char*       ck        = d.cli_key ? d.cli_key : "";
 
-    for ( auto& g : groups ) {
-        const std::string title = categoryTitle( g.cat );
-        const int         ci    = static_cast<int>( g.cat );
-
-        sectionCardBegin( ( std::string( "##cat_" ) + title ).c_str() );
-        const SectionHeaderResult hdr = collapsibleSection(
-            ( std::string( "cat" ) + title ).c_str(), title.c_str(), category_open_[ci] );
-        category_open_[ci] = hdr.open;
-        if ( !hdr.open ) {
-            sectionCardEnd();
-            continue;
-        }
-
-        float sum = 0.f;
-        for ( const auto* d : g.rows )
-            sum += ImGui::CalcTextSize( d->display_name ? d->display_name : "" ).x;
-        const float avg       = g.rows.empty() ? 0.f : sum / (float)g.rows.size();
-        const float label_col = std::clamp( avg + 4.f * char_w, 8.f * char_w, 22.f * char_w );
-
-        const std::string     tid    = std::string( "##ptbl_" ) + title;
-        const ImGuiTableFlags tflags = ImGuiTableFlags_SizingFixedFit |
-                                       ImGuiTableFlags_NoPadOuterX |
-                                       ImGuiTableFlags_BordersInnerH;
-        if ( ImGui::BeginTable( tid.c_str(), 3, tflags ) ) {
-            ImGui::TableSetupColumn( "label", ImGuiTableColumnFlags_WidthFixed, label_col );
-            ImGui::TableSetupColumn( "editor", ImGuiTableColumnFlags_WidthStretch );
-            ImGui::TableSetupColumn( "reset", ImGuiTableColumnFlags_WidthFixed,
-                                     ImGui::GetFrameHeight() );
-
-            for ( const auto* d : g.rows ) {
-                const std::string key       = keyOf( *d );
-                const ParamValue* staged    = stagedValue( *d );
-                const bool        is_staged = staged != nullptr;
-                const char*       ck        = d->cli_key ? d->cli_key : "";
-
-                ImGui::TableNextRow();
-                renderParamLabel( *d, label_col );
-
-                ImGui::TableSetColumnIndex( 1 );
-
-                if ( std::strcmp( ck, "--gpu" ) == 0 ) {
-                    if ( is_staged ) ImGui::PushStyleColor( ImGuiCol_FrameBg, stagedColor() );
-                    renderDeviceCombo( ctx, *d );
-                    if ( is_staged ) ImGui::PopStyleColor();
-                } else if ( std::strcmp( ck, "--backend" ) == 0 ) {
-                    if ( is_staged ) ImGui::PushStyleColor( ImGuiCol_FrameBg, stagedColor() );
-                    renderBackendCombo( ctx, *d );
-                    if ( is_staged ) ImGui::PopStyleColor();
-                } else if ( std::strcmp( ck, "--rngEngine" ) == 0 ) {
-                    if ( is_staged ) ImGui::PushStyleColor( ImGuiCol_FrameBg, stagedColor() );
-                    renderRngEngineCombo( ctx, *d );
-                    if ( is_staged ) ImGui::PopStyleColor();
-                } else if ( std::strcmp( ck, "--noiseType" ) == 0 ) {
-                    {
-                        ScopedDisabled lock( !sys.evaluateStochastic() );
-                        if ( is_staged ) ImGui::PushStyleColor( ImGuiCol_FrameBg, stagedColor() );
-                        renderNoiseTypeCombo( ctx, *d );
-                        if ( is_staged ) ImGui::PopStyleColor();
-                    }
-                } else if ( std::strcmp( ck, "--dt-adaptive" ) == 0 ) {
-                    renderDtScheduleEditor( ctx, *d );
-                } else {
-                    const bool noise_active = sys.evaluateStochastic();
-                    const bool seed_disabled = std::strcmp( ck, "--seed" ) == 0 &&
-                                               !noise_active && !sys.randomly_initialize_system;
-                    const bool corr_disabled = std::strcmp( ck, "--noiseCorrLength" ) == 0 &&
-                                               ( !noise_active || sys.noise_type != "perlin" );
-                    const bool imag_disabled = std::strcmp( ck, "--imagTime" ) == 0 &&
-                                               !sys.use_imaginary_time;
-
-                    bool                      invalid = false;
-                    std::optional<ParamValue> newval;
-                    bool                      item_active = false;
-                    bool                      item_deact  = false;
-                    {
-                        ScopedDisabled lock( seed_disabled || corr_disabled || imag_disabled );
-                        if ( is_staged ) ImGui::PushStyleColor( ImGuiCol_FrameBg, stagedColor() );
-                        newval = editParameterValue( *d, sys, invalid, staged, &item_active, &item_deact );
-                        if ( is_staged ) ImGui::PopStyleColor();
-                    }
-
-                    if ( newval ) proposeParameter( ctx, *d, *newval, item_active || item_deact );
-                    else if ( invalid ) any_invalid = true;
-
-                    if ( !item_active ) ctx.timeline_recorder.endGesture( key );
-
-                    if ( d->type == ParamType::Real ) renderUnitEditor( ctx, *d );
-                }
-
-                ImGui::TableSetColumnIndex( 2 );
-                if ( is_staged ) {
-                    ImGui::PushID( key.c_str() );
-                    if ( ghostButton( "\xe2\x86\xba##stagedrevert" ) ) pending_.erase( key );
-                    if ( ImGui::IsItemHovered() )
-                        ImGui::SetTooltip( "Revert this staged change to the applied value" );
-                    ImGui::PopID();
-                }
-            }
-            ImGui::EndTable();
-        }
-        sectionCardEnd();
+    if ( std::strcmp( ck, "--dt-adaptive" ) == 0 ) {
+        renderDtScheduleEditor( ctx, d );
+        return;
     }
 
-    sectionCardBegin( "##defaults_card" );
-    if ( any_invalid )
-        ImGui::TextColored( Theme::danger(),
-                            "Invalid value \xe2\x80\x94 correct it to apply." );
+    if ( is_staged ) ImGui::PushStyleColor( ImGuiCol_FrameBg, stagedColor() );
 
-    if ( ghostButton( "Save as Default" ) )
-        captureDefaults( sys );
+    if ( std::strcmp( ck, "--gpu" ) == 0 ) {
+        renderDeviceCombo( ctx, d );
+    } else if ( std::strcmp( ck, "--backend" ) == 0 ) {
+        renderBackendCombo( ctx, d );
+    } else if ( std::strcmp( ck, "--rngEngine" ) == 0 ) {
+        renderRngEngineCombo( ctx, d );
+    } else if ( std::strcmp( ck, "--noiseType" ) == 0 ) {
+        ScopedDisabled lock( !sys.evaluateStochastic() );
+        renderNoiseTypeCombo( ctx, d );
+    } else {
+        const bool noise_active  = sys.evaluateStochastic();
+        const bool seed_disabled = std::strcmp( ck, "--seed" ) == 0 && !noise_active && !sys.randomly_initialize_system;
+        const bool corr_disabled = std::strcmp( ck, "--noiseCorrLength" ) == 0 &&
+                                   ( !noise_active || sys.noise_type != "perlin" );
+        const bool imag_disabled = std::strcmp( ck, "--imagTime" ) == 0 && !sys.use_imaginary_time;
+
+        bool                      invalid     = false;
+        bool                      item_active = false;
+        bool                      item_deact  = false;
+        std::optional<ParamValue> newval;
+        {
+            ScopedDisabled lock( seed_disabled || corr_disabled || imag_disabled );
+            newval = editParameterValue( d, sys, invalid, staged, &item_active, &item_deact );
+        }
+        if ( newval ) proposeParameter( ctx, d, *newval, item_active || item_deact );
+        else if ( invalid ) any_invalid = true;
+        if ( !item_active ) ctx.timeline_recorder.endGesture( keyOf( d ) );
+    }
+
+    if ( is_staged ) ImGui::PopStyleColor();
+}
+
+void ParametersWindow::renderGroupTable( GuiContext& ctx, const Group& group, bool& any_invalid ) {
+    auto&       sys    = ctx.system();
+    const float char_w = ImGui::CalcTextSize( "M" ).x;
+
+    std::vector<std::string> units, labels;
+    float                    label_sum = 0.f, unit_w = 0.f;
+    for ( const auto* d : group.rows ) {
+        units.push_back( d->type == ParamType::Real ? unitLabelFor( *d, sys ) : std::string() );
+        labels.push_back( rowLabel( *d, units.back() ) );
+        label_sum += ImGui::CalcTextSize( labels.back().c_str() ).x;
+        unit_w = std::max( unit_w, ImGui::CalcTextSize( units.back().c_str() ).x );
+    }
+    const float avg       = group.rows.empty() ? 0.f : label_sum / (float)group.rows.size();
+    const float label_col = std::clamp( avg + 4.f * char_w, 8.f * char_w, 22.f * char_w );
+
+    const ImGuiTableFlags flags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoPadOuterX |
+                                  ImGuiTableFlags_BordersInnerH;
+    if ( !ImGui::BeginTable( ( std::string( "##ptbl_" ) + categoryTitle( group.cat ) ).c_str(), 4, flags ) ) return;
+    ImGui::TableSetupColumn( "label", ImGuiTableColumnFlags_WidthFixed, label_col );
+    ImGui::TableSetupColumn( "editor", ImGuiTableColumnFlags_WidthStretch );
+    ImGui::TableSetupColumn( "unit", ImGuiTableColumnFlags_WidthFixed, unit_w + char_w );
+    ImGui::TableSetupColumn( "reset", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight() );
+
+    for ( std::size_t i = 0; i < group.rows.size(); ++i ) {
+        const ParameterDescriptor& d   = *group.rows[i];
+        const std::string          key = keyOf( d );
+
+        ImGui::TableNextRow();
+        renderParamLabel( d, labels[i], label_col );
+        ImGui::TableSetColumnIndex( 1 );
+        renderValueCell( ctx, d, any_invalid );
+        ImGui::TableSetColumnIndex( 2 );
+        renderUnitCell( ctx, d, units[i] );
+        ImGui::TableSetColumnIndex( 3 );
+        if ( stagedValue( d ) ) {
+            ImGui::PushID( key.c_str() );
+            if ( ghostButton( ICON_ROTATE_LEFT "##stagedrevert" ) ) pending_.erase( key );
+            attachTooltip( "Revert this staged change to the applied value" );
+            ImGui::PopID();
+        }
+    }
+    ImGui::EndTable();
+}
+
+void ParametersWindow::renderDefaultsBar( GuiContext& ctx, bool any_invalid ) {
+    auto& sys = ctx.system();
+
+    sectionCardBegin( "##defaults_card" );
+    if ( any_invalid ) ImGui::TextColored( Theme::danger(), "Invalid value \xe2\x80\x94 correct it to apply." );
+
+    if ( ghostButton( "Save as Default" ) ) captureDefaults( sys );
+    attachTooltip( "Remember the current values as the baseline for Revert to Default." );
     ImGui::SameLine();
     if ( ghostButton( "Revert to Default" ) ) {
         ScopedSolverPause pause( ctx.solver_ctl );
@@ -444,9 +459,44 @@ void ParametersWindow::render( GuiContext& ctx ) {
             ctx.envelopes.build( ctx.solver() );
         }
     }
+    attachTooltip( "Restore every runtime-editable parameter to the saved baseline." );
+    sectionCardEnd();
+}
+
+void ParametersWindow::render( GuiContext& ctx ) {
+    if ( !open ) return;
+
+    beginWindow( ctx, "Parameters###params", &open, 0, WindowSize::Small );
+
+    if ( saved_defaults_.empty() ) captureDefaults( ctx.system() );
+
+    sectionCardBegin( "##edit_card" );
+    renderEditModeBar( ctx );
     sectionCardEnd();
 
-    ImGui::EndChild();
+    if ( !ctx.capturing ) ImGui::BeginChild( "##params_body", ImVec2( 0, 0 ), ImGuiChildFlags_None );
+
+    const std::vector<Group> groups      = collectGroups( ctx );
+    const bool               filtering   = filter_[0] != '\0';
+    bool                     any_invalid = false;
+
+    if ( groups.empty() && emptyState( ICON_SLIDERS, "No parameter matches the filter.", "Clear filter" ) )
+        filter_[0] = '\0';
+    for ( const auto& g : groups ) {
+        const std::string title = categoryTitle( g.cat );
+        const int         ci    = static_cast<int>( g.cat );
+
+        sectionCardBegin( ( std::string( "##cat_" ) + title ).c_str() );
+        const SectionHeaderResult hdr = collapsibleSection( ( std::string( "cat" ) + title ).c_str(), title.c_str(),
+                                                            filtering || category_open_[ci] );
+        if ( !filtering ) category_open_[ci] = hdr.open;
+        if ( hdr.open ) renderGroupTable( ctx, g, any_invalid );
+        sectionCardEnd();
+    }
+
+    renderDefaultsBar( ctx, any_invalid );
+
+    if ( !ctx.capturing ) ImGui::EndChild();
 
     renderRestartPopup();
 
@@ -477,7 +527,7 @@ void ParametersWindow::renderBackendCombo( GuiContext& ctx, const ParameterDescr
             proposeParameter( ctx, d, ParamValue{ std::string( backends[sel].name ) } );
     }
     if ( d.tooltip && ImGui::IsItemHovered() )
-        ImGui::SetTooltip( "%s", d.tooltip );
+        showTooltipf( "%s", d.tooltip );
 }
 
 void ParametersWindow::renderRngEngineCombo( GuiContext& ctx, const ParameterDescriptor& d ) {
@@ -500,7 +550,7 @@ void ParametersWindow::renderRngEngineCombo( GuiContext& ctx, const ParameterDes
             proposeParameter( ctx, d, ParamValue{ chosen } );
     }
     if ( d.tooltip && ImGui::IsItemHovered() )
-        ImGui::SetTooltip( "%s", d.tooltip );
+        showTooltipf( "%s", d.tooltip );
 }
 
 void ParametersWindow::renderNoiseTypeCombo( GuiContext& ctx, const ParameterDescriptor& d ) {
@@ -524,7 +574,7 @@ void ParametersWindow::renderNoiseTypeCombo( GuiContext& ctx, const ParameterDes
             proposeParameter( ctx, d, ParamValue{ chosen } );
     }
     if ( d.tooltip && ImGui::IsItemHovered() )
-        ImGui::SetTooltip( "%s", d.tooltip );
+        showTooltipf( "%s", d.tooltip );
 }
 
 void ParametersWindow::renderDeviceCombo( GuiContext& ctx, const ParameterDescriptor& d ) {
@@ -555,7 +605,7 @@ void ParametersWindow::renderDeviceCombo( GuiContext& ctx, const ParameterDescri
             proposeParameter( ctx, d, ParamValue{ sel } );
     }
     if ( sel >= 0 && sel < n && ImGui::IsItemHovered() )
-        ImGui::SetTooltip( "%s", Compute::Device::info( sys.backend, sel ).description.c_str() );
+        showTooltipf( "%s", Compute::Device::info( sys.backend, sel ).description.c_str() );
 }
 
 void ParametersWindow::renderDtScheduleEditor( GuiContext& ctx, const ParameterDescriptor& d ) {
@@ -580,11 +630,9 @@ void ParametersWindow::renderDtScheduleEditor( GuiContext& ctx, const ParameterD
                              sched.size() == 1 ? "" : "s", (double)dt_lo, (double)dt_hi );
     }
 
-    ImGui::SameLine();
-    if ( accentButton( "Edit Schedule...##dtsched_open" ) )
+    if ( ghostButton( "Edit Schedule...##dtsched_open" ) )
         ctx.windows.dt_schedule.open = true;
-    if ( ImGui::IsItemHovered() )
-        ImGui::SetTooltip( "Open the \xCE\x94t Schedule window: a timeline of trigger time -> \xCE\x94t,\n"
+    attachTooltip( "Open the \xCE\x94t Schedule window: a timeline of trigger time -> \xCE\x94t,\n"
                            "with draggable handles. Edits apply from the next trigger time\n"
                            ">= the current t (the solver cursor is monotonic)." );
 

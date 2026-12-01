@@ -80,8 +80,8 @@ void TrackedCutSeries::sample( GuiContext& ctx ) {
     auto* eng = ctx.analysisEngine();
     if ( cuts.empty() || !eng ) return;
 
-    std::unique_lock<std::mutex> lock;
-    if ( !ctx.solver_ctl.lockDisplay( lock ) ) return;
+    const auto display_guard = ctx.solver_ctl.scopedDisplay();
+    if ( !display_guard ) return;
     const size_t cap = (size_t)std::max( 10, max_hist );
 
     for ( auto& tc : cuts ) {

@@ -22,7 +22,21 @@
 namespace PHOENIX::Gui {
 
 /**
- * @brief Shows a formatted tooltip when the previous item is hovered.
+ * @brief Shows a tooltip now, wrapped at 35 em.
+ * The single tooltip presentation of the GUI; call it only while the hover condition holds (a raw
+ * ImGui::SetTooltip is not allowed because it does not wrap).
+ * @param[in] text [const char*] Tooltip text; explicit newlines are kept.
+ */
+void showTooltip( const char* text );
+
+/**
+ * @brief Formatted variant of showTooltip(), for hover regions that are not a single item.
+ * @param[in] fmt [const char*] printf-style format string; the remaining arguments are its values.
+ */
+void showTooltipf( const char* fmt, ... );
+
+/**
+ * @brief Shows a formatted, wrapped tooltip when the previous item is hovered.
  * @param[in] fmt [const char*] printf-style format string; the remaining arguments are its values.
  */
 void attachTooltip( const char* fmt, ... );
@@ -36,25 +50,6 @@ void attachTooltip( const char* fmt, ... );
  * @return [bool] True when the selection changed.
  */
 [[nodiscard]] bool radioRow( const char* const* names, int count, int& idx, unsigned disabled_mask = 0 );
-
-/**
- * @brief "Label" line followed by the shared drag-or-edit float field, unbounded.
- * @param[in] label [const char*] Text of the line above the field.
- * @param[in] id [const char*] ImGui id of the field.
- * @param[in,out] v [float&] Edited value.
- * @param[in] format [const char*] printf-style display format.
- * @return [bool] True when the value changed.
- */
-[[nodiscard]] bool labeledFloat( const char* label, const char* id, float& v, const char* format = "%.4f" );
-
-/**
- * @brief "Label" line followed by the shared drag-or-edit int field.
- * @param[in] label [const char*] Text of the line above the field.
- * @param[in] id [const char*] ImGui id of the field.
- * @param[in,out] v [int&] Edited value.
- * @return [bool] True when the value changed.
- */
-[[nodiscard]] bool labeledInt( const char* label, const char* id, int& v );
 
 /**
  * @brief Combo over the `comp` names the analysis trackers accept (`cli::kTrackComponents`).
@@ -75,6 +70,31 @@ struct CadenceEdit {
     bool             activated = false; ///< the user just started interacting
     PHOENIX::Cadence value;             ///< the edited cadence (valid when changed)
 };
+
+/**
+ * @brief Drag-or-edit magnitude field of a Cadence: a whole count of at least one for iterations, otherwise a
+ * positive time clamped to at least @p dt_ps.
+ * @param[in] id [const char*] ImGui id prefix; the field id is `##val<id>`.
+ * @param[in,out] c [PHOENIX::Cadence&] Cadence whose `value` is edited.
+ * @param[in] active [bool] Draws the accent border that marks an explicitly overridden channel.
+ * @param[in] dt_ps [PHOENIX::Type::real] Current timestep in ps; lower bound of time-based cadences.
+ * @param[in] width [float] Field width in pixels; zero uses Layout::fieldMd().
+ * @param[in,out] activated [bool*] When non-null, OR-ed with whether the user just began editing.
+ * @return [bool] True when the value changed.
+ */
+[[nodiscard]] bool cadenceValueField( const char* id, PHOENIX::Cadence& c, bool active, PHOENIX::Type::real dt_ps,
+                                      float width = 0.f, bool* activated = nullptr );
+
+/**
+ * @brief it / ps / walltime combo of a Cadence. Switching to iterations rounds the magnitude to a whole count.
+ * @param[in] id [const char*] ImGui id prefix; the combo id is `##unit<id>`.
+ * @param[in,out] c [PHOENIX::Cadence&] Cadence whose `unit` is edited.
+ * @param[in] compact [bool] Drops the arrow button, so a table cell holds just the unit name.
+ * @param[in,out] activated [bool*] When non-null, OR-ed with whether the user just began interacting.
+ * @return [bool] True when the unit changed.
+ */
+[[nodiscard]] bool cadenceUnitCombo( const char* id, PHOENIX::Cadence& c, bool compact = false,
+                                     bool* activated = nullptr );
 
 /**
  * @brief Editor for a unit-aware Cadence: a drag-or-edit magnitude field, an
@@ -197,16 +217,6 @@ enum class ConfirmResult {
  * @return [ConfirmResult] Open while shown, Confirmed on OK, Cancelled on dismissal.
  */
 ConfirmResult renderConfirmBox( const char* id, const char* message );
-
-/**
- * @brief Full-width history-window slider labelled "Window: N" / "Window: All".
- * @param[in] id [const char*] ImGui id of the slider.
- * @param[in,out] value [int&] Window length in samples; max_value shows as "All".
- * @param[in] min_value [int] Smallest selectable window.
- * @param[in] max_value [int] Largest selectable window.
- * @return [bool] True when the value changed.
- */
-[[nodiscard]] bool histWindowSlider( const char* id, int& value, int min_value, int max_value );
 
 /**
  * @brief "|.|^2 / |.| / Re / Im / arg" display-mode combo. Width must be set by caller.

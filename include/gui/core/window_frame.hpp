@@ -50,6 +50,16 @@ struct TabPage {
 void tabBar( GuiContext& ctx, const char* id, const std::vector<TabPage>& pages, int force = -1 );
 
 /**
+ * @brief Size class of a window: its first-use size and the minimum it can be resized to.
+ * Both scale with the UI scale. Every window picks one class instead of its own pixel sizes.
+ */
+enum class WindowSize {
+    Small,  ///< Narrow tool column (Parameters, Setup, Snapshots): 440 x 600, min 340 x 240.
+    Medium, ///< Single-purpose window: 720 x 520, min 480 x 320.
+    Large,  ///< Plot-heavy window: 900 x 700, min 640 x 420.
+};
+
+/**
  * @brief Starts a subwindow and adds the pop-out affordance where it applies.
  * On a popout host the window fills the OS window and p_open is ignored: the OS
  * close button is the close, and it docks back instead of hiding the window.
@@ -59,9 +69,12 @@ void tabBar( GuiContext& ctx, const char* id, const std::vector<TabPage>& pages,
  * @param[in] title_id [const char*] Window title, doubling as the ImGui window id and popout id.
  * @param[in,out] p_open [bool*] Optional open flag, as in ImGui::Begin.
  * @param[in] flags [ImGuiWindowFlags] ImGui window flags.
+ * @param[in] size [WindowSize] Size class: sets the first-use size and the minimum size, unless the
+ *        window is a popout host, which always fills its OS window.
  * @return [bool] Whether the window is visible; endWindow() must be called either way.
  */
-bool beginWindow( GuiContext& ctx, const char* title_id, bool* p_open, ImGuiWindowFlags flags = 0 );
+bool beginWindow( GuiContext& ctx, const char* title_id, bool* p_open, ImGuiWindowFlags flags = 0,
+                  WindowSize size = WindowSize::Medium );
 
 /**
  * @brief Closes the frame opened by beginWindow(), adding the dock-back button when hosted.

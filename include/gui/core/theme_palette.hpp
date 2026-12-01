@@ -8,8 +8,9 @@
  *        ImGui style.
  *
  * Widgets must not hardcode colours: these functions read ImGuiStyle::Colors, so a
- * control follows whichever theme is active. Only success, warning and danger are
- * constants, since ImGui does not name them semantically.
+ * control follows whichever theme is active. Success, warning and danger have a dark and
+ * a light variant because ImGui does not name them semantically; overlay() holds the
+ * fixed marks drawn over image data and seriesColor() the categorical plot palette.
  */
 
 #include "imgui.h"
@@ -144,20 +145,108 @@ inline ImVec4 contrastOn( const ImVec4& bg ) {
 }
 
 /**
- * @brief Success (green) status colour.
+ * @brief True when the active style is a light theme (window background luminance above one half).
+ * @return [bool] Whether status and overlay colours should use their darker light-theme variants.
+ */
+inline bool isLight() {
+    const ImVec4 bg = windowBg();
+    return 0.2126f * bg.x + 0.7152f * bg.y + 0.0722f * bg.z > 0.5f;
+}
+
+/**
+ * @brief Success (green) status colour, darker on a light theme so it keeps contrast.
  * @return [ImVec4] Opaque green.
  */
-inline ImVec4 success() { return ImVec4( 0.35f, 0.78f, 0.55f, 1.0f ); }
+inline ImVec4 success() { return isLight() ? ImVec4( 0.10f, 0.52f, 0.30f, 1.0f ) : ImVec4( 0.35f, 0.78f, 0.55f, 1.0f ); }
 /**
- * @brief Warning (amber) status colour.
+ * @brief Warning (amber) status colour, darker on a light theme so it keeps contrast.
  * @return [ImVec4] Opaque amber.
  */
-inline ImVec4 warning() { return ImVec4( 0.86f, 0.60f, 0.20f, 1.0f ); }
+inline ImVec4 warning() { return isLight() ? ImVec4( 0.74f, 0.44f, 0.02f, 1.0f ) : ImVec4( 0.86f, 0.60f, 0.20f, 1.0f ); }
 /**
- * @brief Danger (red) status colour.
+ * @brief Danger (red) status colour, darker on a light theme so it keeps contrast.
  * @return [ImVec4] Opaque red.
  */
-inline ImVec4 danger() { return ImVec4( 0.74f, 0.28f, 0.28f, 1.0f ); }
+inline ImVec4 danger() { return isLight() ? ImVec4( 0.78f, 0.16f, 0.16f, 1.0f ) : ImVec4( 0.74f, 0.28f, 0.28f, 1.0f ); }
+
+/**
+ * @brief Marks that a fixed-size layout quantity is expressed in ems.
+ * One em is the current font size, which already carries the UI scale, so a width written as
+ * `em( 6 )` is the same number of characters wide at every scale.
+ * @param[in] n [float] Size in ems.
+ * @return [float] Size in pixels at the current font size.
+ */
+inline float em( float n ) { return n * ImGui::GetFontSize(); }
+
+/**
+ * @brief Categorical colour of series @p i; the palette cycles after eight entries.
+ * @param[in] i [int] Series index; negative indices wrap too.
+ * @param[in] a [float] Alpha in [0, 1].
+ * @return [ImVec4] A colour distinguishable from its neighbours on both themes (darkened on light).
+ */
+inline ImVec4 seriesColor( int i, float a = 1.0f ) {
+    static const ImVec4 kPalette[8] = {
+        ImVec4( 0.35f, 0.70f, 1.00f, 1.f ), ImVec4( 1.00f, 0.70f, 0.35f, 1.f ),
+        ImVec4( 0.40f, 0.85f, 0.55f, 1.f ), ImVec4( 0.90f, 0.45f, 0.75f, 1.f ),
+        ImVec4( 0.95f, 0.85f, 0.35f, 1.f ), ImVec4( 0.55f, 0.80f, 0.85f, 1.f ),
+        ImVec4( 0.75f, 0.55f, 0.95f, 1.f ), ImVec4( 0.90f, 0.45f, 0.40f, 1.f ),
+    };
+    const ImVec4 c = kPalette[( ( i % 8 ) + 8 ) % 8];
+    return withAlpha( isLight() ? shade( c, 0.72f ) : c, a );
+}
+
+/**
+ * @brief Semantic roles of marks drawn on top of image data (heatmaps, line cuts, minimaps).
+ * Image content is not themed, so these colours do not follow the window style; they are
+ * defined once here so every panel marks the same thing the same way.
+ */
+enum class Overlay {
+    Selection, ///< Amber: the active selection, region or tracked mark.
+    Probe,     ///< Cyan: viewport frames and probe markers.
+    Anchor,    ///< Green: topology anchors and tracked-point labels.
+    Positive,  ///< Red: positive vortex charge.
+    Negative,  ///< Blue: negative vortex charge.
+    Scrim,     ///< Translucent black behind overlay text.
+    Text,      ///< Near-white overlay text.
+    Guide,     ///< White cursor and guide lines.
+    GuideEdge, ///< Black outline under a guide line, so it reads on bright and dark data.
+    Frame,     ///< Grey frame, minimap border and tick marks.
+    TextDim,   ///< Grey colour-bar labels.
+};
+
+/**
+ * @brief Colour of an overlay role.
+ * @param[in] role [Overlay] Which mark is drawn.
+ * @param[in] a [float] Alpha in [0, 1], or a negative value for the role's default alpha.
+ * @return [ImVec4] The role colour.
+ */
+inline ImVec4 overlay( Overlay role, float a = -1.0f ) {
+    ImVec4 c;
+    switch ( role ) {
+        case Overlay::Selection: c = ImVec4( 1.00f, 0.78f, 0.31f, 0.92f ); break;
+        case Overlay::Probe:     c = ImVec4( 0.35f, 0.82f, 1.00f, 0.92f ); break;
+        case Overlay::Anchor:    c = ImVec4( 0.47f, 1.00f, 0.63f, 0.92f ); break;
+        case Overlay::Positive:  c = ImVec4( 1.00f, 0.31f, 0.31f, 0.90f ); break;
+        case Overlay::Negative:  c = ImVec4( 0.35f, 0.59f, 1.00f, 0.90f ); break;
+        case Overlay::Scrim:     c = ImVec4( 0.00f, 0.00f, 0.00f, 0.68f ); break;
+        case Overlay::Text:      c = ImVec4( 1.00f, 1.00f, 1.00f, 0.92f ); break;
+        case Overlay::Guide:     c = ImVec4( 1.00f, 1.00f, 1.00f, 1.00f ); break;
+        case Overlay::GuideEdge: c = ImVec4( 0.00f, 0.00f, 0.00f, 1.00f ); break;
+        case Overlay::Frame:     c = ImVec4( 0.71f, 0.71f, 0.71f, 0.55f ); break;
+        case Overlay::TextDim:   c = ImVec4( 0.78f, 0.78f, 0.78f, 0.86f ); break;
+    }
+    return a < 0.0f ? c : withAlpha( c, a );
+}
+
+/**
+ * @brief Packed draw-list colour of an overlay role.
+ * @param[in] role [Overlay] Which mark is drawn.
+ * @param[in] a [float] Alpha in [0, 1], or a negative value for the role's default alpha.
+ * @return [ImU32] The colour for ImDrawList calls.
+ */
+inline ImU32 overlayU32( Overlay role, float a = -1.0f ) {
+    return ImGui::ColorConvertFloat4ToU32( overlay( role, a ) );
+}
 
 }
 

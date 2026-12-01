@@ -127,6 +127,101 @@ class BenchmarkWindow {
      */
     void renderIsolatedTab( GuiContext& ctx );
 
+    struct RuntimeData;
+
+    /**
+     * @brief Draws the sampling parameters popover: record window, readback rate, statistics window and memory.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the benchmark settings and solver pause.
+     * @param[in] all_times [const std::map<std::string, std::vector<double>>&] Raw samples, which bound the statistics window.
+     */
+    void renderSamplingSettings( GuiContext& ctx, const std::map<std::string, std::vector<double>>& all_times );
+
+    /**
+     * @brief Draws the export popover: the JSON/CSV export button and its kernel filter.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the benchmark settings.
+     */
+    void renderSamplingExport( GuiContext& ctx );
+
+    /**
+     * @brief Draws the Record switch with its state sentence.
+     * Switching it re-records the execution plan (the timestamp nodes are baked in at record time) and probes
+     * the device bandwidth once when the run did not start with `--benchmark`.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the solver and benchmark settings.
+     */
+    void renderSamplingToggle( GuiContext& ctx );
+
+    /**
+     * @brief Collects the timings, statistics and table rows of the live (or stopped) run.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the solver and benchmark settings.
+     * @param[out] d [RuntimeData&] Receives the data.
+     * @return [bool] False when there is no timing data yet.
+     */
+    [[nodiscard]] bool collectRuntimeData( GuiContext& ctx, RuntimeData& d ) const;
+
+    /**
+     * @brief Draws the step-time line and the memory-traffic line.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the benchmark settings.
+     * @param[in] d [const RuntimeData&] Data to summarise.
+     */
+    void renderRuntimeSummary( GuiContext& ctx, const RuntimeData& d ) const;
+
+    /**
+     * @brief Draws the reference controls (set or clear the baseline) and the stage grouping switch.
+     * @param[in] d [RuntimeData&] Data whose means become the reference.
+     */
+    void renderReferenceRow( RuntimeData& d );
+
+    /**
+     * @brief Draws the sortable kernel table with a fitted kernel-name column and a frozen header row.
+     * @param[in,out] d [RuntimeData&] Data; its rows are sorted in place.
+     * @param[in] height [float] Outer height of the table in pixels.
+     */
+    void renderKernelTable( RuntimeData& d, float height );
+
+    /**
+     * @brief Draws the histogram or trend of the selected kernel.
+     * The plot fills the remaining height, leaving room for the Roofline header when one follows.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the benchmark settings.
+     * @param[in] d [const RuntimeData&] Data holding the raw samples.
+     */
+    void renderKernelDetail( GuiContext& ctx, const RuntimeData& d );
+
+    /**
+     * @brief Draws the roofline plot of the kernels that report floating-point work.
+     * @param[in] d [const RuntimeData&] Data supplying the kernels and the device bandwidth.
+     */
+    void renderRoofline( const RuntimeData& d ) const;
+
+    /**
+     * @brief Draws the isolated-benchmark protocol popover.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the benchmark settings.
+     */
+    void renderIsolatedProtocol( GuiContext& ctx );
+
+    /**
+     * @brief Measures every kernel of the running solver on its own, with the solver paused.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the solver.
+     */
+    void runIsolated( GuiContext& ctx );
+
+    /**
+     * @brief Asks for a folder and writes the isolated report there.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the system.
+     */
+    void exportIsolated( GuiContext& ctx );
+
+    /**
+     * @brief Draws the per-step totals and the comparison with the run's real step time.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the system.
+     */
+    void renderIsolatedSummary( GuiContext& ctx );
+
+    /**
+     * @brief Draws the summation cost against the summation order.
+     * @param[in] ctx [GuiContext&] GUI context supplying the iterator name.
+     */
+    void renderSweepPlot( GuiContext& ctx ) const;
+
     /**
      * @brief Whether the active backend supports live instrumentation
      * (BackendCapabilities::supports_live_instrumentation).

@@ -30,6 +30,7 @@ struct ScreenshotDirective {
     bool                     enabled = false;     ///< True when `--screenshot` was given.
     std::string              dir;                 ///< Output folder; empty selects `<--path>/screenshots`.
     std::vector<std::string> windows;             ///< Window filter; empty captures every window.
+    std::vector<std::string> open_windows;        ///< Windows to open before the capture (`open`), including the on-demand ones no flag shows by default.
     Trigger                  trigger = Trigger::Ready; ///< When to capture.
     double                   after_t = 0.0;       ///< Simulation time in ps for Trigger::Time.
     std::uint64_t            after_steps = 0;     ///< Iteration count for Trigger::Steps.
@@ -42,7 +43,7 @@ namespace cli {
 
 /**
  * @brief Parses the last `--screenshot` clause.
- * Grammar: `--screenshot [dir <path>] [windows <a,b,...>] [after <T> [ps] | after steps <N> | after end]
+ * Grammar: `--screenshot [dir <path>] [windows <a,b,...>] [open <a,b,...>] [after <T> [ps] | after steps <N> | after end]
  * [full] [hidden] [exit]`. Keywords stop at the next dash-prefixed flag. Unknown or malformed
  * keywords are errors, like every other unknown CLI token.
  * @param[in] argc [int] Argument count.

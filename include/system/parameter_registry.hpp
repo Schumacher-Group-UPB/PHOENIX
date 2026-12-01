@@ -381,7 +381,8 @@ inline HelpSection helpSectionOf( const ParameterDescriptor& d ) {
     if ( k == "--seed" || k == "--noise" || k == "--initRandom" )
         return HelpSection::Random;
     if ( k == "--envelope" ) return HelpSection::Envelope;
-    if ( k == "-start" || k == "--screenshot" || k == "-norender" || k == "-headless" ) return HelpSection::Gui;
+    if ( k == "-start" || k == "--screenshot" || k == "-norender" || k == "-headless" ||
+         k == "--ui-scale" || k == "--theme" ) return HelpSection::Gui;
     if ( k == "--path" || k == "--name" || k == "--config" || k == "--output" || k == "--process" ||
          k.rfind( "--history", 0 ) == 0 )
         return HelpSection::Output;

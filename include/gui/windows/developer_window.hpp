@@ -31,8 +31,8 @@ struct GuiContext;
  *      (ScopedSolverPause + Dispatcher::invalidate()).
  *   3. Not live at all: JitConfig::workers/cache_dir/prewarm/no_cache/
  *      always_recompile are consumed once, when the KernelRuntime is constructed.
- *      They are rendered DISABLED with a [restart] badge, and their values ride the
- *      staged runstring on the Structural tab.
+ *      They are rendered DISABLED under a single read-only note, and their values ride the
+ *      staged runstring that the Runstring window shows.
  * @warning DebugConfig::filter and ::path are std::strings read by a COMPILE WORKER
  * thread, which ScopedSolverPause does not park. Those two inputs are gated on
  * KernelRuntime::compileQueueIdle().
@@ -93,13 +93,13 @@ class DeveloperWindow {
      */
     void renderDebugTab( GuiContext& ctx );
     /**
-     * @brief Draws the read-only live values against the staged runstring values.
+     * @brief Draws the read-only live values against the staged values, with a shortcut to the staged runstring.
      * The staging map is shared with the Setup window, so a value staged here is what
      * the next Launch uses and vice versa. The live column comes from the descriptor's
-     * own renderer, the same one `--help` prints, so the two cannot disagree. The
-     * runstring is composed by substituting structural lines into the live runstring
-     * rather than by editing a copy of SystemParameters, which keeps toRunstring() the
-     * single serializer and leaves the live system untouched.
+     * own renderer, the same one `--help` prints, so the two cannot disagree. The staged
+     * runstring itself is shown by the Runstring window (Next launch), which composes it by
+     * substituting structural lines into the live runstring, so toRunstring() stays the
+     * single serializer and the live system is untouched.
      * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderStructuralTab( GuiContext& ctx );
@@ -130,8 +130,6 @@ class DeveloperWindow {
     bool autotune_synced_    = false; ///< whether the buffer was seeded
     int  new_block_size_     = 256;  ///< "add block size" spinner
 
-    std::vector<char> runstring_buf_; ///< Structural tab: the staging map itself lives in the SetupModel owned by GuiApp and reached through GuiContext, so this tab and the Setup window edit the same values. @note Nothing staged is ever applied to the running solver; it only feeds the generated runstring. These members back the read-only InputTextMultiline.
-    std::string       runstring_cache_; ///< Text last generated for the runstring buffer; the buffer is refilled only when the text changes.
 
     std::string screenshot_status_; ///< Screenshot tab: feedback from the last "Capture all" click.
 };

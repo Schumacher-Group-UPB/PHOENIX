@@ -26,6 +26,9 @@
 #include "gui/widgets/plot_controls.hpp"
 #include "gui/windows/tracked_cuts.hpp"
 #include "gui/windows/window_registry.hpp"
+#include "gui/core/layout_tokens.hpp"
+#include "gui/core/icons.hpp"
+#include "gui/render/grid_sampling.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -57,16 +60,16 @@ void makeTrackedCut( GuiContext& ctx, const MatrixPanel& p ) {
     ctx.windows.tracked_cuts.open = true;
 }
 
-}
 
-void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
-    auto& sys = ctx.system();
-
+/**
+ * @brief Draws the X/Y axis switch, the Track button and the slice slider of the line cut.
+ * @param[in,out] ctx [GuiContext&] GUI context; Track records a tracked cut.
+ * @param[in,out] p [MatrixPanel&] Panel whose slice axis and index are edited.
+ * @param[in] N_c [int] Columns of the shown matrix.
+ * @param[in] N_r [int] Rows of the shown matrix.
+ */
+void renderCutControls( GuiContext& ctx, MatrixPanel& p, int N_c, int N_r ) {
     const bool is_result = p.is_result;
-    const int  N_c       = is_result ? p.result_N_c : (int)sys.p.N_c;
-    const int  N_r       = is_result ? p.result_N_r : (int)sys.p.N_r;
-    if ( N_c <= 0 || N_r <= 0 ) return;
-
     const SegmentItem axis_items[] = { { "X", Theme::accent() }, { "Y", Theme::accent() } };
     (void)segmentedSingle( "##slax", axis_items, 2, p.slice_axis );
     ImGui::SameLine();
@@ -80,11 +83,11 @@ void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     }();
     { ScopedDisabled lock( is_result );
       if ( already_tracked ) {
-          if ( ghostButton( "\xe2\x8f\xba Track##tc", ImVec2( 80.f, 0.f ) ) )
+          if ( ghostButton( ICON_CIRCLE_DOT " Track##tc", Layout::buttonSm() ) )
               ctx.windows.tracked_cuts.open = true;
           attachTooltip( "Already tracked \xe2\x80\x94 opens the Kymograph" );
       } else {
-          if ( accentButton( "\xe2\x8f\xba Track##tc", ImVec2( 80.f, 0.f ) ) )
+          if ( accentButton( ICON_CIRCLE_DOT " Track##tc", Layout::buttonSm() ) )
               makeTrackedCut( ctx, p );
           attachTooltip( is_result ? "Not available on a result panel: the run has ended."
                                    : "Record this line cut over time\n(opens the Kymograph window)" );
@@ -96,123 +99,135 @@ void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     p.slice_index = std::clamp( p.slice_index, 0, max_idx );
     ImGui::SetNextItemWidth( -1.f );
     ImGui::SliderInt( "##sliceidx", &p.slice_index, 0, max_idx );
+}
 
-    bool is_cmplx = false;
-    if ( is_result ) {
-        is_cmplx = p.result_is_complex;
-    } else {
-        if ( !ctx.matrices.validIndex( p.selected ) ) return;
-        is_cmplx = ctx.matrices[p.selected].isComplex();
-    }
+/**
+ * @brief The four curves of one line cut.
+ */
+struct CutVectors {
+    std::vector<float> abs; ///< Magnitude along the cut.
+    std::vector<float> re;  ///< Real part along the cut.
+    std::vector<float> im;  ///< Imaginary part along the cut.
+    std::vector<float> arg; ///< Phase along the cut.
+};
 
-    const int slice_len = ( p.slice_axis == 0 ) ? N_r : N_c;
-    if ( slice_len <= 0 ) return;
+/**
+ * @brief Samples the cut from the display data (or the retained result), stores it as the frozen cut and refreshes the minimap thumbnail.
+ * @param[in,out] ctx [GuiContext&] GUI context supplying the matrix registry and display lock.
+ * @param[in,out] p [MatrixPanel&] Panel receiving the frozen cut, the cache key and the thumbnail.
+ * @param[in] N_c [int] Columns of the shown matrix.
+ * @param[in] N_r [int] Rows of the shown matrix.
+ * @param[in] slice_len [int] Samples along the cut.
+ * @param[in] is_cmplx [bool] Whether the matrix is complex.
+ * @param[in] L_along [double] Physical length of the cut in micrometres.
+ * @param[in] key [const MatrixPanel::LineCutKey&] Cache key of this cut.
+ * @param[out] v [CutVectors&] Receives the sampled curves.
+ * @return [bool] false when the data is not available this frame.
+ */
+bool extractCutVectors( GuiContext& ctx, MatrixPanel& p, int N_c, int N_r, int slice_len, bool is_cmplx,
+                        double L_along, const MatrixPanel::LineCutKey& key, CutVectors& v ) {
+    const bool is_result = p.is_result;
+    auto& abs_v = v.abs;
+    auto& re_v  = v.re;
+    auto& im_v  = v.im;
+    auto& arg_v = v.arg;
+    abs_v.assign( slice_len, 0.f );
+    re_v.assign( slice_len, 0.f );
+    im_v.assign( slice_len, 0.f );
+    arg_v.assign( slice_len, 0.f );
 
-    const double L_along = is_result ? (double)( p.slice_axis == 0 ? p.result_L_y : p.result_L_x )
-                                     : (double)( p.slice_axis == 0 ? sys.p.L_y : sys.p.L_x );
-
-    const MatrixPanel::LineCutKey key{ p.selected, p.slice_axis, p.slice_index, p.fft_shift, N_c, N_r };
-    const bool use_frozen = p.frozen && !is_result && key == p.linecut_cache_key &&
-                            p.frozen_slice_len == slice_len;
-
-    std::vector<float> abs_v, re_v, im_v, arg_v;
-    if ( !use_frozen ) {
-        abs_v.assign( slice_len, 0.f );
-        re_v.assign( slice_len, 0.f );
-        im_v.assign( slice_len, 0.f );
-        arg_v.assign( slice_len, 0.f );
-
-        const auto fillSlices = [&]( const Type::complex* cdata, const Type::real* rdata ) {
-            for ( int i = 0; i < slice_len; i++ ) {
-                int si = i, scol = p.slice_index, srow = p.slice_index;
-                if ( p.fft_shift ) {
-                    si   = fftShiftCoord( i, slice_len, true );
-                    scol = fftShiftCoord( p.slice_index, N_c, true );
-                    srow = fftShiftCoord( p.slice_index, N_r, true );
-                }
-                const int didx = ( p.slice_axis == 0 )
-                    ? ( si * N_c + scol )
-                    : ( srow * N_c + si );
-                if ( cdata ) {
-                    abs_v[i] = (float)Math::sqrt( Math::abs2( cdata[didx] ) );
-                    re_v[i]  = (float)Math::real( cdata[didx] );
-                    im_v[i]  = (float)Math::imag( cdata[didx] );
-                    arg_v[i] = (float)Math::arg( cdata[didx] );
-                } else {
-                    abs_v[i] = (float)rdata[didx];
-                    re_v[i]  = (float)rdata[didx];
-                    im_v[i]  = 0.f;
-                    arg_v[i] = 0.f;
-                }
+    const auto fillSlices = [&]( const Type::complex* cdata, const Type::real* rdata ) {
+        for ( int i = 0; i < slice_len; i++ ) {
+            int si = i, scol = p.slice_index, srow = p.slice_index;
+            if ( p.fft_shift ) {
+                si   = fftShiftCoord( i, slice_len, true );
+                scol = fftShiftCoord( p.slice_index, N_c, true );
+                srow = fftShiftCoord( p.slice_index, N_r, true );
             }
-        };
-
-        const std::size_t need = (std::size_t)N_c * (std::size_t)N_r;
-        if ( is_result ) {
-            if ( is_cmplx ) {
-                if ( p.result_complex.size() < need ) return;
-                fillSlices( p.result_complex.data(), nullptr );
+            const int didx = ( p.slice_axis == 0 )
+                ? ( si * N_c + scol )
+                : ( srow * N_c + si );
+            if ( cdata ) {
+                abs_v[i] = (float)Math::sqrt( Math::abs2( cdata[didx] ) );
+                re_v[i]  = (float)Math::real( cdata[didx] );
+                im_v[i]  = (float)Math::imag( cdata[didx] );
+                arg_v[i] = (float)Math::arg( cdata[didx] );
             } else {
-                if ( p.result_real.size() < need ) return;
-                fillSlices( nullptr, p.result_real.data() );
-            }
-        } else {
-            std::unique_lock<std::mutex> lock;
-            if ( !ctx.solver_ctl.lockDisplay( lock ) ) return;
-            const auto& desc = ctx.matrices[p.selected];
-            const Type::complex* cdata = nullptr;
-            const Type::real*    rdata = nullptr;
-            if ( is_cmplx && desc.complex_mat ) {
-                const auto& hd = desc.complex_mat->getDisplayData();
-                if ( hd.size() < need ) return;
-                fillSlices( hd.data(), nullptr );
-                cdata = hd.data();
-            } else if ( !is_cmplx && desc.real_mat ) {
-                const auto& hd = desc.real_mat->getDisplayData();
-                if ( hd.size() < need ) return;
-                fillSlices( nullptr, hd.data() );
-                rdata = hd.data();
-            } else {
-                return;
-            }
-
-            p.frozen_abs = abs_v; p.frozen_re = re_v;
-            p.frozen_im  = im_v;  p.frozen_arg = arg_v;
-            p.frozen_slice_len = slice_len;
-            p.frozen_L_along   = L_along;
-            p.linecut_cache_key = key;
-
-            if ( p.linecut_minimap && p.download_counter != p.minimap_tick ) {
-                p.minimap_tick = p.download_counter;
-                const int  mw = std::min( N_c, 128 );
-                const int  mh = std::min( N_r, 128 );
-                const bool phase_mode = isPhase( p.display_mode );
-                p.minimap_w = mw; p.minimap_h = mh;
-                p.minimap_thumb.resize( (size_t)mh * (size_t)mw );
-                for ( int ri = 0; ri < mh; ri++ ) {
-                    const int src_r = std::min( (int)( ( ri + 0.5 ) * (double)N_r / (double)mh ), N_r - 1 );
-                    for ( int ci = 0; ci < mw; ci++ ) {
-                        const int src_c = std::min( (int)( ( ci + 0.5 ) * (double)N_c / (double)mw ), N_c - 1 );
-                        const int src = fftShiftIndex( src_r, src_c, N_c, N_r, p.fft_shift );
-                        const double raw = cdata ? complexComponent( cdata[src], p.display_mode )
-                                                 : (double)rdata[src];
-                        p.minimap_thumb[(size_t)ri * (size_t)mw + ci] =
-                            (float)displayValue( raw, p.log_scale, phase_mode );
-                    }
-                }
+                abs_v[i] = (float)rdata[didx];
+                re_v[i]  = (float)rdata[didx];
+                im_v[i]  = 0.f;
+                arg_v[i] = 0.f;
             }
         }
+    };
+
+    const std::size_t need = (std::size_t)N_c * (std::size_t)N_r;
+    if ( is_result ) {
+        if ( is_cmplx ) {
+            if ( p.result_complex.size() < need ) return false;
+            fillSlices( p.result_complex.data(), nullptr );
+        } else {
+            if ( p.result_real.size() < need ) return false;
+            fillSlices( nullptr, p.result_real.data() );
+        }
+    } else {
+        const auto display_guard = ctx.solver_ctl.scopedDisplay();
+        if ( !display_guard ) return false;
+        const auto& desc = ctx.matrices[p.selected];
+        const Type::complex* cdata = nullptr;
+        const Type::real*    rdata = nullptr;
+        if ( is_cmplx && desc.complex_mat ) {
+            const auto& hd = desc.complex_mat->getDisplayData();
+            if ( hd.size() < need ) return false;
+            fillSlices( hd.data(), nullptr );
+            cdata = hd.data();
+        } else if ( !is_cmplx && desc.real_mat ) {
+            const auto& hd = desc.real_mat->getDisplayData();
+            if ( hd.size() < need ) return false;
+            fillSlices( nullptr, hd.data() );
+            rdata = hd.data();
+        } else {
+            return false;
+        }
+
+        p.frozen_abs = abs_v; p.frozen_re = re_v;
+        p.frozen_im  = im_v;  p.frozen_arg = arg_v;
+        p.frozen_slice_len = slice_len;
+        p.frozen_L_along   = L_along;
+        p.linecut_cache_key = key;
+
+        if ( p.linecut_minimap && p.download_counter != p.minimap_tick ) {
+            p.minimap_tick = p.download_counter;
+            const int  mw = std::min( N_c, 128 );
+            const int  mh = std::min( N_r, 128 );
+            const bool phase_mode = isPhase( p.display_mode );
+            p.minimap_w = mw; p.minimap_h = mh;
+            p.minimap_thumb = downsampleNearest<float>(
+                [&]( std::size_t r, std::size_t c ) {
+                    const int    src = fftShiftIndex( (int)r, (int)c, N_c, N_r, p.fft_shift );
+                    const double raw = cdata ? complexComponent( cdata[src], p.display_mode )
+                                             : (double)rdata[src];
+                    return (float)displayValue( raw, p.log_scale, phase_mode );
+                },
+                (std::size_t)N_c, (std::size_t)N_r, mw, mh );
+        }
     }
+    return true;
+}
 
-    const std::vector<float>& a = use_frozen ? p.frozen_abs : abs_v;
-    const std::vector<float>& r = use_frozen ? p.frozen_re : re_v;
-    const std::vector<float>& i = use_frozen ? p.frozen_im : im_v;
-    const std::vector<float>& g = use_frozen ? p.frozen_arg : arg_v;
-    const double L_plot   = use_frozen ? p.frozen_L_along : L_along;
-    const double coord_min = -0.5 * L_plot;
-    const double coord_max =  0.5 * L_plot;
-
-    float gmin, gmax;
+/**
+ * @brief Value range of the visible curves, or the manual range when it is set.
+ * @param[in] p [const MatrixPanel&] Panel supplying the curve visibility and manual range.
+ * @param[in] is_cmplx [bool] Whether the matrix is complex.
+ * @param[in] a [const std::vector<float>&] Magnitude curve.
+ * @param[in] r [const std::vector<float>&] Real-part curve.
+ * @param[in] i [const std::vector<float>&] Imaginary-part curve.
+ * @param[in] g [const std::vector<float>&] Phase curve.
+ * @param[out] gmin [float&] Lower bound.
+ * @param[out] gmax [float&] Upper bound, always above gmin.
+ */
+void cutValueRange( const MatrixPanel& p, bool is_cmplx, const std::vector<float>& a, const std::vector<float>& r,
+                    const std::vector<float>& i, const std::vector<float>& g, float& gmin, float& gmax ) {
     if ( p.use_manual_range ) {
         gmin = (float)p.manual_min;
         gmax = (float)p.manual_max;
@@ -230,8 +245,29 @@ void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         if ( gmin > gmax ) { gmin = 0.f; gmax = 1.f; }
     }
     if ( gmax - gmin < 1e-30f ) gmax = gmin + 1e-30f;
+}
 
-    avail = ImGui::GetContentRegionAvail();
+/**
+ * @brief Draws the value readout line and the plot of the visible curves.
+ * @param[in,out] p [MatrixPanel&] Panel supplying the curve visibility, range and follow state.
+ * @param[in] curves [const std::vector<const std::vector<float>*>&] Curves in the order |z|, Re, Im, arg.
+ * @param[in] is_cmplx [bool] Whether the matrix is complex.
+ * @param[in] L_plot [double] Physical length of the cut in micrometres.
+ * @param[in] slice_len [int] Samples along the cut.
+ * @param[in] gmin [float] Lower value bound.
+ * @param[in] gmax [float] Upper value bound.
+ * @param[out] plot_pos [ImVec2&] Screen position of the plot area.
+ * @param[out] plot_size [ImVec2&] Screen size of the plot area.
+ */
+void drawCutPlot( MatrixPanel& p, const std::vector<const std::vector<float>*>& curves, bool is_cmplx, double L_plot,
+                  int slice_len, float gmin, float gmax, ImVec2& plot_pos, ImVec2& plot_size ) {
+    const std::vector<float>& a = *curves[0];
+    const std::vector<float>& r = *curves[1];
+    const std::vector<float>& i = *curves[2];
+    const std::vector<float>& g = *curves[3];
+    const double coord_min = -0.5 * L_plot;
+    const double coord_max =  0.5 * L_plot;
+    const ImVec2 avail = ImGui::GetContentRegionAvail();
     const ImVec2 plot_sz( -1.f, std::max( 10.f, avail.y ) );
 
     char overlay[128];
@@ -248,7 +284,6 @@ void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     ImPlotAxisFlags xf = 0, yf = 0;
     applyAxisFollow( p.linecut_follow, xf, yf );
 
-    ImVec2 plot_pos, plot_size;
     if ( ImPlot::BeginPlot( "##sl_cut", plot_sz, ImPlotFlags_NoTitle ) ) {
         ImPlot::SetupAxes( axis_label, "value", xf, yf );
         ImPlot::SetupAxisLimits( ImAxis_Y1, gmin, gmax,
@@ -280,7 +315,20 @@ void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         plot_size = ImPlot::GetPlotSize();
         ImPlot::EndPlot();
     }
+}
 
+/**
+ * @brief Draws the whole-matrix minimap over the plot with the current cut marked on it.
+ * @param[in,out] ctx [GuiContext&] GUI context supplying the colormaps and system size.
+ * @param[in] p [const MatrixPanel&] Panel supplying the thumbnail and slice.
+ * @param[in] N_c [int] Columns of the shown matrix.
+ * @param[in] N_r [int] Rows of the shown matrix.
+ * @param[in] plot_pos [ImVec2] Screen position of the plot area.
+ * @param[in] plot_size [ImVec2] Screen size of the plot area.
+ */
+void drawCutMinimap( GuiContext& ctx, const MatrixPanel& p, int N_c, int N_r, ImVec2 plot_pos, ImVec2 plot_size ) {
+    auto& sys = ctx.system();
+    const bool is_result = p.is_result;
     if ( p.linecut_minimap && p.minimap_w > 0 && p.minimap_h > 0 &&
          (int)p.minimap_thumb.size() == p.minimap_w * p.minimap_h ) {
         const double L_x_full = is_result ? (double)p.result_L_x : (double)sys.p.L_x;
@@ -306,14 +354,61 @@ void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         ImDrawList* dl       = ImGui::GetWindowDrawList();
         if ( p.slice_axis == 0 ) {
             const float x = rect.p0.x + frac * ( rect.p1.x - rect.p0.x );
-            dl->AddLine( ImVec2( x, rect.p0.y ), ImVec2( x, rect.p1.y ), IM_COL32( 0, 0, 0, 255 ), 3.f );
-            dl->AddLine( ImVec2( x, rect.p0.y ), ImVec2( x, rect.p1.y ), IM_COL32( 255, 255, 255, 255 ), 2.f );
+            dl->AddLine( ImVec2( x, rect.p0.y ), ImVec2( x, rect.p1.y ), Theme::overlayU32( Theme::Overlay::GuideEdge ), 3.f );
+            dl->AddLine( ImVec2( x, rect.p0.y ), ImVec2( x, rect.p1.y ), Theme::overlayU32( Theme::Overlay::Guide ), 2.f );
         } else {
             const float y = rect.p0.y + frac * ( rect.p1.y - rect.p0.y );
-            dl->AddLine( ImVec2( rect.p0.x, y ), ImVec2( rect.p1.x, y ), IM_COL32( 0, 0, 0, 255 ), 3.f );
-            dl->AddLine( ImVec2( rect.p0.x, y ), ImVec2( rect.p1.x, y ), IM_COL32( 255, 255, 255, 255 ), 2.f );
+            dl->AddLine( ImVec2( rect.p0.x, y ), ImVec2( rect.p1.x, y ), Theme::overlayU32( Theme::Overlay::GuideEdge ), 3.f );
+            dl->AddLine( ImVec2( rect.p0.x, y ), ImVec2( rect.p1.x, y ), Theme::overlayU32( Theme::Overlay::Guide ), 2.f );
         }
     }
+}
+
+}
+
+void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, [[maybe_unused]] ImVec2 avail ) {
+    auto& sys = ctx.system();
+
+    const bool is_result = p.is_result;
+    const int  N_c       = is_result ? p.result_N_c : (int)sys.p.N_c;
+    const int  N_r       = is_result ? p.result_N_r : (int)sys.p.N_r;
+    if ( N_c <= 0 || N_r <= 0 ) return;
+
+    renderCutControls( ctx, p, N_c, N_r );
+
+    bool is_cmplx = false;
+    if ( is_result ) {
+        is_cmplx = p.result_is_complex;
+    } else {
+        if ( !ctx.matrices.validIndex( p.selected ) ) return;
+        is_cmplx = ctx.matrices[p.selected].isComplex();
+    }
+
+    const int slice_len = ( p.slice_axis == 0 ) ? N_r : N_c;
+    if ( slice_len <= 0 ) return;
+
+    const double L_along = is_result ? (double)( p.slice_axis == 0 ? p.result_L_y : p.result_L_x )
+                                     : (double)( p.slice_axis == 0 ? sys.p.L_y : sys.p.L_x );
+
+    const MatrixPanel::LineCutKey key{ p.selected, p.slice_axis, p.slice_index, p.fft_shift, N_c, N_r };
+    const bool use_frozen = p.frozen && !is_result && key == p.linecut_cache_key &&
+                            p.frozen_slice_len == slice_len;
+
+    CutVectors v;
+    if ( !use_frozen && !extractCutVectors( ctx, p, N_c, N_r, slice_len, is_cmplx, L_along, key, v ) ) return;
+
+    const std::vector<float>& a = use_frozen ? p.frozen_abs : v.abs;
+    const std::vector<float>& r = use_frozen ? p.frozen_re : v.re;
+    const std::vector<float>& i = use_frozen ? p.frozen_im : v.im;
+    const std::vector<float>& g = use_frozen ? p.frozen_arg : v.arg;
+    const double L_plot = use_frozen ? p.frozen_L_along : L_along;
+
+    float gmin, gmax;
+    cutValueRange( p, is_cmplx, a, r, i, g, gmin, gmax );
+
+    ImVec2 plot_pos, plot_size;
+    drawCutPlot( p, { &a, &r, &i, &g }, is_cmplx, L_plot, slice_len, gmin, gmax, plot_pos, plot_size );
+    drawCutMinimap( ctx, p, N_c, N_r, plot_pos, plot_size );
 
     if ( ImGui::BeginPopup( "##lcctx" ) ) {
         { ScopedDisabled lock( is_result );

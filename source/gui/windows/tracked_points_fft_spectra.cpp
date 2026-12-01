@@ -23,25 +23,6 @@ namespace PHOENIX::Gui {
 
 using namespace PHOENIX::Analysis;
 
-namespace {
-
-/**
- * @brief "Psi+(111,190)"-style short name for a point.
- * @param[in,out] ctx [GuiContext&] Context whose matrix registry names the source matrix.
- * @param[in] tp [const TrackedPoint&] Point to name.
- * @return [std::string] Matrix label followed by the (col,row) cell.
- */
-std::string pointLabel( GuiContext& ctx, const TrackedPoint& tp ) {
-    const std::string& mat = ctx.matrices.validIndex( tp.matrix_idx )
-                                 ? ctx.matrices[tp.matrix_idx].label
-                                 : std::string( "?" );
-    char buf[64];
-    std::snprintf( buf, sizeof( buf ), "%s(%d,%d)", mat.c_str(), tp.col, tp.row );
-    return buf;
-}
-
-}
-
 void TrackedPointsWindow::syncSpectral( GuiContext& ctx ) {
     auto* eng = ctx.analysisEngine();
     if ( !eng ) return;
@@ -84,8 +65,8 @@ void TrackedPointsWindow::refreshFftCache( GuiContext& ctx ) {
 
     std::vector<int> refreshed;
     {
-        std::unique_lock<std::mutex> lock;
-        if ( !ctx.solver_ctl.lockDisplay( lock ) ) {
+        const auto display_guard = ctx.solver_ctl.scopedDisplay();
+        if ( !display_guard ) {
             fft_ui_.dirty = true;
             return;
         }
@@ -114,7 +95,7 @@ void TrackedPointsWindow::refreshFftCache( GuiContext& ctx ) {
         c.track_pkfft = trackDriftSpectra( c.tracker, c.cfg );
     }
     for ( auto& [i, c] : fft_ui_.cache ) {
-        c.point_name = pointLabel( ctx, points[i] );
+        c.point_name = pointDisplayName( ctx, points[i] );
         c.col        = points[i].color;
     }
 }

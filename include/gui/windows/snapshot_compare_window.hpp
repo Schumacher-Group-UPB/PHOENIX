@@ -36,7 +36,7 @@ class SnapshotCompareWindow {
     bool open = false; ///< whether the window is open
 
     /**
-     * @brief Draws the control groups, the three canvases and the metrics table.
+     * @brief Draws the source row, the toolbar, the three canvases and the metrics table.
      * Every control only marks the state dirty; one rebuild runs at the end of the
      * frame, so a frame with several edits still blits once. The window carries
      * NoScrollWithMouse because the canvases consume the wheel for zoom, and a wheel
@@ -176,6 +176,45 @@ class SnapshotCompareWindow {
      * @return [bool] true when the selection changed.
      */
     bool renderSourceCombo( GuiContext& ctx, const char* id, Side& side );
+
+    /**
+     * @brief Draws the labelled source row: side A, side B and the compared field.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the snapshot list and solver.
+     * @return [bool] true when a source or the field changed.
+     */
+    bool renderSourceRow( GuiContext& ctx );
+
+    /**
+     * @brief Draws the View popover body: colormap, component, log scale, FFT shift, colorbar, axes, aspect and zoom reset.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the colormaps.
+     * @return [bool] true when a setting that needs a rebuild changed.
+     */
+    bool renderViewBody( GuiContext& ctx );
+
+    /**
+     * @brief Draws the Difference popover body: how A and B are subtracted and displayed.
+     * @return [bool] true when a setting that needs a rebuild changed.
+     */
+    bool renderDifferenceBody();
+
+    /**
+     * @brief Draws the Live popover body: follow a live source automatically, its cadence and a manual refresh.
+     * @param[in] has_solver [bool] A solver exists; without one the controls are disabled.
+     * @param[in] has_live [bool] One of the sides is the live state; only then the spinner runs.
+     */
+    void renderLiveBody( bool has_solver, bool has_live );
+
+    /**
+     * @brief Draws the A, B and difference canvases with their captions and the splitter below them.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the colormaps.
+     * @param[in] plot_region [ImVec2] Region available to the row, captured before layout.
+     */
+    void renderCanvases( GuiContext& ctx, ImVec2 plot_region );
+
+    /**
+     * @brief Draws the metrics table of the full fields, when they were compared.
+     */
+    void renderMetrics() const;
 
     Side             side_a_, side_b_;        ///< source of the A and B sides
     std::string      field_;                  ///< compared state-component name (empty => first)

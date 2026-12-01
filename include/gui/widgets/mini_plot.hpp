@@ -9,6 +9,7 @@
 
 #include <vector>
 #include "imgui.h"
+#include "gui/core/theme_palette.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -27,7 +28,7 @@ inline void drawMiniHistPlot( ImDrawList* dl, ImVec2 p0, ImVec2 p1,
                                const float* data, int n, ImU32 line_col,
                                const char* overlay_text ) {
     if ( !dl || n < 2 ) return;
-    dl->AddRectFilled( p0, p1, IM_COL32( 0, 0, 0, 80 ) );
+    dl->AddRectFilled( p0, p1, Theme::overlayU32( Theme::Overlay::Scrim, 0.31f ) );
 
     const float pw  = p1.x - p0.x;
     const float ph  = p1.y - p0.y - ImGui::GetTextLineHeightWithSpacing();
@@ -46,7 +47,7 @@ inline void drawMiniHistPlot( ImDrawList* dl, ImVec2 p0, ImVec2 p1,
     dl->AddPolyline( pts.data(), n, line_col, 0, 1.5f );
 
     if ( overlay_text )
-        dl->AddText( ImVec2( p0.x + 3.f, p0.y + 2.f ), IM_COL32( 200, 200, 200, 220 ), overlay_text );
+        dl->AddText( ImVec2( p0.x + 3.f, p0.y + 2.f ), Theme::overlayU32( Theme::Overlay::TextDim ), overlay_text );
 }
 
 }

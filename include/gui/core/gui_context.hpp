@@ -261,6 +261,15 @@ struct GuiContext {
 
     int screenshot_force_tab = -1; ///< Transient, capture-only override read by tabBar(). When >= 0 the next offscreen screenshot renders that tab index. Set and restored around each per-tab capture in GuiApp::runPendingScreenshot(), and -1 the rest of the time. Kept off the windows themselves so forcing a tab never mutates their state.
 
+    bool capturing     = false; ///< Transient: true while PanelExporter::captureWindow() renders a window offscreen. Windows with an inner scrolling child skip it then, so the capture can grow the window to its whole content.
+    bool capture_busy  = false; ///< Transient: a window sets it during a capture frame while it waits for asynchronous data (see notifyCaptureBusy()); the capture keeps drawing until a frame passes without it. Cleared by the capture before every frame.
+
+    /**
+     * @brief Reports that the window being drawn still waits for asynchronous data.
+     * Only meaningful during a capture; outside one it is harmless and cleared by the next capture frame.
+     */
+    void notifyCaptureBusy() { capture_busy = true; }
+
     bool goto_setup_project_tab = false; ///< Set by the menu's "Load Project...": the Setup window opens on its Project tab and reveals the import, then clears the flag.
 
     bool        request_mode_build   = false; ///< Mode-reference build handoff between the Mode window and the envelope editor. The Mode window's "Build matrix…" sets @c request_mode_build and calls EnvelopeEditorManager::add(), which opens a panel in reference mode and clears the flag. When such a panel saves its grid it writes the path into @c saved_mode_reference, which the Mode window consumes and clears on its next frame. This avoids windows holding references to each other.

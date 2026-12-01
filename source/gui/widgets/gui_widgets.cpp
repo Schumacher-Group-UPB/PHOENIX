@@ -23,6 +23,7 @@
 #include "gui/core/theme_palette.hpp"
 #include "gui/widgets/plot_controls.hpp"
 #include "gui/widgets/controls.hpp"
+#include "gui/core/layout_tokens.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -125,14 +126,31 @@ const std::vector<const char*>& choicesList( const char* choices ) {
 }
 }
 
-void attachTooltip( const char* fmt, ... ) {
-    if ( !ImGui::IsItemHovered() ) return;
-    char buf[512];
+void showTooltip( const char* text ) {
+    ImGui::BeginTooltip();
+    ImGui::PushTextWrapPos( ImGui::GetFontSize() * 35.0f );
+    ImGui::TextUnformatted( text );
+    ImGui::PopTextWrapPos();
+    ImGui::EndTooltip();
+}
+
+void showTooltipf( const char* fmt, ... ) {
+    char buf[1024];
     va_list args;
     va_start( args, fmt );
     vsnprintf( buf, sizeof( buf ), fmt, args );
     va_end( args );
-    ImGui::SetTooltip( "%s", buf );
+    showTooltip( buf );
+}
+
+void attachTooltip( const char* fmt, ... ) {
+    if ( !ImGui::IsItemHovered() ) return;
+    char buf[1024];
+    va_list args;
+    va_start( args, fmt );
+    vsnprintf( buf, sizeof( buf ), fmt, args );
+    va_end( args );
+    showTooltip( buf );
 }
 
 bool radioRow( const char* const* names, int count, int& idx, unsigned disabled_mask ) {
@@ -150,7 +168,7 @@ bool radioRow( const char* const* names, int count, int& idx, unsigned disabled_
 
 bool trackComponentCombo( const char* id, std::string& comp, int count ) {
     bool changed = false;
-    ImGui::SetNextItemWidth( 90.f );
+    ImGui::SetNextItemWidth( Layout::fieldSm() );
     if ( ImGui::BeginCombo( id, comp.c_str() ) ) {
         for ( int i = 0; i < count && i < (int)std::size( PHOENIX::cli::kTrackComponents ); ++i )
             if ( ImGui::Selectable( PHOENIX::cli::kTrackComponents[i], comp == PHOENIX::cli::kTrackComponents[i] ) ) {
@@ -162,53 +180,77 @@ bool trackComponentCombo( const char* id, std::string& comp, int count ) {
     return changed;
 }
 
-CadenceEdit cadenceEditor( const char* id, const PHOENIX::Cadence& cur, bool active,
-                           PHOENIX::Type::real dt_ps, bool show_exact ) {
+bool cadenceValueField( const char* id, PHOENIX::Cadence& c, bool active, PHOENIX::Type::real dt_ps, float width,
+                        bool* activated ) {
     const std::string base( id ? id : "cad" );
-    CadenceEdit       out;
-    out.value = cur;
+    bool              changed = false;
 
     if ( active ) {
         ImGui::PushStyleColor( ImGuiCol_Border, Theme::withAlpha( Theme::accent(), 0.95f ) );
         ImGui::PushStyleVar( ImGuiStyleVar_FrameBorderSize, 1.5f );
     }
 
-    ImGui::SetNextItemWidth( 110.f );
-    if ( out.value.unit == PHOENIX::CadenceUnit::Iterations ) {
-        int iv = (int)std::lround( (double)out.value.value );
+    ImGui::SetNextItemWidth( width > 0.f ? width : Layout::fieldMd() );
+    if ( c.unit == PHOENIX::CadenceUnit::Iterations ) {
+        int iv = (int)std::lround( (double)c.value );
         if ( iv < 1 ) iv = 1;
-        if ( dragOrEditInt( ( "##val" + base ).c_str(), &iv, 1.0f, 1,
-                            std::numeric_limits<int>::max() ) ) {
-            out.value.value = (Type::real)iv;
-            out.changed     = true;
+        if ( dragOrEditInt( ( "##val" + base ).c_str(), &iv, 1.0f, 1, std::numeric_limits<int>::max() ) ) {
+            c.value = (Type::real)iv;
+            changed = true;
         }
     } else {
-        double v = (double)out.value.value;
+        double       v    = (double)c.value;
         const double minv = (double)dt_ps > 0.0 ? (double)dt_ps : 0.0;
-        if ( dragOrEditDouble( ( "##val" + base ).c_str(), &v, magnitudeDragSpeed( v ),
-                               minv, std::numeric_limits<double>::max(), "%.6g" ) ) {
-            out.value.value = (Type::real)v;
-            out.changed     = true;
+        if ( dragOrEditDouble( ( "##val" + base ).c_str(), &v, magnitudeDragSpeed( v ), minv,
+                               std::numeric_limits<double>::max(), "%.6g" ) ) {
+            c.value = (Type::real)v;
+            changed = true;
         }
     }
-    out.activated |= ImGui::IsItemActivated();
+    if ( activated ) *activated |= ImGui::IsItemActivated();
 
     if ( active ) { ImGui::PopStyleVar(); ImGui::PopStyleColor(); }
+    return changed;
+}
 
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth( 70.f );
+bool cadenceUnitCombo( const char* id, PHOENIX::Cadence& c, bool compact, bool* activated ) {
+    const std::string base( id ? id : "cad" );
+    const ImGuiStyle& st = ImGui::GetStyle();
+
     static const char* kUnits[] = { "it", "ps", "walltime" };
-    int u = out.value.unit == PHOENIX::CadenceUnit::Picoseconds ? 1
-          : out.value.unit == PHOENIX::CadenceUnit::Seconds     ? 2 : 0;
-    if ( ImGui::Combo( ( "##unit" + base ).c_str(), &u, kUnits, 3 ) ) {
-        out.value.unit = u == 1 ? PHOENIX::CadenceUnit::Picoseconds
-                       : u == 2 ? PHOENIX::CadenceUnit::Seconds
+    int u = c.unit == PHOENIX::CadenceUnit::Picoseconds ? 1
+          : c.unit == PHOENIX::CadenceUnit::Seconds     ? 2 : 0;
+
+    const float text_w = ImGui::CalcTextSize( "walltime" ).x + ( compact ? 1.f : 2.f ) * st.FramePadding.x;
+    ImGui::SetNextItemWidth( compact ? text_w : text_w + ImGui::GetFrameHeight() );
+
+    bool changed = false;
+    if ( ImGui::BeginCombo( ( "##unit" + base ).c_str(), kUnits[u],
+                            compact ? ImGuiComboFlags_NoArrowButton : ImGuiComboFlags_None ) ) {
+        for ( int i = 0; i < 3; ++i )
+            if ( ImGui::Selectable( kUnits[i], i == u ) && i != u ) {
+                c.unit = i == 1 ? PHOENIX::CadenceUnit::Picoseconds
+                       : i == 2 ? PHOENIX::CadenceUnit::Seconds
                                 : PHOENIX::CadenceUnit::Iterations;
-        if ( out.value.unit == PHOENIX::CadenceUnit::Iterations )
-            out.value.value = (Type::real)std::max( 1.0, std::round( (double)out.value.value ) );
-        out.changed = true;
+                if ( c.unit == PHOENIX::CadenceUnit::Iterations )
+                    c.value = (Type::real)std::max( 1.0, std::round( (double)c.value ) );
+                changed = true;
+            }
+        ImGui::EndCombo();
     }
-    out.activated |= ImGui::IsItemActivated();
+    if ( activated ) *activated |= ImGui::IsItemActivated();
+    return changed;
+}
+
+CadenceEdit cadenceEditor( const char* id, const PHOENIX::Cadence& cur, bool active,
+                           PHOENIX::Type::real dt_ps, bool show_exact ) {
+    const std::string base( id ? id : "cad" );
+    CadenceEdit       out;
+    out.value = cur;
+
+    out.changed |= cadenceValueField( id, out.value, active, dt_ps, 0.f, &out.activated );
+    ImGui::SameLine();
+    out.changed |= cadenceUnitCombo( id, out.value, false, &out.activated );
 
     if ( show_exact && out.value.unit == PHOENIX::CadenceUnit::Picoseconds ) {
         ImGui::SameLine();
@@ -225,23 +267,11 @@ CadenceEdit cadenceEditor( const char* id, const PHOENIX::Cadence& cur, bool act
     return out;
 }
 
-bool labeledFloat( const char* label, const char* id, float& v, const char* format ) {
-    ImGui::TextUnformatted( label );
-    ImGui::SetNextItemWidth( -1.f );
-    return dragOrEditFloat( id, &v, 0.f, 0.f, 0.f, format );
-}
-
-bool labeledInt( const char* label, const char* id, int& v ) {
-    ImGui::TextUnformatted( label );
-    ImGui::SetNextItemWidth( -1.f );
-    return dragOrEditInt( id, &v, 0.f, 0, 0 );
-}
-
 bool toggleButton( const char* label_off, const char* label_on, bool& state, ImVec4 base_color ) {
     if ( state ) {
-        ImGui::PushStyleColor( ImGuiCol_Button,        ImVec4( base_color.x, base_color.y, base_color.z, 0.85f ) );
-        ImGui::PushStyleColor( ImGuiCol_ButtonHovered, ImVec4( base_color.x * 1.1f, base_color.y * 1.1f, base_color.z * 1.1f, 0.95f ) );
-        ImGui::PushStyleColor( ImGuiCol_ButtonActive,  ImVec4( base_color.x * 0.85f, base_color.y * 0.85f, base_color.z * 0.85f, 1.0f ) );
+        ImGui::PushStyleColor( ImGuiCol_Button,        Theme::withAlpha( base_color, 0.85f ) );
+        ImGui::PushStyleColor( ImGuiCol_ButtonHovered, Theme::withAlpha( Theme::shade( base_color, 1.1f ), 0.95f ) );
+        ImGui::PushStyleColor( ImGuiCol_ButtonActive,  Theme::shade( base_color, 0.85f ) );
     }
     const bool clicked = ImGui::Button( state && label_on ? label_on : label_off );
     if ( state ) ImGui::PopStyleColor( 3 );
@@ -253,17 +283,20 @@ namespace {
 
 /**
  * @brief Shared tinted-button body for accentButton() and dangerButton().
+ * The label colour follows the luminance of the fill the label sits on (Theme::contrastOn), so it
+ * stays readable on a light accent in either theme.
  * @param[in] label [const char*] Button label, including any `##id` suffix.
  * @param[in] size [const ImVec2&] Button size in pixels; zero components auto-size.
  * @param[in] base [ImVec4] Base colour; the hovered and active states scale its RGB.
  * @return [bool] true when the button was clicked this frame.
  */
 bool tintedButton( const char* label, const ImVec2& size, ImVec4 base ) {
-    ImGui::PushStyleColor( ImGuiCol_Button,        ImVec4( base.x, base.y, base.z, 0.85f ) );
-    ImGui::PushStyleColor( ImGuiCol_ButtonHovered, ImVec4( base.x * 1.20f, base.y * 1.20f, base.z * 1.20f, 0.95f ) );
-    ImGui::PushStyleColor( ImGuiCol_ButtonActive,  ImVec4( base.x * 0.80f, base.y * 0.80f, base.z * 0.80f, 1.00f ) );
+    ImGui::PushStyleColor( ImGuiCol_Button,        Theme::withAlpha( base, 0.85f ) );
+    ImGui::PushStyleColor( ImGuiCol_ButtonHovered, Theme::withAlpha( Theme::shade( base, 1.20f ), 0.95f ) );
+    ImGui::PushStyleColor( ImGuiCol_ButtonActive,  Theme::shade( base, 0.80f ) );
+    ImGui::PushStyleColor( ImGuiCol_Text,          Theme::contrastOn( Theme::mix( Theme::windowBg(), base, 0.85f ) ) );
     const bool clicked = ImGui::Button( label, size );
-    ImGui::PopStyleColor( 3 );
+    ImGui::PopStyleColor( 4 );
     return clicked;
 }
 }
@@ -278,15 +311,6 @@ bool dangerButton( const char* label, const ImVec2& size ) {
 
 bool toggleSwitch( const char* id, bool& v ) {
     return switchControl( id, v );
-}
-
-bool histWindowSlider( const char* id, int& value, int min_value, int max_value ) {
-    value = std::clamp( value, min_value, max_value );
-    char wlabel[32];
-    if ( value >= max_value ) std::snprintf( wlabel, sizeof( wlabel ), "Window: All" );
-    else                      std::snprintf( wlabel, sizeof( wlabel ), "Window: %d", value );
-    ImGui::SetNextItemWidth( -1.f );
-    return ImGui::SliderInt( id, &value, min_value, max_value, wlabel );
 }
 
 bool displayModeCombo( const char* id, int& mode_int ) {

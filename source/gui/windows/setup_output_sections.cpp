@@ -24,9 +24,11 @@
 #include "gui/core/gui_context.hpp"
 #include "gui/core/parameter_registry.hpp"
 #include "gui/core/theme_palette.hpp"
+#include "gui/widgets/channel_table.hpp"
 #include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/plot_controls.hpp"
+#include "gui/core/layout_tokens.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -81,7 +83,7 @@ void phaseOverrideRows( const std::string& id, OutputRule& rule, std::map<std::s
     auto it = texts.find( id );
     if ( it == texts.end() ) it = texts.emplace( id, joinComma( rule.keys ) ).first;
     formLabel( "  matrices" );
-    ImGui::SetNextItemWidth( 160.f );
+    ImGui::SetNextItemWidth( Layout::fieldLg() );
     if ( ImGui::InputTextWithHint( ( id + "_keys" ).c_str(), "global selection", &it->second ) )
         rule.keys = splitComma( it->second );
     attachTooltip( "Comma-separated matrices written by this phase; empty inherits the global selection." );
@@ -90,7 +92,7 @@ void phaseOverrideRows( const std::string& id, OutputRule& rule, std::map<std::s
     for ( int i = 1; i < 4; ++i )
         if ( rule.format_set && rule.format == kTypes[i] ) type = i;
     ImGui::SameLine();
-    ImGui::SetNextItemWidth( 96.f );
+    ImGui::SetNextItemWidth( Layout::fieldSm() );
     if ( ImGui::BeginCombo( ( id + "_type" ).c_str(), kTypes[type] ) ) {
         for ( int i = 0; i < 4; ++i )
             if ( ImGui::Selectable( kTypes[i], i == type ) ) {
@@ -103,7 +105,7 @@ void phaseOverrideRows( const std::string& id, OutputRule& rule, std::map<std::s
 
     int precision = rule.precision_set ? rule.precision : -1;
     ImGui::SameLine();
-    ImGui::SetNextItemWidth( 70.f );
+    ImGui::SetNextItemWidth( Layout::fieldXs() );
     if ( dragOrEditInt( ( id + "_prec" ).c_str(), &precision, 1.f, -1, 20 ) ) {
         rule.precision_set = precision >= 0;
         rule.precision     = precision >= 0 ? precision : -1;
@@ -133,16 +135,86 @@ void setOutputDisabled( SystemParameters& sys, bool disabled ) {
     }
 }
 
+/**
+ * @brief Applies the edit of one channel row to the staged schedule: `never` or `inherit`, then the `at` list, then the interval.
+ * @param[in,out] sched [OutputSchedule&] Staged schedule.
+ * @param[in] channel [OutputChannel] Channel that was edited.
+ * @param[in] e [const ChannelRowEdit&] What the row reported.
+ */
+void applyChannelEdit( OutputSchedule& sched, OutputChannel channel, const ChannelRowEdit& e ) {
+    const std::size_t ci = static_cast<std::size_t>( channel );
+    if ( e.never ) sched.disable( channel );
+    if ( e.inherit ) sched.clear( channel );
+    if ( e.at ) {
+        if ( e.at->empty() ) {
+            sched.at[ci].clear();
+            if ( sched.isOverridden( channel ) && !sched.effective( channel ).enabled ) sched.clear( channel );
+        } else {
+            sched.setAt( channel, *e.at );
+        }
+    }
+    if ( e.cadence ) sched.set( channel, *e.cadence );
+}
+
+/**
+ * @brief Draws the processing-channel table: the global cadence and one row per channel.
+ * @param[in,out] sys [SystemParameters&] Parameters whose output schedule is edited.
+ */
+void channelTable( SystemParameters& sys ) {
+    if ( !beginChannelTable( "##setup_channels" ) ) return;
+    auto& sched = sys.output_schedule;
+
+    ChannelRowSpec all;
+    all.id      = "##proc_global";
+    all.label   = "Output";
+    all.tooltip = "Default interval of every channel except stability (`--process output every ...`).\n"
+                  "it = iterations, ps = simulation time, walltime = wall-clock seconds.";
+    all.cadence = sched.global;
+    all.start   = sched.global;
+    all.dt_ps   = sys.p.dt;
+    if ( const ChannelRowEdit e = channelTableRow( all ); e.cadence ) sched.global = *e.cadence;
+
+    const struct { OutputChannel channel; const char* label; const char* id; } rows[] = {
+        { OutputChannel::Gui, "GUI", "##proc_gui" },       { OutputChannel::Points, "Points", "##proc_points" },
+        { OutputChannel::Cuts, "Cuts", "##proc_cuts" },    { OutputChannel::Stats, "Stats", "##proc_stats" },
+        { OutputChannel::History, "History", "##proc_history" },
+        { OutputChannel::Stability, "Stability", "##proc_stability" },
+        { OutputChannel::Snapshot, "Snapshot", "##proc_snapshot" },
+    };
+    for ( const auto& r : rows ) {
+        ChannelRowSpec spec;
+        spec.id         = r.id;
+        spec.label      = r.label;
+        spec.cadence    = sched.effective( r.channel );
+        spec.start      = sched.global;
+        spec.overridden = sched.isOverridden( r.channel );
+        spec.at         = &sched.at[static_cast<std::size_t>( r.channel )];
+        spec.dt_ps      = sys.p.dt;
+        applyChannelEdit( sched, r.channel, channelTableRow( spec ) );
+    }
+    endChannelTable();
+}
+
 }
 
 void SetupWindow::renderOutputSection( GuiContext& ctx ) {
-    auto& sys  = ctx.system();
-    auto& plan = sys.output_plan;
+    auto& sys = ctx.system();
 
     bool none = sys.output_disabled;
     if ( labeledSwitch( "No file output", none, "##setup_out_never" ) ) setOutputDisabled( sys, none );
     attachTooltip( "`--process output never`: write nothing at all." );
-    if ( none ) return;
+    if ( !none ) {
+        formSectionHeader( "Files" );
+        renderOutputPhases( ctx );
+    }
+
+    formSectionHeader( "Processing channels" );
+    channelTable( sys );
+}
+
+void SetupWindow::renderOutputPhases( GuiContext& ctx ) {
+    auto& sys  = ctx.system();
+    auto& plan = sys.output_plan;
 
     if ( phaseStateRow( "Initial state", "##setup_out_initial", plan.initial ) ) {}
     if ( plan.initial.configured && plan.initial.enabled ) phaseOverrideRows( "##out_initial", plan.initial, phase_texts_ );
@@ -169,7 +241,7 @@ void SetupWindow::renderOutputSection( GuiContext& ctx ) {
         static bool        at_editing = false;
         if ( !at_editing ) at_text = formatAtTimes( plan.at_times );
         formLabel( "At times" );
-        ImGui::SetNextItemWidth( 220.f );
+        ImGui::SetNextItemWidth( Layout::fieldXl() );
         (void)ImGui::InputTextWithHint( "##out_at", "5ps 12.3ps 50% exactly", &at_text );
         at_editing = ImGui::IsItemActive();
         attachTooltip( "`--process output at <times>`: full-matrix dumps (<name>_at_<t>) at explicit times in fs, ps or ns, or a share\n"
@@ -194,7 +266,7 @@ void SetupWindow::renderOutputSection( GuiContext& ctx ) {
     }
     if ( plan.matrices.configured && plan.matrices.enabled ) {
         formLabel( "  batch" );
-        ImGui::SetNextItemWidth( 160.f );
+        ImGui::SetNextItemWidth( Layout::fieldLg() );
         (void)ImGui::InputTextWithHint( "##out_batch", "auto (batch_000, ...)", &plan.batch );
         attachTooltip( "Folder name under matrices/ for this launch's history frames (`--process output matrices batch <name>`)." );
         phaseOverrideRows( "##out_matrices", plan.matrices, phase_texts_ );
@@ -205,6 +277,11 @@ void SetupWindow::renderInitialStateSection( GuiContext& ctx ) {
     auto&                      sys = ctx.system();
     const ParameterDescriptor* d   = ParameterRegistry::findParameter( "--initRandom" );
 
+    ImGui::PushStyleColor( ImGuiCol_Text, Theme::textDim() );
+    ImGui::TextWrapped( "Envelopes (initial states, pumps, potentials) are `--envelope` clauses: edit them in the "
+                        "Runstring section, or open the Envelope Editor after launching with Start paused." );
+    ImGui::PopStyleColor();
+
     (void)labeledSwitch( d && d->display_name ? d->display_name : "Randomize initial state",
                          sys.randomly_initialize_system, "##setup_initrandom" );
     if ( d && d->tooltip ) attachTooltip( "%s", d->tooltip );
@@ -212,7 +289,7 @@ void SetupWindow::renderInitialStateSection( GuiContext& ctx ) {
 
     double amp = (double)sys.random_system_amplitude;
     formLabel( "Amplitude" );
-    ImGui::SetNextItemWidth( 120.f );
+    ImGui::SetNextItemWidth( Layout::fieldMd() );
     if ( dragOrEditDouble( "##setup_initrandom_amp", &amp, 0.0f, 0.0, 1e9, "%.4g" ) )
         sys.random_system_amplitude = (Type::real)amp;
     formRowEnd();
@@ -220,7 +297,7 @@ void SetupWindow::renderInitialStateSection( GuiContext& ctx ) {
     if ( const ParameterDescriptor* seed = ParameterRegistry::findParameter( "--seed" ); seed && seed->set ) {
         int value = (int)sys.random_seed;
         formLabel( "Seed" );
-        ImGui::SetNextItemWidth( 120.f );
+        ImGui::SetNextItemWidth( Layout::fieldMd() );
         if ( dragOrEditInt( "##setup_initrandom_seed", &value, 1.f, 0, 2147483647 ) )
             seed->set( sys, ParamValue{ value } );
         attachTooltip( "Seed of this initial draw; it is also the --seed of the stochastic stream." );
@@ -243,7 +320,7 @@ void SetupWindow::renderInitialStateSection( GuiContext& ctx ) {
     if ( sys.init_noise_type == "perlin" ) {
         double corr = (double)sys.init_noise_correlation_length;
         formLabel( "Correlation" );
-        ImGui::SetNextItemWidth( 120.f );
+        ImGui::SetNextItemWidth( Layout::fieldMd() );
         if ( dragOrEditDouble( "##setup_initrandom_corr", &corr, 0.0f, 1e-6, 1e9, "%.4g" ) )
             sys.init_noise_correlation_length = (Type::real)corr;
         attachTooltip( "Correlation length of the perlin noise (`corr <length>`)." );

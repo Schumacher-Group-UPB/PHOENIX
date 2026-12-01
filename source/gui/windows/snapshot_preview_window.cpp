@@ -19,6 +19,11 @@
 #include "gui/core/parameter_registry.hpp"
 #include "gui/panels/matrix_panel_window.hpp"
 #include "gui/widgets/gui_widgets.hpp"
+#include "gui/core/icons.hpp"
+#include "gui/core/layout_tokens.hpp"
+#include "gui/widgets/layout_widgets.hpp"
+#include "gui/widgets/value_format.hpp"
+#include "gui/windows/window_registry.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -74,16 +79,18 @@ void SnapshotPreviewWindow::render( GuiContext& ctx ) {
 
     auto& s = ctx.snapshots.snapshots[snapshot_index];
 
-    ImGui::SetNextWindowSize( ImVec2( 640, 700 ), ImGuiCond_FirstUseEver );
-    if ( !beginWindow( ctx, "Snapshot Preview##snapprev", &open ) ) {
+    if ( !beginWindow( ctx, "Snapshot Preview##snapprev", &open, 0, WindowSize::Medium ) ) {
         endWindow();
         return;
     }
 
-    ImGui::TextUnformatted( s.label.c_str() );
-    ImGui::SameLine();
-    ImGui::TextDisabled( "t = %.4g ps", (double)s.time );
-    ImGui::Separator();
+    windowToolbarBegin();
+    if ( toolbarButton( ICON_CHART_SIMPLE, "Compare##snapprevcmp",
+                        "Open this snapshot in the comparison tool, against the live state when a run exists." ) )
+        ctx.windows.snapshot_compare.openCompareSnapshot( ctx, snapshot_index );
+    const std::string when = "t = " + formatValue( s.time, Unit::Kind::Time );
+    toolbarLabel( ( s.label.rfind( "t = ", 0 ) == 0 ? when : s.label + ", " + when ).c_str(), ToolbarSide::Right );
+    windowToolbarEnd();
 
     {
         std::vector<std::pair<std::string, std::string>> fields;
@@ -106,7 +113,7 @@ void SnapshotPreviewWindow::render( GuiContext& ctx ) {
             ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted( "Field" );
             ImGui::SameLine();
-            ImGui::SetNextItemWidth( 240.f );
+            ImGui::SetNextItemWidth( Layout::fieldXxl() );
             if ( ImGui::BeginCombo( "##snaprev_field", fields[cur].second.c_str() ) ) {
                 for ( int i = 0; i < (int)fields.size(); ++i ) {
                     const bool sel = ( i == cur );
@@ -127,8 +134,8 @@ void SnapshotPreviewWindow::render( GuiContext& ctx ) {
         if ( !v.empty() ) { has_data = true; break; }
 
     if ( !has_data ) {
-        ImGui::TextWrapped( "Snapshot has no RAM matrix data (disk-only, not loaded). "
-                            "Restore it first, or it will load on restore." );
+        (void)emptyState( ICON_FLOPPY, "This snapshot is stored on disk only, so there is no field to draw. "
+                                       "Restore it from the Snapshots window to load it." );
     } else {
         if ( reload_ || built_index_ != snapshot_index )
             loadField( ctx, field_ );
@@ -138,14 +145,8 @@ void SnapshotPreviewWindow::render( GuiContext& ctx ) {
         ImGui::EndChild();
     }
 
-    ImGui::Separator();
-
-    if ( ImGui::CollapsingHeader( "Parameters", ImGuiTreeNodeFlags_DefaultOpen ) ) {
-        if ( ImGui::BeginTable( "##snaprev_params", 2,
-                                ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg ) ) {
-            ImGui::TableSetupColumn( "Parameter", ImGuiTableColumnFlags_WidthStretch );
-            ImGui::TableSetupColumn( "Value", ImGuiTableColumnFlags_WidthStretch );
-            ImGui::TableHeadersRow();
+    if ( ImGui::CollapsingHeader( "Parameters at capture", ImGuiTreeNodeFlags_DefaultOpen ) ) {
+        if ( beginDataTable( "##snaprev_params", { { "Parameter" }, { "Value" } } ) ) {
             for ( const auto& d : ParameterRegistry::all() ) {
                 if ( !d.runtime_updatable ) continue;
                 char buf[64];
@@ -167,11 +168,11 @@ void SnapshotPreviewWindow::render( GuiContext& ctx ) {
                 ImGui::TableSetColumnIndex( 1 );
                 ImGui::TextUnformatted( buf );
             }
-            ImGui::EndTable();
+            endDataTable();
         }
     }
 
-    if ( ImGui::CollapsingHeader( "Envelopes", ImGuiTreeNodeFlags_DefaultOpen ) ) {
+    if ( ImGui::CollapsingHeader( "Envelopes at capture", ImGuiTreeNodeFlags_DefaultOpen ) ) {
         for ( const auto& [key, run] : s.envelopes ) {
             int spatial = 0;
             for ( char c : run ) if ( c == '\n' ) spatial++;
@@ -180,7 +181,7 @@ void SnapshotPreviewWindow::render( GuiContext& ctx ) {
             ImGui::TextDisabled( "%d component(s)", spatial );
         }
         if ( s.envelopes.empty() )
-            ImGui::TextDisabled( "(no envelopes captured)" );
+            ImGui::TextDisabled( "No envelopes were captured." );
     }
 
     endWindow();

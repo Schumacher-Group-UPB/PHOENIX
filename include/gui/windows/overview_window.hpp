@@ -2,7 +2,7 @@
 
 /**
  * @file overview_window.hpp
- * @brief "Overview" window: envelope histories, plots and per-matrix statistics.
+ * @brief "Overview" window: the run hub (state, key numbers, quick actions) plus envelope, panel and matrix histories.
  */
 
 #ifdef SFML_RENDER
@@ -25,6 +25,32 @@ namespace PHOENIX::Gui {
 
 struct GuiContext;
 class SolverControl;
+
+/**
+ * @brief Coarse state of the displayed run, shared by the Overview hub and the menu bar readout.
+ */
+enum class RunState { Idle, Paused, Running, Diverged };
+
+/**
+ * @brief Derives the run state from the session and the solver control.
+ * @param[in] ctx [const GuiContext&] GUI context; the session's divergence flag wins over everything else.
+ * @return [RunState] Diverged when the last run's state became non-finite, Idle without a solver, otherwise Paused or Running.
+ */
+RunState runState( const GuiContext& ctx );
+
+/**
+ * @brief Display word of a run state.
+ * @param[in] state [RunState] State to name.
+ * @return [const char*] "Idle", "Paused", "Running" or "Diverged".
+ */
+const char* runStateLabel( RunState state );
+
+/**
+ * @brief Text colour that signals a run state: success while running, warning when paused, danger when diverged, dim when idle.
+ * @param[in] state [RunState] State to colour.
+ * @return [ImVec4] Theme-aware colour.
+ */
+ImVec4 runStateColor( RunState state );
 
 /**
  * @brief Temporal envelope amplitude history (|env|, Re, Im summed over groups),
@@ -128,15 +154,16 @@ class MatrixStatsSeries {
 };
 
 /**
- * @brief "Overview" window: the plots and envelope histories, plus a
- *        max/min/mean readout for every available matrix.
+ * @brief "Overview" window and run hub. The Run tab shows the run state, progress, key
+ *        numbers, per-matrix health and tracker inventory with quick actions; the other tabs
+ *        hold envelope histories, panel histories and per-matrix statistics.
  */
 class OverviewWindow {
    public:
     bool open = false; ///< whether the window is open
 
     /**
-     * @brief Draws the tab bar of the Overview window.
+     * @brief Draws the tab bar of the Overview window, with the Run hub as the first tab.
      * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void render( GuiContext& ctx );
@@ -153,14 +180,46 @@ class OverviewWindow {
 
    private:
     /**
+     * @brief Draws the Run hub: quick actions, state and progress, matrix health and tracker inventory.
+     * Without a live run it shows an empty state that points to Setup.
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     */
+    void renderRun( GuiContext& ctx );
+    /**
+     * @brief Draws the hub's quick-action toolbar: snapshot and an "Open" popover of analysis and data windows. Pause and stop stay in the Control window.
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     */
+    void renderRunToolbar( GuiContext& ctx );
+    /**
+     * @brief Draws the run state word, the progress bar and a link to the Control window, which owns the rates, ETA and iteration count.
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     */
+    void renderRunStatus( GuiContext& ctx );
+    /**
+     * @brief Draws the per-matrix health table (max and mean |z| of the latest sample).
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     */
+    void renderRunHealth( GuiContext& ctx );
+    /**
+     * @brief Draws the tracker inventory: counts of points, cuts and topology tracks with a button that opens the owning window.
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     */
+    void renderRunTrackers( GuiContext& ctx );
+
+    /**
      * @brief Draws the envelope-history toolbar and one plot card per envelope slot.
      * Every visible card is built before any is drawn, because the shared-Y option
-     * needs the whole set of value ranges up front. Shrinking the capacity trims the
-     * deques under the display lock, since a paused solver would otherwise keep the
-     * oversized buffers until its next push.
+     * needs the whole set of value ranges up front.
      * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderEnvelopes( GuiContext& ctx );
+    /**
+     * @brief Draws the envelope toolbar: window, components, scale, filter and the capacity popover.
+     * Shrinking the capacity trims the deques under the display lock, since a paused solver
+     * would otherwise keep the oversized buffers until its next push.
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     */
+    void renderEnvelopeToolbar( GuiContext& ctx );
     /**
      * @brief Draws the history-window toolbar and one card per open panel.
      * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
@@ -185,6 +244,20 @@ class OverviewWindow {
         float  last_abs = 0.f, mean_abs = 0.f; ///< last and mean |z|
         int    total = 0; ///< samples retained in the source history
     };
+    /**
+     * @brief Rebuilds env_cards_ when the window, normalisation, components, filter or any history changed.
+     * @param[in] histories [const std::vector<EnvelopeHistory>&] Source histories.
+     * @param[in] win [int] Samples shown per card.
+     */
+    void rebuildEnvCards( const std::vector<EnvelopeHistory>& histories, int win );
+    /**
+     * @brief Draws one envelope card: title, readout and the component plot.
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     * @param[in] c [const EnvCard&] Card to draw.
+     * @param[in] shared_lo [double] Lower bound of the shared value range, used when env_shared_y_ is set.
+     * @param[in] shared_hi [double] Upper bound of the shared value range, used when env_shared_y_ is set.
+     */
+    void drawEnvCard( GuiContext& ctx, const EnvCard& c, double shared_lo, double shared_hi );
     std::vector<EnvCard> env_cards_;   ///< cards rebuilt only when env_cards_key_ changes
     std::string          env_cards_key_; ///< window, normalisation, components, filter and per-history sample count and last time the cards were built for
 
@@ -203,7 +276,6 @@ class OverviewWindow {
 
     char mat_filter_[64] = "";          ///< substring filter on the matrix label
 
-    bool card_cap_ = false; ///< Collapsed-toolbar group flags (one per bubble; several may be open).
 
     float list_h_ = 0.f; ///< Height of the scrolling list pane below the controls, shared by the three tabs; 0 = fill the remaining space before the user drags the divider.
 };

@@ -37,7 +37,7 @@ class TrackedPointsWindow {
     bool show_fft_ = false; ///< FFT popout open flag, doubling as its dispatch-table registration flag: while true "Time Evolution FFT##tevfft" is listed, and closing that window clears it, de-registering it next frame.
 
     /**
-     * @brief Draws the toolbar, the point cards and the time-series plots.
+     * @brief Draws the toolbar, the point cards and the time-series plots, or the empty state.
      * @param[in,out] ctx [GuiContext&] Context owning the tracked points and the window state.
      */
     void render( GuiContext& ctx );
@@ -59,7 +59,7 @@ class TrackedPointsWindow {
      * @brief The FFT popout's tabs (label + body). Single source for rendering and for
      * the screenshot candidate list.
      * @param[in,out] ctx [GuiContext&] Context owning the tracked points and the window state.
-     * @return [std::vector<TabPage>] Peaks, Cursor, Analysis and Window tab pages.
+     * @return [std::vector<TabPage>] Peaks, Cursor and Analysis tab pages.
      */
     std::vector<TabPage> fftTabs( GuiContext& ctx );
 
@@ -79,7 +79,7 @@ class TrackedPointsWindow {
     }
 
    private:
-    PHOENIX::Analysis::SpectralConfig spectral_cfg_; ///< Spectral settings shared by every point, pushed to the analysis engine. The window-function fields are edited in the FFT popout's "Window" tab; they are also applied to the main-window time-series preview when smooth_preview_ is set.
+    PHOENIX::Analysis::SpectralConfig spectral_cfg_; ///< Spectral settings shared by every point, pushed to the analysis engine. The window-function fields are edited in the FFT popout's "Window" popover; they are also applied to the main-window time-series preview when smooth_preview_ is set.
     bool          spectral_seeded_ = false; ///< whether spectral_cfg_ was adopted from the engine
     bool          spectral_edited_ = false; ///< whether a setting was edited; until then each point keeps its own engine settings
     bool          depth_edited_    = false; ///< whether the window depth was changed; until then a CLI-defined point keeps its own FFT window
@@ -154,26 +154,71 @@ class TrackedPointsWindow {
     };
     FftUI fft_ui_; ///< FFT popout UI state
 
-    bool fft_card_spectrum_ = false, fft_card_peaks_ = true,
-         fft_card_export_ = false, fft_card_window_ = true,
-         fft_card_plot_ = false, fft_card_buffer_ = false; ///< FFT popout collapsed-toolbar group flags (several may be open). The Peaks and Window tabs each have a single widget, so those two default to expanded.
-
     int  rename_idx_ = -1;          ///< index of the point being renamed @note Members, not function-locals, so they are per-window and never go stale across delete/erase.
     char rename_buf_[256] = {};     ///< rename edit buffer
 
     /**
+     * @brief Draws the compact toolbar: spectrum toggle, View, Points, Buffer and Export.
+     * @param[in,out] ctx [GuiContext&] Context owning the tracked points and the window state.
+     */
+    void renderToolbar( GuiContext& ctx );
+
+    /**
+     * @brief Draws one point's series, one line per selected component.
+     * @param[in] tp [const TrackedPoint&] Point whose newest samples are drawn.
+     * @param[in] use_point_color [bool] true to colour and name lines by the point (overlay graph), false by component.
+     * @param[in] name [const std::string&] Legend prefix used when @p use_point_color is set.
+     */
+    void plotPointSeries( const TrackedPoint& tp, bool use_point_color, const std::string& name );
+
+    /**
+     * @brief Draws the time-series plots: all points in one graph or one graph per point.
+     * Sets ts_hovered while a plot is hovered.
+     * @param[in,out] ctx [GuiContext&] Context owning the tracked points and the matrix registry.
+     * @param[in] active [const std::vector<int>&] Indices of the enabled points that have samples.
+     */
+    void renderPlots( GuiContext& ctx, const std::vector<int>& active );
+
+    /**
      * @brief Render the list of tracked points and their cards.
-     * The label is truncated by popping bytes and then backed up to a character
-     * boundary, so a multi-byte glyph is never split. The compact component picker
-     * is only drawn while the card is collapsed; expanded cards show the full
-     * Series row, which covers the same selection.
+     * Sizes the scrolling list from the number of expanded cards, then draws one row per point and
+     * applies a requested deletion after the loop.
      * @param[in,out] ctx [GuiContext&] Context owning the tracked points and the window state.
      */
     void renderPointList( GuiContext& ctx );
     /**
-     * @brief Draws the window-function controls and a preview of the chosen shape.
+     * @brief One point's header row: expand caret, enable switch, colour, truncated label, context menu, series picker and delete button.
+     * The label is truncated to a UTF-8 boundary. The compact component picker is only drawn while
+     * the card is collapsed; expanded cards show the full Series row, which covers the same selection.
+     * @param[in,out] ctx [GuiContext&] Context owning the tracked points.
+     * @param[in] i [int] Index of the point.
+     * @param[in] row_h [float] Row height in pixels, for the card background.
+     * @param[in,out] to_delete [int&] Set to @p i when the user asks to delete the point.
      */
-    void renderWindowFnPanel();
+    void renderPointRow( GuiContext& ctx, int i, float row_h, int& to_delete );
+    /**
+     * @brief Right-click menu of a point (rename, delete, go to pixel) and its rename dialog.
+     * @param[in,out] ctx [GuiContext&] Context owning the tracked points and the panels.
+     * @param[in] i [int] Index of the point.
+     * @param[in,out] to_delete [int&] Set to @p i when the user picks Delete.
+     */
+    void renderPointContextMenu( GuiContext& ctx, int i, int& to_delete );
+    /**
+     * @brief Expanded part of a point's card: series and FFT component pickers, colour, "Show on matrix" and the sample summary.
+     * @param[in,out] ctx [GuiContext&] Context owning the panels.
+     * @param[in,out] tp [TrackedPoint&] Point being shown.
+     */
+    void renderPointDetails( GuiContext& ctx, TrackedPoint& tp );
+    /**
+     * @brief Removes a tracked point from the analysis engine and from the list, re-indexing the engine indices behind it.
+     * @param[in,out] ctx [GuiContext&] Context owning the tracked points and the engine.
+     * @param[in] index [int] Index of the point in the list.
+     */
+    void removePoint( GuiContext& ctx, int index );
+    /**
+     * @brief Body of the FFT popout's Window popover: window shape, its parameters, the apply switches and a preview of the weights.
+     */
+    void renderWindowFnMenu();
     /**
      * @brief Draws the peak detection controls and the per-peak tracking table.
      * Resetting the peak analysis also clears the spectrum cache and invalidates the
@@ -189,18 +234,15 @@ class TrackedPointsWindow {
      */
     void renderAnalysisTab( GuiContext& ctx );
     /**
-     * @brief Draws the cursor readout table and its CSV export buttons.
+     * @brief Draws the cursor hint and readout table.
      * Magnitude, phase, band power and total power all come from the cached complex
-     * bins, so dragging the cursor never recomputes an FFT.
+     * bins, so dragging the cursor never recomputes an FFT. The CSV exports live in the
+     * popout toolbar's Export popover.
      * @param[in,out] ctx [GuiContext&] Context owning the tracked points and the window state.
      */
     void renderCursorTab( GuiContext& ctx );
 
-    std::string last_export_; ///< Message from the last Export CSV, faded by exportStatusLine() after ~5 s.
-    float       last_export_age_ = 0.f; ///< seconds since the last export message
-
-    bool card_view_ = false, card_points_ = false, card_export_ = false,
-         card_buffer_ = false; ///< Collapsed-toolbar group flags (one per bubble; several may be open).
+    ExportStatus last_export_; ///< Message from the last export, shown for about 5 s.
 
     /**
      * @brief Trim every point's mirrored history to @p cap under the display lock.
@@ -282,7 +324,7 @@ class TrackedPointsWindow {
     void refreshFftCache( GuiContext& ctx );
 
     /**
-     * @brief Draws the FFT popout's toolbar bubbles: Spectrum, Plot, Buffer and Export.
+     * @brief Draws the FFT popout's compact toolbar: Spectrum, Plot, Window, Buffer and Export popovers.
      * @param[in,out] ctx [GuiContext&] Context owning the tracked points and the FFT UI state.
      */
     void renderFftToolbar( GuiContext& ctx );
@@ -337,12 +379,6 @@ class TrackedPointsWindow {
      * The backend readouts are cached per point and recomputed only when the cursor, the band or the snapshot changes.
      */
     void renderCursorTable();
-
-    /**
-     * @brief Draws the Cursor tab's CSV export buttons and their status line.
-     * @param[in,out] ctx [GuiContext&] Context owning the tracked points.
-     */
-    void renderCursorExports( GuiContext& ctx );
 
 };
 

@@ -510,11 +510,17 @@ const std::vector<ParameterDescriptor>& generalParameters() {
         channelCadenceRow( "--outputCadenceCuts", "Cuts cadence", OutputChannel::Cuts ),
         channelCadenceRow( "--outputCadenceStats", "Stats cadence", OutputChannel::Stats ),
         channelCadenceRow( "--outputCadenceHistory", "History cadence", OutputChannel::History ),
+        channelCadenceRow( "--outputCadenceSeries", "Series cadence", OutputChannel::Series ),
+        channelCadenceRow( "--outputCadenceStability", "Stability cadence", OutputChannel::Stability ),
+        channelCadenceRow( "--outputCadenceSnapshot", "Snapshot cadence", OutputChannel::Snapshot ),
         channelAtRow( "--outputAtGui", "GUI at times", OutputChannel::Gui ),
         channelAtRow( "--outputAtPoints", "Points at times", OutputChannel::Points ),
         channelAtRow( "--outputAtCuts", "Cuts at times", OutputChannel::Cuts ),
         channelAtRow( "--outputAtStats", "Stats at times", OutputChannel::Stats ),
         channelAtRow( "--outputAtHistory", "History at times", OutputChannel::History ),
+        channelAtRow( "--outputAtSeries", "Series at times", OutputChannel::Series ),
+        channelAtRow( "--outputAtStability", "Stability at times", OutputChannel::Stability ),
+        channelAtRow( "--outputAtSnapshot", "Snapshot at times", OutputChannel::Snapshot ),
 
         { .cli_key = "--rkvdt",
           .display_name = "Adaptive \xCE\x94t range",
@@ -800,19 +806,20 @@ const std::vector<ParameterDescriptor>& generalParameters() {
 
         { .cli_key = "--process",
           .display_name = "Process: file output and processing channels",
-          .tooltip = "What the run produces besides the integration, one decision per clause: `output` writes files (what, when, in which format; same grammar as --output) and the processing channels gui, points, cuts, stats, history, series and stability each run on a cadence (`every`) and/or at explicit times (`at`). Repeatable.",
+          .tooltip = "What the run produces besides the integration, one decision per clause: `output` writes files (what, when, in which format; same grammar as --output) and the processing channels gui, points, cuts, stats, history, series, stability and snapshot each run on a cadence (`every`) and/or at explicit times (`at`). Repeatable.",
           .category = ParamCategory::Output,
           .type = ParamType::String,
           .multi_value = true,
-          .arg_signature = "output <file clause> | <channel> every <X[unit]> [exactly] | <channel> at <t>... [exactly] | <channel> never; channel = gui|points|cuts|stats|history|series|stability",
+          .arg_signature = "output <file clause> | <channel> every <X[unit]> [exactly] | <channel> at <t>... [exactly] | <channel> never; channel = gui|points|cuts|stats|history|series|stability|snapshot",
           .details =
               "Processing is everything the run does besides the integration: writing files and the channels that sample the state. `--process output <clause>` is the file-output grammar (`--output <clause>` is an exact alias, see --help output). `--process <channel> ...` sets when one channel runs; several channels can share a clause: `--process gui every 5ps points every 1ps`. Giving a channel keyword to `--output` is an error that names the `--process` spelling.\n"
-              "CHANNELS - gui refreshes the display, points/cuts/stats feed the analysis trackers (--trackPoint, --trackCut, --matrixStats, ...), history is the clock of `output matrices`, series the clock of `output interval`, stability the clock of the divergence guard.\n"
+              "CHANNELS - gui refreshes the display, points/cuts/stats feed the analysis trackers (--trackPoint, --trackCut, --matrixStats, ...), history is the clock of `output matrices`, series the clock of `output interval`, stability the clock of the divergence guard, snapshot takes an in-memory snapshot of the full state (GUI sessions; see SNAPSHOT).\n"
               "WHEN - `every <X>[unit] [exactly]` is a cadence: magnitude and unit are one token (`5ps`, `10it`, `0.5walltime`); time units mean SIMULATION time. `at <t> <t> ... [exactly]` lists explicit times, each in fs, ps or ns (a bare number is ps) or as a percentage of the run (`50%`, resolved against the end time; more than 100% is an error); wall-clock and iteration units are not allowed in a list. `never` switches the channel off.\n"
-              "COMBINING - an explicit clause on a channel replaces that channel's default (the global cadence, or for stability its default list), so `--process stats at 10ps` runs stats only at 10ps. `every` and `at` on one channel combine. The global cadence (`--process output ... every <X>`, default 0.5walltime) is the default of every channel except stability.\n"
+              "COMBINING - an explicit clause on a channel replaces that channel's default (the global cadence, or for stability its default list), so `--process stats at 10ps` runs stats only at 10ps. `every` and `at` on one channel combine. The global cadence (`--process output ... every <X>`, default 0.5walltime) is the default of every channel except stability and snapshot.\n"
               "APPROXIMATE vs EXACT - without `exactly` an event fires at the first step at or past its time (for example at 50.014 ps for 50 ps): the timestep is not changed, and a batch of folded steps simply ends on that step, so it costs next to nothing. With `exactly` the run takes one shorter step to land on the time (one extra single step per event). To get exact times without that extra step, relaunch with a dt that divides them (`--time END step DT`). Exact events closer than a hundredth of dt are merged into one, with a warning. Wall-clock and iteration cadences and adaptive timesteps are decided while the run goes; only exact events shorten a step.\n"
-              "STABILITY - at each tick the host state is scanned for NaN/inf (a diverged run stops with exit status 3) and the system's stability_omega is re-evaluated to tighten a default dt (an explicit step is only warned about). Default: `at 5% 10% 50% 100%`, approximate (not the global cadence). `--process stability never` switches the in-run checks off; the initial evaluation and a check at the end of the run remain. A run that ends before its first tick is checked only at the end.",
-          .examples = "--process gui every 5ps\n--process gui every 5ps points every 1ps cuts every 2ps stats every 1it history every 10ps series every 2ps\n--process stability at 5% 10% 50% 100%\n--process stability every 5ps exactly\n--process stability never\n--process stats at 10ps 20ps exactly\n--process points every 1ps at 50%\n--process cuts never\n--process output all every 1ps exactly\n--process output psi at 5ps 12.3ps 50%\n--process output never",
+              "STABILITY - at each tick the host state is scanned for NaN/inf (a diverged run stops with exit status 3) and the system's stability_omega is re-evaluated to tighten a default dt (an explicit step is only warned about). Default: `at 5% 10% 50% 100%`, approximate (not the global cadence). `--process stability never` switches the in-run checks off; the initial evaluation and a check at the end of the run remain. A run that ends before its first tick is checked only at the end.\n"
+              "SNAPSHOT - `--process snapshot at <t>... [exactly]` (or `every <X>`) takes the same in-memory snapshot as the GUI Snapshot button or the S key: it appears in the Snapshots window, Snapshot Compare and Snapshot Preview, and is stored per the GUI storage mode (RAM, disk under <outputPath>/snapshots/, or both). The channel never fires unless it is given a cadence or an `at` list. Only a GUI session holds snapshots: a run without the GUI warns once and skips the events. Use it with `--screenshot` to capture the snapshot windows with data.",
+          .examples = "--process gui every 5ps\n--process gui every 5ps points every 1ps cuts every 2ps stats every 1it history every 10ps series every 2ps\n--process stability at 5% 10% 50% 100%\n--process stability every 5ps exactly\n--process stability never\n--process snapshot at 10ps 50%\n--process stats at 10ps 20ps exactly\n--process points every 1ps at 50%\n--process cuts never\n--process output all every 1ps exactly\n--process output psi at 5ps 12.3ps 50%\n--process output never",
           .sub_rows =
               "output <clause>\tFile output, same grammar as --output (what is written, when, in which format)\n"
               "<channel> every <X> [exactly]\tCadence in it, ps or walltime; `exactly` lands each ps tick with one shorter step\n"
@@ -824,7 +831,8 @@ const std::vector<ParameterDescriptor>& generalParameters() {
               "stats\tMatrix statistics, observables, topology and mode trackers\n"
               "history\tClock of `output matrices`\n"
               "series\tClock of `output interval`\n"
-              "stability\tNaN/inf scan and stability_omega re-evaluation (default at 5% 10% 50% 100%)" },
+              "stability\tNaN/inf scan and stability_omega re-evaluation (default at 5% 10% 50% 100%)\n"
+              "snapshot\tIn-memory GUI snapshot of the full state (no default times)" },
 
         { .cli_key = "--output",
           .display_name = "Output: what, where, how often",
@@ -838,7 +846,7 @@ const std::vector<ParameterDescriptor>& generalParameters() {
           .aliases = "output fileoutput FO",
           .arg_signature = "<WHAT> <params...>; WHAT = initial|final|interval|matrices|[<selection>] at <t>...|<selection>|never; params = every <X[unit]> [exactly], type <npy|ash|txt>, precision <int>, zone <sx> <ex> <sy> <ey>, downsample <nx> [ny], time <t>, end <t>, batch <name>",
           .details =
-              "Selects what is written and how often. `--output <rest>` is `--process output <rest>`. One clause per flag; clauses accumulate, and every clause is WHAT-first. Measurement and processing channels (gui, points, cuts, stats, history, series, stability) are set with `--process <channel> ...`; naming one here is an error that shows the `--process` form.\n"
+              "Selects what is written and how often. `--output <rest>` is `--process output <rest>`. One clause per flag; clauses accumulate, and every clause is WHAT-first. Measurement and processing channels (gui, points, cuts, stats, history, series, stability, snapshot) are set with `--process <channel> ...`; naming one here is an error that shows the `--process` form.\n"
               "INTENTS - the leading WHAT decides what the clause means:\n"
               "initial [keys] [type T] [precision N] - one dump at t=0 (initial_<name>.*)\n"
               "final [keys] [type T] [precision N] - one dump at the end (<name>.*)\n"
@@ -1219,10 +1227,46 @@ const std::vector<ParameterDescriptor>& generalParameters() {
           .category = ParamCategory::Modes,
           .type = ParamType::String,
           .launch_directive = true,
-          .arg_signature = "[dir <path>] [windows <a,b,...>] [after <T> ps / steps <N> / end] [full] [hidden] [exit]",
+          .arg_signature = "[dir <path>] [windows <a,b,...>] [open <a,b,...>] [after <T> ps / steps <N> / end] [full] [hidden] [exit]",
           .details = "Drives the GUI without a human: once the trigger condition holds (see `after` below), every dispatch-table window and tab is rendered offscreen (grown to its full content, up to 4096 px) into one PNG each, and screenshots.json lists them with their sizes and a truncated flag. It needs the GUI, so do NOT combine it with -headless/-norender. Add -start to build the solver from the command line and populate the analysis windows (--output points/cuts, --trackTopology, --matrixStats, ...); without -start the run captures the Setup workspace only. The Developer window's Capture button runs the same code.\n`after <T> ps` and `after steps <N>` park the solver at the first step at or past that point, capture the state there, then let the run continue (or exit with `exit`); the sampled analysis series hold the points recorded up to the last output boundary. `after end` captures once the run has finished, when the session is already stopped (Control is gone, matrices appear as result panels). Without `after` the capture happens at the first published frame. A `windows` name that matches no window is reported with the available names, listed in the manifest as `unmatched`, and makes `exit` return 1. An unknown keyword is an error.\nNothing is appended to the runstring: this describes how the GUI is driven, not what is simulated. Window names for `windows` are matched case-insensitively and ignoring spaces, so Time_Evolution, timeevolution and \"Time Evolution\" are the same window. Files are named <window>.png and <window>_<tab>.png; duplicate names get a numeric suffix, and a repeated run overwrites them. A window that still scrolls after growing is flagged truncated in the manifest. Keywords stop at the next dash-prefixed flag.",
-          .examples = "--screenshot after 5 ps hidden exit (capture once t >= 5 ps, then quit)\n--screenshot dir shots windows Overview,Setup exit (only those windows, into ./shots)\n--screenshot after end full hidden exit (also write workspace.png at the end of the run)\n--screenshot after steps 200 exit",
-          .sub_rows = "dir <path>\tOutput folder (default: screenshots/ inside the run output folder)\nwindows <a,b,...>\tOnly these windows, separated by commas only (default: all). A name keeps its spaces (`windows Time Evolution,Setup`), is trimmed, and is matched case-insensitively; Time_Evolution and timeevolution name the same window\nafter <T> ps\tPark the solver at the first step with t >= T and capture there (default: first published frame)\nafter steps <N>\tPark the solver after N iterations and capture there\nafter end\tCapture when the run has finished (stopped session)\nfull\tAlso write workspace.png, the real docked main window\nhidden\tHide the main window for the whole run\nexit\tClose the GUI after writing the manifest; exit code 1 if nothing was captured or a file failed" },
+          .examples = "--screenshot after 5 ps hidden exit (capture once t >= 5 ps, then quit)\n--screenshot dir shots windows Overview,Setup exit (only those windows, into ./shots)\n--screenshot after end full hidden exit (also write workspace.png at the end of the run)\n--screenshot after steps 200 exit\n--screenshot open Envelope Editor,Mode Reference windows Envelope Editor exit (open on-demand windows, then capture one)",
+          .sub_rows = "dir <path>\tOutput folder (default: screenshots/ inside the run output folder)\nwindows <a,b,...>\tOnly these windows, separated by commas only (default: all). A name keeps its spaces (`windows Time Evolution,Setup`), is trimmed, and is matched case-insensitively; Time_Evolution and timeevolution name the same window\nopen <a,b,...>\tOpen these windows before the capture, named like `windows`, including the on-demand ones: `Envelope Editor` (`Envelope Editor:<label>`, for example `Envelope Editor:pulse`, opens it on that target), `Mode Reference` and `Time Evolution FFT`\nafter <T> ps\tPark the solver at the first step with t >= T and capture there (default: first published frame)\nafter steps <N>\tPark the solver after N iterations and capture there\nafter end\tCapture when the run has finished (stopped session)\nfull\tAlso write workspace.png, the real docked main window\nhidden\tHide the main window for the whole run\nexit\tClose the GUI after writing the manifest; exit code 1 if nothing was captured or a file failed" },
+
+        { .cli_key = "--ui-scale",
+          .display_name = "GUI scale",
+          .tooltip = "Scale factor of the GUI's fonts and layout sizes (0.5 to 3, default 1)",
+          .category = ParamCategory::Modes,
+          .type = ParamType::Real,
+          .runtime_updatable = false,
+          .get = getS( &S::ui_scale ),
+          .set = setS( &S::ui_scale ),
+          .launch_directive = true,
+          .min = Type::real( 0.5 ),
+          .max = Type::real( 3.0 ),
+          .arg_signature = "<factor>",
+          .details = "GUI only. Scales the font and every layout size by the factor, so a window keeps its proportions at any scale; 1.5 suits a high-DPI screen and is the setting to capture with --screenshot when checking that nothing is truncated. It applies to the Setup workspace and to a run started with -start alike, and to every popped-out window. It has no effect together with -headless or -norender.",
+          .examples = "--ui-scale 1.5\n-start --ui-scale 1.5 --screenshot after 5 ps hidden exit",
+          .default_text = "1" },
+
+        { .cli_key = "--theme",
+          .display_name = "GUI theme",
+          .tooltip = "GUI colour theme: dark (default) or light",
+          .category = ParamCategory::Modes,
+          .type = ParamType::String,
+          .runtime_updatable = false,
+          .get = getSt( &S::gui_theme ),
+          .set = []( S& s, const ParamValue& v ) {
+              const std::string t = std::get<std::string>( v );
+              if ( t != "dark" && t != "light" )
+                  throw std::runtime_error( "--theme: expected dark or light, got '" + t + "'." );
+              s.gui_theme = t;
+          },
+          .launch_directive = true,
+          .choices = "dark light",
+          .arg_signature = "dark | light",
+          .details = "GUI only. Selects the colour theme of the main window and every popped-out window. `dark` is the default; `light` swaps the window, text and status colours for a light palette with the same accent. Combine it with --screenshot to capture a window in both themes. It has no effect together with -headless or -norender.",
+          .examples = "--theme light\n-start --theme light --screenshot after 5 ps hidden exit",
+          .default_text = "dark" },
 
         { .cli_key = "-start",
           .display_name = "Start immediately",

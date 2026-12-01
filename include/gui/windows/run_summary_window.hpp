@@ -45,6 +45,8 @@ struct RunSummaryMatrixRow : PHOENIX::RunSummaryMatrix {
 struct RunSummaryData : PHOENIX::RunSummary {
     std::size_t retained_bytes = 0; ///< Memory held by result panels.
 
+    bool diverged = false; ///< The run stopped because its state became non-finite (a failure with a stability cause, not a crash).
+
     std::vector<RunSummaryMatrixRow> rows; ///< One row per available matrix.
 
     std::vector<int> related_panels; ///< Panel ids belonging to this run: every panel frozen at the stop plus every result panel opened from the summary. @note Dismiss closes exactly these, never a result kept from an earlier run.
@@ -67,7 +69,8 @@ class RunSummaryWindow {
      * what tells them apart. The TimeIt values are the stored steady-state ones the
      * CLI summary reads, so they stay frozen once the worker halts. The matrix scan
      * holds the display lock, the same footing as freezePanelsAsResults(), and links
-     * a matrix to the panel this stop froze instead of copying its buffer twice.
+     * a matrix to the panel this stop froze instead of copying its buffer twice. It also records
+     * whether the session diverged, which the outcome card reports apart from other failures.
      * @param[in,out] ctx [GuiContext&] GUI context supplying the parameters, solver control and analysis engine.
      * @param[in] frozen_panels [const std::vector<int>&] panel ids freezePanelsAsResults() just turned into result
      * panels; they belong to this run and are what Dismiss closes.
@@ -83,7 +86,9 @@ class RunSummaryWindow {
     void reset();
 
     /**
-     * @brief Draws the outcome banner, the runtime card and the matrix table.
+     * @brief Draws the toolbar, the outcome card, the clock, memory and configuration tables and the matrix table.
+     * The outcome card is tinted by how the run ended; a failure or divergence shows the solver message.
+     * Without a captured run it shows an empty state: a Stop action while a run is live, otherwise how to launch one.
      * Closing drops the captured run: result panels hold their own copies, so they
      * survive. Dismiss closes exactly the ids recorded for this run, which is why a
      * result kept from an earlier run is never touched.
@@ -93,20 +98,40 @@ class RunSummaryWindow {
 
    private:
     /**
-     * @brief Render one label/value row in the runtime card.
-     * @param[in] label [const char*] Row label.
-     * @param[in] value [const std::string&] Row value text.
-     * @param[in] tooltip [const char*] Optional hover text for the label; null leaves the row plain.
+     * @brief Draws the outcome card: how the run ended, the time reached and, for a failure, its reason.
      */
-    void renderRow( const char* label, const std::string& value, const char* tooltip = nullptr );
+    void renderOutcome();
 
     /**
-     * @brief Draws the filterable per-matrix statistics table.
+     * @brief Draws the Clock (final dt, iterations, preparation, steady runtime, rate) and Memory sections.
+     */
+    void renderRunFigures();
+
+    /**
+     * @brief Draws the Configuration section: grid, subgrids, backend, seed, device and output folder.
+     */
+    void renderConfiguration();
+
+    /**
+     * @brief Draws the filterable per-matrix statistics table, filling the remaining window height.
      * "View" moves the captured values into a new result panel and remembers its id,
      * so the summary owns no second copy while a panel shows the same matrix.
      * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderMatrices( GuiContext& ctx );
+
+    /**
+     * @brief Draws the label, kind, peak, mean and range cells of one matrix row.
+     * @param[in] row [const RunSummaryMatrixRow&] Row to draw; the table row is already started.
+     */
+    void renderMatrixStats( const RunSummaryMatrixRow& row );
+
+    /**
+     * @brief Draws the View / Show / Closed cell of one matrix row.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the panels.
+     * @param[in,out] row [RunSummaryMatrixRow&] Row whose panel link or retained values are used.
+     */
+    void renderMatrixView( GuiContext& ctx, RunSummaryMatrixRow& row );
 
     /**
      * @brief Plain-text form of the whole summary, for the Copy button and clipboard users.

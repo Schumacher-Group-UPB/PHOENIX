@@ -16,6 +16,7 @@
 #include "gui/core/launch_runstring.hpp"
 #include "gui/core/theme_palette.hpp"
 #include "gui/core/window_frame.hpp"
+#include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/windows/window_registry.hpp"
 
@@ -31,9 +32,8 @@ void SetupWindow::setLaunchReport( bool ok, std::vector<std::string> errors, std
 }
 
 void SetupWindow::render( GuiContext& ctx ) {
-    ImGui::SetNextWindowSize( ImVec2( 460, 640 ), ImGuiCond_FirstUseEver );
     ImGui::SetNextWindowPos( ImVec2( 10, 10 ), ImGuiCond_FirstUseEver );
-    beginWindow( ctx, "Setup##setup", nullptr );
+    beginWindow( ctx, "Setup##setup", nullptr, 0, WindowSize::Small );
 
     auto& sys = ctx.system();
     ctx.setup.ensureSeeded( sys );
@@ -53,7 +53,12 @@ void SetupWindow::render( GuiContext& ctx ) {
         ImGui::Separator();
     }
 
+    refreshRunstring( ctx );
+    renderLaunchBar( ctx );
+
+    if ( !ctx.capturing ) ImGui::BeginChild( "##setup_body", ImVec2( 0, 0 ), ImGuiChildFlags_None );
     tabBar( ctx, "##setup_tabs", tabs( ctx ), force_tab );
+    if ( !ctx.capturing ) ImGui::EndChild();
 
     endWindow();
 }
@@ -66,28 +71,33 @@ std::vector<TabPage> SetupWindow::tabs( GuiContext& ctx ) {
     };
 }
 
+bool SetupWindow::beginSection( Section section, const char* id, const char* label ) {
+    bool& open = section_open_[static_cast<std::size_t>( section )];
+    open       = collapsibleSection( id, label, open ).open;
+    return open;
+}
+
 void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
-    sectionHeader( "System" );
-    renderSystemSection( ctx );
+    ImGui::Dummy( ImVec2( 0.f, ImGui::GetStyle().ItemSpacing.y ) );
 
-    sectionHeader( "Workspace" );
-    renderWorkspaceSection( ctx );
-
-    sectionHeader( "Grid & allocation" );
-    renderGridSection( ctx );
-
-    sectionHeader( "Initial state" );
-    renderInitialStateSection( ctx );
-
-    sectionHeader( "Output" );
-    renderOutputSection( ctx );
-
-    sectionHeader( "Hardware, solver & launch shape" );
-    renderDeviceSection( ctx );
-    stagedSolverSection( ctx );
-
-    sectionHeader( "Launch" );
-    renderLaunchSection( ctx );
+    if ( beginSection( Section::System, "setup_sec_system", "System & workspace" ) ) {
+        renderSystemSection( ctx );
+        renderWorkspaceSection( ctx );
+    }
+    if ( beginSection( Section::Grid, "setup_sec_grid", "Grid" ) ) renderGridSection( ctx );
+    if ( beginSection( Section::Initial, "setup_sec_initial", "Initial state & envelopes" ) )
+        renderInitialStateSection( ctx );
+    if ( beginSection( Section::Solver, "setup_sec_solver", "Time & solver" ) ) {
+        renderTimeRows( ctx );
+        stagedSolverSection( ctx );
+    }
+    if ( beginSection( Section::Output, "setup_sec_output", "Output & processing" ) ) renderOutputSection( ctx );
+    if ( beginSection( Section::Hardware, "setup_sec_hardware", "Hardware" ) ) {
+        renderDeviceSection( ctx );
+        stagedLaunchShapeSection( ctx );
+    }
+    if ( beginSection( Section::Runstring, "setup_sec_runstring", "Runstring" ) )
+        renderRunstringSection( ctx );
 }
 
 }

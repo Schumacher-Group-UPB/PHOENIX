@@ -11,6 +11,8 @@
 #include <string>
 
 #include "gui/widgets/gui_widgets.hpp"
+#include "gui/widgets/plot_controls.hpp"
+#include "gui/windows/tracked_cuts.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -43,7 +45,7 @@ class TrackedCutsWindow {
     bool open = false; ///< whether the window is open
 
     /**
-     * @brief Draws the kymograph toolbar, the cut list and one heatmap per cut.
+     * @brief Draws the compact toolbar and one card per cut: a header row with its controls over its heatmap.
      * A cut created elsewhere still carries the FftCadence struct default, so the
      * window's default rate is seeded into it once; after that the per-popout
      * controls own the values.
@@ -53,6 +55,8 @@ class TrackedCutsWindow {
 
     /**
      * @brief Render one k-space / spectrogram window for tracked cut @p cut_idx.
+     * On its first appearance the window docks into the node the Kymograph window sits in (the analysis
+     * dock in the default layout) and stays floating when the Kymograph window is itself undocked.
      * The FFT toggles double as the window-open flags: closing the window clears
      * the toggle, which drops the dispatch-table entry on the next frame. A changed
      * display window always recomputes whatever the cadence, so a slow rate cannot
@@ -81,13 +85,77 @@ class TrackedCutsWindow {
     int   hist_window_    = 256;  ///< how many frames to show and FFT
     float fft_interval_s_ = 0.5f; ///< "Default FFT rate": seeded into each cut's cadences on first sight
 
-    float cut_list_h_           = 0.f; ///< cut-list pane height; 0 = auto-fit to content
-    float cut_list_h_effective_ = 0.f; ///< height used last frame (seeds the first drag)
+    ExportStatus last_export_; ///< Message from the last export, shown for about 5 s.
 
-    std::string last_export_; ///< Message from the last Export CSV, faded by exportStatusLine() after ~5 s.
-    float       last_export_age_ = 0.f; ///< seconds since the last export message
+    /**
+     * @brief Draws the toolbar: history, FFT rate, clear and export popovers.
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     */
+    void renderToolbar( GuiContext& ctx );
 
-    bool card_history_ = false, card_fft_ = false, card_export_ = false, card_actions_ = false; ///< Collapsed-toolbar group flags (one per bubble; several may be open).
+    /**
+     * @brief Body of the History popover: display window, buffer capacity and the defaults of the next tracked cut.
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     */
+    void renderHistoryMenu( GuiContext& ctx );
+
+    /**
+     * @brief Body of the FFT-rate popover: the default recompute interval and "apply to all".
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     */
+    void renderFftRateMenu( GuiContext& ctx );
+
+    /**
+     * @brief Body of the Export popover: CSV export through the analysis engine and a window PNG.
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     */
+    void renderExportMenu( GuiContext& ctx );
+
+    /**
+     * @brief Draws one bordered card per cut, dividing the window height between the visible ones.
+     * Removal is applied after the loop so the cut list is never mutated while it is drawn.
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     */
+    void renderCards( GuiContext& ctx );
+
+    /**
+     * @brief Draws a card's header row: visibility switch, name, component bar, Display popover, FFT switches and remove button.
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     * @param[in,out] tc [TrackedCut&] Cut the card belongs to.
+     * @return [bool] True when the remove button was pressed.
+     */
+    bool renderCardHeader( GuiContext& ctx, TrackedCut& tc );
+
+    /**
+     * @brief Body of a card's Display popover: colour range, colormap, follow, minimap, time line and max track.
+     * The max track is disabled unless the displayed component is a magnitude.
+     * @param[in,out] ctx [GuiContext&] Supplies the colormap store.
+     * @param[in,out] tc [TrackedCut&] Cut whose display settings are edited.
+     */
+    void renderDisplayMenu( GuiContext& ctx, TrackedCut& tc );
+
+    /**
+     * @brief Removes a cut from the analysis engine and the window, renumbering the engine indices above it.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the engine and solver pause.
+     * @param[in] index [int] Index into the tracked cut list.
+     */
+    void removeCut( GuiContext& ctx, int index );
+
+    /**
+     * @brief Draws a cut's kymograph heatmap with its time line and max-position track, filling the card.
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     * @param[in,out] tc [TrackedCut&] Cut to draw; its heatmap cache is refreshed when the inputs change.
+     * @param[in] index [int] Index of the cut, used for the plot id.
+     */
+    void renderMainHeatmap( GuiContext& ctx, TrackedCut& tc, int index );
+
+    /**
+     * @brief Draws the toolbar of an FFT window: display, recompute and PNG popovers.
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     * @param[in,out] tc [TrackedCut&] Cut whose FFT settings are edited.
+     * @param[in] spatial [bool] true for the k-FFT window, false for the f-FFT window.
+     */
+    void renderFftToolbar( GuiContext& ctx, TrackedCut& tc, bool spatial );
 };
 
 }

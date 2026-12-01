@@ -10,6 +10,7 @@
 #include <deque>
 #include <future>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 #include "core/types.hpp"
@@ -91,17 +92,48 @@ class SnapshotManager {
     [[nodiscard]] std::size_t storedBytes() const;
 
     /**
-     * @brief Take a snapshot of the current solver state. Must be called parked.
-     * A second snapshot at the same simulated time would collide on both the label
-     * and the disk file stem, so an ordinal is appended. The grid geometry is
-     * stamped because restoreSelected() refuses a snapshot taken on another grid,
-     * which is reachable when the GUI stops and relaunches with a different --N.
-     * Capture is always host-side, one entry per active state component. Disk-only
-     * mode keeps the files and drops the RAM vectors, and the configurable cap
-     * trims the oldest entries — never the one just taken, which is the newest.
+     * @brief Copies the current solver state into a new snapshot without storing it.
+     * Host-side capture of one entry per active state component plus the envelope runstrings, the kernel
+     * parameters and the declared system parameters. Touches no manager state, so the solver thread can
+     * call it on a `snapshot` channel tick and hand the result over through enqueue().
+     * @param[in,out] solver [Solver&] Solver whose state is copied; its thread must be the caller or parked.
+     * @param[in] storage [SnapshotStorage] Storage mode recorded in the snapshot and honoured by add().
+     * @return [Snapshot] The captured snapshot, labelled by its simulation time.
+     */
+    static Snapshot capture( Solver& solver, SnapshotStorage storage );
+
+    /**
+     * @brief Stores a captured snapshot, selects it and applies the storage mode and the RAM cap.
+     * A second snapshot at the same simulated time would collide on both the label and the disk file
+     * stem, so an ordinal is appended. The grid geometry stamped by capture() lets restoreSelected()
+     * refuse a snapshot taken on another grid, which is reachable when the GUI stops and relaunches
+     * with a different --N. Disk-only mode keeps the files and drops the RAM vectors, and the
+     * configurable cap trims the oldest entries, never the one just added.
+     * @param[in] s [Snapshot] Snapshot to store; taken by value.
+     * @param[in] sys [const SystemParameters&] Parameters supplying the output path and grid geometry of the disk files.
+     * @note GUI thread only.
+     */
+    void add( Snapshot s, const SystemParameters& sys );
+
+    /**
+     * @brief Takes a snapshot of the current solver state: add( capture() ). Must be called parked.
      * @param[in,out] solver [Solver&] Solver whose state is copied.
      */
     void take( Solver& solver );
+
+    /**
+     * @brief Queues a snapshot captured on the solver thread; thread-safe.
+     * @param[in] s [Snapshot] Snapshot from capture(); stored by the next drainIncoming().
+     */
+    void enqueue( Snapshot s );
+
+    /**
+     * @brief Stores every queued snapshot through add().
+     * @param[in] sys [const SystemParameters&] Parameters of the current session.
+     * @note GUI thread only; call once per frame.
+     */
+    void drainIncoming( const SystemParameters& sys );
+
     /**
      * @brief Remove the selected snapshot. Must be called with the solver parked.
      * @param[in,out] solver [Solver&] Solver the snapshot state belongs to.
@@ -179,6 +211,8 @@ class SnapshotManager {
     Snapshot captureLive( Solver& solver );
 
    private:
+    std::mutex            incoming_mutex_; ///< Guards incoming_.
+    std::vector<Snapshot> incoming_;       ///< Snapshots captured on the solver thread, waiting for the GUI thread.
     std::deque<std::future<void>> pending_writes_; ///< Disk writes in flight. Each is a joinable async task; destroying the manager waits for all of them.
 
     /**

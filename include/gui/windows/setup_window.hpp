@@ -7,6 +7,7 @@
 
 #ifdef SFML_RENDER
 
+#include <array>
 #include <map>
 #include <string>
 #include <vector>
@@ -24,7 +25,10 @@ struct GuiContext;
  *
  * It configures and launches the next run through two tabs: "Configure" (workspace,
  * structural and launch settings) and "Project" (import a .phoenix, additive
- * export-at-end). It owns:
+ * export-at-end). A launch bar above the tabs (Launch, Validate, Start paused, the
+ * validation report) stays visible while the tab body scrolls. The Configure tab is a
+ * stack of collapsible sections in workflow order: system and workspace, grid, initial
+ * state, time and solver, output and processing, hardware, and the runstring. It owns:
  *
  *  - The workspace directory. Each launch gets its own <workspace>/run_NNN/ subfolder;
  *    layouts and configs stay at the root.
@@ -71,13 +75,25 @@ class SetupWindow {
 
    private:
     /**
-     * @brief Render the Configure tab: system, workspace, grid, device, solver and
-     * launch groups, each an inline section under its own SeparatorText header.
+     * @brief The collapsible sections of the Configure tab, in display order.
+     */
+    enum class Section { System, Grid, Initial, Solver, Output, Hardware, Runstring, Count };
+
+    /**
+     * @brief Draws a section header and reports whether its body is shown.
+     * @param[in] section [Section] Section whose open state is read and toggled.
+     * @param[in] id [const char*] ImGui id of the header.
+     * @param[in] label [const char*] Header text.
+     * @return [bool] true when the section body must be drawn.
+     */
+    bool beginSection( Section section, const char* id, const char* label );
+
+    /**
+     * @brief Render the Configure tab as a stack of collapsible sections in workflow order.
      * The system picker is a row of selector cards rather than a dropdown because the
      * built-ins are few and always present: each card shows the document's title and
      * description, and clicking one only stages it for the next launch — a switch
-     * rebuilds the session, so it must never fire from the picker itself. Every
-     * section renders inline under its own SeparatorText header. The workspace row
+     * rebuilds the session, so it must never fire from the picker itself. The workspace row
      * normalises its trailing separator the way FileHandler::init does and moves both
      * path fields, which is safe because no run exists yet.
      * @param[in,out] ctx [GuiContext&] Context owning the setup model and the active system.
@@ -115,13 +131,18 @@ class SetupWindow {
      */
     void renderGridSection( GuiContext& ctx );
     /**
-     * @brief Configure tab section: the output phase table (initial, interval, final, history matrices, never).
-     * The widgets edit the parameters' output plan directly, which the launch runstring serialises as `--output` clauses.
+     * @brief Configure tab section: the file-output switch, the output phases and the processing-channel table.
+     * The widgets edit the parameters' output plan and output schedule directly, which the launch runstring serialises as `--process` clauses.
      * @param[in,out] ctx [GuiContext&] Context whose active system holds the output plan.
      */
     void renderOutputSection( GuiContext& ctx );
     /**
-     * @brief Configure tab section: the `--initRandom` card (switch, amplitude, seed, distribution, correlation length).
+     * @brief The output phase rows (initial, interval, final, `at` times, history matrices) with their overrides.
+     * @param[in,out] ctx [GuiContext&] Context whose active system holds the output plan.
+     */
+    void renderOutputPhases( GuiContext& ctx );
+    /**
+     * @brief Configure tab section: the `--initRandom` card (switch, amplitude, seed, distribution, correlation length), preceded by a note on where envelopes are edited.
      * @param[in,out] ctx [GuiContext&] Context whose active system holds the random-initialisation settings.
      */
     void renderInitialStateSection( GuiContext& ctx );
@@ -131,10 +152,33 @@ class SetupWindow {
      */
     void renderDeviceSection( GuiContext& ctx );
     /**
-     * @brief Configure tab section: start-paused switch, Validate and Launch, report and editable runstring.
+     * @brief Configure tab section: the simulation end time and the fixed timestep.
+     * Both write through their registry setters, which is all a launch needs because no solver exists yet.
+     * @param[in,out] ctx [GuiContext&] Context whose active system receives the registry writes.
+     */
+    void renderTimeRows( GuiContext& ctx );
+    /**
+     * @brief Recomposes the launch runstring from the staged configuration.
+     * The composed text refreshes the editable buffer unless the user has edited it; the text
+     * a Launch or Validate runs is left in `effective_runstring_`.
+     * @param[in,out] ctx [GuiContext&] Context owning the setup model and the active system.
+     */
+    void refreshRunstring( GuiContext& ctx );
+    /**
+     * @brief Replaces the editable runstring buffer with @p text.
+     * @param[in] text [const std::string&] New buffer content.
+     */
+    void syncRunstringBuffer( const std::string& text );
+    /**
+     * @brief The launch bar above the tabs: Launch, Validate, Start paused, a one-line summary and the validation report.
      * @param[in,out] ctx [GuiContext&] Context that receives the pending launch request.
      */
-    void renderLaunchSection( GuiContext& ctx );
+    void renderLaunchBar( GuiContext& ctx );
+    /**
+     * @brief Configure tab section: the editable runstring with Parameters, Copy, Save, Load and reset actions.
+     * @param[in,out] ctx [GuiContext&] Context supplying the workspace and the project dialog.
+     */
+    void renderRunstringSection( GuiContext& ctx );
     /**
      * @brief Project tab section: the staged-import review or the file picker with restore toggles.
      * @param[in,out] ctx [GuiContext&] Context owning the setup model.
@@ -171,11 +215,13 @@ class SetupWindow {
 
     std::vector<char> runstring_buf_; ///< Backing store for the editable runstring. Re-synced from the composed configuration whenever that changes and the box is not dirty; once the user edits it, the edits win until the reset icon clears the dirty flag.
     std::string       runstring_cache_; ///< Runstring composed from the staged configuration on the previous frame.
+    std::string       effective_runstring_; ///< Text Launch and Validate run this frame: the edited buffer, or the composed runstring while the buffer is empty.
+    std::array<bool, static_cast<std::size_t>( Section::Count )> section_open_ = { true, true, false, false, false, false, false }; ///< Open state of the Configure sections; only System and Grid start open, so the window stays short.
     bool              runstring_dirty_ = false; ///< True once the user edited the runstring text.
 
     bool tabs_initialized_ = false; ///< One-shot: on the first render, force the Configure tab unless a programmatic jump (menu "Load Project...", boot import) asked for Project.
 
-    std::map<std::string, std::string> phase_texts_; ///< Edit text of the output phase selection fields, keyed by ImGui id.
+    std::map<std::string, std::string> phase_texts_; ///< Edit text of the output phase selection fields and the channel `at` fields, keyed by ImGui id.
 
     float launch_spinner_ = 0.f; ///< Phase accumulator for the launch-progress spinner.
 

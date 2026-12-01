@@ -116,6 +116,14 @@ struct TrackedPoint {
 };
 
 /**
+ * @brief Display name of a tracked point: its matrix and physical position.
+ * @param[in] ctx [GuiContext&] Context whose matrix registry names the source matrix.
+ * @param[in] tp [const TrackedPoint&] Point to name.
+ * @return [std::string] Text of the form "Psi+ (1.0, -2.5) µm"; "?" stands for an unknown matrix.
+ */
+std::string pointDisplayName( GuiContext& ctx, const TrackedPoint& tp );
+
+/**
  * @brief All tracked points plus their per-frame sampling.
  *
  * Points are created from the matrix panels (right-click) and rendered by the

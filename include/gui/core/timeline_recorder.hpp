@@ -149,15 +149,6 @@ class TimelineRecorder {
     void endGesture( const std::string& key ) {
         if ( gesture_active_ && gesture_key_ == key ) gesture_active_ = false;
     }
-    /**
-     * @brief End whichever gesture is in progress.
-     */
-    void endAnyGesture() { gesture_active_ = false; }
-    /**
-     * @brief True while a continuous edit gesture is being coalesced.
-     * @return [bool] True while a gesture is open.
-     */
-    bool gestureActive() const { return gesture_active_; }
 };
 
 }

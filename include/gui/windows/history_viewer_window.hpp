@@ -30,7 +30,8 @@ struct GuiContext;
 class HistoryViewerWindow {
    public:
     /**
-     * @brief Draws the source/playback/cache toolbar, the frame scrubber and the panel.
+     * @brief Draws the source/playback/cache toolbar, the frame scrubber, the status line and the panel.
+     * The panel is last because it fills the remaining height.
      * Frame reads never block: the previous frame keeps rendering while the read is
      * outstanding, and the neighbours in the scroll direction are prefetched so
      * stepping is instant after the first couple of frames. A failed read stays
@@ -56,6 +57,77 @@ class HistoryViewerWindow {
      * @param[in] data [const std::vector<Type::complex>&] Complex values of the frame, Nc*Nr elements.
      */
     void setFrame( const HistoryFrame& f, const std::vector<Type::complex>& data );
+
+    /**
+     * @brief Drops the displayed frame and its panel data.
+     * @param[in] keep_request [bool] true keeps the outstanding frame request, so a broken file is not re-read every frame; false also forgets it.
+     */
+    void resetFrame( bool keep_request );
+
+    /**
+     * @brief Rescans the history folder when it changed or a rescan was requested, and re-selects a valid key.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the history folder and the grid geometry.
+     */
+    void rescanIfDirty( GuiContext& ctx );
+
+    /**
+     * @brief Source popover: matrix key, rescan and delete-all.
+     * @param[in] keys [const std::vector<std::string>&] Keys found in the folder.
+     */
+    void renderSourcePopover( const std::vector<std::string>& keys );
+
+    /**
+     * @brief Playback popover: play/stop, PNG export, delete frame and the playback speed.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the output paths.
+     */
+    void renderPlaybackPopover( GuiContext& ctx );
+
+    /**
+     * @brief Cache popover: cache fill, clear and the memory budget.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the file handler.
+     */
+    void renderCachePopover( GuiContext& ctx );
+
+    /**
+     * @brief Frame scrubber labelled with the frame time and position.
+     * @param[in] n [int] Number of frames of the selected key; at least 1.
+     */
+    void renderFrameSlider( int n );
+
+    /**
+     * @brief Confirmation dialog of "Delete All"; deletes on confirm.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the history folder.
+     */
+    void renderDeleteAllConfirm( GuiContext& ctx );
+
+    /**
+     * @brief Advances the selected frame by the playback speed while playing.
+     * @param[in] n [int] Number of frames of the selected key.
+     */
+    void advancePlayback( int n );
+
+    /**
+     * @brief Adopts a finished frame read and requests the read of @p f when it is neither shown nor outstanding.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the file handler.
+     * @param[in] f [const HistoryFrame&] Frame selected by the scrubber.
+     */
+    void pollFrameLoad( GuiContext& ctx, const HistoryFrame& f );
+
+    /**
+     * @brief Prefetches the neighbours of the selected frame in the scroll direction.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the file handler.
+     * @param[in] n [int] Number of frames of the selected key.
+     */
+    void prefetchNeighbours( GuiContext& ctx, int n );
+
+    /**
+     * @brief Draws the loading spinner, the frame info line and the embedded matrix panel.
+     * While a read is outstanding it reports the capture as busy, so a screenshot waits for the frame.
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     * @param[in] n [int] Number of frames of the selected key.
+     * @param[in] loading [bool] Whether a frame read is outstanding.
+     */
+    void renderFramePanel( GuiContext& ctx, int n, bool loading );
 
     /**
      * @brief Save the currently displayed frame to PNG (from the embedded panel's 2D image).
@@ -98,7 +170,6 @@ class HistoryViewerWindow {
     float         loading_spinner_ = 0.f; ///< phase for the "loading…" spinner
     std::string   status_;                ///< status line text
 
-    bool card_source_ = false, card_playback_ = false, card_cache_ = false; ///< Collapsed-toolbar group flags (one per bubble; several may be open).
 };
 
 }

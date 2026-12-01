@@ -305,9 +305,9 @@ private:
                 takeChannel( ch );
                 ++i;
             } else if ( !have_channel ) {
-                static const std::vector<std::string> kTargets = { "output", "gui", "points", "cuts", "stats", "history", "series", "stability" };
+                static const std::vector<std::string> kTargets = { "output", "gui", "points", "cuts", "stats", "history", "series", "stability", "snapshot" };
                 const std::string near = closestMatch( tok, kTargets );
-                throw std::runtime_error( "--process: unknown target '" + tok + "'; expected output, gui, points, cuts, stats, history, series or stability"
+                throw std::runtime_error( "--process: unknown target '" + tok + "'; expected output, gui, points, cuts, stats, history, series, stability or snapshot"
                                           + ( near.empty() ? std::string() : " (did you mean `" + near + "`?)" ) + "." );
             } else if ( tok == "every" ) {
                 bool found = false; Cadence parsed{};

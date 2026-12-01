@@ -188,6 +188,7 @@ struct MatrixPanel {
 
     bool  history_region_pick = false;    ///< History-matrix region selection (sets the global SystemParameters history_matrix_* region; drawn on every 2D panel).
     bool  show_history_region = true;     ///< toolbar: overlay visibility
+    bool  show_max_history    = false;    ///< View popover: draw the mini plot of the running maximum over the image corner.
     bool  region_dragging      = false;   ///< left button currently drawing a rectangle
     ImVec2 region_anchor{ 0, 0 };         ///< drag start (screen space)
     ImVec2 region_current{ 0, 0 };        ///< drag current (screen space)
@@ -207,11 +208,7 @@ struct MatrixPanel {
 
     std::string save_status_msg; ///< Save-to-PNG status feedback (shown as tooltip on the Save button)
 
-    bool card_source = false, card_scale = false, card_view = false, card_interaction = false,
-         card_history = false, card_track = false, card_export = false; ///< Collapsed-toolbar group panels (one flag per bubble). Toggled by the toolbar bubbles; several may be open at once. Not persisted, so panels start closed.
-
-    bool        card_envelope = false; ///< Opt-in recompute of a device-computed envelope matrix. A slot whose envelope is computed inside the physics kernel is not materialized on the host matrix, so the panel shows a zeroed matrix until the user enables this. When enabled, the matrix is host-evaluated at `env_time` (or the live sim time) and uploaded on demand, never automatically.
-    bool        env_enabled   = false; ///< recompute this device envelope for display.
+    bool        env_enabled   = false; ///< Opt-in recompute of a device-computed envelope matrix. A slot whose envelope is computed inside the physics kernel is not materialized on the host matrix, so the panel shows a zeroed matrix until the user enables this. When enabled, the matrix is host-evaluated at `env_time` (or the live sim time) and uploaded on demand, never automatically.
     bool        env_follow_sim = true; ///< evaluate at the live simulation time.
     float       env_time       = 0.f;  ///< evaluation time when not following the sim.
     bool        env_dirty      = false;///< force a recompute on the next frame.

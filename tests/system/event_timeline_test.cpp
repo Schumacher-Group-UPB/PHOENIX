@@ -155,6 +155,26 @@ void testStabilityDefault() {
 }
 
 /**
+ * @brief The snapshot channel has no default events and does not inherit the global cadence; an `at` list fires once.
+ */
+void testSnapshotChannel() {
+    OutputSchedule s;
+    s.disable( OutputChannel::Stability );
+    check( !s.effective( OutputChannel::Snapshot ).enabled, "snapshot does not inherit the global cadence" );
+    EventTimeline none;
+    build( none, s, 100.0 );
+    check( none.entries().empty(), "no snapshot events by default" );
+    s.setAt( OutputChannel::Snapshot, { { 10.0, false, false }, { 50.0, false, true } } );
+    EventTimeline tl;
+    build( tl, s, 100.0 );
+    const std::uint32_t snap = PHOENIX::channelConsumer( OutputChannel::Snapshot );
+    check( tl.advance( 5.0 ) == 0, "nothing before the first time" );
+    check( ( tl.advance( 10.2 ) & snap ) != 0, "10 ps fires" );
+    check( ( tl.advance( 10.4 ) & snap ) == 0, "an event fires once" );
+    check( ( tl.advance( 50.0 ) & snap ) != 0, "50 ps fires" );
+}
+
+/**
  * @brief Cadence ticks sit on a grid from the start; approximate ticks never report an exact time, exact ones do.
  */
 void testCadenceTicks() {
@@ -177,6 +197,26 @@ void testCadenceTicks() {
     check( std::fabs( ex.nextExactTime() - 5.0 ) < 1e-12, "exact cadence reports its tick" );
     ex.advance( 5.0 );
     check( std::fabs( ex.nextExactTime() - 10.0 ) < 1e-12, "exact tick advances by one period" );
+}
+
+/**
+ * @brief A step that lands just short of a tick, inside the landing tolerance but outside a relative 1e-9 of the period, fires it once and moves on.
+ * @details Mirrors a 2048^2 benchmark run: dt = 0.0011932579 ps with a cadence of 75 * dt_exact = 0.0894943426 ps lands 1e-10 ps short of the tick.
+ */
+void testTickLandingShortOfGrid() {
+    constexpr double dt = 0.0011932579;
+    constexpr double period = 0.0894943426;
+    OutputSchedule s;
+    s.set( OutputChannel::Gui, Cadence{ period, CadenceUnit::Picoseconds, true, false } );
+    EventTimeline tl;
+    build( tl, s, 300 * dt, dt );
+    const std::uint32_t gui = PHOENIX::channelConsumer( OutputChannel::Gui );
+    const double landed = 75 * dt;
+    check( landed < period && period - landed < EventTimeline::landingTolerance( period ), "the step lands short of the tick, within tolerance" );
+    check( ( tl.advance( landed ) & gui ) != 0, "the tick fires" );
+    check( tl.advance( landed ) == 0, "it does not fire again at the same time" );
+    check( tl.nextApproximateTime() > landed + EventTimeline::landingTolerance( landed ), "the next tick lies beyond the landing tolerance" );
+    check( std::fabs( tl.nextApproximateTime() - 2 * period ) < 1e-12, "and is the following grid point" );
 }
 
 /**
@@ -299,7 +339,9 @@ int main() {
     testExactAt();
     testPercent();
     testStabilityDefault();
+    testSnapshotChannel();
     testCadenceTicks();
+    testTickLandingShortOfGrid();
     testDynamicCadences();
     testDtChangesAndDump();
     testMerge();

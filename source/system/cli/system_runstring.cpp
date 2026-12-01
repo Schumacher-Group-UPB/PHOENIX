@@ -16,6 +16,7 @@
 #include "backend/backend.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
+#include "misc/shortest_real.hpp"
 #include "system/cli_clause_helpers.hpp"
 
 namespace PHOENIX {
@@ -340,10 +341,9 @@ void emitAnalysis( const SystemParameters& sys, std::ostringstream& ss ) {
  * @param[in,out] ss [std::ostringstream&] Runstring under construction.
  */
 void emitJit( const SystemParameters& sys, std::ostringstream& ss ) {
-    constexpr int prec = std::numeric_limits<Type::real>::max_digits10;
     const JitConfig def{};
     std::ostringstream kw;
-    kw << std::setprecision( prec );
+    useShortestReals( kw );
     if ( sys.jit.stall == JitConfig::Stall::Always ) {
         kw << " stall";
     } else if ( sys.jit.stall == JitConfig::Stall::After ) {
@@ -414,7 +414,7 @@ void emitTimeline( const SystemParameters& sys, std::ostringstream& ss ) {
 
 std::string SystemParameters::toRunstring() const {
     std::ostringstream ss;
-    ss << std::setprecision( std::numeric_limits<Type::real>::max_digits10 );
+    useShortestReals( ss );
 
     emitGridAndTime( *this, ss );
     emitSolver( *this, ss );

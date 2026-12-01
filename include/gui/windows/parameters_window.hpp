@@ -25,9 +25,10 @@ struct GuiContext;
  * applied edit pauses the solver and marks the kernel parameters dirty so the solver
  * picks the changes up safely.
  *
- * Editing has two modes. "Live Apply" on applies each edit immediately. Live Apply off
- * (the default) stages edits in `pending_`, tints their field soft yellow and shows a
- * per-row reset button; "Apply Now" commits the whole batch.
+ * Editing has two modes, chosen with the Staged/Live switch. "Live" applies each edit
+ * immediately. "Staged" (the default) holds edits in `pending_`, tints their field soft
+ * yellow and shows a per-row reset button; Apply commits the whole batch and Discard drops it.
+ * Each section lists its rows as label | value | unit, and the filter field narrows them.
  * @note A restart-required parameter can never be applied to a running solver, so it
  * still raises the restart prompt.
  */
@@ -36,15 +37,10 @@ class ParametersWindow {
     bool open = false; ///< whether the window is open
 
     /**
-     * @brief Draws the pinned editing header, the category cards and the defaults card.
-     * The editing-mode card sits outside the scrolling child, so a long key list
-     * cannot scroll "Apply Now" out of reach. Rows are grouped by category in a
-     * first pass, which lets each section size its label column from the rows it
-     * will draw; launch directives, keys owned by other windows and fields whose
-     * feature is off are filtered out, while feature-specific fields are shown
-     * disabled. A field that is no longer held ends its timeline gesture, so the
-     * next drag starts a fresh event. Reverting to defaults also clears the staging
-     * buffer, whose entries were made against the old baseline.
+     * @brief Draws the pinned editing header, the filtered section cards and the defaults card.
+     * The header sits outside the scrolling child, so a long key list cannot scroll the
+     * Staged/Live switch or Apply out of reach. While a filter is active every matching
+     * section is shown open without changing its remembered expand state.
      * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void render( GuiContext& ctx );
@@ -59,7 +55,7 @@ class ParametersWindow {
 
     /**
      * @brief Apply one value to the live solver (or record that it needs a restart).
-     * Single apply path shared by live edits and Apply Now.
+     * Single apply path shared by live edits and Apply.
      * Pre-launch the value is simply written, because the next launch is built from
      * it. Dirty marking is debounced so a slider drag coalesces into a single
      * re-bake, recompile and graph recapture. The RNG engine is special-cased: the
@@ -95,12 +91,65 @@ class ParametersWindow {
     static std::string keyOf( const ParameterDescriptor& d );
 
     /**
-     * @brief Live Apply toggle + Apply Now, drawn at the top of the window.
-     * Turning Live Apply on commits anything staged while it was off, so the two
-     * paths cannot leave a value silently pending.
+     * @brief The pinned editing header: the filter field, the Staged/Live switch and the staged-change bar.
+     * Staged is the default and the tinted fields mark what is held. While changes are staged the
+     * bar shows their count with Apply and Discard. Switching to Live commits anything staged
+     * first, so the two paths cannot leave a value silently pending.
      * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
-    void renderLiveApplyHeader( GuiContext& ctx );
+    void renderEditModeBar( GuiContext& ctx );
+
+    /**
+     * @brief The rows of one parameter section, in registry order.
+     */
+    struct Group {
+        ParamCategory                           cat;  ///< Section the rows belong to.
+        std::vector<const ParameterDescriptor*> rows; ///< Descriptors drawn in the section.
+    };
+
+    /**
+     * @brief Collects the editable rows into sections, applying the visibility rules and the filter.
+     * Launch directives, keys owned by other windows and fields whose feature is off are left out;
+     * feature-specific fields are kept and drawn disabled. The filter matches the name, the CLI key
+     * and the section title, ignoring case.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the live parameters and the edit context.
+     * @return [std::vector<Group>] Non-empty sections in registry order.
+     */
+    std::vector<Group> collectGroups( GuiContext& ctx ) const;
+
+    /**
+     * @brief Draws one section as a label | value | unit | revert table.
+     * Each value is drawn once, in its editable field; the unit sits in its own column.
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     * @param[in] group [const Group&] Section to draw.
+     * @param[in,out] any_invalid [bool&] Set when a field holds an out-of-range entry.
+     */
+    void renderGroupTable( GuiContext& ctx, const Group& group, bool& any_invalid );
+
+    /**
+     * @brief Draws the editor of one parameter, tinted while its value is staged.
+     * A field that is no longer held ends its timeline gesture, so the next drag starts a fresh event.
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     * @param[in] d [const ParameterDescriptor&] Descriptor to edit.
+     * @param[in,out] any_invalid [bool&] Set when the field holds an out-of-range entry.
+     */
+    void renderValueCell( GuiContext& ctx, const ParameterDescriptor& d, bool& any_invalid );
+
+    /**
+     * @brief The unit cell of a row; a click opens a popup to enter the value with its own unit.
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     * @param[in] d [const ParameterDescriptor&] Descriptor of the row.
+     * @param[in] unit [const std::string&] Unit text of the row; empty draws nothing.
+     */
+    void renderUnitCell( GuiContext& ctx, const ParameterDescriptor& d, const std::string& unit );
+
+    /**
+     * @brief The Save as Default and Revert to Default card, with the invalid-value warning.
+     * Reverting also clears the staging buffer, whose entries were made against the old baseline.
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     * @param[in] any_invalid [bool] Whether any field holds an out-of-range entry.
+     */
+    void renderDefaultsBar( GuiContext& ctx, bool any_invalid );
 
     /**
      * @brief The staged value for a descriptor, or nullptr when it has none.
@@ -110,7 +159,7 @@ class ParametersWindow {
     const ParamValue* stagedValue( const ParameterDescriptor& d ) const;
 
     /**
-     * @brief Route a proposed value: apply it live, or stage it (Live Apply off).
+     * @brief Route a proposed value: apply it live, or stage it (Staged mode).
      * @param[in,out] ctx [GuiContext&] GUI context supplying the live parameters and solver.
      * @param[in] d [const ParameterDescriptor&] Descriptor of the edited parameter.
      * @param[in] v [const ParamValue&] Proposed new value.
@@ -140,22 +189,23 @@ class ParametersWindow {
      */
     void applyPending( GuiContext& ctx );
 
-    bool live_apply_ = false; ///< Whether Live Apply is on (edits apply immediately). Off by default.
-    std::map<std::string, ParamValue> pending_; ///< Edits staged while Live Apply is off, keyed by keyOf().
+    bool live_apply_ = false; ///< Whether the Live mode is on (edits apply immediately). Off by default, which is the Staged mode.
+    std::map<std::string, ParamValue> pending_; ///< Edits staged while the Staged mode is on, keyed by keyOf().
 
     std::map<std::string, std::string> unit_text_; ///< Unit editor raw text and base-unit readout (e.g. "= 1000 mum"), by keyOf().
     std::map<std::string, std::string> unit_result_; ///< Evaluated value or error text shown under the unit editor, by keyOf().
 
-    float spinner_nextdot_ = 0.f; ///< ImSpinner animation phase for the Live Apply indicator.
+    char filter_[64] = {}; ///< Filter text; sections and rows that do not match are hidden.
 
     std::array<bool, 10> category_open_ = { true, true, true, true, true, true, true, true, true, true }; ///< Per-category section expand state (indexed by ParamCategory); all open.
 
     /**
      * @brief Label column for one parameter row (caller draws the editor in the same row).
-     * @param[in] d [const ParameterDescriptor&] Descriptor whose display name is drawn.
+     * @param[in] d [const ParameterDescriptor&] Descriptor whose tooltip is shown on hover.
+     * @param[in] label [const std::string&] Text drawn, truncated with an ellipsis when wider than the column.
      * @param[in] label_col [float] Width available for the name, in pixels.
      */
-    void renderParamLabel( const ParameterDescriptor& d, float label_col );
+    void renderParamLabel( const ParameterDescriptor& d, const std::string& label, float label_col );
 
     /**
      * @brief Fills the backend combo from the compiled-in backend list.

@@ -88,13 +88,7 @@ class PhoenixGUI {
      */
     SimulationSession& activeSession();
 
-    /**
-     * @brief Always false: there is no GUI-owned run to pause.
-     * @return [bool] Always false.
-     */
-    bool is_paused() const;
-
-    /**
+        /**
      * @brief Process exit code the run should report.
      * @return [int] 0 normally; 1 when a `--screenshot ... exit` capture wrote nothing or failed to write a file. Always 0 without a GUI.
      */

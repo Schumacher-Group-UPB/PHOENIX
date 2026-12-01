@@ -109,6 +109,7 @@ int main() {
     testCase( "at dumps", "--time 100 --process output psi at 5ps 12.3ps 25% exactly type npy precision 4",
               { "--process output psi at 5ps 12.3ps 25% exactly type npy precision 4" }, scratch );
     testCase( "stability", "--time 100 --process stability at 10% 20ps", { "--process stability at 10% 20ps" }, scratch );
+    testCase( "snapshot", "--time 100 --process snapshot at 10ps 50% exactly", { "--process snapshot at 10ps 50% exactly" }, scratch );
 
     std::filesystem::remove_all( scratch );
     std::printf( "%d checks, %d failures\n", g_checks, g_failures );

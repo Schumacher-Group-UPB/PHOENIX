@@ -23,6 +23,7 @@
 #include "gui/windows/snapshots_window.hpp"
 #include "gui/windows/snapshot_compare_window.hpp"
 #include "gui/windows/setup_window.hpp"
+#include "gui/windows/shortcuts_window.hpp"
 #include "gui/windows/snapshot_preview_window.hpp"
 #include "gui/windows/timeline_window.hpp"
 #include "gui/windows/topology_window.hpp"
@@ -59,6 +60,7 @@ struct WindowRegistry {
     TimelineWindow      timeline;             ///< View and export parameter-change events.
     SnapshotPreviewWindow snapshot_preview;   ///< Popup preview of a stored snapshot.
     SnapshotCompareWindow snapshot_compare;   ///< Side-by-side snapshot comparison.
+    ShortcutsWindow       shortcuts;      ///< Keyboard Shortcuts cheat-sheet opened from Help.
     HistoryMatrixWindow   history_matrix; ///< Tabbed container that owns the HistoryViewerWindow (Browse tab) itself.
 };
 

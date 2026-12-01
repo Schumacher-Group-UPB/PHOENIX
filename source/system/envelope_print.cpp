@@ -11,6 +11,7 @@
 #include "misc/commandline_io.hpp"
 #include "misc/escape_sequences.hpp"
 #include "misc/print.hpp"
+#include "misc/shortest_real.hpp"
 #include "system/envelope.hpp"
 
 namespace {
@@ -83,8 +84,7 @@ std::string PHOENIX::Envelope::toRunstring( const std::string& key, bool envelop
         return "";
 
     std::ostringstream ss;
-    constexpr int prec = std::numeric_limits<PHOENIX::Type::real>::max_digits10;
-    ss << std::setprecision( prec );
+    PHOENIX::useShortestReals( ss );
 
     const std::string flag = envelope_grammar ? "--envelope " + key : "--" + key;
     bool compute_emitted = false;
@@ -118,6 +118,7 @@ std::string PHOENIX::Envelope::toRunstring( const std::string& key, bool envelop
                         ss << " load " << ( envelope_grammar ? PHOENIX::CLIO::quoteArg( move_custom_path[i] ) : move_custom_path[i] );
                     } else if ( i < (int)move_points.size() ) {
                         std::ostringstream pts;
+                        PHOENIX::useShortestReals( pts );
                         for ( std::size_t k = 0; k < move_points[i].size(); ++k ) {
                             if ( k ) pts << ",";
                             pts << move_points[i][k];

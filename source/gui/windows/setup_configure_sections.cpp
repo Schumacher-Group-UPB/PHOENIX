@@ -16,6 +16,7 @@
 #include <map>
 #include <sstream>
 #include <string>
+#include <variant>
 #include <vector>
 #include "imgui.h"
 #include "imspinner.h"
@@ -38,6 +39,9 @@
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/plot_controls.hpp"
 #include "gui/windows/window_registry.hpp"
+#include "gui/core/layout_tokens.hpp"
+#include "gui/widgets/layout_widgets.hpp"
+#include "gui/widgets/value_format.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -92,14 +96,14 @@ bool stagedNum2Row( const char* key, std::map<std::string, std::string>& staged,
     ImGui::AlignTextToFramePadding();
     if ( unit && unit[0] ) ImGui::Text( "%s (%s)", label, PHOENIX::Units::displayUnit( unit ).c_str() );
     else                   ImGui::TextUnformatted( label );
-    ImGui::SameLine( 150.f );
+    ImGui::SameLine( formControlColumn() );
 
     const std::string base = std::string( "##setup_" ) + key;
     const auto        field = [&]( const char* axis, double& v ) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted( axis );
         ImGui::SameLine();
-        ImGui::SetNextItemWidth( 90.f );
+        ImGui::SetNextItemWidth( Layout::fieldSm() );
         const std::string id = base + ( axis[0] == 'X' ? "_x" : "_y" );
         if ( integer ) {
             int iv = (int)v;
@@ -149,7 +153,7 @@ bool boundaryAxisRow( const char* axis, BoundarySpec& spec, const char* tooltip 
         if ( kKinds[i] == spec.kind ) cur = i;
 
     bool changed = false;
-    ImGui::SetNextItemWidth( 110.f );
+    ImGui::SetNextItemWidth( Layout::fieldMd() );
     if ( ImGui::BeginCombo( ( id + "_kind" ).c_str(), boundaryKindName( kKinds[cur] ) ) ) {
         for ( int i = 0; i < 5; ++i )
             if ( ImGui::Selectable( boundaryKindName( kKinds[i] ), i == cur ) && i != cur ) {
@@ -163,7 +167,7 @@ bool boundaryAxisRow( const char* axis, BoundarySpec& spec, const char* tooltip 
     if ( spec.kind == BoundaryKind::Absorber ) {
         double c = (double)spec.absorber;
         ImGui::SameLine();
-        ImGui::SetNextItemWidth( 90.f );
+        ImGui::SetNextItemWidth( Layout::fieldSm() );
         if ( dragOrEditDouble( ( id + "_c" ).c_str(), &c, 0.005f, 0.0, 1.0, "%.3f" ) ) {
             spec.absorber = (Type::real)c;
             changed       = true;
@@ -172,7 +176,7 @@ bool boundaryAxisRow( const char* axis, BoundarySpec& spec, const char* tooltip 
     } else if ( spec.kind == BoundaryKind::Dirichlet || spec.kind == BoundaryKind::Neumann ) {
         double v = (double)spec.value;
         ImGui::SameLine();
-        ImGui::SetNextItemWidth( 90.f );
+        ImGui::SetNextItemWidth( Layout::fieldSm() );
         if ( dragOrEditDouble( ( id + "_v" ).c_str(), &v, 0.01f, -1e9, 1e9, "%.4g" ) ) {
             spec.value = (Type::real)v;
             changed    = true;
@@ -213,20 +217,13 @@ void SetupWindow::renderSystemSection( GuiContext& ctx ) {
     System::SystemCatalog& cat    = ctx.catalog;
     const std::string      active = ctx.system().system_name;
 
-    formLabel( "System" );
-
-    constexpr float kCardW = 230.f;
-    const float  spacing   = ImGui::GetStyle().ItemSpacing.x;
-    const float  start_x   = ImGui::GetCursorPosX();
-    const float  right_lim = start_x + ImGui::GetContentRegionAvail().x;
-    const ImVec2 wp        = ImGui::GetWindowPos();
-    float        right_edge = start_x;
-    bool         first      = true;
+    int         columns = 1;
+    const float card_w  = cardRowLayout( 230.f, columns );
 
     const auto& entries = cat.entries();
     for ( std::size_t ei = 0; ei < entries.size(); ++ei ) {
         const auto& e = entries[ei];
-        if ( !first && right_edge + spacing + kCardW <= right_lim ) ImGui::SameLine();
+        if ( ei % (std::size_t)columns != 0 ) ImGui::SameLine();
 
         const bool is_active   = ( e.selection == active );
         const bool is_selected = ( e.selection == ctx.setup.selected_system ) && !is_active;
@@ -235,18 +232,13 @@ void SetupWindow::renderSystemSection( GuiContext& ctx ) {
         const std::string tip   = ( e.builtin ? std::string( "Built-in system" ) : ( "Loaded file: " + e.path ) ) +
                                   "\nClick to select for the next launch.";
         if ( selectCard( id.c_str(), e.description.c_str(), is_selected, is_active, Theme::accent(),
-                         tip.c_str(), kCardW ) ) {
+                         tip.c_str(), card_w ) ) {
             ctx.setup.selected_system = is_active ? active : e.selection;
             ctx.setup.system_error.clear();
         }
-        const ImVec2 mx = ImGui::GetItemRectMax();
-        right_edge      = mx.x - wp.x;
-        first           = false;
     }
 
     {
-        const float bw = ImGui::CalcTextSize( "Load file..." ).x + 2.f * ImGui::GetStyle().FramePadding.x;
-        if ( !first && right_edge + spacing + bw <= right_lim ) ImGui::SameLine();
         if ( ghostButton( "Load file...##setup_system_load" ) ) {
             const std::string picked = pickSystemOpenPath( ctx.system().filehandler.workspacePath );
             if ( !picked.empty() ) {
@@ -302,7 +294,9 @@ void SetupWindow::renderWorkspaceSection( GuiContext& ctx ) {
         workspace_buf_[sizeof( workspace_buf_ ) - 1] = '\0';
     };
 
-    ImGui::SetNextItemWidth( -110.f );
+    ImGui::Dummy( ImVec2( 0.f, ImGui::GetStyle().ItemSpacing.y ) );
+    ImGui::TextDisabled( "Workspace folder" );
+    ImGui::SetNextItemWidth( -Layout::fieldMd() );
     if ( ImGui::InputText( "##setup_workspace", workspace_buf_, sizeof( workspace_buf_ ),
                            ImGuiInputTextFlags_EnterReturnsTrue ) )
         commit();
@@ -311,7 +305,7 @@ void SetupWindow::renderWorkspaceSection( GuiContext& ctx ) {
                    "configs stay at the workspace root." );
 
     ImGui::SameLine();
-    if ( ghostButton( "Browse...##setup_ws", ImVec2( 100.f, 0.f ) ) ) {
+    if ( ghostButton( "Browse...##setup_ws", Layout::buttonMd() ) ) {
         const std::string picked = pickDirectoryPath( sys.filehandler.workspacePath );
         if ( !picked.empty() ) {
             std::strncpy( workspace_buf_, picked.c_str(), sizeof( workspace_buf_ ) - 1 );
@@ -341,6 +335,30 @@ void SetupWindow::renderGridSection( GuiContext& ctx ) {
     attachTooltip( "Reset: discard the staged edits and read these fields back from the loaded configuration." );
 }
 
+void SetupWindow::renderTimeRows( GuiContext& ctx ) {
+    struct TimeRow {
+        const char* key;   ///< Registry key of the parameter.
+        const char* label; ///< Row quantity name; the unit is appended.
+        float       speed; ///< Drag speed of the field.
+    };
+    static const TimeRow kRows[] = { { "--tmax", "Duration", 1.f }, { "--tstep", "\xCE\x94t", 1e-3f } };
+
+    auto& sys = ctx.system();
+    for ( const TimeRow& row : kRows ) {
+        const ParameterDescriptor* d = ParameterRegistry::findParameter( row.key );
+        if ( !d || !d->get || !d->set ) continue;
+        double value = (double)std::get<Type::real>( d->get( sys ) );
+
+        formLabel( axisLabel( row.label, Unit::Kind::Time ).c_str() );
+        ImGui::SetNextItemWidth( Layout::fieldMd() );
+        if ( dragOrEditDouble( ( std::string( "##setup_time_" ) + row.key ).c_str(), &value, row.speed, 1e-9, 1e9,
+                               "%.6g" ) )
+            setInSetup( sys, *d, ParamValue{ (Type::real)value } );
+        if ( d->tooltip ) attachTooltip( "%s", d->tooltip );
+        formRowEnd();
+    }
+}
+
 void SetupWindow::renderDeviceSection( GuiContext& ctx ) {
     auto& sys = ctx.system();
 
@@ -368,19 +386,14 @@ void SetupWindow::renderDeviceSection( GuiContext& ctx ) {
     {
         const ParameterDescriptor* d = ParameterRegistry::findParameter( "--backend" );
 
-        formLabel( "Backend" );
-        constexpr float kCardW = 175.f;
-        const float  spacing    = ImGui::GetStyle().ItemSpacing.x;
-        const float  start_x    = ImGui::GetCursorPosX();
-        const float  right_lim  = start_x + ImGui::GetContentRegionAvail().x;
-        const ImVec2 wp         = ImGui::GetWindowPos();
-        float        right_edge = start_x;
-        bool         first      = true;
+        ImGui::SetCursorPosX( formLeft() );
+        ImGui::TextDisabled( "Backend" );
+        int         columns = 1;
+        const float card_w  = cardRowLayout( 175.f, columns );
+        int         index   = 0;
         for ( const auto& b : BackendRegistry::all() ) {
             const std::string name( b.name );
-            ImVec4            color = Theme::accent();
-            if ( name == "cuda" )        color = Theme::success();
-            else if ( name == "vulkan" ) color = Theme::danger();
+            const ImVec4      color = Theme::accent();
 
             std::string subtitle;
             if ( Compute::Device::count( name ) <= 0 ) {
@@ -392,16 +405,13 @@ void SetupWindow::renderDeviceSection( GuiContext& ctx ) {
                 if ( subtitle.empty() ) subtitle = BackendRegistry::precisionString( b );
             }
 
-            if ( !first && right_edge + spacing + kCardW <= right_lim ) ImGui::SameLine();
+            if ( index++ % columns != 0 ) ImGui::SameLine();
 
             const bool sel = ( sys.backend == name );
             if ( selectCard( ( name + "##setup_backend_" + name ).c_str(), subtitle.c_str(), sel, sel,
-                             color, BackendRegistry::precisionString( b ).c_str(), kCardW ) ) {
+                             color, BackendRegistry::precisionString( b ).c_str(), card_w ) ) {
                 if ( d && !sel ) setInSetup( sys, *d, ParamValue{ name } );
             }
-            const ImVec2 mx = ImGui::GetItemRectMax();
-            right_edge      = mx.x - wp.x;
-            first           = false;
         }
     }
 
@@ -431,110 +441,6 @@ void SetupWindow::renderDeviceSection( GuiContext& ctx ) {
             formRowEnd();
         }
     }
-}
-
-void SetupWindow::renderLaunchSection( GuiContext& ctx ) {
-    auto& sys = ctx.system();
-
-    (void)labeledSwitch( "Start paused", ctx.setup.start_paused, "##setup_startpaused" );
-    attachTooltip( "Create the solver and stop before the first step, so pumps, envelopes and\n"
-                   "views can be set up against a real grid before time advances." );
-
-    const bool switch_system = !ctx.setup.import_staged && !ctx.setup.selected_system.empty()
-                               && ctx.setup.selected_system != sys.system_name;
-    const std::string runstring =
-        ctx.setup.import_staged ? composeLaunchRunstringFromBase( ctx.setup.import_runstring, ctx.setup.staged )
-        : switch_system ? composeSystemSwitchRunstring( sys, ctx.setup.selected_system, ctx.setup.staged )
-                        : composeLaunchRunstring( sys, ctx.setup.staged );
-
-    const auto syncRunstring = [&]( const std::string& text ) {
-        const std::size_t cap = std::max<std::size_t>( text.size() + 2048, 8192 );
-        runstring_buf_.assign( cap, '\0' );
-        std::copy( text.begin(), text.end(), runstring_buf_.begin() );
-    };
-    if ( runstring != runstring_cache_ ) {
-        runstring_cache_ = runstring;
-        if ( !runstring_dirty_ ) syncRunstring( runstring_cache_ );
-    }
-    const std::string effective =
-        runstring_buf_.empty() ? runstring_cache_ : std::string( runstring_buf_.data() );
-
-    if ( ghostButton( "Validate", ImVec2( 110.f, 0.f ) ) ) {
-        LaunchCandidate check = prepareLaunch( effective );
-        setLaunchReport( check.ok(), std::move( check.errors ), std::move( check.warnings ) );
-    }
-    attachTooltip( "Parse and range-check this configuration without starting anything." );
-
-    ImGui::SameLine();
-    {
-        ScopedDisabled lock( ctx.launch_busy );
-        if ( accentButton( ctx.launch_busy ? "Launching..." : "Launch", ImVec2( 110.f, 0.f ) ) ) {
-            ctx.pending_launch = effective;
-            have_report_       = false;
-        }
-    }
-    attachTooltip( "Validate, build a fresh session from this runstring and start it." );
-    if ( ctx.launch_busy ) {
-        ImGui::SameLine();
-        ImGui::TextDisabled( "%s", ctx.launch_stage && *ctx.launch_stage ? ctx.launch_stage
-                                                                        : "Preparing run..." );
-        ImGui::SameLine();
-        const ImColor spin_col( Theme::accent() );
-        ImSpinner::SpinnerDots( "##launch_spin", &launch_spinner_, 4.f, 2.f, spin_col, 1.6f, 8 );
-    }
-
-    if ( have_report_ ) {
-        ImGui::Separator();
-        if ( report_ok_ && report_errors_.empty() )
-            ImGui::TextColored( Theme::success(), "Configuration is valid." );
-        for ( const auto& e : report_errors_ )
-            ImGui::TextWrapped( "%s", ( "[error] " + e ).c_str() );
-        for ( const auto& w : report_warnings_ )
-            ImGui::TextWrapped( "%s", ( "[note] " + w ).c_str() );
-    }
-
-    ImGui::SeparatorText( "Runstring for this launch" );
-    if ( runstring_dirty_ )
-        ImGui::TextColored( Theme::warning(), "Edited: this exact text is what Launch will run." );
-    else
-        ImGui::TextDisabled( "Full configuration; edit it below, or use the Parameters window." );
-
-    if ( ghostButton( "Copy to Clipboard##setup_copy" ) )
-        ImGui::SetClipboardText( effective.c_str() );
-    ImGui::SameLine();
-    if ( ghostButton( "Save as Config...##setup_save" ) )
-        ctx.windows.projects.openSaveConfig( effective );
-    ImGui::SameLine();
-    if ( ghostButton( "Load Config...##setup_load" ) ) {
-        const std::string picked = pickTextOpenPath( sys.filehandler.workspacePath );
-        std::ifstream     in( picked );
-        if ( !picked.empty() && in ) {
-            const std::string text( ( std::istreambuf_iterator<char>( in ) ), std::istreambuf_iterator<char>() );
-            LaunchCandidate   check = prepareLaunch( text );
-            if ( check.ok() ) ctx.setup.staged = seedStagedStructural( *check.system );
-            setLaunchReport( check.ok(), std::move( check.errors ), std::move( check.warnings ) );
-            runstring_dirty_ = true;
-            syncRunstring( text );
-        }
-    }
-    attachTooltip( "Replace the runstring with a saved config file (the equivalent of `--config <file>`).\n"
-                   "The grid, size, boundary and solver rows are re-read from it; the text itself is what Launch runs." );
-    ImGui::SameLine();
-    if ( ghostButton( "Parameters##setup_params" ) )
-        ctx.windows.parameters.open = true;
-    attachTooltip( "Open the Parameters window to edit physics, time and output." );
-    ImGui::SameLine();
-    if ( ghostButton( ICON_ROTATE_LEFT "##setup_runstring_reset" ) ) {
-        runstring_dirty_ = false;
-        runstring_cache_ = runstring;
-        syncRunstring( runstring );
-    }
-    attachTooltip( "Reset the runstring to the configuration above." );
-
-    const float avail_y = ImGui::GetContentRegionAvail().y;
-    if ( ImGui::InputTextMultiline( "##setup_runstring", runstring_buf_.data(), runstring_buf_.size(),
-                                    ImVec2( -1.f, avail_y > 80.f ? avail_y : 80.f ) ) )
-        runstring_dirty_ = true;
 }
 
 }

@@ -33,6 +33,9 @@
 #include "gui/render/panel_export.hpp"
 #include "gui/windows/detail/fft_window_util.hpp"
 #include "gui/windows/tracked_points.hpp"
+#include "gui/widgets/value_format.hpp"
+#include "gui/widgets/layout_widgets.hpp"
+#include "gui/core/layout_tokens.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -40,28 +43,22 @@ using namespace PHOENIX::Analysis;
 using namespace PHOENIX::Gui::fft_util;
 
 void TrackedPointsWindow::renderCursorTab( GuiContext& ctx ) {
+    (void)ctx;
     ImGui::TextDisabled( "Drag the gold cursor and (when enabled) the two band lines on the spectrum." );
-    ImGui::Separator();
-
     renderCursorTable();
-    ImGui::Separator();
-
-    renderCursorExports( ctx );
 }
 
 void TrackedPointsWindow::renderCursorTable() {
-    if ( ImGui::BeginTable( "##cur_tbl", 7,
-            ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
-            ImGuiTableFlags_ScrollX ) ) {
-        ImGui::TableSetupScrollFreeze( 0, 1 );
-        ImGui::TableSetupColumn( "Point" );
-        ImGui::TableSetupColumn( "|F| @ f" );
-        ImGui::TableSetupColumn( "\xcf\x86 @ f" );
-        ImGui::TableSetupColumn( "band \xe2\x88\x91|F|\xc2\xb2" );
-        ImGui::TableSetupColumn( "band frac" );
-        ImGui::TableSetupColumn( "centroid (1/ps)" );
-        ImGui::TableSetupColumn( "\xe2\x88\x91|F|\xc2\xb2" );
-        ImGui::TableHeadersRow();
+    if ( beginDataTable( "##cur_tbl", {
+            { "Point", ImGuiTableColumnFlags_WidthStretch, 2.5f },
+            { "|F|" },
+            { "Phase" },
+            { "Band power" },
+            { "Band share" },
+            { axisLabel( "Centroid", Unit::Kind::Frequency ).c_str(), ImGuiTableColumnFlags_WidthStretch, 1.6f },
+            { "Total power" } },
+            ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX,
+            ImVec2( 0.f, std::max( Layout::px( 120.f ), ImGui::GetContentRegionAvail().y ) ) ) ) {
 
         for ( auto& [i, c] : fft_ui_.cache ) {
             if ( !c.readout_valid || c.readout_version != c.version || c.cursor_f != fft_ui_.cursor_f ||
@@ -92,28 +89,8 @@ void TrackedPointsWindow::renderCursorTable() {
             else ImGui::TextUnformatted( "--" );
             ImGui::TableSetColumnIndex( 6 ); ImGui::Text( "%.3e", c.band.total_pow );
         }
-        ImGui::EndTable();
+        endDataTable();
     }
-}
-
-void TrackedPointsWindow::renderCursorExports( GuiContext& ctx ) {
-    const std::string dir = exportDir( ctx.system(), ExportKind::Csv );
-    ImGui::TextDisabled( "Export to: %s", dir.c_str() );
-
-    if ( ghostButton( ICON_DOWNLOAD "  Export FFT CSV##tevfft_expfft" ) )
-        writePointFiles( ctx, { PointFile::Spectrum } );
-    attachTooltip( "Write each point's frequency, magnitude and phase to its own CSV (primary FFT component)" );
-    ImGui::SameLine();
-    if ( ghostButton( ICON_DOWNLOAD "  Export peaks CSV##tevfft_exppk" ) )
-        writePointFiles( ctx, { PointFile::Scatter } );
-    attachTooltip( "Write every detected peak over time (frequency, amplitude, FWHM, Q, relative power) to CSV" );
-    ImGui::SameLine();
-    if ( ghostButton( ICON_DOWNLOAD "  Export peak tracks CSV##tevfft_exptrk" ) )
-        writePointFiles( ctx, { PointFile::Peaks, PointFile::Tracks } );
-    attachTooltip( "Write every followed peak's tracked series, and its chirp, growth rate,\n"
-                   "onset time and mean linewidth, to CSV" );
-
-    exportStatusLine( last_export_, last_export_age_ );
 }
 
 }

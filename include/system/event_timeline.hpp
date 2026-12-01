@@ -85,6 +85,7 @@ public:
 
     /**
      * @brief Passes every event whose time is at or before @p t and moves the tick grids past @p t.
+     * @details A tick fires once @p t is within landingTolerance() of it, and its next grid point is the first one beyond @p t plus that same tolerance, so a step that lands just short of a tick can never fire it twice.
      * @param[in] t [double] Current simulation time in ps.
      * @return [std::uint32_t] Consumer bits of the events and ticks that fired; an event fires once.
      */

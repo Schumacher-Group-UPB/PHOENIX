@@ -13,8 +13,10 @@
 #include <algorithm>
 #include <cstdio>
 #include "imgui.h"
+#include "gui/widgets/value_format.hpp"
 #include "implot.h"
 #include "misc/colormap.hpp"
+#include "gui/core/theme_palette.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -81,15 +83,15 @@ inline MinimapRect drawMinimap( ImDrawList* dl, ImTextureID tex_id,
     const ImVec2 mini_p0( img_p1.x - mini_dim - margin, img_cursor.y + margin );
     const ImVec2 mini_p1( mini_p0.x + mini_dim,         mini_p0.y + mini_dim );
 
-    dl->AddRectFilled( mini_p0, mini_p1, IM_COL32( 0, 0, 0, 160 ) );
+    dl->AddRectFilled( mini_p0, mini_p1, Theme::overlayU32( Theme::Overlay::Scrim ) );
     dl->AddImage( tex_id, mini_p0, mini_p1, ImVec2( 0, 1 ), ImVec2( 1, 0 ) );
-    dl->AddRect( mini_p0, mini_p1, IM_COL32( 180, 180, 180, 200 ) );
+    dl->AddRect( mini_p0, mini_p1, Theme::overlayU32( Theme::Overlay::Frame, 0.78f ) );
 
     const ImVec2 vp_p0( mini_p0.x + pan_u * mini_dim,
                         mini_p0.y + pan_v * mini_dim );
     const ImVec2 vp_p1( mini_p0.x + ( pan_u + cur_uv ) * mini_dim,
                         mini_p0.y + ( pan_v + cur_uv ) * mini_dim );
-    dl->AddRect( vp_p0, vp_p1, IM_COL32( 255, 255, 255, 220 ), 0.f, 0, 1.5f );
+    dl->AddRect( vp_p0, vp_p1, Theme::overlayU32( Theme::Overlay::Guide, 0.86f ), 0.f, 0, 1.5f );
 
     return { mini_p0, mini_p1, mini_dim };
 }
@@ -150,7 +152,7 @@ inline MinimapRect drawPlotMinimap( const ImVec2& plot_pos, const ImVec2& plot_s
         ImPlot::PopColormap();
         const double xs[5] = { vp_x0, vp_x1, vp_x1, vp_x0, vp_x0 };
         const double ys[5] = { vp_y0, vp_y0, vp_y1, vp_y1, vp_y0 };
-        ImPlotSpec _s; _s.LineColor = ImVec4( 1.f, 1.f, 1.f, 0.9f ); _s.LineWeight = 1.2f;
+        ImPlotSpec _s; _s.LineColor = Theme::overlay( Theme::Overlay::Guide, 0.9f ); _s.LineWeight = 1.2f;
         ImPlot::PlotLine( "##mini_vp", xs, ys, 5, _s );
         ImPlot::EndPlot();
     }
@@ -194,65 +196,12 @@ inline void drawColorbar( ImDrawList* dl, ColorPalette& cp,
                 IM_COL32( c1.r, c1.g, c1.b, 255 ) );
         }
     }
-    dl->AddRect( bar_p0, bar_p1, IM_COL32( 180, 180, 180, 120 ) );
+    dl->AddRect( bar_p0, bar_p1, Theme::overlayU32( Theme::Overlay::Frame ) );
 
-    char vtxt[32];
-    snprintf( vtxt, sizeof( vtxt ), "%.2e", vmax );
     dl->AddText( ImVec2( bar_p0.x, bar_p0.y - ImGui::GetTextLineHeight() ),
-                 IM_COL32( 200, 200, 200, 220 ), vtxt );
-    snprintf( vtxt, sizeof( vtxt ), "%.2e", vmin );
+                 ImGui::GetColorU32( ImGuiCol_Text ), formatValue( vmax, Unit::Kind::Amplitude, false ).c_str() );
     dl->AddText( ImVec2( bar_p0.x, bar_p1.y + 2.f ),
-                 IM_COL32( 200, 200, 200, 220 ), vtxt );
-}
-
-/**
- * @brief Physical coordinate tick marks along the bottom (x) and left (y) edges,
- * mapped through the current zoom/pan.
- * @param[in,out] dl [ImDrawList*] Draw list the ticks are added to.
- * @param[in] img_cursor [ImVec2] Screen position of the image's top-left corner.
- * @param[in] img_p1 [ImVec2] Screen position of the image's bottom-right corner.
- * @param[in] img_size [ImVec2] Image size in pixels.
- * @param[in] zoom_scale [float] Zoom factor, at least 1.
- * @param[in] pan_u [float] Left edge of the visible region in texture U.
- * @param[in] pan_v [float] Top edge of the visible region in texture V.
- * @param[in] L_x [float] Physical width of the full image.
- * @param[in] L_y [float] Physical height of the full image.
- */
-inline void drawAxisTicks( ImDrawList* dl,
-                            ImVec2 img_cursor, ImVec2 img_p1, ImVec2 img_size,
-                            float zoom_scale, float pan_u, float pan_v,
-                            float L_x, float L_y ) {
-    const float tick_len = 5.f;
-    const ImU32 tick_col = IM_COL32( 220, 220, 220, 200 );
-    const int   n_ticks  = 5;
-    const float uv_sz    = 1.0f / zoom_scale;
-
-    const auto drawAxis = [&]( bool horizontal, bool flip, float extent ) {
-        for ( int ti = 0; ti <= n_ticks; ++ti ) {
-            const float frac  = (float)ti / (float)n_ticks;
-            const float vis   = ( frac - ( horizontal ? pan_u : pan_v ) ) / uv_sz;
-            if ( vis < 0.f || vis > 1.f ) continue;
-            const float pos  = ( horizontal ? img_cursor.x : img_cursor.y )
-                             + vis * ( horizontal ? img_size.x : img_size.y );
-            const float phys = ( flip ? 1.0f - frac : frac ) * extent - extent * 0.5f;
-            if ( horizontal ) {
-                dl->AddLine( ImVec2( pos, img_p1.y - tick_len ),
-                             ImVec2( pos, img_p1.y ), tick_col, 1.f );
-                char lbl[20]; snprintf( lbl, sizeof( lbl ), "%.1f", phys );
-                dl->AddText( ImVec2( pos + 2.f, img_p1.y - ImGui::GetTextLineHeight() - 1.f ),
-                             tick_col, lbl );
-            } else {
-                dl->AddLine( ImVec2( img_cursor.x, pos ),
-                             ImVec2( img_cursor.x + tick_len, pos ), tick_col, 1.f );
-                char lbl[20]; snprintf( lbl, sizeof( lbl ), "%.1f", phys );
-                dl->AddText( ImVec2( img_cursor.x + tick_len + 2.f, pos - ImGui::GetTextLineHeight() * 0.5f ),
-                             tick_col, lbl );
-            }
-        }
-    };
-
-    drawAxis( true,  false, L_x );
-    drawAxis( false, true,  L_y );
+                 ImGui::GetColorU32( ImGuiCol_Text ), formatValue( vmin, Unit::Kind::Amplitude, false ).c_str() );
 }
 
 /**
@@ -275,7 +224,7 @@ inline void drawAxisTicksOutside( ImDrawList* dl,
                                   float zoom_scale, float pan_u, float pan_v,
                                   float L_x, float L_y ) {
     const float tick_len = 5.f;
-    const ImU32 tick_col = IM_COL32( 220, 220, 220, 200 );
+    const ImU32 tick_col = Theme::overlayU32( Theme::Overlay::TextDim );
     const int   n_ticks  = 5;
     const float uv_sz    = 1.0f / zoom_scale;
 

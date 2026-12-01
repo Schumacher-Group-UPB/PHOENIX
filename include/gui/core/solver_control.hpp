@@ -21,6 +21,22 @@
 namespace PHOENIX::Gui {
 
 /**
+ * @brief Result of SolverControl::scopedDisplay(): the display lock plus whether reading is allowed.
+ * Converts to true when the frame may read the host mirrors; that is also true when no solver thread
+ * is attached, in which case @p lock is empty.
+ */
+struct DisplayGuard {
+    std::unique_lock<std::mutex> lock;       ///< The held display lock; released when the guard dies, or earlier through lock.unlock().
+    bool                         ok = false; ///< Whether the mirrors may be read this frame.
+
+    /**
+     * @brief Whether the mirrors may be read this frame.
+     * @return [bool] True when the lock was acquired or no solver thread exists.
+     */
+    explicit operator bool() const { return ok; }
+};
+
+/**
  * @brief Owns pause/resume coordination and the dirty-flag policy between the GUI and
  * the solver thread.
  */
@@ -210,6 +226,17 @@ class SolverControl {
             if ( lock.try_lock() ) return true;
         }
         return false;
+    }
+
+    /**
+     * @brief RAII form of lockDisplay(): `const auto guard = ctl.scopedDisplay(); if ( !guard ) return;`.
+     * @param[in] timeout [std::chrono::milliseconds] Maximum time to wait for the mutex.
+     * @return [DisplayGuard] The guard; it converts to false when the lock could not be taken in time.
+     */
+    DisplayGuard scopedDisplay( std::chrono::milliseconds timeout = std::chrono::milliseconds( 1 ) ) {
+        DisplayGuard g;
+        g.ok = lockDisplay( g.lock, timeout );
+        return g;
     }
 
     /**

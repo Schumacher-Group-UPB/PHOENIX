@@ -15,6 +15,8 @@
 
 #include "gui/core/gui_context.hpp"
 #include "gui/core/popout_manager.hpp"
+#include "gui/widgets/gui_widgets.hpp"
+#include "gui/core/layout_tokens.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -129,7 +131,7 @@ bool iconButtonAt( const char* id, const ImRect& rect, const ImRect& clip, Glyph
     backup.restore( w->DC );
 
     if ( hovered )
-        ImGui::SetTooltip( "%s", tooltip );
+        showTooltipf( "%s", tooltip );
     return clicked;
 }
 
@@ -168,7 +170,7 @@ bool tabBarButton( ImGuiWindow* w, float size, Glyph glyph, const char* tooltip 
                          ImGui::IsMouseHoveringRect( rect.Min, rect.Max, false );
     drawGlyph( node->HostWindow->DrawList, rect, hovered, glyph );
     if ( hovered ) {
-        ImGui::SetTooltip( "%s", tooltip );
+        showTooltipf( "%s", tooltip );
         return ImGui::IsMouseClicked( ImGuiMouseButton_Left );
     }
     return false;
@@ -236,9 +238,31 @@ struct FrameState {
 };
 std::vector<FrameState> g_frames; ///< Open beginWindow() frames, innermost last.
 
+/**
+ * @brief First-use and minimum size of a window class, in design pixels (unscaled).
+ */
+struct SizeClass {
+    ImVec2 initial; ///< Size on first use.
+    ImVec2 minimum; ///< Smallest size the window can be resized to.
+};
+
+/**
+ * @brief The size table behind WindowSize.
+ * @param[in] size [WindowSize] Window class.
+ * @return [SizeClass] Design-pixel sizes of the class.
+ */
+SizeClass sizeClass( WindowSize size ) {
+    switch ( size ) {
+        case WindowSize::Small:  return { ImVec2( 440.f, 600.f ), ImVec2( 340.f, 240.f ) };
+        case WindowSize::Medium: return { ImVec2( 720.f, 520.f ), ImVec2( 480.f, 320.f ) };
+        case WindowSize::Large:  return { ImVec2( 900.f, 700.f ), ImVec2( 640.f, 420.f ) };
+    }
+    return { ImVec2( 720.f, 520.f ), ImVec2( 480.f, 320.f ) };
 }
 
-bool beginWindow( GuiContext& ctx, const char* title_id, bool* p_open, ImGuiWindowFlags flags ) {
+}
+
+bool beginWindow( GuiContext& ctx, const char* title_id, bool* p_open, ImGuiWindowFlags flags, WindowSize size ) {
     const bool is_popout_host =
         ctx.current_popout != nullptr && ctx.current_popout->window_id == title_id;
 
@@ -252,6 +276,10 @@ bool beginWindow( GuiContext& ctx, const char* title_id, bool* p_open, ImGuiWind
                  ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoSavedSettings;
         visible = ImGui::Begin( title_id, nullptr, flags );
     } else {
+        const SizeClass sc = sizeClass( size );
+        ImGui::SetNextWindowSize( ImVec2( Layout::px( sc.initial.x ), Layout::px( sc.initial.y ) ), ImGuiCond_FirstUseEver );
+        ImGui::SetNextWindowSizeConstraints( ImVec2( Layout::px( sc.minimum.x ), Layout::px( sc.minimum.y ) ),
+                                             ImVec2( FLT_MAX, FLT_MAX ) );
         visible = ImGui::Begin( title_id, p_open, flags );
         if ( visible && !ctx.current_popout )
             drawPopoutButton( ctx, title_id );

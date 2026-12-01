@@ -121,3 +121,23 @@
  * @brief U+F04C pause (park)
  */
 #define ICON_PAUSE         "\xEF\x81\x8C"
+/**
+ * @brief U+F05A circle-info
+ */
+#define ICON_CIRCLE_INFO   "\xEF\x81\x9A"
+/**
+ * @brief U+F071 triangle-exclamation (warning)
+ */
+#define ICON_TRIANGLE_EXCLAMATION "\xEF\x81\xB1"
+/**
+ * @brief U+F00C check
+ */
+#define ICON_CHECK         "\xEF\x80\x8C"
+/**
+ * @brief U+F111 circle (filled dot)
+ */
+#define ICON_CIRCLE        "\xEF\x84\x91"
+/**
+ * @brief U+F192 circle-dot (record)
+ */
+#define ICON_CIRCLE_DOT    "\xEF\x86\x92"

@@ -46,7 +46,8 @@ struct TrackedTopology {
 class TrackedTopologySeries {
    public:
     std::vector<TrackedTopology> tracks;        ///< all tracked topology series
-    bool                         show_overlay = true; ///< draw vortex markers on matrix panels
+    bool                         show_overlay = false; ///< draw vortex markers on matrix panels; off by default because a noisy early state holds hundreds of vortices
+    int                          max_labels   = 50;    ///< a matrix panel draws the charge label of each vortex only while a track has at most this many
 
     /**
      * @brief Append a track (the caller has already registered the engine entity).

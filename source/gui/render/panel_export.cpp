@@ -27,11 +27,10 @@ namespace PHOENIX::Gui {
 
 namespace {
 
-constexpr sf::Color kGuestBackground( 13, 13, 20 ); ///< The main window's clear colour, reused so a capture sits on the same background rather than on stale texture data.
-
 constexpr unsigned kMaxCanvas      = 4096; ///< Upper bound of the square offscreen canvas side in pixels, further limited by the GPU's texture size. The window is pinned to (0,0), so the empty margin falls away in the crop.
 constexpr int      kMinSettleFrames = 3;   ///< Frames drawn before a window may count as settled: a tab switch and available-region sizing each need one to propagate.
 constexpr int      kMaxSettleFrames = 12;  ///< Frame cap of one settle pass, so a window that never converges still terminates.
+constexpr int      kMaxBusyFrames   = 600; ///< Frames (10 ms each) one settle pass waits for a window that reports asynchronous data pending, so a stuck load cannot hang the capture.
 constexpr int      kMaxGrowRounds   = 3;   ///< Enlarge-and-settle rounds applied to a window that still scrolls.
 constexpr float    kScrollTolerance = 16.f; ///< Overflow in pixels below which a window counts as fitting.
 
@@ -94,6 +93,11 @@ CaptureResult PanelExporter::captureWindow( GuiContext& ctx, const std::string& 
     off.makeCurrent();
 
     CaptureResult result;
+    struct CaptureFlag {
+        GuiContext& ctx;
+        explicit CaptureFlag( GuiContext& c ) : ctx( c ) { ctx.capturing = true; }
+        ~CaptureFlag() { ctx.capturing = false; ctx.capture_busy = false; }
+    } capture_flag( ctx );
     const unsigned canvas = std::min( sf::Texture::getMaximumSize(), kMaxCanvas );
     if ( target_.getSize() != sf::Vector2u( canvas, canvas ) && !target_.resize( { canvas, canvas } ) ) {
         main_.makeCurrent();
@@ -108,7 +112,7 @@ CaptureResult PanelExporter::captureWindow( GuiContext& ctx, const std::string& 
             ImGui::SetNextWindowPos( { 0.f, 0.f }, ImGuiCond_Always );
             render( ctx );
 
-            target_.clear( kGuestBackground );
+            target_.clear( themeClearColor() );
             ImGui::SFML::Render( target_ );
             target_.display();
         };
@@ -116,8 +120,17 @@ CaptureResult PanelExporter::captureWindow( GuiContext& ctx, const std::string& 
         const auto settle = [&]() {
             ImVec2 prev_size( -1.f, -1.f ), prev_content( -1.f, -1.f );
             int    stable = 0;
+            int    waited = 0;
             for ( int n = 0; n < kMaxSettleFrames; ++n ) {
+                ctx.capture_busy = false;
                 drawFrame();
+                if ( ctx.capture_busy && waited < kMaxBusyFrames ) {
+                    ++waited;
+                    --n;
+                    stable = 0;
+                    sf::sleep( sf::milliseconds( 10 ) );
+                    continue;
+                }
                 const ImGuiWindow* w = ImGui::FindWindowByName( window_id.c_str() );
                 if ( !w || !w->Active ) return;
                 const bool same = w->Size.x == prev_size.x && w->Size.y == prev_size.y &&
@@ -129,6 +142,7 @@ CaptureResult PanelExporter::captureWindow( GuiContext& ctx, const std::string& 
             }
         };
 
+        ctx.capture_busy = false;
         drawFrame();
         ImGuiWindow* window = ImGui::FindWindowByName( window_id.c_str() );
         if ( !window || !window->Active ) {

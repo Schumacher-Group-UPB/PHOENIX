@@ -130,7 +130,7 @@ std::uint32_t EventTimeline::advance( double t ) {
         Tick& tk = ticks_[static_cast<std::size_t>( c )];
         if ( !tk.active || t < tk.next - landingTolerance( tk.next ) ) continue;
         fired |= channelConsumer( static_cast<OutputChannel>( c ) );
-        const double k = std::floor( ( t - tk.anchor ) / tk.value + 1e-9 ) + 1.0;
+        const double k = std::floor( ( t + landingTolerance( t ) - tk.anchor ) / tk.value ) + 1.0;
         tk.next = tk.anchor + k * tk.value;
     }
     while ( cursor_ < entries_.size() && t >= entries_[cursor_].t - landingTolerance( entries_[cursor_].t ) ) {

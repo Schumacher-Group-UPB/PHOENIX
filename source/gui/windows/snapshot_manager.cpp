@@ -16,6 +16,7 @@
 #include <iostream>
 #include <future>
 #include <iomanip>
+#include <mutex>
 #include <sstream>
 #include "solver/solver.hpp"
 #include "misc/commandline_io.hpp"
@@ -225,22 +226,14 @@ void SnapshotManager::finishWrites() {
     pending_writes_.clear();
 }
 
-void SnapshotManager::take( Solver& solver ) {
+SnapshotManager::Snapshot SnapshotManager::capture( Solver& solver, SnapshotStorage storage ) {
     auto& sys = solver.system;
     auto& mat = solver.matrix;
 
     Snapshot s;
     s.time    = sys.p.t;
     s.label   = "t = " + std::to_string( sys.p.t ) + " ps";
-    int dup = 0;
-    std::string base = s.label;
-    const auto exists = [&]( const std::string& lbl ) {
-        for ( const auto& ex : snapshots )
-            if ( ex.label == lbl ) return true;
-        return false;
-    };
-    while ( exists( s.label ) ) s.label = base + " (" + std::to_string( ++dup ) + ")";
-    s.storage = storage_mode;
+    s.storage = storage;
     s.N_c = sys.p.N_c;
     s.N_r = sys.p.N_r;
 
@@ -253,14 +246,26 @@ void SnapshotManager::take( Solver& solver ) {
     }
     s.params = sys.kernel_parameters;
     s.system_values = captureSystemValues( sys );
+    return s;
+}
 
-    if ( storage_mode == SnapshotStorage::Disk || storage_mode == SnapshotStorage::Both ) {
+void SnapshotManager::add( Snapshot s, const SystemParameters& sys ) {
+    int dup = 0;
+    const std::string base = s.label;
+    const auto exists = [&]( const std::string& lbl ) {
+        for ( const auto& ex : snapshots )
+            if ( ex.label == lbl ) return true;
+        return false;
+    };
+    while ( exists( s.label ) ) s.label = base + " (" + std::to_string( ++dup ) + ")";
+
+    if ( s.storage == SnapshotStorage::Disk || s.storage == SnapshotStorage::Both ) {
         std::filesystem::create_directories( sys.filehandler.outputPath + "snapshots" );
         s.state_paths = saveAsync( sys.filehandler.outputPath + "snapshots", s.label, s.states,
-                                   sys.p.N_c, sys.p.N_r,
+                                   s.N_c, s.N_r,
                                    FileHandler::Header( sys.p.L_x, sys.p.L_y, sys.p.dx, sys.p.dy, s.time, 0, 0, 0 ) );
     }
-    if ( storage_mode == SnapshotStorage::Disk ) s.states.clear();
+    if ( s.storage == SnapshotStorage::Disk ) s.states.clear();
 
     snapshots.push_back( std::move( s ) );
     selected = (int)snapshots.size() - 1;
@@ -278,6 +283,24 @@ void SnapshotManager::take( Solver& solver ) {
     }
 
     PHOENIX::print::info( "Snapshot taken!" );
+}
+
+void SnapshotManager::take( Solver& solver ) {
+    add( capture( solver, storage_mode ), solver.system );
+}
+
+void SnapshotManager::enqueue( Snapshot s ) {
+    std::lock_guard<std::mutex> lk( incoming_mutex_ );
+    incoming_.push_back( std::move( s ) );
+}
+
+void SnapshotManager::drainIncoming( const SystemParameters& sys ) {
+    std::vector<Snapshot> batch;
+    {
+        std::lock_guard<std::mutex> lk( incoming_mutex_ );
+        batch.swap( incoming_ );
+    }
+    for ( Snapshot& s : batch ) add( std::move( s ), sys );
 }
 
 std::size_t SnapshotManager::storedBytes() const {

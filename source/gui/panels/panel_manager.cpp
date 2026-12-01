@@ -184,8 +184,8 @@ void PanelManager::update( GuiContext& ctx, MatrixPanel& p ) {
 bool PanelManager::blitLive( GuiContext& ctx, MatrixPanel& p, const MatrixDescriptor& desc ) {
     ColorPalette& cp = ctx.colormaps.resolve( p.colormap_idx, isPhase( p.display_mode ) );
 
-    std::unique_lock<std::mutex> lock;
-    if ( !ctx.solver_ctl.lockDisplay( lock ) ) return false;
+    DisplayGuard display_guard = ctx.solver_ctl.scopedDisplay();
+    if ( !display_guard ) return false;
     const DisplayView v = desc.displayView();
     if ( v.cdata )
         p.scratch_complex.assign( v.cdata, v.cdata + v.size );
@@ -193,7 +193,7 @@ bool PanelManager::blitLive( GuiContext& ctx, MatrixPanel& p, const MatrixDescri
         p.scratch_real.assign( v.rdata, v.rdata + v.size );
     else
         return false;
-    lock.unlock();
+    display_guard.lock.unlock();
 
     if ( v.cdata )
         blit<Type::complex>( p, p.scratch_complex.data(), p.scratch_complex.size(), cp, true );

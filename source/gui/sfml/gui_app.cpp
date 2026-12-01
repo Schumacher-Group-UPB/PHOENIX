@@ -11,6 +11,9 @@
 #include "misc/print.hpp"
 #include "misc/solver_thread.hpp"
 #include "solver/solver.hpp"
+#include "gui/core/phoenix_theme.hpp"
+#include "gui/core/theme_palette.hpp"
+#include "gui/widgets/layout_widgets.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -38,6 +41,8 @@ GuiApp::~GuiApp() {
 
 void GuiApp::init() {
     colormaps_.build();
+    guiAppearance().scale = (float)session_->system().ui_scale;
+    guiAppearance().mode  = session_->system().gui_theme == "light" ? ThemeMode::Light : ThemeMode::Dark;
     surface_.create( 1920, 1080, "PHOENIX", colormaps_, true, "imgui.ini" );
     exporter_.ensureCreated();
     surface_.makeCurrent();
@@ -141,6 +146,7 @@ bool GuiApp::doFrame() {
         ScopedSolverPause pause( solver_ctl_ );
         snapshots_.take( *session_->solver() );
     }
+    snapshots_.drainIncoming( session_->system() );
     if ( kb.tile )       dock_.tileViews( panels_.openTitles() );
     if ( kb.new_panel )  panels_.add( ctx_, 0 );
     if ( kb.env_editor ) env_editors_.add( ctx_ );
@@ -172,7 +178,10 @@ bool GuiApp::doFrame() {
     panels_.disambiguateTitles();
     env_editors_.refreshTitles( ctx_ );
 
-    dock_.renderDockspaceHost( panels_.panels.empty() ? "" : panels_.panels[0].title.c_str() );
+    if ( dock_.renderDockspaceHost( panels_.openTitles() ) ) {
+        for ( auto& p : panels_.panels )     p.saved_dock_id = dock_.default_dock_id;
+        for ( auto& p : env_editors_.panels ) p.saved_dock_id = dock_.default_dock_id;
+    }
 
     {
         auto& sys = session_->system();
@@ -185,7 +194,7 @@ bool GuiApp::doFrame() {
         surface_.rw.window.setTitle( title_buf );
     }
 
-    surface_.rw.window.clear( sf::Color( 13, 13, 20 ) );
+    surface_.rw.window.clear( themeClearColor() );
 
     const WindowTable table = buildWindowTable( ctx_ );
     windows_.menu_bar.render( ctx_, table );
@@ -196,6 +205,11 @@ bool GuiApp::doFrame() {
     windows_.projects.render( ctx_ );
 
     renderNotifications( notifications_ );
+
+    if ( session_->diverged() &&
+         statusBanner( BannerLevel::Error, "Run stopped: the state became non-finite", session_->error().c_str(),
+                       "Open Run Summary" ) )
+        windows_.run_summary.open = true;
 
     if ( session_->hasSolver() && session_->solver()->structural_reconcile_requested.load() ) {
         ScopedSolverPause pause( solver_ctl_ );
@@ -245,8 +259,6 @@ bool GuiApp::doFrame() {
 
     if ( session_->hasSolver() && session_->threadFinished() ) {
         session_->join();
-        if ( session_->diverged() )
-            notifications_.push( NotificationLevel::Error, "Run diverged", session_->error() );
         ctx_.pending_stop = true;
     }
     if ( ctx_.pending_stop ) {

@@ -29,11 +29,15 @@
 #include "misc/timeit.hpp"
 #include "solver/solver.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/icons.hpp"
 #include "gui/core/theme_palette.hpp"
 #include "gui/core/window_frame.hpp"
 #include "gui/core/solver_control.hpp"
 #include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
+#include "gui/core/layout_tokens.hpp"
+#include "gui/widgets/layout_widgets.hpp"
+#include "gui/widgets/value_format.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -103,8 +107,7 @@ struct Row {
 void BenchmarkWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
 
-    ImGui::SetNextWindowSize( ImVec2( 860, 660 ), ImGuiCond_FirstUseEver );
-    if ( !beginWindow( ctx, "Benchmarking##bench", &open ) ) {
+    if ( !beginWindow( ctx, "Benchmarking##bench", &open, 0, WindowSize::Large ) ) {
         endWindow();
         return;
     }
@@ -165,46 +168,253 @@ void BenchmarkWindow::captureStoppedTimings( GuiContext& ctx ) {
     stopped_.valid = !stopped_.times.empty();
 }
 
-void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
-    if ( !liveInstrumentationSupported( ctx ) ) return;
+/**
+ * @brief Everything the live-sampling tab shows, derived once per frame from the timing stores.
+ */
+struct BenchmarkWindow::RuntimeData {
+    std::vector<PHOENIX::BenchmarkExport::KernelStats> stats; ///< Aggregated per-kernel statistics.
+    std::vector<Row> rows;                                    ///< Table rows, in display order after sorting.
+    double total_mean = 0.0;                                  ///< Summed mean kernel time per step, in microseconds.
+    double peak_gbs   = 0.0;                                  ///< Measured device bandwidth in GB/s; 0 when unknown.
+    double wall_s     = 0.0;                                  ///< Wall time of the run (or the frozen run) in seconds.
+    PHOENIX::BenchmarkExport::Roofline roofline;              ///< Compulsory-traffic bound for the step.
+    bool   frozen = false;                                    ///< The numbers come from a stopped run.
+    std::map<std::string, std::vector<double>> times;         ///< Raw per-kernel sample series in seconds.
+};
 
+namespace {
+
+/**
+ * @brief Compares two rows on one sortable column.
+ * @param[in] col [int] Column user id as set up by the table (the BenchmarkWindow::SortCol value).
+ * @param[in] a [const Row&] Left row.
+ * @param[in] b [const Row&] Right row.
+ * @return [int] Negative when @p a sorts before @p b ascending, positive after, zero when equal.
+ */
+int compareRows( int col, const Row& a, const Row& b ) {
+    const auto cmp = []( double x, double y ) { return x < y ? -1 : ( x > y ? 1 : 0 ); };
+    switch ( col ) {
+        case 0:  return a.name < b.name ? -1 : ( a.name > b.name ? 1 : 0 );
+        case 1:  return cmp( a.percent, b.percent );
+        case 2:  return cmp( a.mean_us, b.mean_us );
+        case 3:  return cmp( a.min_us, b.min_us );
+        case 4:  return cmp( a.max_us, b.max_us );
+        case 5:  return cmp( a.std_us, b.std_us );
+        case 6:  return cmp( a.cv, b.cv );
+        case 7:  return cmp( (double)a.calls, (double)b.calls );
+        case 8:  return cmp( a.total_us, b.total_us );
+        case 9:  return cmp( (double)a.bytes, (double)b.bytes );
+        case 10: return cmp( a.gbs, b.gbs );
+        case 11: return cmp( a.pct_peak, b.pct_peak );
+        case 12: return cmp( a.has_delta ? a.delta_pct : -1e300, b.has_delta ? b.delta_pct : -1e300 );
+        default: return 0;
+    }
+}
+
+/**
+ * @brief Sorts the table rows by the table's current sort specification.
+ * @param[in,out] rows [std::vector<Row>&] Rows to sort in place.
+ * @param[in] grouped [bool] Keep the kernel families together, sorting inside each family.
+ */
+void sortRows( std::vector<Row>& rows, bool grouped ) {
+    ImGuiTableSortSpecs* sort_specs = ImGui::TableGetSortSpecs();
+    if ( !sort_specs || sort_specs->SpecsCount == 0 ) return;
+    const auto& spec = sort_specs->Specs[0];
+    const int   col  = (int)spec.ColumnUserID;
+    const bool  asc  = ( spec.SortDirection == ImGuiSortDirection_Ascending );
+    std::stable_sort( rows.begin(), rows.end(), [&]( const Row& a, const Row& b ) {
+        if ( grouped ) {
+            const int gr = groupRank( a.group ) - groupRank( b.group );
+            if ( gr != 0 ) return gr < 0;
+        }
+        const int c = compareRows( col, a, b );
+        return asc ? c < 0 : c > 0;
+    } );
+    sort_specs->SpecsDirty = false;
+}
+
+/**
+ * @brief Draws the cells of one kernel row.
+ * @param[in] r [const Row&] Row to draw.
+ * @param[in] total_mean [double] Summed mean time, the denominator of the share bar.
+ * @param[in] peak_gbs [double] Device bandwidth for the percent-of-peak bar; 0 hides the bar.
+ * @param[in] has_reference [bool] Whether the delta column exists.
+ * @param[in,out] selected [std::string&] Name of the selected kernel; set on click.
+ */
+void drawRowCells( const Row& r, double total_mean, double peak_gbs, bool has_reference, std::string& selected ) {
+    ImGui::TableNextRow();
+    bool is_sel = ( r.name == selected );
+    if ( ImGui::TableSetColumnIndex( 0 ) ) {
+        if ( ImGui::Selectable( r.name.c_str(), &is_sel, ImGuiSelectableFlags_SpanAllColumns ) ) selected = r.name;
+    }
+    if ( ImGui::TableSetColumnIndex( 1 ) ) {
+        ImGui::ProgressBar( (float)( total_mean > 0.0 ? r.mean_us / total_mean : 0.0 ), ImVec2( Layout::px( 40.f ), ImGui::GetTextLineHeight() ), "" );
+        ImGui::SameLine();
+        ImGui::Text( "%.1f%%", r.percent );
+    }
+    if ( ImGui::TableSetColumnIndex( 2 ) ) ImGui::Text( "%.1f", r.mean_us );
+    if ( ImGui::TableSetColumnIndex( 3 ) ) ImGui::Text( "%.1f", r.min_us );
+    if ( ImGui::TableSetColumnIndex( 4 ) ) ImGui::Text( "%.1f", r.max_us );
+    if ( ImGui::TableSetColumnIndex( 5 ) ) ImGui::Text( "%.1f", r.std_us );
+    if ( ImGui::TableSetColumnIndex( 6 ) ) ImGui::Text( "%.1f", r.cv );
+    if ( ImGui::TableSetColumnIndex( 7 ) ) ImGui::Text( "%lld", r.calls );
+    if ( ImGui::TableSetColumnIndex( 8 ) ) ImGui::Text( "%.0f", r.total_us );
+    if ( ImGui::TableSetColumnIndex( 9 ) ) {
+        if ( r.bytes ) ImGui::Text( "%.2f", double( r.bytes ) / ( 1024.0 * 1024.0 ) );
+        else ImGui::TextDisabled( "-" );
+    }
+    if ( ImGui::TableSetColumnIndex( 10 ) ) {
+        if ( r.gbs > 0.0 ) ImGui::Text( "%.1f", r.gbs );
+        else ImGui::TextDisabled( "-" );
+    }
+    if ( ImGui::TableSetColumnIndex( 11 ) ) {
+        if ( peak_gbs <= 0.0 ) {
+            ImGui::TextDisabled( "-" );
+        } else {
+            const float  frac = (float)std::min( 1.0, r.pct_peak / 100.0 );
+            const ImVec4 col  = frac > 0.7f ? Theme::success() : frac > 0.4f ? Theme::warning() : Theme::danger();
+            ImGui::PushStyleColor( ImGuiCol_PlotHistogram, col );
+            ImGui::ProgressBar( frac, ImVec2( Layout::px( 40.f ), ImGui::GetTextLineHeight() ), "" );
+            ImGui::PopStyleColor();
+            ImGui::SameLine();
+            ImGui::Text( "%.0f%%", r.pct_peak );
+        }
+    }
+    if ( has_reference && ImGui::TableSetColumnIndex( 12 ) ) {
+        if ( r.has_delta )
+            ImGui::TextColored( r.delta_pct <= 0.0 ? Theme::success() : Theme::danger(), "%+.1f%%", r.delta_pct );
+        else
+            ImGui::TextDisabled( "-" );
+    }
+}
+
+/**
+ * @brief Width of the kernel-name column: the longest name, bounded so one long name cannot starve the numbers.
+ * @param[in] rows [const std::vector<Row>&] Rows whose names are measured.
+ * @return [float] Column width in pixels.
+ */
+float kernelColumnWidth( const std::vector<Row>& rows ) {
+    float w = Layout::px( 140.f );
+    for ( const auto& r : rows ) w = std::max( w, ImGui::CalcTextSize( r.name.c_str() ).x + Layout::px( 24.f ) );
+    return std::min( w, Layout::px( 340.f ) );
+}
+
+}
+
+void BenchmarkWindow::renderSamplingSettings( GuiContext& ctx, const std::map<std::string, std::vector<double>>& all_times ) {
     auto& sys = ctx.system();
 
-    const bool live        = ctx.hasSolver();
-    const bool frozen_view = !live && stopped_.valid;
-    const std::map<std::string, std::vector<double>> live_times =
-        live ? PHOENIX::TimeIt::snapshot() : std::map<std::string, std::vector<double>>{};
-    const auto& all_times = frozen_view ? stopped_.times : live_times;
-
-    if ( frozen_view ) {
-        ImGui::TextColored( Theme::warning(),
-                            "Stopped run — frozen timings (%zu iterations, %.2f s wall).",
-                            stopped_.iterations, stopped_.wall_s );
-        attachTooltip( "The run has ended. These are the timings copied out of the global\n"
-                       "instrumentation store when it stopped; the sample window below still\n"
-                       "slices the per-kernel detail plot, but the table is fixed at the\n"
-                       "aggregate taken at that moment." );
+    double w_from = (double)sys.benchmark.from, w_to = (double)sys.benchmark.to;
+    if ( inlineDouble( axisLabel( "Record from", Unit::Kind::Time ).c_str(), "##bench_from", &w_from, Layout::fieldSm(), "%.3g" ) ) {
+        ScopedSolverPause pause( ctx.solver_ctl );
+        sys.benchmark.from = (PHOENIX::Type::real)w_from;
     }
+    ImGui::SameLine();
+    if ( inlineDouble( "to", "##bench_to", &w_to, Layout::fieldSm(), "%.3g" ) ) {
+        ScopedSolverPause pause( ctx.solver_ctl );
+        sys.benchmark.to = (PHOENIX::Type::real)w_to;
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled( "(0 = until the end)" );
+    attachTooltip( "Only records timing between these simulation times (in ps).\nChanging this affects future recording only." );
 
-    ImGui::TextDisabled( "Live sampling of the running simulation — includes measurement overhead." );
-    if ( ImGui::IsItemHovered() )
-        ImGui::SetTooltip( "Timings are sampled from the running simulation, so they include the cost of\n"
-                           "measuring them (~+105%% on CUDA, ~+12%% on Vulkan). Good for a live readout\n"
-                           "and for comparing kernels within one backend.\n\n"
-                           "For a kernel's actual cost, and for comparing CUDA against Vulkan, use the\n"
-                           "'Isolated kernels' tab." );
+    int warmup = sys.benchmark.warmup;
+    if ( inlineInt( "Skip first samples", "##bench_warmup", &warmup, 0, std::numeric_limits<int>::max(), Layout::fieldSm() ) ) {
+        ScopedSolverPause pause( ctx.solver_ctl );
+        sys.benchmark.warmup = std::max( 0, warmup );
+    }
+    attachTooltip( "Samples discarded from the FRONT of each kernel's series before statistics.\n"
+                   "The first launches of a kernel pay module/pipeline load and run at\n"
+                   "pre-boost clocks, so including them biases the mean upward." );
 
+    int iter = sys.benchmark.iter;
+    if ( inlineInt( "Stop after (steps)", "##bench_iter", &iter, 0, std::numeric_limits<int>::max(), Layout::fieldSm() ) ) {
+        ScopedSolverPause pause( ctx.solver_ctl );
+        sys.benchmark.iter = std::max( 0, iter );
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled( "(0 = never)" );
+    attachTooltip( "Stop recording after this many steps (0 = unlimited).\n"
+                   "Caps the cost of leaving benchmarking on for a long run." );
+
+    int every = sys.benchmark.every;
+    if ( inlineInt( "Sample every (steps)", "##bench_every", &every, 1, std::numeric_limits<int>::max(), Layout::fieldSm() ) ) {
+        ScopedSolverPause pause( ctx.solver_ctl );
+        sys.benchmark.every = std::max( 1, every );
+    }
+    attachTooltip( "Steps between timestamp readbacks; this is also the sampling rate.\n"
+                   "Each readback costs one device synchronization, which is most of what\n"
+                   "makes live sampling expensive. Raising it trades sample count (never\n"
+                   "scarce) for overhead. Default 10." );
+
+    double peak = sys.benchmark.peak_gbs;
+    if ( inlineDouble( "Device peak (GB/s)", "##bench_peak", &peak, Layout::fieldSm(), "%.0f" ) ) {
+        ScopedSolverPause pause( ctx.solver_ctl );
+        sys.benchmark.peak_gbs = std::max( 0.0, peak );
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled( "(0 = measure)" );
+    attachTooltip( "Device bandwidth the % peak column is measured against.\n"
+                   "0 = the figure probed at startup with a STREAM-style copy (the honest\n"
+                   "default). Set it to score against a datasheet number instead.\n"
+                   "NOTE: changing this here does not re-probe; it only changes the yardstick." );
+
+    double max_mb = sys.benchmark.maxSpaceBytes() / ( 1024.0 * 1024.0 );
+    if ( inlineDouble( "Sample memory (MB)", "##bench_max_space", &max_mb, Layout::fieldSm(), "%.0f" ) ) {
+        ScopedSolverPause pause( ctx.solver_ctl );
+        sys.benchmark.max_space = max_mb > 0.0 ? (size_t)( max_mb * 1024.0 * 1024.0 ) : 0;
+    }
+    attachTooltip( "Total in-memory budget for all benchmark samples (the cache cap).\n"
+                   "Recording stops once this is reached, or at the end of the record window." );
+
+    int slider_max = 512;
+    for ( const auto& [key, vec] : all_times ) slider_max = std::max( slider_max, (int)vec.size() );
+    hist_window_ = std::clamp( hist_window_, 10, slider_max );
+    (void)inlineInt( "Statistics window", "##bench_hw", &hist_window_, 10, slider_max, Layout::fieldSm() );
+    hist_window_ = std::clamp( hist_window_, 10, slider_max );
+    ImGui::SameLine();
+    ImGui::TextDisabled( "(recent samples)" );
+    attachTooltip( "Number of recent samples used for statistics" );
+}
+
+void BenchmarkWindow::renderSamplingExport( GuiContext& ctx ) {
+    if ( ghostButton( "Export JSON+CSV...##bench_export" ) ) {
+        nfdchar_t* out = nullptr;
+        if ( NFD_PickFolder( &out, nullptr ) == NFD_OKAY ) {
+            const auto run_id = PHOENIX::BenchmarkExport::exportRun( ctx.system(), out );
+            export_status_ = run_id.empty()
+                                 ? "ERROR: benchmark export failed"
+                                 : std::string( "Exported benchmark_" ) + run_id + ".json/.csv/_series.csv to " + out;
+            NFD_FreePath( out );
+        }
+    }
+    if ( !export_status_.empty() ) ImGui::TextWrapped( "%s", export_status_.c_str() );
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted( "Only kernels matching" );
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth( Layout::fieldMd() );
+    char filt_buf[128];
+    std::strncpy( filt_buf, ctx.system().benchmark.filter.c_str(), sizeof( filt_buf ) - 1 );
+    filt_buf[sizeof( filt_buf ) - 1] = '\0';
+    if ( ImGui::InputText( "##bench_filter", filt_buf, sizeof( filt_buf ) ) ) {
+        ScopedSolverPause pause( ctx.solver_ctl );
+        ctx.system().benchmark.filter = filt_buf;
+    }
+    attachTooltip( "Glob ('*'/'?') applied to the JSON/CSV/series export only.\nThe table always shows every kernel." );
+}
+
+void BenchmarkWindow::renderSamplingToggle( GuiContext& ctx ) {
+    auto& sys      = ctx.system();
     bool& bench_on = sys.benchmark.enabled;
+    const bool live = ctx.hasSolver();
 
-    auto body_sampling = [&]() {
-        {
-            ScopedDisabled lock( !ctx.hasSolver() );
-            if ( labeledSwitch( "Enable", bench_on, "##bench_toggle" ) && ctx.hasSolver() ) {
+    {
+        ScopedDisabled lock( !live );
+        if ( labeledSwitch( "Record", bench_on, "##bench_toggle" ) && live ) {
             ScopedSolverPause pause( ctx.solver_ctl );
             PHOENIX::TimeIt::clear();
-
             ctx.solver().dispatcher().invalidate();
-
             if ( bench_on && PHOENIX::KernelCostStore::peakBandwidthGBs() <= 0.0 ) {
                 const double gbs = sys.benchmark.peak_gbs > 0.0
                                        ? sys.benchmark.peak_gbs
@@ -212,542 +422,341 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
                 PHOENIX::KernelCostStore::setPeakBandwidthGBs( gbs );
             }
         }
-        }
-        ImGui::SameLine();
-        {
-            const bool cache_full = bench_on && !sys.benchmarkingActive() &&
-                                    PHOENIX::TimeIt::memoryBytes() >= sys.benchmark.maxSpaceBytes();
-            ImGui::TextDisabled( !live                    ? "run stopped  (no recording)"
-                                : sys.benchmarkingActive() ? "recording  (one sync/step)"
-                                : cache_full            ? "cache full — recording stopped"
-                                : bench_on              ? "outside record window"
-                                                        : "off  (no overhead)" );
-        }
-
-        double w_from = (double)sys.benchmark.from, w_to = (double)sys.benchmark.to;
-        if ( inlineDouble( "Record window [ps]", "##bench_from", &w_from, 90.f, "%.3g" ) ) {
-            ScopedSolverPause pause( ctx.solver_ctl );
-            sys.benchmark.from = (PHOENIX::Type::real)w_from;
-        }
-        ImGui::SameLine();
-        if ( inlineDouble( "to", "##bench_to", &w_to, 90.f, "%.3g" ) ) {
-            ScopedSolverPause pause( ctx.solver_ctl );
-            sys.benchmark.to = (PHOENIX::Type::real)w_to;
-        }
-        ImGui::SameLine();
-        ImGui::TextDisabled( "0 = t_end" );
-        attachTooltip( "Only records timing between these simulation times (in ps).\nChanging this affects future recording only." );
-
-        {
-            int warmup = sys.benchmark.warmup;
-            if ( inlineInt( "Warmup:", "##bench_warmup", &warmup, 0, std::numeric_limits<int>::max(), 70.f ) ) {
-                ScopedSolverPause pause( ctx.solver_ctl );
-                sys.benchmark.warmup = std::max( 0, warmup );
-            }
-            attachTooltip( "Samples discarded from the FRONT of each kernel's series before statistics.\n"
-                           "The first launches of a kernel pay module/pipeline load and run at\n"
-                           "pre-boost clocks, so including them biases the mean upward." );
-
-            ImGui::SameLine();
-            int iter = sys.benchmark.iter;
-            if ( inlineInt( "Stop after:", "##bench_iter", &iter, 0, std::numeric_limits<int>::max(), 70.f ) ) {
-                ScopedSolverPause pause( ctx.solver_ctl );
-                sys.benchmark.iter = std::max( 0, iter );
-            }
-            attachTooltip( "Stop recording after this many steps (0 = unlimited).\n"
-                           "Caps the cost of leaving benchmarking on for a long run." );
-
-            ImGui::SameLine();
-            int every = sys.benchmark.every;
-            if ( inlineInt( "Read back every:", "##bench_every", &every, 1, std::numeric_limits<int>::max(), 70.f ) ) {
-                ScopedSolverPause pause( ctx.solver_ctl );
-                sys.benchmark.every = std::max( 1, every );
-            }
-            attachTooltip( "Steps between timestamp readbacks; this is also the sampling rate.\n"
-                           "Each readback costs one device synchronization, which is most of what\n"
-                           "makes live sampling expensive — raising it trades sample count (never\n"
-                           "scarce) for overhead. Default 10." );
-
-            ImGui::SameLine();
-            double peak = sys.benchmark.peak_gbs;
-            if ( inlineDouble( "Peak GB/s:", "##bench_peak", &peak, 80.f, "%.0f" ) ) {
-                ScopedSolverPause pause( ctx.solver_ctl );
-                sys.benchmark.peak_gbs = std::max( 0.0, peak );
-            }
-            attachTooltip( "Device bandwidth the %peak column is measured against.\n"
-                           "0 = the figure probed at startup with a STREAM-style copy (the honest\n"
-                           "default). Set it to score against a datasheet number instead.\n"
-                           "NOTE: changing this here does not re-probe; it only changes the yardstick." );
-        }
-
-        ImGui::SameLine();
-        double max_mb = sys.benchmark.maxSpaceBytes() / ( 1024.0 * 1024.0 );
-        if ( inlineDouble( "Max cache [MB]:", "##bench_max_space", &max_mb, 90.f, "%.0f" ) ) {
-            ScopedSolverPause pause( ctx.solver_ctl );
-            sys.benchmark.max_space = max_mb > 0.0 ? (size_t)( max_mb * 1024.0 * 1024.0 ) : 0;
-        }
-        attachTooltip( "Total in-memory budget for all benchmark samples (the cache cap).\n"
-                       "Recording stops once this is reached — min(with the record window)." );
-
-        ImGui::SameLine();
-        ImGui::Text( "Sample window:" );
-        ImGui::SameLine();
-        {
-            int slider_max = 512;
-            for ( const auto& [key, vec] : all_times )
-                slider_max = std::max( slider_max, (int)vec.size() );
-            hist_window_ = std::clamp( hist_window_, 10, slider_max );
-            char wlabel[32];
-            std::snprintf( wlabel, sizeof( wlabel ), "%d", hist_window_ );
-            ImGui::SetNextItemWidth( 160.f );
-            ImGui::SliderInt( "##bench_hw", &hist_window_, 10, slider_max, wlabel );
-            attachTooltip( "Number of recent samples used for statistics" );
-        }
-    };
-
-    auto body_export = [&]() {
-        if ( ghostButton( "Export JSON+CSV..." ) ) {
-            nfdchar_t* out = nullptr;
-            if ( NFD_PickFolder( &out, nullptr ) == NFD_OKAY ) {
-                const auto run_id = PHOENIX::BenchmarkExport::exportRun( ctx.system(), out );
-                export_status_ = run_id.empty()
-                                     ? "ERROR: benchmark export failed"
-                                     : std::string( "Exported benchmark_" ) + run_id + ".json/.csv/_series.csv to " + out;
-                NFD_FreePath( out );
-            }
-        }
-        if ( !export_status_.empty() ) {
-            ImGui::SameLine();
-            ImGui::TextDisabled( "%s", export_status_.c_str() );
-        }
-
-        ImGui::Text( "Export filter:" );
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth( 130.f );
-        char filt_buf[128];
-        std::strncpy( filt_buf, sys.benchmark.filter.c_str(), sizeof( filt_buf ) - 1 );
-        filt_buf[sizeof( filt_buf ) - 1] = '\0';
-        if ( ImGui::InputText( "##bench_filter", filt_buf, sizeof( filt_buf ) ) ) {
-            ScopedSolverPause pause( ctx.solver_ctl );
-            sys.benchmark.filter = filt_buf;
-        }
-        attachTooltip( "Glob ('*'/'?') applied to the JSON/CSV/series export only.\nThe table below always shows every kernel." );
-    };
-
-    ImGui::SeparatorText( "Sampling" );
-    body_sampling();
-
-    ImGui::SeparatorText( "Export" );
-    body_export();
-
-    ImGui::Separator();
-
-    if ( all_times.empty() ) {
-        ImGui::TextDisabled( "No timing data yet — enable sampling above and let the simulation run." );
-        return;
     }
+    attachTooltip( "Sampling adds one device synchronization per readback (about +105%% on CUDA, +12%% on Vulkan),\n"
+                   "so the numbers include the cost of measuring them. Good for a live readout and for comparing\n"
+                   "kernels within one backend. For a kernel's actual cost, and for CUDA against Vulkan, use\n"
+                   "the Isolated kernels tab." );
+    ImGui::SameLine();
+    const bool cache_full = bench_on && !sys.benchmarkingActive() && PHOENIX::TimeIt::memoryBytes() >= sys.benchmark.maxSpaceBytes();
+    ImGui::TextDisabled( !live                     ? "run stopped, no recording"
+                         : sys.benchmarkingActive() ? "recording (one sync per readback)"
+                         : cache_full               ? "sample memory full, recording stopped"
+                         : bench_on                 ? "outside the record window"
+                                                    : "off, no overhead" );
+}
 
-    std::vector<PHOENIX::BenchmarkExport::KernelStats> stats;
-    if ( frozen_view ) {
-        stats = stopped_.stats;
+bool BenchmarkWindow::collectRuntimeData( GuiContext& ctx, RuntimeData& d ) const {
+    auto&      sys   = ctx.system();
+    const bool live  = ctx.hasSolver();
+    d.frozen         = !live && stopped_.valid;
+    d.times          = d.frozen ? stopped_.times : ( live ? PHOENIX::TimeIt::snapshot() : std::map<std::string, std::vector<double>>{} );
+    if ( d.times.empty() ) return false;
+
+    if ( d.frozen ) {
+        d.stats = stopped_.stats;
     } else {
         PHOENIX::BenchmarkExport::AggregateOptions opts;
         opts.warmup      = sys.benchmark.warmup;
         opts.max_samples = hist_window_;
-        stats = PHOENIX::BenchmarkExport::aggregateKernels( opts );
+        d.stats = PHOENIX::BenchmarkExport::aggregateKernels( opts );
     }
+    if ( d.stats.empty() ) return false;
 
-    if ( stats.empty() ) {
-        ImGui::TextDisabled( "No kernel timing data yet." );
-        return;
-    }
+    for ( const auto& s : d.stats ) d.total_mean += s.mean_us;
+    d.peak_gbs = d.frozen ? stopped_.peak_gbs : PHOENIX::KernelCostStore::peakBandwidthGBs();
+    const double live_wall = PHOENIX::TimeIt::wallElapsed() > 0.0 ? PHOENIX::TimeIt::wallElapsed() : PHOENIX::TimeIt::totalRuntime();
+    d.wall_s               = d.frozen ? stopped_.wall_s : live_wall;
+    const size_t total_it  = (size_t)sys.iteration;
+    const size_t start_it  = PHOENIX::TimeIt::wallStartIter();
+    const size_t iters     = d.frozen ? stopped_.iterations : ( total_it > start_it ? total_it - start_it : total_it );
+    d.roofline             = PHOENIX::BenchmarkExport::computeRoofline( d.stats, d.wall_s > 0.0 ? double( iters ) / d.wall_s : 0.0 );
 
-    double total_mean = 0.0;
-    for ( const auto& s : stats ) total_mean += s.mean_us;
-
-    const double peak_gbs = frozen_view ? stopped_.peak_gbs : PHOENIX::KernelCostStore::peakBandwidthGBs();
-    const double live_wall = PHOENIX::TimeIt::wallElapsed() > 0.0 ? PHOENIX::TimeIt::wallElapsed()
-                                                                 : PHOENIX::TimeIt::totalRuntime();
-    const double wall_s   = frozen_view ? stopped_.wall_s : live_wall;
-    const size_t total_it = (size_t)sys.iteration;
-    const size_t start_it = PHOENIX::TimeIt::wallStartIter();
-    const size_t iters    = frozen_view ? stopped_.iterations : ( total_it > start_it ? total_it - start_it : total_it );
-    const double run_it_s = wall_s > 0.0 ? double( iters ) / wall_s : 0.0;
-    const auto roofline = PHOENIX::BenchmarkExport::computeRoofline( stats, run_it_s );
-
-    std::vector<Row> rows;
-    rows.reserve( stats.size() );
-    for ( const auto& s : stats ) {
+    d.rows.reserve( d.stats.size() );
+    for ( const auto& s : d.stats ) {
         Row r;
-        r.name     = s.name;
-        r.group    = groupOf( s.name );
-        r.percent  = total_mean > 0.0 ? s.mean_us / total_mean * 100.0 : 0.0;
-        r.mean_us  = s.mean_us;
-        r.min_us   = s.min_us;
-        r.max_us   = s.max_us;
-        r.std_us   = s.std_us;
-        r.cv       = s.mean_us > 0.0 ? s.std_us / s.mean_us * 100.0 : 0.0;
-        r.calls    = s.calls;
-        r.total_us = s.total_us;
-        r.bytes    = s.bytes();
-        r.gbs      = s.achievedGBs();
+        r.name      = s.name;
+        r.group     = groupOf( s.name );
+        r.percent   = d.total_mean > 0.0 ? s.mean_us / d.total_mean * 100.0 : 0.0;
+        r.mean_us   = s.mean_us;
+        r.min_us    = s.min_us;
+        r.max_us    = s.max_us;
+        r.std_us    = s.std_us;
+        r.cv        = s.mean_us > 0.0 ? s.std_us / s.mean_us * 100.0 : 0.0;
+        r.calls     = s.calls;
+        r.total_us  = s.total_us;
+        r.bytes     = s.bytes();
+        r.gbs       = s.achievedGBs();
         r.intensity = s.intensity();
-        r.pct_peak = peak_gbs > 0.0 ? r.gbs / peak_gbs * 100.0 : 0.0;
+        r.pct_peak  = d.peak_gbs > 0.0 ? r.gbs / d.peak_gbs * 100.0 : 0.0;
         if ( const auto it = reference_gbs_.find( s.name ); it != reference_gbs_.end() && it->second > 0.0 ) {
             r.has_gbs_delta = true;
             r.gbs_delta_pct = ( r.gbs - it->second ) / it->second * 100.0;
         }
-        auto it = reference_.find( s.name );
+        const auto it = reference_.find( s.name );
         if ( has_reference_ && it != reference_.end() && it->second > 0.0 ) {
             r.has_delta = true;
             r.delta_pct = ( s.mean_us - it->second ) / it->second * 100.0;
         }
-        rows.push_back( std::move( r ) );
+        d.rows.push_back( std::move( r ) );
     }
+    return true;
+}
 
-    {
-        double cur_step = 0.0;
-        for ( const auto& [key, vec] : all_times ) {
-            if ( key == "Main-Loop" || vec.empty() ) continue;
-            cur_step += vec.back() * 1e6;
-        }
-        long long calls_total = 0;
-        for ( const auto& s : stats ) calls_total += s.calls;
+void BenchmarkWindow::renderRuntimeSummary( GuiContext& ctx, const RuntimeData& d ) const {
+    auto& sys = ctx.system();
 
-        char kpi[384];
-        int len = std::snprintf( kpi, sizeof( kpi ),
-                                 "avg per step: %.1f us   current: %.1f us   cumulative wall: %.2f s   samples: %lld   [units: us]",
-                                 total_mean, cur_step, wall_s, calls_total );
-        const int shown_warmup = frozen_view ? stopped_.warmup : sys.benchmark.warmup;
-        if ( shown_warmup > 0 )
-            std::snprintf( kpi + len, sizeof( kpi ) - len, "   (warmup %d skipped)", shown_warmup );
-        ImGui::TextUnformatted( kpi );
-
-        if ( roofline.bytes_per_step > 0 ) {
-            char rl[384];
-            if ( roofline.peak_gbs > 0.0 ) {
-                std::snprintf( rl, sizeof( rl ),
-                               "traffic: %.1f MB/step   device: %.0f GB/s   ideal: %.0f it/s   actual: %.0f it/s   (%.0f%% of ideal)",
-                               double( roofline.bytes_per_step ) / ( 1024.0 * 1024.0 ), roofline.peak_gbs,
-                               roofline.theoretical_it_s, roofline.measured_it_s, roofline.efficiency * 100.0 );
-            } else {
-                std::snprintf( rl, sizeof( rl ),
-                               "traffic: %.1f MB/step   actual: %.0f it/s   (device bandwidth not measured - run with --benchmark)",
-                               double( roofline.bytes_per_step ) / ( 1024.0 * 1024.0 ), roofline.measured_it_s );
-            }
-            ImGui::TextUnformatted( rl );
-            attachTooltip( "Traffic is COMPULSORY: one pass over each bound buffer.\n"
-                           "Real DRAM traffic can exceed it (cache misses on the halo stencil) or\n"
-                           "undercut it (L2 reuse), so 'ideal' is an upper bound on speed and the\n"
-                           "percentage is the fraction of that ideal reached - not a hardware\n"
-                           "utilisation figure." );
-        }
-
-        const double used_mb = ( frozen_view ? (double)stopped_.memory_bytes
-                                             : (double)PHOENIX::TimeIt::memoryBytes() ) / ( 1024.0 * 1024.0 );
-        const double max_mb  = sys.benchmark.maxSpaceBytes() / ( 1024.0 * 1024.0 );
-        char cache[128];
-        std::snprintf( cache, sizeof( cache ), "benchmark cache: %.1f MB / %.1f MB", used_mb, max_mb );
-        ImGui::TextDisabled( "%s", cache );
+    double cur_step = 0.0;
+    for ( const auto& [key, vec] : d.times ) {
+        if ( key == "Main-Loop" || vec.empty() ) continue;
+        cur_step += vec.back() * 1e6;
     }
+    long long calls_total = 0;
+    for ( const auto& s : d.stats ) calls_total += s.calls;
 
-    auto body_reference = [&]() {
-        if ( !has_reference_ ) {
-            if ( accentButton( "Set reference##bench_ref" ) ) {
-                reference_.clear();
-                for ( const auto& s : stats ) {
-                    reference_[s.name] = s.mean_us;
-                    reference_gbs_[s.name] = s.achievedGBs();
-                }
-                has_reference_ = true;
-            }
-            attachTooltip( "Captures the current per-kernel means; the table then shows a delta vs. this baseline." );
-        } else {
-            ImGui::TextColored( Theme::success(), "Reference set" );
-            ImGui::SameLine();
-            if ( ghostButton( "Clear reference##bench_ref" ) ) {
-                reference_.clear();
-                has_reference_ = false;
-            }
-        }
+    ImGui::Text( "Step time %.1f \xC2\xB5s per step (latest %.1f \xC2\xB5s)", d.total_mean, cur_step );
+    attachTooltip( "Sum of the per-kernel mean times over the statistics window, and the sum of the latest samples.\n"
+                   "%lld samples over %.2f s of wall time.", calls_total, d.wall_s );
+    const int shown_warmup = d.frozen ? stopped_.warmup : sys.benchmark.warmup;
+    if ( shown_warmup > 0 ) {
         ImGui::SameLine();
-        (void)labeledSwitch( "Group by stage", grouped_, "##bench_group" );
-    };
-    ImGui::SeparatorText( "Reference" );
-    body_reference();
-
-    ImGui::Separator();
-
-    const int ncols = has_reference_ ? 13 : 12;
-    if ( ImGui::BeginTable( "##bench_table", ncols,
-                            ImGuiTableFlags_Sortable | ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollY,
-                            ImVec2( 0.f, 0.f ) ) ) {
-        ImGui::TableSetupColumn( "kernel", ImGuiTableColumnFlags_WidthStretch, 0.0f, (ImGuiID)SortCol::Name );
-        ImGui::TableSetupColumn( "share", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_DefaultSort, 115.f, (ImGuiID)SortCol::Percent );
-        ImGui::TableSetupColumn( "mean", ImGuiTableColumnFlags_WidthFixed, 70.f, (ImGuiID)SortCol::Mean );
-        ImGui::TableSetupColumn( "min", ImGuiTableColumnFlags_WidthFixed, 70.f, (ImGuiID)SortCol::Min );
-        ImGui::TableSetupColumn( "max", ImGuiTableColumnFlags_WidthFixed, 70.f, (ImGuiID)SortCol::Max );
-        ImGui::TableSetupColumn( "std", ImGuiTableColumnFlags_WidthFixed, 70.f, (ImGuiID)SortCol::Std );
-        ImGui::TableSetupColumn( "CV", ImGuiTableColumnFlags_WidthFixed, 50.f, (ImGuiID)SortCol::CV );
-        ImGui::TableSetupColumn( "calls", ImGuiTableColumnFlags_WidthFixed, 60.f, (ImGuiID)SortCol::Calls );
-        ImGui::TableSetupColumn( "total", ImGuiTableColumnFlags_WidthFixed, 80.f, (ImGuiID)SortCol::Total );
-        ImGui::TableSetupColumn( "MB/call", ImGuiTableColumnFlags_WidthFixed, 70.f, (ImGuiID)SortCol::Bytes );
-        ImGui::TableSetupColumn( "GB/s", ImGuiTableColumnFlags_WidthFixed, 70.f, (ImGuiID)SortCol::GBs );
-        ImGui::TableSetupColumn( "% peak", ImGuiTableColumnFlags_WidthFixed, 115.f, (ImGuiID)SortCol::PctPeak );
-        if ( has_reference_ ) ImGui::TableSetupColumn( "delta", ImGuiTableColumnFlags_WidthFixed, 60.f, (ImGuiID)SortCol::Delta );
-        ImGui::TableSetupScrollFreeze( 0, 1 );
-        ImGui::TableHeadersRow();
-
-        if ( ImGuiTableSortSpecs* sort_specs = ImGui::TableGetSortSpecs() ) {
-            if ( sort_specs->SpecsCount > 0 ) {
-                const auto& spec = sort_specs->Specs[0];
-                const SortCol col = (SortCol)spec.ColumnUserID;
-                const bool asc  = ( spec.SortDirection == ImGuiSortDirection_Ascending );
-
-                auto keyLess = [&]( const Row& a, const Row& b ) -> int {
-                    switch ( col ) {
-                        case SortCol::Name:    return a.name < b.name ? -1 : ( a.name > b.name ? 1 : 0 );
-                        case SortCol::Percent: return a.percent < b.percent ? -1 : ( a.percent > b.percent ? 1 : 0 );
-                        case SortCol::Mean:    return a.mean_us < b.mean_us ? -1 : ( a.mean_us > b.mean_us ? 1 : 0 );
-                        case SortCol::Min:     return a.min_us < b.min_us ? -1 : ( a.min_us > b.min_us ? 1 : 0 );
-                        case SortCol::Max:     return a.max_us < b.max_us ? -1 : ( a.max_us > b.max_us ? 1 : 0 );
-                        case SortCol::Std:     return a.std_us < b.std_us ? -1 : ( a.std_us > b.std_us ? 1 : 0 );
-                        case SortCol::CV:      return a.cv < b.cv ? -1 : ( a.cv > b.cv ? 1 : 0 );
-                        case SortCol::Calls:   return a.calls < b.calls ? -1 : ( a.calls > b.calls ? 1 : 0 );
-                        case SortCol::Total:   return a.total_us < b.total_us ? -1 : ( a.total_us > b.total_us ? 1 : 0 );
-                        case SortCol::Bytes:   return a.bytes < b.bytes ? -1 : ( a.bytes > b.bytes ? 1 : 0 );
-                        case SortCol::GBs:     return a.gbs < b.gbs ? -1 : ( a.gbs > b.gbs ? 1 : 0 );
-                        case SortCol::PctPeak: return a.pct_peak < b.pct_peak ? -1 : ( a.pct_peak > b.pct_peak ? 1 : 0 );
-                        case SortCol::Delta: {
-                            double da = a.has_delta ? a.delta_pct : -1e300;
-                            double db = b.has_delta ? b.delta_pct : -1e300;
-                            return da < db ? -1 : ( da > db ? 1 : 0 );
-                        }
-                    }
-                    return 0;
-                };
-
-                if ( grouped_ ) {
-                    std::stable_sort( rows.begin(), rows.end(), [&]( const Row& a, const Row& b ) {
-                        const int gr = groupRank( a.group ) - groupRank( b.group );
-                        if ( gr != 0 ) return gr < 0;
-                        const int c = keyLess( a, b );
-                        return asc ? c < 0 : c > 0;
-                    } );
-                } else {
-                    std::stable_sort( rows.begin(), rows.end(), [&]( const Row& a, const Row& b ) {
-                        const int c = keyLess( a, b );
-                        return asc ? c < 0 : c > 0;
-                    } );
-                }
-                sort_specs->SpecsDirty = false;
-            }
-        }
-
-        if ( selected_name_.empty() && !rows.empty() ) selected_name_ = rows[0].name;
-
-        std::map<Group, double> group_sum;
-        std::map<Group, int>    group_count;
-        for ( const auto& r : rows ) {
-            group_sum[r.group] += r.mean_us;
-            group_count[r.group]++;
-        }
-
-        Group last_group = Group::Other;
-        bool  first_group = true;
-        for ( const auto& r : rows ) {
-            if ( grouped_ && ( first_group || r.group != last_group ) ) {
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex( 0 );
-                ImGui::TextColored( Theme::accent(), "%s   (%d kernels, %.1f us/step)",
-                                    groupName( r.group ), group_count[r.group], group_sum[r.group] );
-                last_group = r.group;
-                first_group = false;
-            }
-
-            ImGui::TableNextRow();
-            bool is_sel = ( r.name == selected_name_ );
-            if ( ImGui::TableSetColumnIndex( 0 ) ) {
-                if ( ImGui::Selectable( r.name.c_str(), &is_sel, ImGuiSelectableFlags_SpanAllColumns ) )
-                    selected_name_ = r.name;
-            }
-            if ( ImGui::TableSetColumnIndex( 1 ) ) {
-                ImGui::ProgressBar( (float)( total_mean > 0.0 ? r.mean_us / total_mean : 0.0 ), ImVec2( 60.f, 0.f ) );
-                ImGui::SameLine();
-                ImGui::Text( "%.1f%%", r.percent );
-            }
-            if ( ImGui::TableSetColumnIndex( 2 ) ) ImGui::Text( "%.1f", r.mean_us );
-            if ( ImGui::TableSetColumnIndex( 3 ) ) ImGui::Text( "%.1f", r.min_us );
-            if ( ImGui::TableSetColumnIndex( 4 ) ) ImGui::Text( "%.1f", r.max_us );
-            if ( ImGui::TableSetColumnIndex( 5 ) ) ImGui::Text( "%.1f", r.std_us );
-            if ( ImGui::TableSetColumnIndex( 6 ) ) ImGui::Text( "%.1f", r.cv );
-            if ( ImGui::TableSetColumnIndex( 7 ) ) ImGui::Text( "%lld", r.calls );
-            if ( ImGui::TableSetColumnIndex( 8 ) ) ImGui::Text( "%.0f", r.total_us );
-            if ( ImGui::TableSetColumnIndex( 9 ) ) {
-                if ( r.bytes ) ImGui::Text( "%.2f", double( r.bytes ) / ( 1024.0 * 1024.0 ) );
-                else ImGui::TextDisabled( "-" );
-            }
-            if ( ImGui::TableSetColumnIndex( 10 ) ) {
-                if ( r.gbs > 0.0 ) ImGui::Text( "%.1f", r.gbs );
-                else ImGui::TextDisabled( "-" );
-            }
-            if ( ImGui::TableSetColumnIndex( 11 ) ) {
-                if ( peak_gbs <= 0.0 ) {
-                    ImGui::TextDisabled( "-" );
-                } else {
-                    const float frac = (float)std::min( 1.0, r.pct_peak / 100.0 );
-                    const ImVec4 col = frac > 0.7f   ? Theme::success()
-                                       : frac > 0.4f ? Theme::warning()
-                                                     : Theme::danger();
-                    ImGui::PushStyleColor( ImGuiCol_PlotHistogram, col );
-                    ImGui::ProgressBar( frac, ImVec2( 60.f, 0.f ), "" );
-                    ImGui::PopStyleColor();
-                    ImGui::SameLine();
-                    ImGui::Text( "%.0f%%", r.pct_peak );
-                }
-            }
-            if ( has_reference_ && ImGui::TableSetColumnIndex( 12 ) ) {
-                if ( r.has_delta ) {
-                    const ImVec4 col = r.delta_pct <= 0.0 ? Theme::success() : Theme::danger();
-                    ImGui::TextColored( col, "%+.1f%%", r.delta_pct );
-                } else {
-                    ImGui::TextDisabled( "-" );
-                }
-            }
-        }
-        ImGui::EndTable();
+        ImGui::TextDisabled( "(first %d samples skipped)", shown_warmup );
     }
 
-    ImGui::Separator();
+    if ( d.roofline.bytes_per_step > 0 ) {
+        const double mb = double( d.roofline.bytes_per_step ) / ( 1024.0 * 1024.0 );
+        if ( d.roofline.peak_gbs > 0.0 )
+            ImGui::TextDisabled( "Memory traffic %.1f MB/step on a %.0f GB/s device: ideal %.0f it/s, actual %.0f it/s (%.0f%% of ideal)",
+                                 mb, d.roofline.peak_gbs, d.roofline.theoretical_it_s, d.roofline.measured_it_s,
+                                 d.roofline.efficiency * 100.0 );
+        else
+            ImGui::TextDisabled( "Memory traffic %.1f MB/step, actual %.0f it/s (device bandwidth not measured: run with --benchmark)",
+                                 mb, d.roofline.measured_it_s );
+        attachTooltip( "Traffic is COMPULSORY: one pass over each bound buffer.\n"
+                       "Real DRAM traffic can exceed it (cache misses on the halo stencil) or\n"
+                       "undercut it (L2 reuse), so 'ideal' is an upper bound on speed and the\n"
+                       "percentage is the fraction of that ideal reached, not a hardware\n"
+                       "utilisation figure." );
+    }
+}
 
-    if ( selected_name_.empty() ) {
-        ImGui::TextDisabled( "Select a kernel to inspect its distribution and trend." );
+void BenchmarkWindow::renderReferenceRow( RuntimeData& d ) {
+    if ( !has_reference_ ) {
+        if ( ghostButton( "Set reference##bench_ref" ) ) {
+            reference_.clear();
+            for ( const auto& s : d.stats ) {
+                reference_[s.name]     = s.mean_us;
+                reference_gbs_[s.name] = s.achievedGBs();
+            }
+            has_reference_ = true;
+        }
+        attachTooltip( "Captures the current per-kernel means; the table then shows a delta against this baseline." );
     } else {
-        ImGui::Text( "Detail: %s", selected_name_.c_str() );
+        ImGui::TextColored( Theme::success(), "Reference set" );
         ImGui::SameLine();
-        static const SegmentItem kDetailItems[] = { { "Histogram", Theme::accent() },
-                                                   { "Trend", Theme::accent() } };
-        int mode = (int)detail_mode_;
-        if ( segmentedSingle( "##bench_mode", kDetailItems, 2, mode ) )
-            detail_mode_ = (DetailMode)mode;
-        attachTooltip( "Histogram: distribution of the windowed samples.\n"
-                       "Trend: rolling mean with min/max envelope — shows drift over the run." );
-
-        auto it = all_times.find( selected_name_ );
-        if ( it != all_times.end() && !it->second.empty() ) {
-            const auto& raw = it->second;
-            const int total = (int)raw.size();
-            int start = std::min( frozen_view ? stopped_.warmup : sys.benchmark.warmup, total );
-            int n = total - start;
-            n = std::min( n, hist_window_ );
-            const int off = total - n;
-
-            std::vector<float> xs( std::max( n, 0 ) ), ys( std::max( n, 0 ) );
-            for ( int i = 0; i < n; ++i ) {
-                xs[i] = (float)i;
-                ys[i] = (float)( raw[off + i] * 1e6 );
-            }
-
-            if ( n == 0 ) {
-                ImGui::TextDisabled( "No samples in the current window." );
-            } else if ( detail_mode_ == DetailMode::Histogram ) {
-                const int bins = 40;
-                float lo = *std::min_element( ys.begin(), ys.end() );
-                float hi = *std::max_element( ys.begin(), ys.end() );
-                if ( hi - lo < 1e-9f ) hi = lo + 1e-9f;
-                std::vector<float> bc( bins ), bv( bins, 0.f );
-                for ( int b = 0; b < bins; ++b ) bc[b] = lo + ( hi - lo ) * ( b + 0.5f ) / bins;
-                for ( float v : ys ) {
-                    int b = (int)( ( v - lo ) / ( hi - lo ) * bins );
-                    b = std::clamp( b, 0, bins - 1 );
-                    bv[b] += 1.f;
-                }
-                if ( ImPlot::BeginPlot( "##bench_hist", ImVec2( -1.f, 150.f ) ) ) {
-                    ImPlot::SetupAxes( "time [us]", "count" );
-                    ImPlot::PlotBars( "##count", bc.data(), bv.data(), bins, ( hi - lo ) / bins * 0.8f );
-                    ImPlot::EndPlot();
-                }
-            } else {
-                const int roll = std::max( 1, std::min( 25, n ) );
-                std::vector<float> rmean( n ), rmin( n ), rmax( n );
-                for ( int i = 0; i < n; ++i ) {
-                    const int rlo = std::max( 0, i - roll + 1 );
-                    float s = 0.f, mn = ys[i], mx = ys[i];
-                    for ( int j = rlo; j <= i; ++j ) {
-                        s += ys[j];
-                        mn = std::min( mn, ys[j] );
-                        mx = std::max( mx, ys[j] );
-                    }
-                    const int cnt = i - rlo + 1;
-                    rmean[i] = s / cnt;
-                    rmin[i]  = mn;
-                    rmax[i]  = mx;
-                }
-                if ( ImPlot::BeginPlot( "##bench_trend", ImVec2( -1.f, 150.f ) ) ) {
-                    ImPlot::SetupAxes( "sample", "us" );
-                    ImPlot::SetupLegend( ImPlotLocation_NorthWest );
-                    ImPlot::PlotShaded( "min/max", xs.data(), rmin.data(), rmax.data(), n );
-                    ImPlot::PlotLine( "roll. mean", xs.data(), rmean.data(), n );
-                    ImPlot::EndPlot();
-                }
-            }
+        if ( ghostButton( "Clear reference##bench_ref" ) ) {
+            reference_.clear();
+            has_reference_ = false;
         }
     }
+    ImGui::SameLine();
+    (void)labeledSwitch( "Group by stage", grouped_, "##bench_group" );
+}
 
-    if ( peak_gbs > 0.0 && ImGui::CollapsingHeader( "Roofline" ) ) {
-        std::vector<double> xs, ys;
-        std::vector<double> sel_x, sel_y;
-        bool selected_plotted = false;
-        xs.reserve( rows.size() );
-        ys.reserve( rows.size() );
-        double x_min = 1e30, x_max = 1e-30, y_max = 1e-30;
-        for ( const auto& st : stats ) {
-            const double x = st.intensity();
-            const double y = st.achievedGFlops();
-            if ( x <= 0.0 || y <= 0.0 ) continue;
-            if ( st.name == selected_name_ ) {
-                sel_x.push_back( x );
-                sel_y.push_back( y );
-                selected_plotted = true;
-            }
-            xs.push_back( x );
-            ys.push_back( y );
-            x_min = std::min( x_min, x );
-            x_max = std::max( x_max, x );
-            y_max = std::max( y_max, y );
-        }
+void BenchmarkWindow::renderKernelTable( RuntimeData& d, float height ) {
+    const int ncols = has_reference_ ? 13 : 12;
+    const ImGuiTableFlags flags = ImGuiTableFlags_Sortable | ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders |
+                                  ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_Resizable;
+    if ( !ImGui::BeginTable( "##bench_table", ncols, flags, ImVec2( 0.f, height ) ) ) return;
 
-        if ( xs.empty() ) {
-            ImGui::TextDisabled( "No kernel reports floating-point work — the roofline needs op counts." );
-        } else {
-            const double roof_x0 = x_min * 0.5, roof_x1 = x_max * 2.0;
-            const double roof[2] = { roof_x0 * peak_gbs, roof_x1 * peak_gbs };
-            const double roof_x[2] = { roof_x0, roof_x1 };
+    const ImGuiTableColumnFlags fixed = ImGuiTableColumnFlags_WidthFixed;
+    const auto col = [&]( const char* label, ImGuiTableColumnFlags f, float w, SortCol id ) {
+        ImGui::TableSetupColumn( label, f, Layout::px( w ), (ImGuiID)id );
+    };
+    ImGui::TableSetupColumn( "Kernel", fixed, kernelColumnWidth( d.rows ), (ImGuiID)SortCol::Name );
+    col( "Share",      fixed | ImGuiTableColumnFlags_DefaultSort, 110.f, SortCol::Percent );
+    col( "Mean (\xC2\xB5s)",  fixed, 100.f, SortCol::Mean );
+    col( "Min",        fixed, 70.f,  SortCol::Min );
+    col( "Max",        fixed, 70.f,  SortCol::Max );
+    col( "Std",        fixed, 70.f,  SortCol::Std );
+    col( "CV (%)",     fixed, 80.f,  SortCol::CV );
+    col( "Calls",      fixed, 70.f,  SortCol::Calls );
+    col( "Total (\xC2\xB5s)", fixed, 105.f, SortCol::Total );
+    col( "MB/call",    fixed, 85.f,  SortCol::Bytes );
+    col( "GB/s",       fixed, 70.f,  SortCol::GBs );
+    col( "% peak",     fixed, 110.f, SortCol::PctPeak );
+    if ( has_reference_ ) col( "Delta", fixed, 75.f, SortCol::Delta );
+    ImGui::TableSetupScrollFreeze( 1, 1 );
+    ImGui::TableHeadersRow();
 
-            if ( ImPlot::BeginPlot( "##bench_roofline", ImVec2( -1.f, 220.f ) ) ) {
-                ImPlot::SetupAxes( "arithmetic intensity [flop/byte]", "achieved [GFLOP/s]" );
-                ImPlot::SetupAxisScale( ImAxis_X1, ImPlotScale_Log10 );
-                ImPlot::SetupAxisScale( ImAxis_Y1, ImPlotScale_Log10 );
-                ImPlot::SetupLegend( ImPlotLocation_NorthWest );
-                ImPlot::PlotLine( "memory roof", roof_x, roof, 2 );
-                ImPlot::PlotScatter( "kernels", xs.data(), ys.data(), (int)xs.size() );
-                if ( selected_plotted )
-                    ImPlot::PlotScatter( selected_name_.c_str(), sel_x.data(), sel_y.data(), (int)sel_x.size() );
-                ImPlot::EndPlot();
-            }
-            attachTooltip( "Roof = measured bandwidth x arithmetic intensity.\n"
-                           "Op counts are STATIC and PRE-OPTIMIZER (counted from PTX / SPIR-V),\n"
-                           "so treat the absolute GFLOP/s as indicative and compare kernels\n"
-                           "against each other rather than against a datasheet." );
-            ImGui::SameLine();
-            ImGui::TextDisabled( "(%zu of %zu kernels have counted float work)", xs.size(), stats.size() );
-            if ( !selected_name_.empty() && !selected_plotted ) {
-                ImGui::SameLine();
-                ImGui::TextDisabled( "— '%s' has no counted float work, so it is not on the plot",
-                                     selected_name_.c_str() );
-            }
-        }
+    sortRows( d.rows, grouped_ );
+    if ( selected_name_.empty() && !d.rows.empty() ) selected_name_ = d.rows[0].name;
+
+    std::map<Group, double> group_sum;
+    std::map<Group, int>    group_count;
+    for ( const auto& r : d.rows ) {
+        group_sum[r.group] += r.mean_us;
+        group_count[r.group]++;
     }
+
+    Group last_group  = Group::Other;
+    bool  first_group = true;
+    for ( const auto& r : d.rows ) {
+        if ( grouped_ && ( first_group || r.group != last_group ) ) {
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex( 0 );
+            ImGui::TextColored( Theme::accent(), "%s (%d)", groupName( r.group ), group_count[r.group] );
+            attachTooltip( "%d kernels, %.1f us per step together", group_count[r.group], group_sum[r.group] );
+            last_group  = r.group;
+            first_group = false;
+        }
+        drawRowCells( r, d.total_mean, d.peak_gbs, has_reference_, selected_name_ );
+    }
+    ImGui::EndTable();
+}
+
+void BenchmarkWindow::renderKernelDetail( GuiContext& ctx, const RuntimeData& d ) {
+    if ( selected_name_.empty() ) {
+        ImGui::TextDisabled( "Select a kernel to see its distribution and trend." );
+        return;
+    }
+    ImGui::AlignTextToFramePadding();
+    ImGui::Text( "Detail: %s", selected_name_.c_str() );
+    ImGui::SameLine();
+    static const SegmentItem kDetailItems[] = { { "Histogram", Theme::accent() }, { "Trend", Theme::accent() } };
+    int mode = (int)detail_mode_;
+    if ( segmentedSingle( "##bench_mode", kDetailItems, 2, mode ) ) detail_mode_ = (DetailMode)mode;
+    attachTooltip( "Histogram: distribution of the windowed samples.\n"
+                   "Trend: rolling mean with min/max envelope, which shows drift over the run." );
+
+    const auto it = d.times.find( selected_name_ );
+    if ( it == d.times.end() || it->second.empty() ) return;
+    const auto& raw   = it->second;
+    const int   total = (int)raw.size();
+    const int   start = std::min( d.frozen ? stopped_.warmup : ctx.system().benchmark.warmup, total );
+    const int   n     = std::min( total - start, hist_window_ );
+    const int   off   = total - n;
+    if ( n <= 0 ) {
+        ImGui::TextDisabled( "No samples in the current window." );
+        return;
+    }
+
+    std::vector<float> xs( n ), ys( n );
+    for ( int i = 0; i < n; ++i ) {
+        xs[i] = (float)i;
+        ys[i] = (float)( raw[off + i] * 1e6 );
+    }
+    const float  below = d.peak_gbs > 0.0 ? ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y : 0.f;
+    const ImVec2 plot_size( -1.f, std::max( Layout::px( 120.f ), ImGui::GetContentRegionAvail().y - below ) );
+
+    if ( detail_mode_ == DetailMode::Histogram ) {
+        constexpr int bins = 40;
+        float lo = *std::min_element( ys.begin(), ys.end() );
+        float hi = *std::max_element( ys.begin(), ys.end() );
+        if ( hi - lo < 1e-9f ) hi = lo + 1e-9f;
+        std::vector<float> bc( bins ), bv( bins, 0.f );
+        for ( int b = 0; b < bins; ++b ) bc[b] = lo + ( hi - lo ) * ( b + 0.5f ) / bins;
+        for ( float v : ys ) bv[std::clamp( (int)( ( v - lo ) / ( hi - lo ) * bins ), 0, bins - 1 )] += 1.f;
+        if ( ImPlot::BeginPlot( "##bench_hist", plot_size ) ) {
+            ImPlot::SetupAxes( axisLabel( "Call time", "\xC2\xB5s" ).c_str(), "Samples" );
+            ImPlot::PlotBars( "##count", bc.data(), bv.data(), bins, ( hi - lo ) / bins * 0.8f );
+            ImPlot::EndPlot();
+        }
+        return;
+    }
+
+    const int roll = std::max( 1, std::min( 25, n ) );
+    std::vector<float> rmean( n ), rmin( n ), rmax( n );
+    for ( int i = 0; i < n; ++i ) {
+        const int rlo = std::max( 0, i - roll + 1 );
+        float s = 0.f, mn = ys[i], mx = ys[i];
+        for ( int j = rlo; j <= i; ++j ) {
+            s += ys[j];
+            mn = std::min( mn, ys[j] );
+            mx = std::max( mx, ys[j] );
+        }
+        rmean[i] = s / float( i - rlo + 1 );
+        rmin[i]  = mn;
+        rmax[i]  = mx;
+    }
+    if ( ImPlot::BeginPlot( "##bench_trend", plot_size ) ) {
+        ImPlot::SetupAxes( "Sample", axisLabel( "Call time", "\xC2\xB5s" ).c_str() );
+        ImPlot::SetupLegend( ImPlotLocation_NorthWest );
+        ImPlot::PlotShaded( "min/max", xs.data(), rmin.data(), rmax.data(), n );
+        ImPlot::PlotLine( "rolling mean", xs.data(), rmean.data(), n );
+        ImPlot::EndPlot();
+    }
+}
+
+void BenchmarkWindow::renderRoofline( const RuntimeData& d ) const {
+    std::vector<double> xs, ys, sel_x, sel_y;
+    double x_min = 1e30, x_max = 1e-30;
+    for ( const auto& st : d.stats ) {
+        const double x = st.intensity();
+        const double y = st.achievedGFlops();
+        if ( x <= 0.0 || y <= 0.0 ) continue;
+        if ( st.name == selected_name_ ) {
+            sel_x.push_back( x );
+            sel_y.push_back( y );
+        }
+        xs.push_back( x );
+        ys.push_back( y );
+        x_min = std::min( x_min, x );
+        x_max = std::max( x_max, x );
+    }
+    if ( xs.empty() ) {
+        ImGui::TextDisabled( "No kernel reports floating-point work, so there is no roofline." );
+        return;
+    }
+    const double roof_x[2] = { x_min * 0.5, x_max * 2.0 };
+    const double roof[2]   = { roof_x[0] * d.peak_gbs, roof_x[1] * d.peak_gbs };
+    if ( ImPlot::BeginPlot( "##bench_roofline", ImVec2( -1.f, Layout::px( 220.f ) ) ) ) {
+        ImPlot::SetupAxes( "Arithmetic intensity (flop/byte)", "Achieved (GFLOP/s)" );
+        ImPlot::SetupAxisScale( ImAxis_X1, ImPlotScale_Log10 );
+        ImPlot::SetupAxisScale( ImAxis_Y1, ImPlotScale_Log10 );
+        ImPlot::SetupLegend( ImPlotLocation_NorthWest );
+        ImPlot::PlotLine( "memory roof", roof_x, roof, 2 );
+        ImPlot::PlotScatter( "kernels", xs.data(), ys.data(), (int)xs.size() );
+        if ( !sel_x.empty() ) ImPlot::PlotScatter( selected_name_.c_str(), sel_x.data(), sel_y.data(), (int)sel_x.size() );
+        ImPlot::EndPlot();
+    }
+    attachTooltip( "Roof = measured bandwidth x arithmetic intensity.\n"
+                   "Op counts are STATIC and PRE-OPTIMIZER (counted from PTX / SPIR-V),\n"
+                   "so treat the absolute GFLOP/s as indicative and compare kernels\n"
+                   "against each other rather than against a datasheet." );
+    ImGui::TextDisabled( "%zu of %zu kernels have counted float work", xs.size(), d.stats.size() );
+}
+
+void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
+    if ( !liveInstrumentationSupported( ctx ) ) return;
+
+    RuntimeData d;
+    const bool  have_data = collectRuntimeData( ctx, d );
+
+    windowToolbarBegin();
+    toolbarPopover( "settings", ICON_SLIDERS, "Sampling", [&] { renderSamplingSettings( ctx, d.times ); }, ToolbarSide::Left,
+                    "Record window, sampling rate, statistics window" );
+    toolbarPopover( "export", ICON_DOWNLOAD, "Export", [&] { renderSamplingExport( ctx ); }, ToolbarSide::Right,
+                    "Write the timings as JSON and CSV" );
+    windowToolbarEnd();
+
+    renderSamplingToggle( ctx );
+    if ( d.frozen ) {
+        ImGui::TextColored( Theme::warning(), "Stopped run: frozen timings (%zu iterations, %.2f s wall).",
+                            stopped_.iterations, stopped_.wall_s );
+        attachTooltip( "The run has ended. These are the timings copied out of the global instrumentation store\n"
+                       "when it stopped; the statistics window still slices the detail plot, but the table is\n"
+                       "fixed at the aggregate taken at that moment." );
+    }
+
+    if ( !have_data ) {
+        (void)emptyState( ICON_CHART_SIMPLE,
+                          ctx.hasSolver() ? "No timing data yet. Switch Record on and let the simulation run."
+                                          : "No timing data. Start a run and switch Record on, or use the Isolated kernels tab." );
+        return;
+    }
+
+    sectionHeader( "Kernels" );
+    renderRuntimeSummary( ctx, d );
+    renderReferenceRow( d );
+
+    const float avail  = ImGui::GetContentRegionAvail().y;
+    const float table_h = std::max( Layout::px( 160.f ), avail * 0.5f );
+    renderKernelTable( d, table_h );
+
+    renderKernelDetail( ctx, d );
+
+    if ( d.peak_gbs > 0.0 && ImGui::CollapsingHeader( "Roofline" ) ) renderRoofline( d );
 }
 
 namespace {
@@ -772,12 +781,12 @@ void isolatedTable( const char* id, const char* title, const std::vector<PHOENIX
     const int ncols = cold_on ? 7 : 5;
     if ( !ImGui::BeginTable( id, ncols, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingStretchProp ) )
         return;
-    ImGui::TableSetupColumn( "kernel" );
-    ImGui::TableSetupColumn( "n/step", ImGuiTableColumnFlags_WidthFixed, 55.f );
-    ImGui::TableSetupColumn( "hot us", ImGuiTableColumnFlags_WidthFixed, 70.f );
-    if ( cold_on ) ImGui::TableSetupColumn( "cold us", ImGuiTableColumnFlags_WidthFixed, 70.f );
+    ImGui::TableSetupColumn( "Kernel" );
+    ImGui::TableSetupColumn( "Per step", ImGuiTableColumnFlags_WidthFixed, 55.f );
+    ImGui::TableSetupColumn( "Hot (µs)", ImGuiTableColumnFlags_WidthFixed, 90.f );
+    if ( cold_on ) ImGui::TableSetupColumn( "Cold (µs)", ImGuiTableColumnFlags_WidthFixed, 90.f );
     ImGui::TableSetupColumn( "MB/call", ImGuiTableColumnFlags_WidthFixed, 70.f );
-    ImGui::TableSetupColumn( "hot GB/s", ImGuiTableColumnFlags_WidthFixed, 75.f );
+    ImGui::TableSetupColumn( "Hot GB/s", ImGuiTableColumnFlags_WidthFixed, 90.f );
     if ( cold_on ) ImGui::TableSetupColumn( "% peak", ImGuiTableColumnFlags_WidthFixed, 90.f );
     ImGui::TableHeadersRow();
 
@@ -796,8 +805,7 @@ void isolatedTable( const char* id, const char* title, const std::vector<PHOENIX
         if ( cold_on && ImGui::TableSetColumnIndex( col++ ) ) {
             if ( r.coldWithinNoise() ) {
                 ImGui::TextDisabled( "%.3f", r.cold.median_us );
-                if ( ImGui::IsItemHovered() )
-                    ImGui::SetTooltip( "At or below the hot time, which cannot be real — the subtraction\n"
+                attachTooltip( "At or below the hot time, which cannot be real — the subtraction\n"
                                        "was swamped by the eviction sweep's own jitter.\n"
                                        "Read as 'no measurable cache penalty', not as a speed-up." );
             } else {
@@ -824,7 +832,7 @@ void isolatedTable( const char* id, const char* title, const std::vector<PHOENIX
                                  : frac > 0.4f ? Theme::warning()
                                                : Theme::danger();
                 ImGui::PushStyleColor( ImGuiCol_PlotHistogram, c );
-                ImGui::ProgressBar( frac, ImVec2( 45.f, 0.f ), "" );
+                ImGui::ProgressBar( frac, ImVec2( Layout::px( 45.f ), 0.f ), "" );
                 ImGui::PopStyleColor();
                 ImGui::SameLine();
                 ImGui::Text( "%.0f%%", pct );
@@ -836,187 +844,175 @@ void isolatedTable( const char* id, const char* title, const std::vector<PHOENIX
 
 }
 
+void BenchmarkWindow::renderIsolatedProtocol( GuiContext& ctx ) {
+    auto& cfg = ctx.system().benchmark.kernels;
+
+    (void)inlineInt( "Warmup replays", "##kb_warmup", &cfg.warmup, 0, std::numeric_limits<int>::max(), Layout::fieldSm() );
+    attachTooltip( "Untimed batch replays before measuring: module/pipeline load and clock boost." );
+    (void)inlineInt( "Launches per batch", "##kb_batch", &cfg.batch, 1, 4096, Layout::fieldSm() );
+    attachTooltip( "Launches recorded into one plan per replay.\n"
+                   "This is what amortises the backend's per-submit cost: on Vulkan a launch\n"
+                   "outside a recorded plan blocks on a fence for ~100 us, comparable to the\n"
+                   "kernels being measured. Larger is more accurate and slower." );
+    (void)inlineInt( "Timed replays", "##kb_reps", &cfg.reps, 1, 10000, Layout::fieldSm() );
+    attachTooltip( "Timed replays of the batch; the median of these is reported." );
+
+    (void)inlineInt( "Highest sum order", "##kb_maxorder", &cfg.maxorder, 0, 32, Layout::fieldSm() );
+    ImGui::SameLine();
+    ImGui::TextDisabled( "(0 = the solver's own)" );
+    attachTooltip( "Highest summation order to sweep. 0 = this iterator's k_max.\n"
+                   "Higher sweeps past what the current --solver scheme uses, which is the point:\n"
+                   "the cost curve tells you what a higher-order iterator would cost." );
+
+    (void)toggleChip( "Cold-cache column##kb", cfg.cold, Theme::accent() );
+    attachTooltip( "Also measure each kernel with L2 evicted between launches.\n"
+                   "Roughly doubles the run time. Approximate and noise-limited; see the\n"
+                   "noise floor reported with the results." );
+    ScopedDisabled lock( !cfg.cold );
+    (void)inlineInt( "Flush buffer (MB)", "##kb_flushmb", &cfg.flushmb, 0, 8192, Layout::fieldSm() );
+    ImGui::SameLine();
+    ImGui::TextDisabled( "(0 = 2 x L2)" );
+    attachTooltip( "Size of the buffer swept to evict L2 for the cold column.\n"
+                   "0 = twice the device's reported L2 cache size." );
+
+    cfg.warmup   = std::max( 0, cfg.warmup );
+    cfg.batch    = std::clamp( cfg.batch, 1, 4096 );
+    cfg.reps     = std::clamp( cfg.reps, 1, 10000 );
+    cfg.maxorder = std::clamp( cfg.maxorder, 0, 32 );
+    cfg.flushmb  = std::clamp( cfg.flushmb, 0, 8192 );
+}
+
+void BenchmarkWindow::runIsolated( GuiContext& ctx ) {
+    isolated_status_ = "measuring...";
+    const auto t0    = std::chrono::steady_clock::now();
+    {
+        ScopedSolverPause pause( ctx.solver_ctl );
+        isolated_ = PHOENIX::BenchKernels::measure( ctx.solver(), ctx.system() );
+    }
+    isolated_elapsed_s_   = std::chrono::duration<double>( std::chrono::steady_clock::now() - t0 ).count();
+    isolated_has_results_ = !isolated_.step.empty();
+    isolated_status_      = isolated_has_results_ ? "" : "No kernels measured, see the console for why.";
+}
+
+void BenchmarkWindow::exportIsolated( GuiContext& ctx ) {
+    nfdchar_t* out = nullptr;
+    if ( NFD_PickFolder( &out, nullptr ) != NFD_OKAY ) return;
+    const std::string run_id = PHOENIX::BenchmarkExport::makeRunId();
+    std::string       dir    = out;
+    if ( !dir.empty() && dir.back() != '/' && dir.back() != '\\' ) dir += '/';
+    const std::string path = dir + "kernel_bench_" + run_id + ".txt";
+    std::ofstream     f( path );
+    if ( f.is_open() ) {
+        f << PHOENIX::BenchKernels::formatReport( isolated_, ctx.system(), run_id );
+        isolated_export_status_ = "Wrote " + path;
+    } else {
+        isolated_export_status_ = "ERROR: cannot write " + path;
+    }
+    NFD_FreePath( out );
+}
+
+void BenchmarkWindow::renderIsolatedSummary( GuiContext& ctx ) {
+    auto&        sys = ctx.system();
+    const double hot = isolated_.hotStepTotalUs();
+    ImGui::Text( "Kernels per step: %.1f \xC2\xB5s hot", hot );
+    if ( isolated_.cold_available ) {
+        ImGui::SameLine();
+        ImGui::Text( ", %.1f \xC2\xB5s cold", isolated_.coldStepTotalUs() );
+        attachTooltip( "Cold resolution +/- %.2f us", isolated_.cold_noise_floor_us );
+    }
+    ImGui::TextDisabled( "%d launches, %d distinct kernels, measured in %.1f s", isolated_.captured_launches,
+                         isolated_.distinct_kernels, isolated_elapsed_s_ );
+
+    const bool   frozen_view = !ctx.hasSolver() && stopped_.valid;
+    const double live_wall   = PHOENIX::TimeIt::wallElapsed() > 0.0 ? PHOENIX::TimeIt::wallElapsed() : PHOENIX::TimeIt::totalRuntime();
+    const double wall_s      = frozen_view ? stopped_.wall_s : live_wall;
+    const size_t total_it    = (size_t)sys.iteration;
+    const size_t start_it    = PHOENIX::TimeIt::wallStartIter();
+    const size_t iters       = frozen_view ? stopped_.iterations : ( total_it > start_it ? total_it - start_it : total_it );
+    const double step_us     = ( wall_s > 0.0 && iters > 0 ) ? wall_s * 1.0e6 / double( iters ) : 0.0;
+    if ( step_us <= 0.0 ) return;
+    const bool sane = hot < step_us;
+    ImGui::TextColored( sane ? Theme::success() : Theme::danger(),
+                        "The run's step takes %.1f \xC2\xB5s: kernels are %.0f%% of it%s", step_us, hot / step_us * 100.0,
+                        sane ? "" : " (impossible, measurement suspect)" );
+    attachTooltip( "The kernel total must come in below the real per-step wall time: a step\n"
+                   "also does host work, parameter uploads and submission that this mode\n"
+                   "deliberately excludes.\n\n"
+                   "The gap is what the run spends OUTSIDE its kernels, the number to attack\n"
+                   "if the kernels are already near the bandwidth roof." );
+}
+
+void BenchmarkWindow::renderSweepPlot( GuiContext& ctx ) const {
+    std::vector<double> xs, ys;
+    xs.reserve( isolated_.sweep.size() );
+    ys.reserve( isolated_.sweep.size() );
+    for ( size_t i = 0; i < isolated_.sweep.size(); ++i ) {
+        xs.push_back( double( i + 1 ) );
+        ys.push_back( isolated_.sweep[i].hot.median_us );
+    }
+    if ( ImPlot::BeginPlot( "##kb_sweep_plot", ImVec2( -1.f, Layout::px( 180.f ) ) ) ) {
+        ImPlot::SetupAxes( "Summation order (K terms folded)", axisLabel( "Hot time per launch", "\xC2\xB5s" ).c_str() );
+        ImPlot::PlotLine( "sum kernel", xs.data(), ys.data(), (int)xs.size() );
+        if ( isolated_.iterator_sum_order > 0 ) {
+            const double mx[1] = { double( isolated_.iterator_sum_order ) };
+            const size_t idx   = size_t( isolated_.iterator_sum_order - 1 );
+            if ( idx < ys.size() ) {
+                const double my[1] = { ys[idx] };
+                ImPlot::PlotScatter( ctx.system().iterator.c_str(), mx, my, 1 );
+            }
+        }
+        ImPlot::EndPlot();
+    }
+    attachTooltip( "Cost of the summation kernel as a function of how many K terms it folds.\n"
+                   "The marked point is what the current --solver scheme actually uses; the rest of\n"
+                   "the curve is what a different-order iterator would cost per sum." );
+}
+
 void BenchmarkWindow::renderIsolatedTab( GuiContext& ctx ) {
-    auto& sys = ctx.system();
-    auto& cfg = sys.benchmark.kernels;
+    windowToolbarBegin();
+    {
+        ScopedDisabled lock( !ctx.hasSolver() );
+        if ( toolbarButton( ICON_PLAY, "Run isolated benchmark##kb", "Pauses the simulation, measures every kernel on its own, then resumes.\nTakes a few seconds; longer with the cold-cache column on." ) &&
+             ctx.hasSolver() )
+            runIsolated( ctx );
+    }
+    toolbarPopover( "protocol", ICON_SLIDERS, "Protocol", [&] { renderIsolatedProtocol( ctx ); }, ToolbarSide::Left,
+                    "Warmup, batch size, replays, sweep and cold-cache options" );
+    if ( isolated_has_results_ && toolbarButton( ICON_DOWNLOAD, "Export report##kb", nullptr, ToolbarSide::Right ) )
+        exportIsolated( ctx );
+    windowToolbarEnd();
 
-    ImGui::TextDisabled( "Each kernel timed ALONE, in batches — no measurement overhead." );
-    if ( ImGui::IsItemHovered() )
-        ImGui::SetTooltip( "The same measurement `--benchmark kernels` performs, run here against the\n"
-                           "live solver. Launches are batched into one plan and the total divided, so\n"
-                           "no timing events or timestamp queries are involved and the numbers carry\n"
-                           "no observer overhead on either backend.\n\n"
-                           "Running this PAUSES the simulation for the duration, advances it by one\n"
-                           "step (used to learn which kernels this configuration launches), and\n"
-                           "re-records the execution plan afterwards. The physics is not disturbed\n"
-                           "beyond that single step." );
-
-    auto body_protocol = [&]() {
-        (void)inlineInt( "warmup", "##kb_warmup", &cfg.warmup, 0, std::numeric_limits<int>::max(), 90.f );
-        attachTooltip( "Untimed batch replays before measuring: module/pipeline load and clock boost." );
-        ImGui::SameLine();
-        (void)inlineInt( "batch", "##kb_batch", &cfg.batch, 1, 4096, 90.f );
-        attachTooltip( "Launches recorded into one plan per replay.\n"
-                       "This is what amortises the backend's per-submit cost — on Vulkan a launch\n"
-                       "outside a recorded plan blocks on a fence for ~100 us, comparable to the\n"
-                       "kernels being measured. Larger is more accurate and slower." );
-        ImGui::SameLine();
-        (void)inlineInt( "reps", "##kb_reps", &cfg.reps, 1, 10000, 90.f );
-        attachTooltip( "Timed replays of the batch; the median of these is reported." );
-
-        (void)inlineInt( "max sum order", "##kb_maxorder", &cfg.maxorder, 0, 32, 90.f );
-        attachTooltip( "Highest summation order to sweep. 0 = this iterator's k_max.\n"
-                       "Higher sweeps past what the current --solver scheme uses, which is the point:\n"
-                       "the cost curve tells you what a higher-order iterator would cost." );
-        ImGui::SameLine();
-        (void)toggleChip( "cold column##kb", cfg.cold, Theme::accent() );
-        attachTooltip( "Also measure each kernel with L2 evicted between launches.\n"
-                       "Roughly doubles the run time. Approximate and noise-limited — see the\n"
-                       "noise floor reported with the results." );
-        ImGui::SameLine();
-        (void)inlineInt( "flush MB", "##kb_flushmb", &cfg.flushmb, 0, 8192, 90.f );
-        attachTooltip( "Size of the buffer swept to evict L2 for the cold column.\n"
-                       "0 = twice the device's reported L2 cache size." );
-
-        cfg.warmup = std::max( 0, cfg.warmup );
-        cfg.batch = std::clamp( cfg.batch, 1, 4096 );
-        cfg.reps = std::clamp( cfg.reps, 1, 10000 );
-        cfg.maxorder = std::clamp( cfg.maxorder, 0, 32 );
-        cfg.flushmb = std::clamp( cfg.flushmb, 0, 8192 );
-    };
-
-    auto body_actions = [&]() {
-        {
-            ScopedDisabled lock( !ctx.hasSolver() );
-            if ( accentButton( "Run isolated benchmark##kb", ImVec2( 220.f, 0.f ) ) && ctx.hasSolver() ) {
-            isolated_status_ = "measuring...";
-            const auto t0 = std::chrono::steady_clock::now();
-            {
-                ScopedSolverPause pause( ctx.solver_ctl );
-                isolated_ = PHOENIX::BenchKernels::measure( ctx.solver(), sys );
-            }
-            isolated_elapsed_s_ =
-                std::chrono::duration<double>( std::chrono::steady_clock::now() - t0 ).count();
-            isolated_has_results_ = !isolated_.step.empty();
-            isolated_status_ = isolated_has_results_
-                                   ? ""
-                                   : "No kernels measured — see the console for why.";
-        }
-        }
-        attachTooltip( "Pauses the simulation, measures every kernel, then resumes.\n"
-                       "Takes a few seconds; longer with the cold column on." );
-
-        if ( isolated_has_results_ ) {
-            ImGui::SameLine();
-            if ( ghostButton( "Export report...##kb" ) ) {
-                nfdchar_t* out = nullptr;
-                if ( NFD_PickFolder( &out, nullptr ) == NFD_OKAY ) {
-                    const std::string run_id = PHOENIX::BenchmarkExport::makeRunId();
-                    std::string dir = out;
-                    if ( !dir.empty() && dir.back() != '/' && dir.back() != '\\' ) dir += '/';
-                    const std::string path = dir + "kernel_bench_" + run_id + ".txt";
-                    std::ofstream f( path );
-                    if ( f.is_open() ) {
-                        f << PHOENIX::BenchKernels::formatReport( isolated_, sys, run_id );
-                        isolated_export_status_ = "Wrote " + path;
-                    } else {
-                        isolated_export_status_ = "ERROR: cannot write " + path;
-                    }
-                    NFD_FreePath( out );
-                }
-            }
-        }
-        if ( !isolated_status_.empty() ) {
-            ImGui::SameLine();
-            ImGui::TextDisabled( "%s", isolated_status_.c_str() );
-        }
-        if ( !isolated_export_status_.empty() )
-            ImGui::TextDisabled( "%s", isolated_export_status_.c_str() );
-    };
-
-    ImGui::SeparatorText( "Protocol" );
-    body_protocol();
-
-    ImGui::SeparatorText( "Actions" );
-    body_actions();
+    ImGui::TextDisabled( "Each kernel is timed alone, in batches, so the numbers carry no measurement overhead." );
+    attachTooltip( "The same measurement `--benchmark kernels` performs, run here against the\n"
+                   "live solver. Launches are batched into one plan and the total divided, so\n"
+                   "no timing events or timestamp queries are involved and the numbers carry\n"
+                   "no observer overhead on either backend.\n\n"
+                   "Running this PAUSES the simulation for the duration, advances it by one\n"
+                   "step (used to learn which kernels this configuration launches), and\n"
+                   "re-records the execution plan afterwards. The physics is not disturbed\n"
+                   "beyond that single step." );
+    if ( !isolated_status_.empty() ) ImGui::TextDisabled( "%s", isolated_status_.c_str() );
+    if ( !isolated_export_status_.empty() ) ImGui::TextDisabled( "%s", isolated_export_status_.c_str() );
 
     if ( !isolated_has_results_ ) {
-        ImGui::Separator();
-        ImGui::TextWrapped( "No results yet. Press 'Run isolated benchmark' — the simulation pauses for a few "
-                            "seconds while each kernel is measured on its own." );
+        (void)emptyState( ICON_CHART_SIMPLE,
+                          ctx.hasSolver() ? "No results yet. Run the isolated benchmark: the simulation pauses for a few seconds while each kernel is measured."
+                                          : "No results. Start a run first: the benchmark measures the kernels of the running solver." );
         return;
     }
 
-    ImGui::SeparatorText( "Per-step totals" );
-    {
-        const double hot = isolated_.hotStepTotalUs();
-        ImGui::Text( "hot: %.1f us/step", hot );
-        if ( isolated_.cold_available ) {
-            ImGui::SameLine();
-            ImGui::Text( "  cold: %.1f us/step", isolated_.coldStepTotalUs() );
-            ImGui::SameLine();
-            ImGui::TextDisabled( "(cold resolution +/- %.2f us)", isolated_.cold_noise_floor_us );
-        }
-        ImGui::SameLine();
-        ImGui::TextDisabled( "| %d launches, %d distinct kernels | measured in %.1f s",
-                             isolated_.captured_launches, isolated_.distinct_kernels, isolated_elapsed_s_ );
+    sectionHeader( "Per step" );
+    renderIsolatedSummary( ctx );
 
-        const bool   frozen_view = !ctx.hasSolver() && stopped_.valid;
-        const double live_wall = PHOENIX::TimeIt::wallElapsed() > 0.0 ? PHOENIX::TimeIt::wallElapsed()
-                                                                     : PHOENIX::TimeIt::totalRuntime();
-        const double wall_s = frozen_view ? stopped_.wall_s : live_wall;
-        const size_t total_it = (size_t)sys.iteration;
-        const size_t start_it = PHOENIX::TimeIt::wallStartIter();
-        const size_t iters  = frozen_view ? stopped_.iterations : ( total_it > start_it ? total_it - start_it : total_it );
-        const double step_us = ( wall_s > 0.0 && iters > 0 ) ? wall_s * 1.0e6 / double( iters ) : 0.0;
-        if ( step_us > 0.0 ) {
-            const bool sane = hot < step_us;
-            ImGui::TextColored( sane ? Theme::success() : Theme::danger(),
-                                "run's actual step time: %.1f us  ->  kernels are %.0f%% of it%s", step_us,
-                                hot / step_us * 100.0, sane ? "" : "   (IMPOSSIBLE - measurement suspect)" );
-            attachTooltip( "The kernel total must come in below the real per-step wall time: a step\n"
-                           "also does host work, parameter uploads and submission that this mode\n"
-                           "deliberately excludes.\n\n"
-                           "The gap is what the run spends OUTSIDE its kernels — the number to attack\n"
-                           "if the kernels are already near the bandwidth roof." );
-        }
-    }
-
-    ImGui::Separator();
     const bool cold_on = isolated_.cold_available;
     isolatedTable( "##kb_step", "Step kernels", isolated_.step, cold_on, isolated_.peak_gbs );
     isolatedTable( "##kb_sweep", "Summation order sweep", isolated_.sweep, cold_on, isolated_.peak_gbs );
     isolatedTable( "##kb_reduce", "Reductions", isolated_.reduce, cold_on, isolated_.peak_gbs );
 
-    if ( isolated_.sweep.size() > 1 && ImGui::CollapsingHeader( "Summation cost vs order" ) ) {
-        std::vector<double> xs, ys;
-        xs.reserve( isolated_.sweep.size() );
-        ys.reserve( isolated_.sweep.size() );
-        for ( size_t i = 0; i < isolated_.sweep.size(); ++i ) {
-            xs.push_back( double( i + 1 ) );
-            ys.push_back( isolated_.sweep[i].hot.median_us );
-        }
-        if ( ImPlot::BeginPlot( "##kb_sweep_plot", ImVec2( -1.f, 180.f ) ) ) {
-            ImPlot::SetupAxes( "summation order (K terms folded)", "us per launch (hot)" );
-            ImPlot::PlotLine( "sum kernel", xs.data(), ys.data(), (int)xs.size() );
-            if ( isolated_.iterator_sum_order > 0 ) {
-                const double mx[1] = { double( isolated_.iterator_sum_order ) };
-                const size_t idx = size_t( isolated_.iterator_sum_order - 1 );
-                if ( idx < ys.size() ) {
-                    const double my[1] = { ys[idx] };
-                    ImPlot::PlotScatter( sys.iterator.c_str(), mx, my, 1 );
-                }
-            }
-            ImPlot::EndPlot();
-        }
-        attachTooltip( "Cost of the summation kernel as a function of how many K terms it folds.\n"
-                       "The marked point is what the current --solver scheme actually uses; the rest of\n"
-                       "the curve is what a different-order iterator would cost per sum." );
-    }
+    if ( isolated_.sweep.size() > 1 && ImGui::CollapsingHeader( "Summation cost vs order" ) ) renderSweepPlot( ctx );
 
-    if ( isolated_.peak_gbs > 0.0 )
-        ImGui::TextDisabled( "device bandwidth (measured): %.0f GB/s", isolated_.peak_gbs );
-    ImGui::TextDisabled( "FFT not measured: its interface takes no stream, so it cannot be batched." );
+    if ( isolated_.peak_gbs > 0.0 ) ImGui::TextDisabled( "Device bandwidth (measured): %.0f GB/s", isolated_.peak_gbs );
+    ImGui::TextDisabled( "FFT is not measured: its interface takes no stream, so it cannot be batched." );
 }
 
 }

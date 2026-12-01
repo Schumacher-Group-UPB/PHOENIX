@@ -183,6 +183,10 @@ class SystemParameters {
 
     bool start_immediately = false; ///< Launch directive (`-start`): construct the solver straight from the parsed command line. @note Describes how the run was started, not what is simulated, so toRunstring() never emits it.
 
+    Type::real ui_scale = 1.0; ///< Launch directive (`--ui-scale`): GUI scale factor applied to fonts and layout sizes. @note Describes how the GUI looks, not what is simulated, so toRunstring() never emits it.
+
+    std::string gui_theme = "dark"; ///< Launch directive (`--theme`): GUI colour theme, "dark" or "light". @note Presentation only; toRunstring() never emits it.
+
     ScreenshotDirective screenshot; ///< Launch directive (`--screenshot`): scripted GUI capture. @note Describes how the GUI is driven, not what is simulated, so toRunstring() never emits it.
 
     std::string noise_type = "gauss"; ///< Stochastic noise distribution: "gauss" (default), "random" (uniform) or "perlin" (spatially correlated Gaussian).

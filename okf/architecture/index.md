@@ -29,9 +29,22 @@ files that come out, and the window onto all of it.
 * [Sessions and output](session-and-output.md) - The run from argv through the
   session and solver thread to the output worker, the write queue, the cadence
   schedule and the on-disk formats.
-* [GUI](gui.md) - The SFML/ImGui shell, the window table and panel model,
-  docking and layout I/O, theme and colormap stores, projects and snapshots, the
-  timeline recorder, and the solver-pause contract.
+* [GUI](gui.md) - The SFML/ImGui shell: the frame loop, the window table and
+  panel model, the solver-pause contract, launch and stop, and the SFML/ImGui
+  boundary.
+* [GUI windows](gui-windows.md) - Menus and shortcuts, the Overview hub, Setup,
+  Parameters and Runstring, and the Control, Run Summary, Timeline and Δt
+  Schedule windows.
+* [GUI analysis and data windows](gui-analysis.md) - How the GUI mirrors the
+  analysis engine, the tracker windows, the matrix view, snapshots, history, the
+  envelope editor, Benchmarking and Developer.
+* [GUI design system and layout](gui-design-system.md) - Size, colour and unit
+  tokens, the shared widgets, the colormap store, the default dock layout and
+  layout files.
+* [GUI state](gui-state.md) - The matrix registry and panels, `.phoenix`
+  projects, snapshots and the timeline recorder.
+* [GUI capture](gui-capture.md) - Scripted screenshots: the directive, readiness
+  rules, the workspace grab and the scenario script.
 
 ## How they compose
 

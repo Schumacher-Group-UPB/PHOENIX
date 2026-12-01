@@ -77,6 +77,17 @@ int main() {
     const auto quoted = parse( { "--screenshot", "windows", "Time Evolution", "exit" } );
     check( quoted.windows.size() == 1 && quoted.windows[0] == "Time Evolution" && quoted.exit_after, "a quoted label stays whole" );
 
+    const auto opened = parse( { "--screenshot", "open", "Envelope", "Editor,Mode Reference", "windows", "Envelope Editor", "exit" } );
+    check( opened.open_windows.size() == 2 && opened.open_windows[0] == "Envelope Editor" &&
+               opened.open_windows[1] == "Mode Reference",
+           "open names are comma-separated and keep inner spaces" );
+    check( opened.windows.size() == 1 && opened.windows[0] == "Envelope Editor" && opened.exit_after,
+           "open ends at the next keyword and leaves the windows filter alone" );
+    check( parse( { "--screenshot", "windows", "Setup" } ).open_windows.empty(), "open defaults to empty" );
+    const auto targeted = parse( { "--screenshot", "open", "Envelope", "Editor:pulse,Mode Reference", "exit" } );
+    check( targeted.open_windows.size() == 2 && targeted.open_windows[0] == "Envelope Editor:pulse",
+           "an Envelope Editor target label stays part of the open name" );
+
     const auto stops = parse( { "--screenshot", "exit", "--N", "64", "64", "hidden" } );
     check( stops.exit_after && !stops.hidden, "block ends at the next dash-prefixed flag" );
 

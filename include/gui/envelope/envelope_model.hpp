@@ -185,26 +185,6 @@ inline void applyAllNoise( const std::vector<SpatialComponentEdit>& comps,
     }
 }
 
-/**
- * @brief Temporal type ↔ index helpers (0=constant, 1=gauss, 2=iexp, 3=cos).
- * @param[in] name [const std::string&] Temporal type name, one of temporalNames().
- * @return [int] Type index, or 0 (constant) when the name is unknown.
- */
-inline int temporalTypeFromString( const std::string& name ) {
-    for ( int i = 0; i < 4; i++ )
-        if ( name == temporalNames()[(std::size_t)i] ) return i;
-    return 0;
-}
-
-/**
- * @brief Temporal index → type name (index clamped to the constant default).
- * @param[in] idx [int] Temporal type index; out-of-range values select 0.
- * @return [const char*] Type name from temporalNames().
- */
-inline const char* temporalTypeToString( int idx ) {
-    return ( idx >= 0 && idx < 4 ) ? temporalNames()[(std::size_t)idx] : temporalNames()[0];
-}
-
 }
 
 #endif

@@ -34,11 +34,11 @@ bool parseNonNegative( const char* token, double& out ) {
  * @return [bool] Whether @p tok is a `--screenshot` keyword.
  */
 bool isScreenshotKeyword( const std::string& tok ) {
-    return tok == "dir" || tok == "windows" || tok == "after" || tok == "full" || tok == "hidden" || tok == "exit";
+    return tok == "dir" || tok == "windows" || tok == "open" || tok == "after" || tok == "full" || tok == "hidden" || tok == "exit";
 }
 
 /**
- * @brief Appends the window names of a `windows` list.
+ * @brief Appends the window names of a `windows` or `open` list.
  * Names are separated by commas only, so a label with spaces ("Time Evolution") stays whole; the tokens up to the next
  * keyword are joined with single spaces first, which makes an unquoted `windows Time Evolution,Setup` work too.
  * Each name is trimmed and empty names are dropped.
@@ -112,6 +112,11 @@ ScreenshotDirective parseScreenshotClause( int argc, char** argv ) {
         if ( std::string( argv[i] ) == "windows" ) {
             ++i;
             parseWindowList( argv, block_end, i, d.windows );
+            continue;
+        }
+        if ( std::string( argv[i] ) == "open" ) {
+            ++i;
+            parseWindowList( argv, block_end, i, d.open_windows );
             continue;
         }
         if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "full", d.full ) ) continue;

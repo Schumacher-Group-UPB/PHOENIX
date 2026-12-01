@@ -64,7 +64,7 @@ void PopoutManager::pumpAll( GuiContext& ctx, const WindowTable& table ) {
             continue;
 
         ImGui::SFML::Update( p->surface.rw.window, p->surface.rw.tick() );
-        p->surface.rw.window.clear( sf::Color( 13, 13, 20 ) );
+        p->surface.rw.window.clear( themeClearColor() );
 
         if ( const WindowEntry* e = findWindow( table, p->window_id ) ) {
             ctx.current_popout = p.get();

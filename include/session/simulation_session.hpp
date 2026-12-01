@@ -220,6 +220,13 @@ class SimulationSession {
     void setProjectExportExtras( std::function<void( PhoenixSaveData& )> extras );
 
     /**
+     * @brief Installs the receiver of the `snapshot` channel's events.
+     * @param[in] sink [std::function<void( Solver& )>] Called on the solver thread, with the display mutex held, whenever a `snapshot` event fires; it must only capture and hand the state over. Without a sink the events are skipped with a one-time warning.
+     * @note Set it before startThread(): the worker reads it without a lock.
+     */
+    void setSnapshotSink( std::function<void( Solver& )> sink );
+
+    /**
      * @brief Enables or disables per-launch output suffixing for the process.
      * @param[in] enabled [bool] true to place each launch's output in its own run directory.
      * @note When enabled, initializeSolver() redirects output into <workspace>/run_NNN/ before the
@@ -264,6 +271,7 @@ class SimulationSession {
      *       run, and sets no boundary (a tick is served at the first batch end past its time, so the
      *       channel never cuts a batch); a non-finite state is reported once through print::error, sets diverged() and stops the
      *       loop. With `--process stability never` a run is not checked in flight.
+     * @note The `snapshot` channel hands the solver to snapshot_sink_ after the other channels of the pass; the sink runs on this thread.
      * @note The first completed output step pays JIT compilation and warm-up; it is
      *       recorded as preparation and excluded from the steady-state clock the
      *       reported rate and ETA come from.
@@ -288,6 +296,7 @@ class SimulationSession {
     std::string                       project_export_path_; ///< explicit export path ("" = default).
     PhoenixProfile                    project_export_profile_ = PhoenixProfile::Full; ///< export profile.
     std::function<void( PhoenixSaveData& )> project_export_extras_; ///< GUI-only archive extras.
+    std::function<void( Solver& )>    snapshot_sink_;    ///< Receiver of the `snapshot` channel's events; empty without a GUI.
 
     static bool output_auto_suffix_; ///< process-wide per-launch output suffixing toggle.
 };

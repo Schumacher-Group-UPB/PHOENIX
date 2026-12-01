@@ -6,6 +6,7 @@
 #ifdef SFML_RENDER
 
 #include "gui/core/colormap_store.hpp"
+#include "gui/widgets/gui_widgets.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -118,8 +119,7 @@ bool ColormapStore::combo( const char* id, int& colormap_idx ) const {
         }
         ImGui::EndCombo();
     }
-    if ( ImGui::IsItemHovered() )
-        ImGui::SetTooltip( "Select colormap ('auto' picks vik for amplitude, viko for phase)" );
+    attachTooltip( "Select colormap ('auto' picks vik for amplitude, viko for phase)" );
     return changed;
 }
 

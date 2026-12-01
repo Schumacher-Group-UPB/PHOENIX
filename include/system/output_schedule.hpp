@@ -8,7 +8,8 @@
  * clause overrides that one channel and leaves the rest inheriting the global cadence. A
  * channel can also fire at explicit times (`at` list), alone or together with a cadence. The
  * `stability` channel is the exception: it does not inherit the global cadence but fires at
- * 5, 10, 50 and 100 percent of the run until it is set.
+ * 5, 10, 50 and 100 percent of the run until it is set. The `snapshot` channel does not inherit
+ * it either and never fires until it is given a cadence or an `at` list.
  */
 
 #include <array>
@@ -23,7 +24,7 @@ namespace PHOENIX {
 /**
  * @brief The independent output/measurement channels.
  */
-enum class OutputChannel { Gui, Points, Cuts, Stats, History, Series, Stability, Count };
+enum class OutputChannel { Gui, Points, Cuts, Stats, History, Series, Stability, Snapshot, Count };
 
 inline constexpr int kOutputChannelCount = static_cast<int>( OutputChannel::Count ); ///< Number of OutputChannel values.
 
@@ -41,6 +42,7 @@ inline const char* outputChannelName( OutputChannel c ) {
         case OutputChannel::History: return "history";
         case OutputChannel::Series:  return "series";
         case OutputChannel::Stability: return "stability";
+        case OutputChannel::Snapshot: return "snapshot";
         case OutputChannel::Count:   break;
     }
     return "all";
@@ -60,6 +62,7 @@ inline bool parseOutputChannel( const std::string& s, OutputChannel& out ) {
     if ( s == "history" || s == "hist" ) { out = OutputChannel::History; return true; }
     if ( s == "series" || s == "matrix" ) { out = OutputChannel::Series; return true; }
     if ( s == "stability" ) { out = OutputChannel::Stability; return true; }
+    if ( s == "snapshot" || s == "snap" ) { out = OutputChannel::Snapshot; return true; }
     return false;
 }
 
@@ -103,13 +106,13 @@ struct OutputSchedule {
      * @brief The cadence a channel actually runs at (override or default).
      * @param[in] c [OutputChannel] Channel to query.
      * @return [const Cadence&] Override cadence when set, otherwise the global cadence, or a
-     * disabled cadence for the `stability` channel, which fires from its `at` list instead.
+     * disabled cadence for the `stability` and `snapshot` channels, which fire from their `at` lists instead.
      */
     const Cadence& effective( OutputChannel c ) const {
         static const Cadence off{ 0.0, CadenceUnit::Seconds, false };
         const int i = static_cast<int>( c );
         if ( overridden[static_cast<std::size_t>( i )] ) return channel[static_cast<std::size_t>( i )];
-        return c == OutputChannel::Stability ? off : global;
+        return c == OutputChannel::Stability || c == OutputChannel::Snapshot ? off : global;
     }
     /**
      * @brief Whether a channel has an explicit override.
