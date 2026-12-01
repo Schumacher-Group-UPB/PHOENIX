@@ -116,7 +116,7 @@ class SetupWindow {
     void raiseImport( GuiContext& ctx, bool run_now );
 
     /**
-     * @brief Configure tab section: the system picker cards, the Load file button and selection status.
+     * @brief Configure tab section: the system picker cards, the Load file button and a hint while a different system is selected.
      * @param[in,out] ctx [GuiContext&] Context owning the system catalog and setup model.
      */
     void renderSystemSection( GuiContext& ctx );
@@ -126,7 +126,7 @@ class SetupWindow {
      */
     void renderWorkspaceSection( GuiContext& ctx );
     /**
-     * @brief Configure tab section: grid size, system size and boundary rows with the reseed button.
+     * @brief Configure tab section: grid size, system size and boundary rows and a labelled button that reseeds the staged fields.
      * @param[in,out] ctx [GuiContext&] Context owning the staged structural values.
      */
     void renderGridSection( GuiContext& ctx );

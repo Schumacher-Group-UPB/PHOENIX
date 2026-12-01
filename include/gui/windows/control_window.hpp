@@ -100,14 +100,14 @@ class ControlWindow {
     void renderProgressBar( GuiContext& ctx, float height );
 
     /**
-     * @brief Draws the dt card: the current dt and its history sparkline.
+     * @brief Draws the dt card: the current dt and its history sparkline, replaced by a dimmed "constant step" note while the history is flat.
      * @param[in] ctx [GuiContext&] GUI context supplying the current dt.
      * @param[in] height [float] Inner height of the card in pixels, shared with the progress card.
      */
     void renderDtPlot( GuiContext& ctx, float height );
 
     /**
-     * @brief Draws the iteration, ms/it, ps/s, FPS, it/s and ETA grid.
+     * @brief Draws the iteration, ms/it, ps/s, FPS, it/s and ETA grid in compact table rows.
      * @param[in,out] ctx [GuiContext&] GUI context supplying the clock and frame rate.
      * @param[in] rates [const Rates&] Rolling rates from sampleRates().
      */

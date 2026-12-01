@@ -271,8 +271,6 @@ void SetupWindow::renderSystemSection( GuiContext& ctx ) {
 
     if ( staged_idx >= 0 && !staged.empty() && staged != active )
         ImGui::TextDisabled( "Selected: %s - press Launch to switch.", staged.c_str() );
-    else
-        ImGui::TextDisabled( "Active system: %s", active.c_str() );
 }
 
 void SetupWindow::renderWorkspaceSection( GuiContext& ctx ) {
@@ -321,16 +319,12 @@ void SetupWindow::renderGridSection( GuiContext& ctx ) {
     auto& sys    = ctx.system();
     auto& staged = ctx.setup.staged;
 
-    const float content_right = formLeft() + ImGui::GetContentRegionAvail().x;
-
     stagedNum2Row( "--N", staged, grid_link_, true );
     stagedNum2Row( "--L", staged, system_link_, false );
     stagedBoundaryRows( staged );
 
-    const float bw = ImGui::CalcTextSize( ICON_ROTATE_LEFT ).x + 2.f * ImGui::GetStyle().FramePadding.x;
-    ImGui::SameLine();
-    ImGui::SetCursorPosX( std::max( content_right - bw, ImGui::GetCursorPosX() ) );
-    if ( ghostButton( ICON_ROTATE_LEFT "##setup_reseed" ) )
+    Layout::gap( Layout::Space::Sm );
+    if ( ghostButton( ICON_ROTATE_LEFT "  Reset grid fields##setup_reseed" ) )
         ctx.setup.seedFrom( sys );
     attachTooltip( "Reset: discard the staged edits and read these fields back from the loaded configuration." );
 }

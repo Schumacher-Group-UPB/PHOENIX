@@ -106,7 +106,7 @@ SnapshotsWindow::Actions SnapshotsWindow::renderToolbar( GuiContext& ctx ) {
                             "difference, and metrics." ) )
             ctx.windows.snapshot_compare.openCompareSnapshot( ctx, snapshots.selected );
     }
-    toolbarPopover( "more", ICON_SLIDERS, "More", [&] { renderMoreBody( ctx, actions ); }, ToolbarSide::Right,
+    toolbarPopover( "more", ICON_SLIDERS, "", [&] { renderMoreBody( ctx, actions ); }, ToolbarSide::Right,
                     "Preview, rename, delete, restore scope, storage, reset to initial" );
     windowToolbarEnd();
     return actions;

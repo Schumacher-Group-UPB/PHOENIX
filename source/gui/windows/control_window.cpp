@@ -27,65 +27,11 @@
 #include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/mini_plot.hpp"
+#include "gui/widgets/value_format.hpp"
 #include "gui/windows/window_registry.hpp"
 #include "gui/core/layout_tokens.hpp"
 
 namespace PHOENIX::Gui {
-
-namespace {
-
-/**
- * @brief Picks a time unit so the displayed magnitude is at least 1.
- * @param[in] ps [double] Time in picoseconds; the sign is ignored when choosing the unit.
- * @param[in,out] scale [double&] Receives the ps-to-unit multiplier, so the display value is `ps * scale`.
- * @return [const char*] Unit name; never "0.x", because the unit steps down to fs first.
- */
-const char* timeUnitFor( double ps, double& scale ) {
-    const double a = std::fabs( ps );
-    if ( a >= 1e12 ) { scale = 1e-12; return "s"; }
-    if ( a >= 1e9 )  { scale = 1e-9;  return "ms"; }
-    if ( a >= 1e6 )  { scale = 1e-6;  return "\xC2\xB5s"; }
-    if ( a >= 1e3 )  { scale = 1e-3;  return "ns"; }
-    if ( a >= 1.0 )  { scale = 1.0;   return "ps"; }
-    scale = 1e3;     return "fs";
-}
-
-/**
- * @brief Formats a time as a fixed-width "abc.xyz" plus its auto-scaled unit.
- * The constant width is what stops the readout flickering as the value grows:
- * integer part space-padded to three digits, never zero-padded, always three
- * decimals.
- * @param[in] ps [double] Time in picoseconds.
- * @param[in,out] out [char*] Destination buffer for the null-terminated text.
- * @param[in] n [size_t] Capacity of `out` in bytes.
- */
-void formatTime( double ps, char* out, size_t n ) {
-    double      scale = 1.0;
-    const char* unit  = timeUnitFor( ps, scale );
-    std::snprintf( out, n, "%7.3f%s", ps * scale, unit );
-}
-
-/**
- * @brief Formats a time with no padding and trailing zeros stripped.
- * Meant for values that do not change (t_max), where a fixed width is pointless.
- * @param[in] ps [double] Time in picoseconds.
- * @param[in,out] out [char*] Destination buffer for the null-terminated text.
- * @param[in] n [size_t] Capacity of `out` in bytes.
- */
-void formatTimeTrim( double ps, char* out, size_t n ) {
-    double      scale = 1.0;
-    const char* unit  = timeUnitFor( ps, scale );
-    char        num[32];
-    std::snprintf( num, sizeof( num ), "%.3f", ps * scale );
-    std::string s( num );
-    if ( s.find( '.' ) != std::string::npos ) {
-        while ( !s.empty() && s.back() == '0' ) s.pop_back();
-        if ( !s.empty() && s.back() == '.' ) s.pop_back();
-    }
-    std::snprintf( out, n, "%s%s", s.c_str(), unit );
-}
-
-}
 
 void ControlWindow::render( GuiContext& ctx ) {
     ImGui::SetNextWindowPos( ImVec2( 10, 10 ), ImGuiCond_FirstUseEver );
@@ -207,7 +153,7 @@ void ControlWindow::renderRunButtons( GuiContext& ctx ) {
 
         if ( show_hint )
             dl->AddText( ImVec2( mx.x - hs.x - pad, cy - hs.y * 0.5f ),
-                         ImGui::GetColorU32( live ? Theme::withAlpha( Theme::contrastOn( base ), 0.45f )
+                         ImGui::GetColorU32( live ? Theme::withAlpha( Theme::contrastOn( base ), 0.8f )
                                                   : Theme::withAlpha( Theme::textDim(), 0.30f ) ),
                          hint );
     }
@@ -285,10 +231,9 @@ void ControlWindow::renderProgressBar( GuiContext& ctx, float height ) {
 
     char pct[16];
     std::snprintf( pct, sizeof( pct ), "%.0f%%", frac * 100.0 );
-    char tstr[32], tmaxstr[32], pair[80];
-    formatTime( (double)sys.p.t, tstr, sizeof( tstr ) );
-    formatTimeTrim( (double)sys.t_max, tmaxstr, sizeof( tmaxstr ) );
-    std::snprintf( pair, sizeof( pair ), "%s / %s", tstr, tmaxstr );
+    const std::string pair_text = formatValue( (double)sys.p.t, Unit::Kind::Time ) + " / " +
+                                  formatValue( (double)sys.t_max, Unit::Kind::Time );
+    const char*       pair      = pair_text.c_str();
 
     ImDrawList*  dl        = ImGui::GetWindowDrawList();
     const ImVec2 top       = ImGui::GetCursorScreenPos();
@@ -345,18 +290,24 @@ void ControlWindow::renderDtPlot( GuiContext& ctx, float height ) {
     const ImVec2 top   = ImGui::GetCursorScreenPos();
     const float  col_w = ImGui::GetContentRegionAvail().x;
 
-    char dtbuf[32], cap[64];
-    formatTime( (double)sys.p.dt, dtbuf, sizeof( dtbuf ) );
-    std::snprintf( cap, sizeof( cap ), "\xCE\x94t = %s", dtbuf );
+    const std::string cap = "\xCE\x94t = " + formatValue( (double)sys.p.dt, Unit::Kind::Time );
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddText( top, ImGui::GetColorU32( Theme::text() ), cap );
+    dl->AddText( top, ImGui::GetColorU32( Theme::text() ), cap.c_str() );
 
     const ImVec2 plot0( top.x, top.y + cap_h + Layout::px( 6.f ) );
     if ( (int)dt_history_.size() >= 2 ) {
         const std::vector<float> dtv( dt_history_.begin(), dt_history_.end() );
-        drawMiniHistPlot( dl, plot0, ImVec2( plot0.x + col_w, plot0.y + plot_h ), dtv.data(), (int)dtv.size(),
-                          ImGui::GetColorU32( Theme::withAlpha( Theme::success(), 0.86f ) ), nullptr );
+        const auto [lo, hi] = std::minmax_element( dtv.begin(), dtv.end() );
+        if ( *lo == *hi ) {
+            const char*  note = "constant step";
+            const ImVec2 sz   = ImGui::CalcTextSize( note );
+            dl->AddText( ImVec2( plot0.x + 0.5f * ( col_w - sz.x ), plot0.y + 0.5f * ( plot_h - sz.y ) ),
+                         ImGui::GetColorU32( Theme::textDim() ), note );
+        } else {
+            drawMiniHistPlot( dl, plot0, ImVec2( plot0.x + col_w, plot0.y + plot_h ), dtv.data(), (int)dtv.size(),
+                              ImGui::GetColorU32( Theme::withAlpha( Theme::success(), 0.86f ) ), nullptr );
+        }
     }
     ImGui::SetCursorScreenPos( plot0 );
     ImGui::Dummy( ImVec2( col_w, plot_h ) );
@@ -383,6 +334,7 @@ void ControlWindow::renderRateGrid( GuiContext& ctx, const Rates& rates ) {
     sectionCardBegin( "##stats_card", 12.f, 10.f );
     const ImVec2 grid_top = ImGui::GetCursorScreenPos();
     float        center_x = 0.f;
+    ImGui::PushStyleVar( ImGuiStyleVar_CellPadding, ImVec2( ImGui::GetStyle().CellPadding.x, Layout::tableCellPadY() ) );
     if ( ImGui::BeginTable( "##ctrl_rates", 4,
                             ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerH |
                                 ImGuiTableFlags_PadOuterX ) ) {
@@ -425,6 +377,7 @@ void ControlWindow::renderRateGrid( GuiContext& ctx, const Rates& rates ) {
         cell( 2, "ETA", eta_str, "Estimated wall-clock time to t_max at the current rate" );
         ImGui::EndTable();
     }
+    ImGui::PopStyleVar();
 
     if ( center_x > 0.f ) {
         const float bot = ImGui::GetCursorScreenPos().y - ImGui::GetStyle().ItemSpacing.y;

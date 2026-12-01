@@ -39,6 +39,19 @@ void centreInCell() {
 }
 
 /**
+ * @brief Draws a dimmed dash for a cell that does not apply to the row, centred when `centred` is set.
+ * @param[in] centred [bool] Centre the dash in the cell (flag columns) instead of left-aligning it.
+ */
+void notApplicableCell( bool centred ) {
+    ImGui::AlignTextToFramePadding();
+    if ( centred ) {
+        const float avail = ImGui::GetContentRegionAvail().x;
+        ImGui::SetCursorPosX( ImGui::GetCursorPosX() + std::max( 0.f, ( avail - ImGui::CalcTextSize( "-" ).x ) * 0.5f ) );
+    }
+    ImGui::TextDisabled( "-" );
+}
+
+/**
  * @brief Draws the `every` and `unit` cells of a row; a channel without an interval shows `off` and a dimmed dash.
  * @param[in] s [const ChannelRowSpec&] Row model.
  * @param[in,out] edit [ChannelRowEdit&] Receives the edited interval.
@@ -56,8 +69,7 @@ void intervalCells( const ChannelRowSpec& s, ChannelRowEdit& edit ) {
         attachTooltip( "No interval: this channel fires only at its `at` times.\n"
                        "Click to add an interval, starting from the global cadence." );
         ImGui::TableSetColumnIndex( 2 );
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled( "-" );
+        notApplicableCell( false );
         return;
     }
 
@@ -90,7 +102,7 @@ void intervalCells( const ChannelRowSpec& s, ChannelRowEdit& edit ) {
 void atCell( const ChannelRowSpec& s, ChannelRowEdit& edit ) {
     ImGui::TableSetColumnIndex( 3 );
     if ( !s.at ) {
-        ImGui::TextDisabled( "-" );
+        notApplicableCell( false );
         return;
     }
 
@@ -115,7 +127,7 @@ void atCell( const ChannelRowSpec& s, ChannelRowEdit& edit ) {
 }
 
 /**
- * @brief Draws the `exactly` cell of a row.
+ * @brief Draws the `exactly` cell of a row; a row with neither a ps interval nor `at` times shows a dimmed dash instead of an unusable checkbox.
  * @param[in] s [const ChannelRowSpec&] Row model.
  * @param[in,out] edit [ChannelRowEdit&] Receives the interval and `at` list with the new flag.
  */
@@ -126,7 +138,11 @@ void exactlyCell( const ChannelRowSpec& s, ChannelRowEdit& edit ) {
     bool       exact = has_at ? std::all_of( s.at->begin(), s.at->end(), []( const PHOENIX::AtTime& a ) { return a.exact; } )
                               : ( has_interval && s.cadence.exact );
 
-    ImGui::BeginDisabled( !has_interval && !has_at );
+    if ( !has_interval && !has_at ) {
+        notApplicableCell( true );
+        attachTooltip( "`exactly` applies to a ps interval and to `at` times; this channel has neither." );
+        return;
+    }
     centreInCell();
     if ( ImGui::Checkbox( "##exactly", &exact ) ) {
         if ( has_interval ) {
@@ -140,7 +156,6 @@ void exactlyCell( const ChannelRowSpec& s, ChannelRowEdit& edit ) {
             edit.at = std::move( times );
         }
     }
-    ImGui::EndDisabled();
     attachTooltip( "`exactly`: land on each tick and `at` time with one shorter step.\n"
                    "Off: it fires at the first step at or past its time and the timestep is not changed.\n"
                    "Applies to a ps interval and to every `at` time of this channel." );
@@ -154,7 +169,7 @@ void exactlyCell( const ChannelRowSpec& s, ChannelRowEdit& edit ) {
 void neverCell( const ChannelRowSpec& s, ChannelRowEdit& edit ) {
     ImGui::TableSetColumnIndex( 5 );
     if ( !s.at ) {
-        ImGui::TextDisabled( "-" );
+        notApplicableCell( true );
         return;
     }
     bool never = s.overridden && !s.cadence.enabled && s.at->empty();

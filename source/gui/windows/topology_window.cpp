@@ -371,8 +371,11 @@ void TopologyWindow::renderResults( GuiContext& ctx, const SeriesData& data ) {
     if ( !data.times.empty() ) {
         const double charge = data.total_charge.empty() ? 0.0 : data.total_charge.back();
         const double count  = data.vortex_count.empty() ? 0.0 : data.vortex_count.back();
-        ImGui::TextDisabled( "t = %s  \xC2\xB7  %d vortices  \xC2\xB7  net charge %+d",
-                             formatValue( data.times.back(), Unit::Kind::Time ).c_str(), (int)count, (int)std::lround( charge ) );
+        ImGui::TextDisabled( "Last sample t = %s  \xC2\xB7  %d vortices  \xC2\xB7  net charge %+d  \xC2\xB7  %d sample%s",
+                             formatValue( data.times.back(), Unit::Kind::Time ).c_str(), (int)count, (int)std::lround( charge ),
+                             (int)data.times.size(), data.times.size() == 1 ? "" : "s" );
+        attachTooltip( "The track rides the `stats` channel (Control > Processing),\n"
+                       "so the latest sample can lag the simulation time shown in the menu bar." );
     }
 
     const float spacing   = ImGui::GetStyle().ItemSpacing.y;
@@ -392,10 +395,14 @@ void TopologyWindow::renderChargePlot( const SeriesData& data, float height ) {
     applyAxisFollow( charge_follow_, xf, yf );
     ImPlot::SetupAxis( ImAxis_X1, axisLabel( "Time", Unit::Kind::Time ).c_str(), xf );
     ImPlot::SetupAxis( ImAxis_Y1, "Charge / count", yf );
+    if ( data.times.size() == 1 ) ImPlot::SetupAxisLimits( ImAxis_X1, 0.0, 2.0 * data.times.back(), ImPlotCond_Always );
+    ImPlot::SetupLegend( ImPlotLocation_East, ImPlotLegendFlags_Outside );
     const int n = (int)std::min( { data.times.size(), data.total_charge.size(), data.vortex_count.size() } );
     if ( n >= 1 ) {
-        ImPlot::PlotLine( "net charge", data.times.data(), data.total_charge.data(), n );
-        ImPlot::PlotLine( "vortex count", data.times.data(), data.vortex_count.data(), n );
+        ImPlotSpec spec;
+        spec.Marker = n < 2 ? ImPlotMarker_Circle : ImPlotMarker_None;
+        ImPlot::PlotLine( "net charge", data.times.data(), data.total_charge.data(), n, spec );
+        ImPlot::PlotLine( "vortex count", data.times.data(), data.vortex_count.data(), n, spec );
     }
     breakFollowOnInteraction( charge_follow_ );
     ImPlot::EndPlot();
@@ -407,8 +414,14 @@ void TopologyWindow::renderWindingPlot( const SeriesData& data, float height ) {
     applyAxisFollow( winding_follow_, xf, yf );
     ImPlot::SetupAxis( ImAxis_X1, axisLabel( "Time", Unit::Kind::Time ).c_str(), xf );
     ImPlot::SetupAxis( ImAxis_Y1, data.has_region ? "Winding number" : "Winding", yf );
+    if ( data.times.size() == 1 ) ImPlot::SetupAxisLimits( ImAxis_X1, 0.0, 2.0 * data.times.back(), ImPlotCond_Always );
+    ImPlot::SetupLegend( ImPlotLocation_East, ImPlotLegendFlags_Outside );
     const int n = (int)std::min( data.times.size(), data.winding.size() );
-    if ( n >= 1 ) ImPlot::PlotLine( data.has_region ? "winding (circle)" : "winding (whole matrix)", data.times.data(), data.winding.data(), n );
+    if ( n >= 1 ) {
+        ImPlotSpec spec;
+        spec.Marker = n < 2 ? ImPlotMarker_Circle : ImPlotMarker_None;
+        ImPlot::PlotLine( data.has_region ? "winding (circle)" : "winding (whole matrix)", data.times.data(), data.winding.data(), n, spec );
+    }
     breakFollowOnInteraction( winding_follow_ );
     ImPlot::EndPlot();
 }

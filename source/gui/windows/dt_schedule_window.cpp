@@ -31,6 +31,15 @@ namespace PHOENIX::Gui {
 
 namespace {
 
+/**
+ * @brief Formats a timestep in ps, the unit of the plot axis and the table, so every readout of the window agrees.
+ * @param[in] dt_ps [double] Timestep in picoseconds.
+ * @return [std::string] The value with four significant digits and the unit.
+ */
+std::string dtText( double dt_ps ) {
+    return formatNumber( dt_ps, "%.4g" ) + " " + Unit::kPs;
+}
+
 constexpr const char* kScheduleKey = "--dt-adaptive"; ///< CLI key of the adaptive time-step schedule parameter.
 
 /**
@@ -135,7 +144,7 @@ void DtScheduleWindow::renderToolbar( GuiContext& ctx, bool& changed ) {
 
     ImGui::AlignTextToFramePadding();
     if ( edit_.empty() ) {
-        ImGui::TextDisabled( "no triggers  \xc2\xb7  base \xCE\x94t %s", formatValue( baseDt( sys ), Unit::Kind::Time ).c_str() );
+        ImGui::TextDisabled( "no triggers  \xc2\xb7  base \xCE\x94t %s", dtText( baseDt( sys ) ).c_str() );
         return;
     }
     Type::real dt_lo = edit_.front().second, dt_hi = edit_.front().second;
@@ -144,8 +153,8 @@ void DtScheduleWindow::renderToolbar( GuiContext& ctx, bool& changed ) {
         dt_hi = std::max( dt_hi, e.second );
     }
     ImGui::TextDisabled( "%zu point%s  \xc2\xb7  \xCE\x94t %s .. %s", edit_.size(), edit_.size() == 1 ? "" : "s",
-                         formatValue( (double)dt_lo, Unit::Kind::Time ).c_str(),
-                         formatValue( (double)dt_hi, Unit::Kind::Time ).c_str() );
+                         dtText( (double)dt_lo ).c_str(),
+                         dtText( (double)dt_hi ).c_str() );
 }
 
 void DtScheduleWindow::plotCurves( GuiContext& ctx, double x_hi ) const {
@@ -225,6 +234,7 @@ void DtScheduleWindow::renderPlot( GuiContext& ctx, bool& changed ) {
         ImPlot::SetupAxes( axisLabel( "time", Unit::Kind::Time ).c_str(), axisLabel( "\xCE\x94t", Unit::Kind::Time ).c_str() );
         ImPlot::SetupAxisLimits( ImAxis_X1, 0.0, x_hi, lim_cond );
         ImPlot::SetupAxisLimits( ImAxis_Y1, 0.0, y_hi, lim_cond );
+        ImPlot::SetupLegend( ImPlotLocation_East, ImPlotLegendFlags_Outside );
 
         plotCurves( ctx, x_hi );
 
@@ -289,7 +299,7 @@ void DtScheduleWindow::renderContextPopup( bool& changed ) {
     if ( !ImGui::BeginPopup( "##dtsched_ctx" ) ) return;
 
     ImGui::TextDisabled( "t = %s   \xCE\x94t = %s", formatValue( ctx_x_, Unit::Kind::Time ).c_str(),
-                         formatValue( ctx_y_, Unit::Kind::Time ).c_str() );
+                         dtText( ctx_y_ ).c_str() );
     ImGui::Separator();
     if ( ImGui::MenuItem( "Add point here" ) ) {
         edit_.emplace_back( (Type::real)std::max( 0.0, ctx_x_ ), (Type::real)std::max( 0.0, ctx_y_ ) );

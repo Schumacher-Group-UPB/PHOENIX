@@ -87,7 +87,7 @@ class DtScheduleWindow {
     void renderToolbar( GuiContext& ctx, bool& changed );
 
     /**
-     * @brief Draws the schedule staircase with draggable trigger handles, then handles click, double-click and right-click.
+     * @brief Draws the schedule staircase with draggable trigger handles and its legend beside the plot, then handles click, double-click and right-click.
      * @param[in,out] ctx [GuiContext&] GUI context supplying the live parameters.
      * @param[in,out] changed [bool&] Set when a handle moved or a point was added.
      */

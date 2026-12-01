@@ -1,6 +1,6 @@
 /**
  * @file overview_run.cpp
- * @brief The Overview's Run tab: the hub with run state, key numbers, matrix health, tracker inventory and quick actions.
+ * @brief The Overview's Run tab: the hub with quick actions, matrix health and the tracker inventory.
  */
 
 #ifdef SFML_RENDER
@@ -80,7 +80,6 @@ void OverviewWindow::renderRun( GuiContext& ctx ) {
         return;
     }
     renderRunToolbar( ctx );
-    renderRunStatus( ctx );
     renderRunHealth( ctx );
     renderRunTrackers( ctx );
 }
@@ -104,29 +103,8 @@ void OverviewWindow::renderRunToolbar( GuiContext& ctx ) {
     windowToolbarEnd();
 }
 
-void OverviewWindow::renderRunStatus( GuiContext& ctx ) {
-    const auto&      sys   = ctx.system();
-    const RunState   state = runState( ctx );
-    const double     t     = ctx.frame.simulation_time;
-    const double     t_max = sys.t_max;
-    const double     frac  = t_max > 0.0 ? std::clamp( t / t_max, 0.0, 1.0 ) : 0.0;
-
-    ImGui::PushStyleColor( ImGuiCol_Text, runStateColor( state ) );
-    ImGui::Text( "%s  %s", ICON_CIRCLE_DOT, runStateLabel( state ) );
-    ImGui::PopStyleColor();
-
-    const std::string overlay = formatValue( t, Unit::Kind::Time ) + " / " + formatValue( t_max, Unit::Kind::Time );
-    ImGui::PushStyleColor( ImGuiCol_PlotHistogram, Theme::accent() );
-    ImGui::ProgressBar( (float)frac, ImVec2( -1.f, 0.f ), overlay.c_str() );
-    ImGui::PopStyleColor();
-    attachTooltip( "Simulated time against the end time of the run." );
-
-    if ( ghostButton( "Show Control##hub_ctl" ) ) ImGui::SetWindowFocus( "Control##ctrl" );
-    attachTooltip( "Rates, ETA and the iteration count live in the Control window." );
-}
-
 void OverviewWindow::renderRunHealth( GuiContext& ctx ) {
-    sectionHeader( "Matrix health" );
+    ImGui::TextDisabled( "Matrix health (latest sample)" );
     const int  n       = std::min( (int)ctx.matrix_stats.entries.size(), ctx.matrices.count() );
     bool       any     = false;
     for ( int i = 0; i < n; ++i ) any = any || !ctx.matrix_stats.entries[i].max_abs.empty();
@@ -153,7 +131,8 @@ void OverviewWindow::renderRunHealth( GuiContext& ctx ) {
 }
 
 void OverviewWindow::renderRunTrackers( GuiContext& ctx ) {
-    sectionHeader( "Trackers" );
+    Layout::gap( Layout::Space::Sm );
+    ImGui::TextDisabled( "Trackers" );
     auto& w = ctx.windows;
     struct Row {
         const char* label;  ///< inventory row name.

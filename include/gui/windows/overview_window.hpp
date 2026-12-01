@@ -2,7 +2,7 @@
 
 /**
  * @file overview_window.hpp
- * @brief "Overview" window: the run hub (state, key numbers, quick actions) plus envelope, panel and matrix histories.
+ * @brief "Overview" window: the run hub (quick actions, matrix health, trackers) plus envelope, panel and matrix histories.
  */
 
 #ifdef SFML_RENDER
@@ -154,8 +154,8 @@ class MatrixStatsSeries {
 };
 
 /**
- * @brief "Overview" window and run hub. The Run tab shows the run state, progress, key
- *        numbers, per-matrix health and tracker inventory with quick actions; the other tabs
+ * @brief "Overview" window and run hub. The Run tab shows quick actions, per-matrix health and the tracker
+ *        inventory (the run state and progress live in the menu bar and the Control window); the other tabs
  *        hold envelope histories, panel histories and per-matrix statistics.
  */
 class OverviewWindow {
@@ -180,7 +180,7 @@ class OverviewWindow {
 
    private:
     /**
-     * @brief Draws the Run hub: quick actions, state and progress, matrix health and tracker inventory.
+     * @brief Draws the Run hub: quick actions, matrix health and tracker inventory.
      * Without a live run it shows an empty state that points to Setup.
      * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
@@ -190,11 +190,6 @@ class OverviewWindow {
      * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderRunToolbar( GuiContext& ctx );
-    /**
-     * @brief Draws the run state word, the progress bar and a link to the Control window, which owns the rates, ETA and iteration count.
-     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
-     */
-    void renderRunStatus( GuiContext& ctx );
     /**
      * @brief Draws the per-matrix health table (max and mean |z| of the latest sample).
      * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.

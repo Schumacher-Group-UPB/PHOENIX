@@ -24,7 +24,7 @@ The menu bar is organised by task: **Run** (pause/resume, stop, snapshot, then P
 
 `kShortcuts` (`include/gui/core/shortcuts.hpp`) is the single table of global keys: `handleShortcut()` dispatches from it, menu accelerators come from `shortcutLabel()`, and the Keyboard Shortcuts window lists it with the mouse gestures.
 
-The Overview's first tab, **Run**, is the hub: quick actions (snapshot, an Open popover of analysis and data windows), the run state (`runState()`, shared with the menu bar), a progress bar of `t / t_end` with a "Show Control" link (rates, ETA and the iteration count live only in Control), a per-matrix max and mean |z| table fed by the stats series, and the tracker inventory with open/hide buttons. Without a live run it shows an empty state pointing to Setup. The Envelopes, Panels and Matrices tabs follow.
+The Overview's first tab, **Run**, is the hub: quick actions (snapshot, an Open popover of analysis and data windows), a per-matrix max and mean |z| table fed by the stats series, and the tracker inventory with open/hide buttons. It does not repeat the run state or progress: those are in the menu bar (`runState()`) and in Control, which also owns the rates, ETA and iteration count. Without a live run it shows an empty state pointing to Setup. The Envelopes, Panels and Matrices tabs follow; their readouts use `formatValue()`.
 
 ## Setup: launch configuration
 

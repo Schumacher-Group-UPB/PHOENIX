@@ -243,14 +243,14 @@ void RunSummaryWindow::renderOutcome() {
 }
 
 void RunSummaryWindow::renderRunFigures() {
-    std::string rate = "--";
+    std::string step_cost = "--", throughput = "--";
     if ( data_.steady_iters > 0 ) {
-        char buf[96];
+        char buf[48];
         std::snprintf( buf, sizeof( buf ), "%.3f ms/it", data_.wall_s * 1e3 / (double)data_.steady_iters );
-        rate = buf;
+        step_cost = buf;
         if ( data_.wall_s > 0.0 ) {
-            std::snprintf( buf, sizeof( buf ), "  |  %.4g ps/s", data_.steady_sim_s / data_.wall_s );
-            rate += buf;
+            std::snprintf( buf, sizeof( buf ), "%.4g ps/s", data_.steady_sim_s / data_.wall_s );
+            throughput = buf;
         }
     }
 
@@ -264,8 +264,9 @@ void RunSummaryWindow::renderRunFigures() {
                      { "Preparation", fmtWall( data_.preparation_s ),
                        "First output step: first-use JIT compilation and warm-up." },
                      { "Steady runtime", fmtWall( data_.wall_s ),
-                       "Wall clock after the preparation step was excluded." } } );
-    keyValueTable( "##runsum_rate", 1, { { "Rate", rate } } );
+                       "Wall clock after the preparation step was excluded." },
+                     { "Step cost", step_cost, "Steady wall time per iteration." },
+                     { "Throughput", throughput, "Simulated picoseconds per wall-clock second." } } );
 
     sectionHeader( "Memory" );
     keyValueTable( "##runsum_mem", 2,

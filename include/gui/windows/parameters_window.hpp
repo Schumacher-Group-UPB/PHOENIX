@@ -113,13 +113,13 @@ class ParametersWindow {
      * feature-specific fields are kept and drawn disabled. The filter matches the name, the CLI key
      * and the section title, ignoring case.
      * @param[in,out] ctx [GuiContext&] GUI context supplying the live parameters and the edit context.
-     * @return [std::vector<Group>] Non-empty sections in registry order.
+     * @return [std::vector<Group>] Non-empty sections in order of first appearance; the rows of one category share one section even when the registry lists them apart.
      */
     std::vector<Group> collectGroups( GuiContext& ctx ) const;
 
     /**
      * @brief Draws one section as a label | value | unit | revert table.
-     * Each value is drawn once, in its editable field; the unit sits in its own column.
+     * Each value is drawn once, in its editable field; the unit sits in its own column. The label column shrinks (to at least six characters) so the field keeps a medium-width minimum.
      * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      * @param[in] group [const Group&] Section to draw.
      * @param[in,out] any_invalid [bool&] Set when a field holds an out-of-range entry.

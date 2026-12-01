@@ -359,6 +359,7 @@ void EnvelopeEditorManager::renderComponentList( EnvelopeEditorPanel& p ) {
             ImGui::TableNextRow();
             ImGui::PushID( i );
             ImGui::TableSetColumnIndex( 1 );
+            ImGui::AlignTextToFramePadding();
             const char* kind = c.is_noise_layer ? "noise" : ( c.locked ? "locked" : "" );
             char        label[48];
             std::snprintf( label, sizeof( label ), "%d %s##sel", i + 1, kind );
@@ -369,10 +370,13 @@ void EnvelopeEditorManager::renderComponentList( EnvelopeEditorPanel& p ) {
             if ( ImGui::Checkbox( "##on", &c.enabled ) ) p.preview_dirty = true;
             attachTooltip( "Include this component in the envelope" );
             ImGui::TableSetColumnIndex( 2 );
+            ImGui::AlignTextToFramePadding();
             ImGui::Text( "%.3g", c.amp );
             ImGui::TableSetColumnIndex( 3 );
+            ImGui::AlignTextToFramePadding();
             ImGui::Text( "%.3g, %.3g", c.x, c.y );
             ImGui::TableSetColumnIndex( 4 );
+            ImGui::AlignTextToFramePadding();
             ImGui::Text( "%.3g x %.3g", c.width_x, c.width_y );
             ImGui::PopID();
         }

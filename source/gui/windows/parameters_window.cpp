@@ -340,9 +340,9 @@ std::vector<ParametersWindow::Group> ParametersWindow::collectGroups( GuiContext
             continue;
         if ( !matchesFilter( d, needle ) ) continue;
 
-        if ( groups.empty() || groups.back().cat != d.category )
-            groups.push_back( { d.category, {} } );
-        groups.back().rows.push_back( &d );
+        auto group = std::find_if( groups.begin(), groups.end(), [&]( const Group& g ) { return g.cat == d.category; } );
+        if ( group == groups.end() ) group = groups.insert( groups.end(), { d.category, {} } );
+        group->rows.push_back( &d );
     }
     return groups;
 }
@@ -405,14 +405,17 @@ void ParametersWindow::renderGroupTable( GuiContext& ctx, const Group& group, bo
         unit_w = std::max( unit_w, ImGui::CalcTextSize( units.back().c_str() ).x );
     }
     const float avg       = group.rows.empty() ? 0.f : label_sum / (float)group.rows.size();
-    const float label_col = std::clamp( avg + 4.f * char_w, 8.f * char_w, 22.f * char_w );
+    const float unit_col  = unit_w + char_w;
+    const float min_edit  = Layout::fieldMd();
+    const float room      = ImGui::GetContentRegionAvail().x - unit_col - ImGui::GetFrameHeight() - min_edit;
+    const float label_col = std::clamp( avg + 2.f * char_w, 6.f * char_w, std::max( 6.f * char_w, std::min( 14.f * char_w, room ) ) );
 
     const ImGuiTableFlags flags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoPadOuterX |
                                   ImGuiTableFlags_BordersInnerH;
     if ( !ImGui::BeginTable( ( std::string( "##ptbl_" ) + categoryTitle( group.cat ) ).c_str(), 4, flags ) ) return;
     ImGui::TableSetupColumn( "label", ImGuiTableColumnFlags_WidthFixed, label_col );
     ImGui::TableSetupColumn( "editor", ImGuiTableColumnFlags_WidthStretch );
-    ImGui::TableSetupColumn( "unit", ImGuiTableColumnFlags_WidthFixed, unit_w + char_w );
+    ImGui::TableSetupColumn( "unit", ImGuiTableColumnFlags_WidthFixed, unit_col );
     ImGui::TableSetupColumn( "reset", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight() );
 
     for ( std::size_t i = 0; i < group.rows.size(); ++i ) {

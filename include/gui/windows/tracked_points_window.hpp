@@ -338,7 +338,7 @@ class TrackedPointsWindow {
     void renderFftSubplots( GuiContext& ctx, int n_rows, float sub_h );
 
     /**
-     * @brief Spectrum row: every enabled component line, band, cursor and peak annotations.
+     * @brief Spectrum row: every enabled component line, band, cursor and peak annotations; the legend sits beside the plot.
      * @param[in] points [const std::vector<TrackedPoint>&] Tracked points to draw.
      */
     void plotFftSpectrum( const std::vector<TrackedPoint>& points );

@@ -309,7 +309,7 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
     if ( n > 0 ) frame_idx_ = std::clamp( frame_idx_, 0, n - 1 );
 
     windowToolbarBegin();
-    toolbarPopover( "source", ICON_DATABASE, "Source", [&]() { renderSourcePopover( keys ); } );
+    toolbarPopover( "source", ICON_DATABASE, "Frames", [&]() { renderSourcePopover( keys ); } );
     if ( n > 0 ) toolbarPopover( "playback", ICON_CHART_LINE, "Playback", [&]() { renderPlaybackPopover( ctx ); } );
     toolbarPopover( "cache", ICON_DATABASE, "Cache", [&]() { renderCachePopover( ctx ); } );
     windowToolbarEnd();

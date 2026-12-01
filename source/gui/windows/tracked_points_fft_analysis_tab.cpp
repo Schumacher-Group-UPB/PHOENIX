@@ -131,10 +131,10 @@ void TrackedPointsWindow::renderAnalysisTab( GuiContext& ctx ) {
     if ( beginDataTable( "##an_tbl", {
             { "Point" },
             { "Track" },
-            { "Chirp df/dt (1/ps\xc2\xb2)" },
-            { "Growth rate (1/ps)" },
-            { axisLabel( "Mean FWHM", Unit::Kind::Frequency ).c_str() },
-            { "Relative power" },
+            { "Chirp (1/ps\xc2\xb2)" },
+            { axisLabel( "Growth", Unit::Kind::Frequency ).c_str() },
+            { axisLabel( "FWHM", Unit::Kind::Frequency ).c_str() },
+            { "Rel. power" },
             { axisLabel( "Onset", Unit::Kind::Time ).c_str() } },
             ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX,
             ImVec2( 0.f, std::max( Layout::px( 120.f ), ImGui::GetContentRegionAvail().y ) ) ) ) {
@@ -151,9 +151,9 @@ void TrackedPointsWindow::renderAnalysisTab( GuiContext& ctx ) {
                 ImGui::TextUnformatted( c.point_name.c_str() );
                 ImGui::PopStyleColor();
                 ImGui::TableSetColumnIndex( 1 ); ImGui::TextUnformatted( tr.label.c_str() );
-                ImGui::TableSetColumnIndex( 2 ); ImGui::Text( "%.3e", (double)sum.chirp );
-                ImGui::TableSetColumnIndex( 3 ); ImGui::Text( "%.3e", (double)sum.growth );
-                ImGui::TableSetColumnIndex( 4 ); ImGui::Text( "%.3e", (double)sum.mean_fwhm );
+                ImGui::TableSetColumnIndex( 2 ); ImGui::TextUnformatted( formatValue( (double)sum.chirp, Unit::Kind::Generic, false ).c_str() );
+                ImGui::TableSetColumnIndex( 3 ); ImGui::TextUnformatted( formatValue( (double)sum.growth, Unit::Kind::Generic, false ).c_str() );
+                ImGui::TableSetColumnIndex( 4 ); ImGui::TextUnformatted( formatValue( (double)sum.mean_fwhm, Unit::Kind::Generic, false ).c_str() );
                 ImGui::TableSetColumnIndex( 5 );
                 if ( !tr.rel_power.empty() ) ImGui::Text( "%.3f", (double)sum.last_rel_power );
                 else ImGui::TextUnformatted( "--" );

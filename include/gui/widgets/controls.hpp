@@ -10,24 +10,34 @@
  */
 
 #include "imgui.h"
+#include "gui/core/theme_palette.hpp"
 
 namespace PHOENIX::Gui {
 
 /**
- * @brief RAII guard around ImGui::BeginDisabled/EndDisabled.
+ * @brief RAII guard around ImGui::BeginDisabled/EndDisabled that also draws input frames in the dimmed theme frame colour and text in the dim text colour.
  * @note Replaces the repeated `if ( x ) BeginDisabled() ... EndDisabled()` pairs and
  * keeps them balanced across early returns.
  */
 struct ScopedDisabled {
     /**
-     * @brief Disables the following ImGui widgets when @p cond is true.
+     * @brief Disables the following ImGui widgets when @p cond is true and dims their frames and text.
      * @param[in] cond [bool] True to begin a disabled scope; false makes the guard a no-op.
      */
-    explicit ScopedDisabled( bool cond ) : on_( cond ) { if ( on_ ) ImGui::BeginDisabled(); }
+    explicit ScopedDisabled( bool cond ) : on_( cond ) {
+        if ( !on_ ) return;
+        ImGui::BeginDisabled();
+        ImGui::PushStyleColor( ImGuiCol_FrameBg, Theme::chipOff() );
+        ImGui::PushStyleColor( ImGuiCol_Text, Theme::textDim() );
+    }
     /**
      * @brief Ends the disabled scope if one was begun.
      */
-    ~ScopedDisabled() { if ( on_ ) ImGui::EndDisabled(); }
+    ~ScopedDisabled() {
+        if ( !on_ ) return;
+        ImGui::PopStyleColor( 2 );
+        ImGui::EndDisabled();
+    }
     /**
      * @brief Not copyable: the guard owns one balanced BeginDisabled/EndDisabled pair.
      */

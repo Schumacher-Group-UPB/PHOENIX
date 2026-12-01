@@ -158,14 +158,14 @@ class TopologyWindow {
     SeriesData fetchSeries( GuiContext& ctx, PHOENIX::Analysis::AnalysisEngine& eng ) const;
 
     /**
-     * @brief Draws the summary line and divides the remaining height between the plots and the table.
+     * @brief Draws the summary line (time of the last sample, vortex count, net charge, sample count) and divides the remaining height between the plots and the table.
      * @param[in] ctx [GuiContext&] GUI context shared by all windows.
      * @param[in] data [const SeriesData&] Series to show.
      */
     void renderResults( GuiContext& ctx, const SeriesData& data );
 
     /**
-     * @brief Draws the net charge and vortex count over time.
+     * @brief Draws the net charge and vortex count over time; a single sample is drawn as a marker on an axis spanning 0 to twice its time, and the legend sits beside the plot.
      * @param[in] data [const SeriesData&] Series to plot.
      * @param[in] height [float] Plot height in pixels.
      */

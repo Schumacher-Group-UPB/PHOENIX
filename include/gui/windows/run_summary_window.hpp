@@ -103,7 +103,7 @@ class RunSummaryWindow {
     void renderOutcome();
 
     /**
-     * @brief Draws the Clock (final dt, iterations, preparation, steady runtime, rate) and Memory sections.
+     * @brief Draws the Clock (final dt, iterations, preparation, steady runtime, step cost, throughput) and Memory sections.
      */
     void renderRunFigures();
 

@@ -104,6 +104,7 @@ void TrackedPointsWindow::plotFftSpectrum( const std::vector<TrackedPoint>& poin
         ImPlot::SetupAxis( ImAxis_X1, axisLabel( "Frequency", Unit::Kind::Frequency ).c_str(), xf );
         ImPlot::SetupAxis( ImAxis_Y1, "|Amplitude|", yf );
         ImPlot::SetupAxisFormat( ImAxis_Y1, "%.2e" );
+        ImPlot::SetupLegend( ImPlotLocation_East, ImPlotLegendFlags_Outside );
         if ( fft_ui_.db_mode == 1 )
             ImPlot::SetupAxisScale( ImAxis_Y1, ImPlotScale_Log10 );
 

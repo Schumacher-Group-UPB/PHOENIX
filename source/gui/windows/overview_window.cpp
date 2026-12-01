@@ -452,8 +452,8 @@ void OverviewWindow::drawEnvCard( GuiContext& ctx, const EnvCard& c, double shar
         ImGui::TextUnformatted( c.h->label.c_str() );
 
         char meta[160];
-        snprintf( meta, sizeof( meta ), "%d/%d samples   mean=%.3e", (int)c.abs_v.size(),
-                  c.total, (double)c.mean_abs );
+        snprintf( meta, sizeof( meta ), "%d/%d samples   mean=%s", (int)c.abs_v.size(),
+                  c.total, formatValue( (double)c.mean_abs, Unit::Kind::Amplitude, false ).c_str() );
         rightAligned( meta, &dim_col );
 
         const std::string plot_id = "##env_plot_" + c.h->label;
@@ -513,7 +513,7 @@ void OverviewWindow::renderEnvelopes( GuiContext& ctx ) {
     float       list_pane = ( list_h_ > 0.f ) ? list_h_ : list_max;
     if ( draggableSplitterV( "##ovw_env_split", list_pane, 60.f, list_max, true ) )
         list_h_ = list_pane;
-    ImGui::BeginChild( "##ovw_env_list", ImVec2( 0.f, list_pane ), ImGuiChildFlags_None );
+    ImGui::BeginChild( "##ovw_env_list", ImVec2( 0.f, list_pane ), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground );
 
     if ( ( env_mask_ & ( CompAbs | CompRe | CompIm ) ) == 0 ) {
         ImGui::TextDisabled( "No components selected." );
@@ -558,7 +558,7 @@ void OverviewWindow::renderPanels( GuiContext& ctx ) {
     float       list_pane = ( list_h_ > 0.f ) ? list_h_ : list_max;
     if ( draggableSplitterV( "##ovw_pan_split", list_pane, 60.f, list_max, true ) )
         list_h_ = list_pane;
-    ImGui::BeginChild( "##ovw_pan_list", ImVec2( 0.f, list_pane ), ImGuiChildFlags_None );
+    ImGui::BeginChild( "##ovw_pan_list", ImVec2( 0.f, list_pane ), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground );
 
     const auto comps = standardComponents();
     const ImVec4 dim_col = Theme::textDim();
@@ -580,9 +580,9 @@ void OverviewWindow::renderPanels( GuiContext& ctx ) {
 
             char readout[128];
             if ( !maxv.empty() && minv.size() == maxv.size() )
-                snprintf( readout, sizeof( readout ), "max=%.3e   min=%.3e", maxv.back(), minv.back() );
+                snprintf( readout, sizeof( readout ), "max=%s   min=%s", formatValue( maxv.back(), Unit::Kind::Amplitude, false ).c_str(), formatValue( minv.back(), Unit::Kind::Amplitude, false ).c_str() );
             else if ( !maxv.empty() )
-                snprintf( readout, sizeof( readout ), "max=%.3e", maxv.back() );
+                snprintf( readout, sizeof( readout ), "max=%s", formatValue( maxv.back(), Unit::Kind::Amplitude, false ).c_str() );
             else
                 readout[0] = '\0';
             rightAligned( readout, &dim_col );
@@ -649,7 +649,7 @@ void OverviewWindow::renderMatrices( GuiContext& ctx ) {
     float       list_pane = ( list_h_ > 0.f ) ? list_h_ : list_max;
     if ( draggableSplitterV( "##ovw_mat_split", list_pane, 60.f, list_max, true ) )
         list_h_ = list_pane;
-    ImGui::BeginChild( "##ovw_mat_list", ImVec2( 0.f, list_pane ), ImGuiChildFlags_None );
+    ImGui::BeginChild( "##ovw_mat_list", ImVec2( 0.f, list_pane ), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground );
 
     const int  shown_max = std::min( (int)ctx.matrix_stats.entries.size(), ctx.matrices.count() );
     const auto comps     = standardComponents();
@@ -679,8 +679,8 @@ void OverviewWindow::renderMatrices( GuiContext& ctx ) {
             ImGui::TextUnformatted( e.label.c_str() );
             {
                 char head[96];
-                snprintf( head, sizeof( head ), "|z|max=%.3e   mean=%.3e",
-                          e.max_abs.back(), e.mean_abs.back() );
+                snprintf( head, sizeof( head ), "|z|max=%s   mean=%s",
+                          formatValue( e.max_abs.back(), Unit::Kind::Amplitude, false ).c_str(), formatValue( e.mean_abs.back(), Unit::Kind::Amplitude, false ).c_str() );
                 rightAligned( head, &dim_col );
             }
 
@@ -691,17 +691,14 @@ void OverviewWindow::renderMatrices( GuiContext& ctx ) {
                     ImGui::TextDisabled( "%s", label );
                     ImGui::TextUnformatted( value );
                 };
-                char buf[4][48];
-                snprintf( buf[0], sizeof( buf[0] ), "%.3e", e.max_abs.back() );
-                snprintf( buf[1], sizeof( buf[1] ), "%.3e", e.max_abs2.back() );
-                snprintf( buf[2], sizeof( buf[2] ), "%.3e", e.mean_abs.back() );
-                cell( "|z| max", buf[0] );
-                cell( "|z|^2 max", buf[1] );
-                cell( "mean |z|", buf[2] );
+                char buf[4][96];
+                cell( "|z| max", formatValue( e.max_abs.back(), Unit::Kind::Amplitude, false ).c_str() );
+                cell( "|z|^2 max", formatValue( e.max_abs2.back(), Unit::Kind::Amplitude, false ).c_str() );
+                cell( "mean |z|", formatValue( e.mean_abs.back(), Unit::Kind::Amplitude, false ).c_str() );
 
                 ImGui::TableNextRow();
-                snprintf( buf[0], sizeof( buf[0] ), "%.3e .. %.3e", e.min_re.back(), e.max_re.back() );
-                snprintf( buf[1], sizeof( buf[1] ), "%.3e .. %.3e", e.min_im.back(), e.max_im.back() );
+                snprintf( buf[0], sizeof( buf[0] ), "%s .. %s", formatValue( e.min_re.back(), Unit::Kind::Amplitude, false ).c_str(), formatValue( e.max_re.back(), Unit::Kind::Amplitude, false ).c_str() );
+                snprintf( buf[1], sizeof( buf[1] ), "%s .. %s", formatValue( e.min_im.back(), Unit::Kind::Amplitude, false ).c_str(), formatValue( e.max_im.back(), Unit::Kind::Amplitude, false ).c_str() );
                 snprintf( buf[2], sizeof( buf[2] ), "%d", (int)e.max_abs.size() );
                 cell( "Re range", buf[0] );
                 cell( "Im range", buf[1] );
