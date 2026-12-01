@@ -8,6 +8,8 @@
 
 #include "backend/kernel_key.hpp"
 
+#include "dsl/kernel_format.hpp"
+
 #include <cstdio>
 
 namespace PHOENIX {
@@ -81,9 +83,7 @@ std::string kernelLiteral( double value ) {
 }
 
 std::string kernelWideLiteral( double value ) {
-    std::string s = kernelLiteral( value );
-    if ( s.find_first_of( ".eEn" ) == std::string::npos ) s += ".0";
-    return s + "lf";
+    return DSL::doubleLiteral( value );
 }
 
 const char* kernelFlagText( bool value ) {

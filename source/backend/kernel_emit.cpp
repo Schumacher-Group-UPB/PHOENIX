@@ -91,8 +91,11 @@ void mergeGuardDefines( std::map<std::string, std::string>& defines,
  * @brief Canonical serialisation of the device-inline envelope specs of one variant.
  * Used as both the memo fingerprint component and the variant-group digest, so a cached<->device
  * toggle or a parameter edit can never be served a stale inline kernel as its async fallback.
+ * Every spec field the envelope emitter reads is serialised (slot name and element type, per layer
+ * the inline flag, per term the numbers, shape, charge, flags, behaviour, move and temporal
+ * factors); `complex_family` is derived from the element type and therefore omitted.
  * @param[in] slots [const std::vector<DSL::EnvSlotSpec>&] The inline envelope specs.
- * @return [std::string] A string that differs whenever any spec field differs.
+ * @return [std::string] A string that differs whenever any field affecting the emitted source differs.
  */
 std::string envSpecSignature( const std::vector<DSL::EnvSlotSpec>& slots ) {
     std::string s;
@@ -106,10 +109,11 @@ std::string envSpecSignature( const std::vector<DSL::EnvSlotSpec>& slots ) {
         s += '#';
         s += std::to_string( int( slot.elem ) );
         for ( const DSL::EnvLayerSpec& layer : slot.layers ) {
-            s += '[';
+            s += layer.inline_layer ? "[i" : "[c";
             for ( const DSL::EnvTermSpec& t : layer.terms ) {
                 n( t.amp ); n( t.width_x ); n( t.width_y ); n( t.x ); n( t.y );
                 n( t.exponent ); n( t.k0_x ); n( t.k0_y );
+                s += 's'; s += std::to_string( t.shape );
                 s += 'm'; s += std::to_string( t.m );
                 s += t.ring ? '1' : '0';
                 s += t.normalize ? '1' : '0';
@@ -119,6 +123,10 @@ std::string envSpecSignature( const std::vector<DSL::EnvSlotSpec>& slots ) {
                 s += 'v'; s += std::to_string( t.move.kind );
                 n( t.move.p1 ); n( t.move.p2 ); n( t.move.p3 ); n( t.move.p4 );
                 for ( const double p : t.move.points ) n( p );
+                for ( const DSL::EnvTemporalSpec& ts : t.temporals ) {
+                    s += 'T'; s += std::to_string( ts.kind );
+                    n( ts.t0 ); n( ts.sigma ); n( ts.freq );
+                }
                 s += ',';
             }
             s += ']';
@@ -272,7 +280,8 @@ DSL::DslKernel KernelEmitter::emitPhysics() {
     setSubgridGeometry( key_.ch );
     mergeGuardDefines( cfg_.flag_defines, system_.guard_defines );
     applyEnvelopes();
-    cfg_.bake_set["w"] = kernelLiteral( key_.w );
+    cfg_.bake_set["w"] = cfg_.ceiling == DSL::PrecisionCeiling::FP64 ? kernelWideLiteral( key_.w ) : kernelLiteral( key_.w );
+    cfg_.stage_time = true;
     const DSL::DslSource src = documentSource( system_, System::KernelKind::Compute, "compute" );
     runtime_.bakeScalars( src, cfg_ );
     return DSL::emitKernel( src, cfg_ );
@@ -381,6 +390,7 @@ DSL::DslKernel KernelEmitter::emitFused() {
     cfg_.fused_blocks_c = fused.geometry.blocks_c;
     cfg_.fused_blocks_r = fused.geometry.blocks_r;
     cfg_.fused_stages = fused.geometry.stages;
+    cfg_.stage_time = true;
     runtime_.bakeScalars( fused.source, cfg_ );
     return DSL::emitKernel( fused.source, cfg_ );
 }

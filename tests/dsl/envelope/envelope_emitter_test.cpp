@@ -2,8 +2,9 @@
  * @file envelope_emitter_test.cpp
  * @brief Host-only unit tests for the DSL envelope emitter.
  *
- * Covers the generated helper, the body rewrite, the input and scalar surgery,
- * and that an empty @c env_slots leaves the emitted source untouched.
+ * Covers the generated helper, the body rewrite, the input and scalar surgery, the fp64
+ * literal form, the stage-time rewrite, and that an empty @c env_slots leaves the emitted
+ * source untouched.
  */
 
 #include <cstdio>
@@ -190,13 +191,13 @@ static void testCustomMoveHelper() {
     s.layers[0].terms[0].move.kind = 5;
     s.layers[0].terms[0].move.points = { 0.0, 0.0, 0.0, 1.0, 2.0, 3.0 };
     const std::string fn = emitEnvelopeFunction( s, makeGeo(), VectorType::Float64 );
-    CHECK( has( fn, "double mox = double(0)" ), "custom move declares mox" );
-    CHECK( has( fn, "double moy = double(0)" ), "custom move declares moy" );
-    CHECK( has( fn, "if (t <= double(0))" ), "first-point clamp" );
-    CHECK( has( fn, "else if (t >= double(1))" ), "last-point clamp" );
-    CHECK( has( fn, "mox = double(0) + a * (double(2) - double(0))" ), "linear segment for x" );
-    CHECK( has( fn, "moy = double(0) + a * (double(3) - double(0))" ), "linear segment for y" );
-    CHECK( has( fn, "rx = cx - double(1) - mox" ), "relative x uses the moved offset" );
+    CHECK( has( fn, "double mox = double(0.0lf)" ), "custom move declares mox" );
+    CHECK( has( fn, "double moy = double(0.0lf)" ), "custom move declares moy" );
+    CHECK( has( fn, "if (t <= double(0.0lf))" ), "first-point clamp" );
+    CHECK( has( fn, "else if (t >= double(1.0lf))" ), "last-point clamp" );
+    CHECK( has( fn, "mox = double(0.0lf) + a * (double(2.0lf) - double(0.0lf))" ), "linear segment for x" );
+    CHECK( has( fn, "moy = double(0.0lf) + a * (double(3.0lf) - double(0.0lf))" ), "linear segment for y" );
+    CHECK( has( fn, "rx = cx - double(1.0lf) - mox" ), "relative x uses the moved offset" );
 }
 
 /** @brief Checks a slot with one cached and one device-computed layer. */
@@ -272,6 +273,144 @@ static void testBehaviourChain() {
 }
 
 /**
+ * @brief Checks the helper of a temporal operator chain: per-term temporal factors evaluated
+ * from `t`, the modifiers and every combine operator in host precedence.
+ */
+static void testTemporalChain() {
+    std::printf( "-- unit: temporal chain emission --\n" );
+    EnvSlotSpec s = makeSpec();
+    s.complex_family = true;
+    s.elem = VectorType::Complex64;
+    s.layers[0].terms[0].move = EnvMoveSpec{};
+    s.layers[0].terms[0].behavior = 1; ///< add, no temporal factor
+    EnvTermSpec b = s.layers[0].terms[0];
+    b.behavior = 128; ///< max
+    EnvTemporalSpec gauss;
+    gauss.kind = 4;
+    gauss.t0 = 20;
+    gauss.sigma = 10;
+    gauss.freq = 1;
+    EnvTemporalSpec cosine = gauss;
+    cosine.kind = 2;
+    cosine.freq = 0.5;
+    EnvTemporalSpec iexp = gauss;
+    iexp.kind = 1;
+    iexp.freq = 0.25;
+    b.temporals = { gauss, cosine, iexp };
+    s.layers[0].terms.push_back( b );
+
+    std::string fn = emitEnvelopeFunction( s, makeGeo(), VectorType::Complex64 );
+    const std::size_t second = fn.find( "v = ct;" );
+    CHECK( second != std::string::npos, "the first term seeds the accumulator" );
+    CHECK( fn.find( "tf = " ) > second, "the first term carries no temporal factor" );
+    CHECK( has( fn, "complex<double> tf = complex<double>(double(1.0lf));" ), "the temporal factor starts at one" );
+    CHECK( has( fn, "const double dt = t - double(20.0lf);" ), "each factor is evaluated from the helper's t" );
+    CHECK( has( fn, "tf = cmul_scalar(tf, exp(double(-0.5lf) * pow(p * p, double(1.0lf))));" ), "gauss factor mirrors gaussian_envelope" );
+    CHECK( has( fn, "tf = cmul_scalar(tf, exp(double(-0.5lf) * p * p) * (double(1.0lf) + cos(double(0.5lf) * dt)) / double(2.0lf));" ),
+           "cos factor mirrors gaussian_oscillator" );
+    CHECK( has( fn, "tf = cmul(tf, cexp(complex<double>(-(dt * dt) / (double(2.0lf) * double(10.0lf) * double(10.0lf)), -(double(0.25lf) * dt))));" ),
+           "iexp factor mirrors gaussian_complex_oscillator" );
+    CHECK( has( fn, "ct = cmul(ct, tf);" ), "the factor multiplies the term before combining" );
+    CHECK( has( fn, "if (cabs2(ct) > cabs2(v)) v = ct;" ), "max keeps the larger magnitude" );
+
+    const struct {
+        int behavior;
+        const char* text;
+        const char* label;
+    } ops[] = {
+        { 32, "v = csub(v, ct);", "subtract" },
+        { 64, "if (cabs2(ct) > double(1.0000000000000001e-30lf)) v = cdiv(v, ct);", "guarded divide" },
+        { 256, "if (cabs2(ct) < cabs2(v)) v = ct;", "min" },
+        { 512, "v = cmul_scalar(cadd(v, ct), double(0.5lf));", "average" },
+        { 4 | 2, "v = ct;\n        }\n    }", "replace wins over multiply" },
+        { 1 | 1024, "ct = cconj(ct);", "conjugate modifier" },
+        { 1 | 2048, "ct = complex<double>(creal(ct), double(0.0lf));", "real modifier" },
+        { 1 | 4096, "ct = complex<double>(double(0.0lf), cimag(ct));", "imag modifier" },
+    };
+    for ( const auto& op : ops ) {
+        s.layers[0].terms[1].behavior = op.behavior;
+        fn = emitEnvelopeFunction( s, makeGeo(), VectorType::Complex64 );
+        CHECK( has( fn, op.text ), op.label );
+    }
+    CHECK( fn.find( "ct = complex<double>(double(0.0lf), cimag(ct));" ) < fn.find( "v = cadd(v, ct);" ),
+           "modifiers apply before the combine" );
+}
+
+/**
+ * @brief Checks that the fp64 helper bakes `lf` literals and the fp32 helper keeps its plain form.
+ * Slang reads an unsuffixed floating literal as `float`, so a `double(0.1)` constant would only be
+ * fp32-accurate.
+ */
+static void testLiteralPrecision() {
+    std::printf( "-- unit: literal precision --\n" );
+    EnvSlotSpec s = makeSpec();
+    s.layers[0].terms[0].x = 0.1;
+    const std::string f64 = emitEnvelopeFunction( s, makeGeo(), VectorType::Float64 );
+    CHECK( has( f64, "rx = cx - double(0.10000000000000001lf) - mox" ), "fp64 constant carries the lf suffix" );
+    CHECK( has( f64, "const double wxi = double(4.0lf);" ), "an integer-valued fp64 constant gets a decimal point" );
+    CHECK( !has( f64, "double(0.10000000000000001)" ), "no unsuffixed fp64 constant remains" );
+    s.elem = VectorType::Float32;
+    const std::string f32 = emitEnvelopeFunction( s, makeGeo(), VectorType::Float32 );
+    CHECK( has( f32, "rx = cx - float(0.10000000000000001) - mox" ), "fp32 constant keeps its plain form" );
+    CHECK( !has( f32, "lf)" ), "fp32 helper has no double literal" );
+    CHECK( doubleLiteral( 5.0 ) == "5.0lf" && doubleLiteral( 0.25 ) == "0.25lf" && doubleLiteral( 1e-30 ) == "1.0000000000000001e-30lf",
+           "doubleLiteral forms" );
+}
+
+/**
+ * @brief Checks the stage-time rewrite: with `stage_time` every read of `t`, the injected
+ * envelope call included, becomes `(t + w * dt)`, `dt` is declared, and without it `t` stays.
+ */
+static void testStageTime() {
+    std::printf( "-- unit: stage time --\n" );
+    CHECK( replaceIdentifier( "a = t + s.t; // t\nb = tt * t;", "t", "(T)" ) == "a = (T) + s.t; // t\nb = tt * (T);",
+           "replaceIdentifier skips members, comments and longer identifiers" );
+
+    DslSource src = makeSource();
+    src.body += "    out_psi[i] = cmul_scalar(out_psi[i], t);\n";
+    src.scalars.push_back( { "t", { VectorType::Float64, VectorType::Float32 } } );
+    EmitConfig cfg;
+    cfg.kernel_name = "k_stage";
+    cfg.ceiling = PrecisionCeiling::FP64;
+    cfg.geometry = { 40, 40, 1, 0, 42 };
+    cfg.env_slots = { makeSpec() };
+    cfg.env_geometry = makeGeo();
+    cfg.bake_set["w"] = "0.5lf";
+    const DslKernel plain = emitKernel( src, cfg );
+    cfg.stage_time = true;
+    const DslKernel staged = emitKernel( src, cfg );
+
+    bool t_plain = false, dt_plain = false, t_staged = false, dt_staged = false, w_baked = false;
+    for ( const Binding& b : plain.bindings ) {
+        if ( b.name == "t" ) t_plain = true;
+        if ( b.name == "dt" ) dt_plain = true;
+    }
+    for ( const Binding& b : staged.bindings ) {
+        if ( b.name == "t" ) t_staged = true;
+        if ( b.name == "dt" ) dt_staged = true;
+        if ( b.name == "w" && b.baked_value == "0.5lf" ) w_baked = true;
+    }
+    CHECK( t_plain && !dt_plain, "without stage_time only t is bound" );
+    CHECK( t_staged && dt_staged && w_baked, "stage_time binds t and dt and keeps the baked w" );
+    CHECK( has( plain.source, "phx_env_origin[1], arguments.float64[" ), "without stage_time the helper reads t" );
+    CHECK( !has( plain.source, " + w * " ), "without stage_time no stage offset is added" );
+    CHECK( has( staged.source, "phx_env_origin[1], (arguments.float64[" ), "the envelope call receives the stage time" );
+    CHECK( has( staged.source, "cmul_scalar(out_psi[i], (arguments.float64[" ), "a body read of t receives the stage time" );
+    const std::size_t first = staged.source.find( " + w * arguments.float64[" );
+    CHECK( first != std::string::npos && staged.source.find( " + w * arguments.float64[", first + 1 ) != std::string::npos,
+           "both reads add w * dt" );
+
+    DslSource no_t = makeSource();
+    EmitConfig cached = cfg;
+    cached.env_slots.clear();
+    cached.env_geometry = {};
+    EmitConfig cached_plain = cached;
+    cached_plain.stage_time = false;
+    CHECK( emitKernel( no_t, cached ).source == emitKernel( no_t, cached_plain ).source,
+           "stage_time leaves a body that never reads t byte-identical" );
+}
+
+/**
  * @brief Runs every unit and returns non-zero on any failure.
  * @return [int] 0 when every check passed, 1 otherwise.
  */
@@ -284,6 +423,9 @@ int main() {
         testInjection();
         testEmitKernelInlineAndCached();
         testBehaviourChain();
+        testTemporalChain();
+        testLiteralPrecision();
+        testStageTime();
     } catch ( const std::exception& e ) {
         ++g_failures;
         std::printf( "FAIL: uncaught exception: %s\n", e.what() );

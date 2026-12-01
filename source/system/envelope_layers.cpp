@@ -3,7 +3,8 @@
  * @brief Minimal layer assignment of an envelope slot: `Envelope::finalizeLayers()`.
  * Pure-add terms with identical spatial parameters collapse into one term, layers sharing the same
  * temporal and move signature are summed into one buffer, and a slot containing any non-add
- * behaviour becomes one ordered operator chain evaluated into a single buffer.
+ * behaviour becomes one ordered operator chain evaluated into a single buffer, classified as
+ * separable (`S(x) * T(t)`) or temporal.
  */
 
 #include <algorithm>
@@ -12,6 +13,7 @@
 #include <sstream>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include "core/types.hpp"
 #include "misc/print.hpp"
@@ -223,6 +225,91 @@ Layer collapseToChain( int n_terms, const std::vector<std::vector<int>>& term_te
 }
 
 /**
+ * @brief One temporal component inside a chain's symbolic factor: its signature and its index.
+ */
+using FactorSymbol = std::pair<std::string, int>;
+
+/**
+ * @brief Whether temporal component @p j is real-valued at every time.
+ * Follows the kind precedence of Envelope::temporalComponentValue(): constant, loaded, iexp, cos,
+ * gauss. A `time load` series may carry an imaginary part and an `iexp` with a non-zero frequency
+ * oscillates in the complex plane; every other kind is real.
+ * @param[in] e [const Env&] Envelope owning the component.
+ * @param[in] j [int] Temporal component index.
+ * @return [bool] true when the component's value is real for every t.
+ */
+bool realTemporal( const Env& e, int j ) {
+    const Env::Temporal k = e.temporal[(size_t)j];
+    if ( k & Env::Temporal::Constant ) return true;
+    if ( k & Env::Temporal::Loaded ) return false;
+    if ( k & Env::Temporal::IExp ) return e.freq[(size_t)j] == 0.0;
+    return true;
+}
+
+/**
+ * @brief Decides whether a finalized chain factors exactly into `S(x) * T(t)`.
+ * Every term's temporal factor is the product of its non-constant components, kept as a sorted
+ * multiset of component signatures. The accumulator's factor is propagated through the chain
+ * exactly as Envelope::calculate() combines the values: the first term seeds it, `adaptive`
+ * multiplies the term by the accumulator's factor, `replace` takes the term's factor, `multiply`
+ * multiplies both, `divide` is only exact by a constant term (a time-dependent divisor also
+ * changes the near-zero guard), and every other operator (`add`, `subtract`, `average`, `max`,
+ * `min`) needs the accumulator and the term to carry the same factor, which is then preserved.
+ * Only real-valued components are admitted, so the factor commutes with the `complex`,
+ * `conjugate`, `real` and `imag` modifiers and with taking the real part of a real-valued slot.
+ * Two components count as equal only when their signatures match, so equal functions spelt
+ * differently are conservatively treated as different. Motion does not matter: the factorisation
+ * holds pointwise.
+ * @param[in] e [const Env&] Finalized chain; its terms are in chain order.
+ * @param[out] factor [std::vector<int>&] Receives the temporal components whose product is `T(t)`.
+ * @return [bool] true when the chain is separable.
+ */
+bool separableChainFactor( const Env& e, std::vector<int>& factor ) {
+    factor.clear();
+    const int n_terms = (int)e.amp.size();
+    std::vector<std::vector<FactorSymbol>> term_factor( (size_t)n_terms );
+    for ( int j = 0; j < (int)e.temporal.size(); j++ ) {
+        if ( e.temporal[(size_t)j] & Env::Temporal::Constant ) continue;
+        if ( !realTemporal( e, j ) ) return false;
+        const int c = ( j < (int)e.temporal_term.size() ) ? e.temporal_term[(size_t)j] : 0;
+        if ( c < 0 || c >= n_terms ) return false;
+        term_factor[(size_t)c].emplace_back( temporalSignature( e, j ), j );
+    }
+    const auto product = []( std::vector<FactorSymbol> a, const std::vector<FactorSymbol>& b ) {
+        a.insert( a.end(), b.begin(), b.end() );
+        std::sort( a.begin(), a.end() );
+        return a;
+    };
+    const auto same = []( const std::vector<FactorSymbol>& a, const std::vector<FactorSymbol>& b ) {
+        if ( a.size() != b.size() ) return false;
+        for ( std::size_t k = 0; k < a.size(); k++ )
+            if ( a[k].first != b[k].first ) return false;
+        return true;
+    };
+
+    std::vector<FactorSymbol> acc;
+    for ( int c = 0; c < n_terms; c++ ) {
+        std::vector<FactorSymbol> term = product( {}, term_factor[(size_t)c] );
+        if ( c == 0 ) {
+            acc = std::move( term );
+            continue;
+        }
+        const Env::Behavior b = e.behavior[(size_t)c];
+        if ( b & Env::Behavior::Adaptive ) term = product( term, acc );
+        if ( b & Env::Behavior::Replace )
+            acc = std::move( term );
+        else if ( b & Env::Behavior::Divide ) {
+            if ( !term.empty() ) return false;
+        } else if ( b & Env::Behavior::Multiply )
+            acc = product( acc, term );
+        else if ( !same( acc, term ) )
+            return false;
+    }
+    for ( const FactorSymbol& s : acc ) factor.push_back( s.second );
+    return true;
+}
+
+/**
  * @brief Replaces @p v by the elements at the indices in @p kept, in that order.
  * @tparam V Vector type indexable by int.
  * @param[in,out] v [V&] Vector to permute and shrink.
@@ -336,6 +423,8 @@ void PHOENIX::Envelope::finalizeLayers( const std::string& name, bool log ) {
 
     if ( n_terms == 0 ) {
         chain_ = false;
+        separable_ = false;
+        chain_factor_.clear();
         layer_count_ = 0;
         group_identifier.clear();
         temporal_layer.assign( temporal.size(), 0 );
@@ -378,6 +467,13 @@ void PHOENIX::Envelope::finalizeLayers( const std::string& name, bool log ) {
 
     compactTerms( *this, kept, term_layer );
     remapTemporals( *this, n_terms, old_to_new, term_layer );
+
+    separable_ = chain_ && separableChainFactor( *this, chain_factor_ );
+    if ( !separable_ ) chain_factor_.clear();
+    if ( chain_ && log )
+        PHOENIX::print::info( "Envelope " + label + ": the chain "
+                              + ( separable_ ? std::string( "factors into a cached spatial buffer times one temporal factor" )
+                                             : std::string( "has time dependence that does not factor out" ) ) );
 
     layer_count_ = (int)layers.size();
     temporal_envelope.assign( (std::size_t)layer_count_, PHOENIX::Type::complex( 1.0, 0.0 ) );

@@ -103,6 +103,7 @@ void Solver::step( bool variable_time_step ) {
 
     bool accept = false;
     do {
+        step_dt_ = system.p.dt;
         dispatcher().solverSequence( [this] {
             execution_strategy_->executeStep( adaptive_plan_, true );
             dispatcher().reduceErrorNorms();

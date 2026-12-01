@@ -19,19 +19,6 @@ namespace PHOENIX::DSL {
 namespace {
 
 /**
- * @brief Round-trippable numeric literal for Slang.
- * @param[in] v [double] Value to format.
- * @return [std::string] Decimal text with 17 significant digits.
- * @note The element type is applied by the call sites, keeping the precision choice
- *       explicit.
- */
-std::string num( double v ) {
-    char buf[48];
-    std::snprintf( buf, sizeof( buf ), "%.17g", v );
-    return std::string( buf );
-}
-
-/**
  * @brief Whole-identifier presence, so `pump` does not match `pump_amp`.
  * @param[in] hay [const std::string&] Text to search.
  * @param[in] needle [const std::string&] Identifier to look for.
@@ -49,11 +36,18 @@ bool containsIdent( const std::string& hay, const std::string& needle ) {
 
 /**
  * @brief A baked literal in the real type @p R.
+ * A `double` literal carries the `lf` suffix (doubleLiteral()), because Slang reads an
+ * unsuffixed floating literal as `float` and would round the constant to fp32 before the cast.
  * @param[in] R [const std::string&] Real type name, e.g. "float" or "double".
  * @param[in] v [double] Literal value.
- * @return [std::string] Slang expression `R(v)`.
+ * @return [std::string] Slang expression `R(v)` with 17 significant digits.
  */
-std::string lit( const std::string& R, double v ) { return R + "(" + num( v ) + ")"; }
+std::string lit( const std::string& R, double v ) {
+    if ( R == "double" ) return R + "(" + doubleLiteral( v ) + ")";
+    char buf[48];
+    std::snprintf( buf, sizeof( buf ), "%.17g", v );
+    return R + "(" + buf + ")";
+}
 
 /**
  * @brief The x offset a move produces at @p t.
@@ -126,12 +120,72 @@ std::string emitCustomMove( const EnvMoveSpec& m, const std::string& R ) {
 }
 
 /**
+ * @brief Emits the statements multiplying one term's temporal factors into `tf`.
+ * @param[in] temporals [const std::vector<EnvTemporalSpec>&] The term's non-constant temporal components.
+ * @param[in] R [const std::string&] Real type name.
+ * @param[in] C [const std::string&] Complex type name.
+ * @return [std::string] Slang statements declaring `tf` and multiplying every component into it.
+ * @note Must mirror `Envelope::temporalComponentValue` and the host helpers `gaussian_envelope`
+ * (gauss, `freq` is the power), `gaussian_oscillator` (cos) and `gaussian_complex_oscillator` (iexp).
+ */
+std::string emitTemporalFactor( const std::vector<EnvTemporalSpec>& temporals, const std::string& R,
+                                const std::string& C ) {
+    std::ostringstream o;
+    o << "            " << C << " tf = " << C << "(" << lit( R, 1.0 ) << ");\n";
+    for ( const EnvTemporalSpec& ts : temporals ) {
+        o << "            { const " << R << " dt = t - " << lit( R, ts.t0 ) << ";\n";
+        switch ( ts.kind ) {
+            case 1:
+                o << "              tf = cmul(tf, cexp(" << C << "(-(dt * dt) / (" << lit( R, 2.0 ) << " * "
+                  << lit( R, ts.sigma ) << " * " << lit( R, ts.sigma ) << "), -(" << lit( R, ts.freq )
+                  << " * dt)))); }\n";
+                break;
+            case 2:
+                o << "              const " << R << " p = dt / " << lit( R, ts.sigma ) << ";\n";
+                o << "              tf = cmul_scalar(tf, exp(" << lit( R, -0.5 ) << " * p * p) * (" << lit( R, 1.0 )
+                  << " + cos(" << lit( R, ts.freq ) << " * dt)) / " << lit( R, 2.0 ) << "); }\n";
+                break;
+            default:
+                o << "              const " << R << " p = dt / " << lit( R, ts.sigma ) << ";\n";
+                o << "              tf = cmul_scalar(tf, exp(" << lit( R, -0.5 ) << " * pow(p * p, "
+                  << lit( R, ts.freq ) << "))); }\n";
+                break;
+        }
+    }
+    return o.str();
+}
+
+/**
+ * @brief The statement combining the term value `ct` into the accumulator `v`.
+ * @param[in] behavior [int] The term's `Envelope::Behavior` bitmask.
+ * @param[in] first [bool] True for the layer's first term, which seeds `v`.
+ * @param[in] R [const std::string&] Real type name.
+ * @return [std::string] One Slang statement.
+ * @note Mirrors the host `combineContribution`: precedence replace, divide, multiply,
+ * subtract, add, max, min, average; no combine bit adds, and a near-zero divisor leaves `v`.
+ */
+std::string emitCombine( int behavior, bool first, const std::string& R ) {
+    if ( first || ( behavior & 4 ) ) return "            v = ct;\n";
+    if ( behavior & 64 ) return "            if (cabs2(ct) > " + lit( R, 1e-30 ) + ") v = cdiv(v, ct);\n";
+    if ( behavior & 2 ) return "            v = cmul(v, ct);\n";
+    if ( behavior & 32 ) return "            v = csub(v, ct);\n";
+    if ( behavior & 1 ) return "            v = cadd(v, ct);\n";
+    if ( behavior & 128 ) return "            if (cabs2(ct) > cabs2(v)) v = ct;\n";
+    if ( behavior & 256 ) return "            if (cabs2(ct) < cabs2(v)) v = ct;\n";
+    if ( behavior & 512 ) return "            v = cmul_scalar(cadd(v, ct), " + lit( R, 0.5 ) + ");\n";
+    return "            v = cadd(v, ct);\n";
+}
+
+/**
  * @brief Emits one layer's accumulation body.
  * The first term seeds the accumulator with its own contribution, so it never reads the
  * zero-initialised `v` — which matters for `adaptive`, since it scales by the running
- * value. Behaviours combine in the order adaptive, complex, then combine; the flags are
- * tested rather than the value, so a combined mask such as multiply-plus-complex cannot
- * fall through, and a bare adaptive or complex term combines as an add.
+ * value. Each term applies adaptive and complex to its amplitude, then its temporal
+ * factors (a temporal operator chain only), then the conjugate, real and imag modifiers,
+ * and finally exactly one combine operator (see emitCombine()), all in the order of the
+ * host `Envelope::calculate`. The flags are tested rather than the value, so a combined
+ * mask such as multiply-plus-complex cannot fall through, and a bare adaptive or complex
+ * term combines as an add.
  * @param[in] layer [const EnvLayerSpec&] Layer whose terms are accumulated into `v`.
  * @param[in] geo [const EnvGeometry&] Grid geometry used to map indices to coordinates.
  * @param[in] R [const std::string&] Real type name.
@@ -144,11 +198,11 @@ std::string emitLayerBody( const EnvLayerSpec& layer, const EnvGeometry& geo,
     bool first = true;
     for ( const EnvTermSpec& term : layer.terms ) {
         const std::string cx = term.local
-            ? R + "(-1.0) + " + R + "(2.0) * col / (" + R + "(" + num( geo.N_c ) + ") - " + R + "(1.0))"
-            : R + "(" + num( -geo.L_x / 2.0 ) + ") + " + R + "(" + num( geo.dx ) + ") * col";
+            ? R + "(-1.0) + " + R + "(2.0) * col / (" + lit( R, geo.N_c ) + " - " + R + "(1.0))"
+            : lit( R, -geo.L_x / 2.0 ) + " + " + lit( R, geo.dx ) + " * col";
         const std::string cy = term.local
-            ? R + "(-1.0) + " + R + "(2.0) * row / (" + R + "(" + num( geo.N_r ) + ") - " + R + "(1.0))"
-            : R + "(" + num( -geo.L_y / 2.0 ) + ") + " + R + "(" + num( geo.dy ) + ") * row";
+            ? R + "(-1.0) + " + R + "(2.0) * row / (" + lit( R, geo.N_r ) + " - " + R + "(1.0))"
+            : lit( R, -geo.L_y / 2.0 ) + " + " + lit( R, geo.dy ) + " * row";
         const std::string ang = moveAngle( term.move, R, "t" );
 
         o << "        {\n";
@@ -160,19 +214,19 @@ std::string emitLayerBody( const EnvLayerSpec& layer, const EnvGeometry& geo,
             o << "            const " << R << " mox = " << moveOffsetX( term.move, R, "t" ) << ";\n";
             o << "            const " << R << " moy = " << moveOffsetY( term.move, R, "t" ) << ";\n";
         }
-        o << "            " << R << " rx = cx - " << R << "(" << num( term.x ) << ") - mox;\n";
-        o << "            " << R << " ry = cy - " << R << "(" << num( term.y ) << ") - moy;\n";
+        o << "            " << R << " rx = cx - " << lit( R, term.x ) << " - mox;\n";
+        o << "            " << R << " ry = cy - " << lit( R, term.y ) << " - moy;\n";
         if ( term.move.kind == 4 ) {
             o << "            { const " << R << " ca = cos(" << R << "(" << ang << ")); const " << R
               << " sa = sin(" << R << "(" << ang << "));\n";
             o << "              const " << R << " tx = rx * ca - ry * sa; ry = rx * sa + ry * ca; rx = tx; }\n";
         }
-        o << "            const " << R << " wxi = " << R << "(" << num( term.width_x ) << ");\n";
-        o << "            const " << R << " wyi = " << R << "(" << num( term.width_y ) << ");\n";
+        o << "            const " << R << " wxi = " << lit( R, term.width_x ) << ";\n";
+        o << "            const " << R << " wyi = " << lit( R, term.width_y ) << ";\n";
         o << "            const " << R << " r2 = (rx / wxi) * (rx / wxi) + (ry / wyi) * (ry / wyi);\n";
         o << "            const " << R << " ef = " << R << "(0.5) * r2;\n";
         o << "            const " << R << " r = sqrt(r2);\n";
-        const std::string p = R + "(" + num( term.exponent ) + ")";
+        const std::string p = lit( R, term.exponent );
         const std::string pi = "phx_pi<" + R + ">()";
         o << "            " << R << " exf = " << R << "(1.0);\n";
         switch ( term.shape ) {
@@ -197,13 +251,13 @@ std::string emitLayerBody( const EnvLayerSpec& layer, const EnvGeometry& geo,
           << ( term.ring ? ( term.shape == 0 ? std::string( "0.5 * r2" ) : std::string( "r2" ) )
                          : ( R + "(1.0)" ) )
           << ";\n";
-        o << "            " << C << " ampl = " << C << "(" << R << "(" << num( term.amp ) << "));\n";
+        o << "            " << C << " ampl = " << C << "(" << lit( R, term.amp ) << ");\n";
         if ( term.normalize ) {
             const double denom = std::sqrt( 2.0 * std::numbers::pi * term.width_x * term.width_y );
-            o << "            ampl = cdiv_scalar(ampl, " << R << "(" << num( denom ) << "));\n";
+            o << "            ampl = cdiv_scalar(ampl, " << lit( R, denom ) << ");\n";
         }
         if ( ( term.behavior & 8 ) && !first )
-            o << "            ampl = cmul_scalar(v, " << R << "(" << num( term.amp ) << "));\n";
+            o << "            ampl = cmul_scalar(v, " << lit( R, term.amp ) << ");\n";
         if ( term.behavior & 16 )
             o << "            ampl = " << C << "(" << R << "(0.0), creal(ampl));\n";
         if ( term.m != 0 )
@@ -212,21 +266,23 @@ std::string emitLayerBody( const EnvLayerSpec& layer, const EnvGeometry& geo,
         else
             o << "            const " << C << " ch = " << C << "(" << R << "(1.0));\n";
         if ( term.k0_x != 0.0 || term.k0_y != 0.0 )
-            o << "            const " << C << " mo = cexp(" << C << "(" << R << "(0.0), " << R << "(" << num( term.k0_x )
-              << ") * rx + " << R << "(" << num( term.k0_y ) << ") * ry));\n";
+            o << "            const " << C << " mo = cexp(" << C << "(" << R << "(0.0), " << lit( R, term.k0_x ) << " * rx + " << lit( R, term.k0_y ) << " * ry));\n";
         else
             o << "            const " << C << " mo = " << C << "(" << R << "(1.0));\n";
-        o << "            const " << C << " ct = cmul(cmul(cmul_scalar(cmul_scalar(ampl, pf), exf), ch), mo);\n";
-        if ( first )
-            o << "            v = ct;\n";
-        else if ( term.behavior & 1 )
-            o << "            v = cadd(v, ct);\n";
-        else if ( term.behavior & 2 )
-            o << "            v = cmul(v, ct);\n";
-        else if ( term.behavior & 4 )
-            o << "            v = ct;\n";
-        else
-            o << "            v = cadd(v, ct);\n";
+        const bool rewrites_ct = !term.temporals.empty() || ( term.behavior & ( 1024 | 2048 | 4096 ) );
+        o << "            " << ( rewrites_ct ? "" : "const " ) << C
+          << " ct = cmul(cmul(cmul_scalar(cmul_scalar(ampl, pf), exf), ch), mo);\n";
+        if ( !term.temporals.empty() ) {
+            o << emitTemporalFactor( term.temporals, R, C );
+            o << "            ct = cmul(ct, tf);\n";
+        }
+        if ( term.behavior & 1024 )
+            o << "            ct = cconj(ct);\n";
+        if ( term.behavior & 2048 )
+            o << "            ct = " << C << "(creal(ct), " << lit( R, 0.0 ) << ");\n";
+        if ( term.behavior & 4096 )
+            o << "            ct = " << C << "(" << lit( R, 0.0 ) << ", cimag(ct));\n";
+        o << emitCombine( term.behavior, first, R );
         o << "        }\n";
         first = false;
     }

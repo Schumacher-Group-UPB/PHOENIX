@@ -58,6 +58,7 @@ static void runDeviceGroups( TestDevice& dev ) {
     devicePreludeSpectral( dev );
     devicePreludeMath( dev );
     devicePreludeRng( dev );
+    deviceEnvelopeChain( dev );
     roundTripGpScalarHost( dev, 96, 4 );
     roundTripSummationStageOffset( dev, 96 );
     roundTripSummation( dev, 256 );

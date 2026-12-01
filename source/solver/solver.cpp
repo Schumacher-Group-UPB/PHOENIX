@@ -111,7 +111,7 @@ void Solver::updateEnvelopeMotion() {
         if ( !s.envelope ) continue;
         Envelope& env = *s.envelope;
         if ( env.resolvedComputeMode() != Envelope::ComputeMode::Auto ) continue;
-        if ( !env.hasMove() || env.cache_after_steps <= 0 ) continue;
+        if ( !env.hasMove() || env.cache_after_steps <= 0 || env.isTemporalChain() ) continue;
 
         const int ng = env.groupSize();
         auto& mo = env_motion_[s.name];
@@ -271,10 +271,11 @@ namespace {
 /**
  * @brief Whether any kernel body reads the absolute time scalar `t`.
  * A body that references `t` cannot be folded into a batch, because the plan uploads the
- * batch-start t once and every folded step would see the same value. The built-in systems do not
- * use t (their envelopes are host-evaluated), so this is normally false and a custom system that
- * does use it simply stays un-batched.
- * @return [bool] `true` when any kernel block references `t`.
+ * step-start `t` once and every folded step would see the same value (a stage body reads the
+ * stage time `t + w * dt` built from it). `t` is not a kernel-visible scalar, so a body that
+ * names it does not compile and this is a guard rather than a reachable path; inline envelopes,
+ * which read `t` through their injected helpers, are refused separately by anyEnvelopeInline().
+ * @return [bool] `true` when any kernel block or the summation hook references `t`.
  */
 bool documentReferencesTime() {
     const System::SystemDocument& doc = System::activeDocument();
@@ -288,9 +289,9 @@ bool documentReferencesTime() {
 }
 }
 
-bool Solver::anyEnvelopeChain() const {
+bool Solver::anyHostEnvelopeChain() const {
     for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() )
-        if ( s.envelope && s.envelope->isChain() ) return true;
+        if ( s.envelope && s.envelope->chainNeedsHost() ) return true;
     return false;
 }
 
@@ -298,6 +299,7 @@ bool Solver::anyEnvelopeInline() const {
     for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() ) {
         if ( !s.envelope ) continue;
         if ( s.envelope->resolvedComputeMode() != Envelope::ComputeMode::Device ) continue;
+        if ( s.envelope->isTemporalChain() ) return true;
         const auto it = env_forced_cache_.find( s.name );
         const Envelope& env = *s.envelope;
         for ( int g = 0; g < env.groupSize(); ++g ) {
@@ -339,8 +341,8 @@ int Solver::computeBatchSteps( bool force_fixed_time_step ) {
         if ( system.p.periodic_boundary_x || system.p.periodic_boundary_y ) return refuse( "periodic boundaries are in use" );
     }
     if ( documentReferencesTime() ) return refuse( "the kernel body references t" );
-    if ( anyEnvelopeInline() ) return refuse( "an inline (moving) envelope is active" );
-    if ( anyEnvelopeChain() ) return refuse( "a chained envelope is active" );
+    if ( anyEnvelopeInline() ) return refuse( "a time-dependent inline envelope is active" );
+    if ( anyHostEnvelopeChain() ) return refuse( "a host-evaluated envelope chain is active" );
 
     const double t = system.p.t;
     const double dt = system.p.dt;
@@ -455,11 +457,12 @@ bool Solver::iterate( bool force_fixed_time_step ) {
 
     updateKernelTime();
     updateEnvelopeMotion();
-    refreshChainEnvelopes();
+    refreshHostEnvelopeChains();
 
-    system.p.t = system.p.t + system.p.dt * Type::real( batch_steps_ );
-
+    const Type::real step_start = system.p.t;
+    step_dt_ = system.p.dt;
     step( system.use_adaptive_timestep && !force_fixed_time_step );
+    system.p.t = step_start + step_dt_ * Type::real( batch_steps_ );
     if ( system.use_imaginary_time && system.imag_time_amplitude != 0.0 )
         normalizeImaginaryTimePropagation();
 

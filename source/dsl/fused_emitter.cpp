@@ -10,7 +10,6 @@
 #include <cstddef>
 #include <map>
 #include <set>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -22,25 +21,6 @@
 namespace PHOENIX::DSL {
 
 namespace {
-
-/**
- * @brief A Butcher weight or abscissa as a double-precision Slang literal.
- * The `lf` suffix is required: Slang treats an unsuffixed floating literal as fp32, so
- * `1.0/6.0` would round before the cast and quietly lose fp64.
- * @param[in] w [double] Weight or abscissa value.
- * @return [std::string] Literal with 17 significant digits and an `lf` suffix, always containing a decimal point or exponent.
- */
-std::string weightLiteral( double w ) {
-    std::ostringstream os;
-    os.precision( 17 );
-    os << w;
-    std::string s = os.str();
-    if ( s.find( '.' ) == std::string::npos && s.find( 'e' ) == std::string::npos
-         && s.find( 'E' ) == std::string::npos )
-        s += ".0";
-    s += "lf";
-    return s;
-}
 
 /**
  * @brief The real type a complex or real element resolves to, for the weight cast.
@@ -333,7 +313,7 @@ std::string weightedSum( const std::vector<double>& weights, const std::string& 
     std::vector<std::string> terms;
     for ( std::size_t j = 0; j < weights.size(); ++j ) {
         if ( weights[j] == 0.0 ) continue;
-        terms.push_back( real_type + "(" + weightLiteral( weights[j] ) + ") * k"
+        terms.push_back( real_type + "(" + doubleLiteral( weights[j] ) + ") * k"
                          + std::to_string( j + 1 ) + "_" + component + "[phx_li]" );
     }
     if ( terms.empty() ) return "k1_" + component + "[phx_li] - k1_" + component + "[phx_li]";
@@ -392,7 +372,7 @@ std::string wallFill( const FusedOptions& opts, const FusedGeometry& geo, const 
     const std::string H = std::to_string( geo.halo );
     const std::string NC = std::to_string( opts.subgrid_N_c );
     const std::string NR = std::to_string( opts.subgrid_N_r );
-    const auto lit = [&]( double v ) { return real_type + "(" + weightLiteral( v ) + ")"; };
+    const auto lit = [&]( double v ) { return real_type + "(" + doubleLiteral( v ) + ")"; };
     const auto assign = [&]( const FusedWall& w, const std::string& x, const std::string& src ) {
         const std::string ref = "              var phx_ref = " + src + ";\n";
         if ( w.rule == 4 ) return ref + "              " + x + "[phx_cell] = phx_ref + " + lit( w.slope ) + " * (2 * phx_d - 1);\n";
@@ -615,7 +595,7 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
         body += "    if (" + regionGuard( st * stencil_radius, geo.tw, geo.th, "phx_r0", "phx_c0" ) + ")\n    {\n";
         body += "        const int phx_li = phx_cell;\n";
         body += "        const int i = phx_row * (phx_r0 + phx_sy) + (phx_c0 + phx_sx);\n";
-        body += "        var w = " + real_type + "(" + weightLiteral( w_of[st] ) + ");\n";
+        body += "        var w = " + real_type + "(" + doubleLiteral( w_of[st] ) + ");\n";
         body += indentBlock( rewritten, 8 );
         body += "    }\n}\nGroupMemoryBarrierWithGroupSync();\n";
     }
@@ -636,7 +616,8 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
             if ( !sliced.empty() ) {
                 double total = 0.0;
                 for ( double v : final_weights ) total += v;
-                body += "        var w_sum = " + real_type + "(" + weightLiteral( total ) + ");\n";
+                body += "        var w_sum = " + real_type + "(" + doubleLiteral( total ) + ");\n";
+                body += "        var w = " + real_type + "(0.0);\n";
                 body += indentBlock( rewriteFusedHook( sliced, a.name ), 8 );
             }
         }

@@ -100,7 +100,9 @@ struct FusedSpec {
  * `Dispatcher::currentHaloFor`, so each stage's bounds are compile-time literals.
  * Blocks overlap by `2H` and only the tile interior is written back. The inlined
  * body keeps its global padded index `i` for the auxiliary envelope matrices while
- * the shared tiles are indexed by the tile-local `phx_li`. Host-only and
+ * the shared tiles are indexed by the tile-local `phx_li`. Each stage declares its own
+ * abscissa `var w`; a summation hook runs with `w = 0`, so under `EmitConfig::stage_time`
+ * it reads the step-start time like the sequential summation kernel. Host-only and
  * backend-neutral: it builds a `DslSource` and hands it to `emitKernel`.
  *
  * A radius-R derivative consumes R rings per stage, so the tile halo must satisfy

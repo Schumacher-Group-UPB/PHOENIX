@@ -267,12 +267,16 @@ namespace {
  * the FFT filter would then multiply garbage every step. The shifted mask is also mirrored into
  * the display matrix, because syncDisplayMatrices() copies the display mask back into the tagged
  * filter buffer and an unset display would clobber it. A device-computed slot is deliberately not
- * materialized: its kernel inlines the envelope, so the matrix is only a display target.
+ * materialized: its kernel inlines the envelope, so the matrix is only a display target. A
+ * host-refreshed chain (`Envelope::chainNeedsHost()`) is evaluated at the current time with its
+ * temporal factors folded in; every other chain takes the ordinary cached or inline path. Initial
+ * conditions and FFT masks never apply temporal profiles: a temporal chain is evaluated there with
+ * every temporal factor 1, matching the spatial part `S` a separable chain or an add envelope yields.
  * @param[in,out] solver [Solver&] Solver whose matrices and host vectors receive the slot's values.
  * @param[in] slot [const System::EnvelopeSlot&] Envelope slot to evaluate.
  * @param[in,out] cleared [std::set<std::string>&] Names already cleared on this pass; the insert decides whether this write
  * replaces the target or accumulates onto it.
- * @param[in] initial_pass [bool] false on the per-step chain refresh, where state initial conditions must
+ * @param[in] initial_pass [bool] false on the per-step host chain refresh, where state initial conditions must
  * not be touched again.
  */
 void uploadEnvelopeSlot( Solver& solver, const System::EnvelopeSlot& slot,
@@ -311,7 +315,7 @@ void uploadEnvelopeSlot( Solver& solver, const System::EnvelopeSlot& slot,
             }
         if ( !refs ) continue;
         env->calculate( system.filehandler, c.initial->data(), Envelope::AllGroups,
-                        dim, 0.0, cleared.insert( c.name ).second );
+                        dim, 0.0, cleared.insert( c.name ).second, 0.0, false );
         handled_state = true;
     }
     if ( handled_state ) return;
@@ -324,7 +328,7 @@ void uploadEnvelopeSlot( Solver& solver, const System::EnvelopeSlot& slot,
         Type::host_vector<Type::real> buffer( N, 1.0 );
         env->calculate( system.filehandler, buffer.data(), Envelope::AllGroups,
                         dim, 1.0,
-                        cleared.insert( n ).second );
+                        cleared.insert( n ).second, 0.0, false );
         const DSL::VectorType elem = h.tagged->elem();
         std::vector<unsigned char> dev( N * DSL::vectorTypeSize( elem ) );
         switch ( elem ) {
@@ -370,7 +374,7 @@ void uploadEnvelopeSlot( Solver& solver, const System::EnvelopeSlot& slot,
         return;
     }
 
-    if ( env->isChain() ) {
+    if ( env->chainNeedsHost() ) {
         if ( h.real_mat ) {
             env->calculate( system.filehandler, h.real_mat->getHostPtr( 0 ), 0, dim, 0.0, true, system.p.t );
             h.real_mat->hostToDeviceSync( 0 );
@@ -441,13 +445,18 @@ void reinitializeEnvelopeMatrices( Solver& solver ) {
                 PHOENIX::print::warn( "Envelope '" + slot.name
                                       + "' requested device compute but uses a file-loaded term; keeping the cached path." );
         }
+        if ( slot.envelope->chainNeedsHost() )
+            PHOENIX::print::warn( "Envelope '" + slot.name
+                                  + "': the operator chain's time dependence does not factor out and a file-loaded "
+                                    "component prevents device compute, so it is re-evaluated on the host every step "
+                                    "(slow, and step batching is disabled)." );
         uploadEnvelopeSlot( solver, slot, cleared );
     }
 }
 
-void Solver::refreshChainEnvelopes() {
+void Solver::refreshHostEnvelopeChains() {
     for ( const System::EnvelopeSlot& slot : system.envelope_registry.slots() ) {
-        if ( !slot.envelope || !slot.envelope->isChain() ) continue;
+        if ( !slot.envelope || !slot.envelope->chainNeedsHost() ) continue;
         std::set<std::string> cleared;
         uploadEnvelopeSlot( *this, slot, cleared, false );
     }

@@ -143,16 +143,16 @@ inline void combineContribution( Env::Behavior b, bool seeds_cleared_layer, cons
 
 }
 
-void PHOENIX::Envelope::calculate( PHOENIX::Type::real* buffer, const int group, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask, bool clear, PHOENIX::Type::real t ) {
+void PHOENIX::Envelope::calculate( PHOENIX::Type::real* buffer, const int group, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask, bool clear, PHOENIX::Type::real t, bool fold_temporal ) {
     std::unique_ptr<PHOENIX::Type::complex[]> tmp_buffer = std::make_unique<PHOENIX::Type::complex[]>( dim.N_c * dim.N_r );
-    calculate( tmp_buffer.get(), group, dim, default_value_if_no_mask, clear, t );
+    calculate( tmp_buffer.get(), group, dim, default_value_if_no_mask, clear, t, fold_temporal );
 #pragma omp parallel for
     for ( int i = 0; i < dim.N_c * dim.N_r; i++ ) {
         buffer[i] = Math::real( tmp_buffer[i] );
     }
 }
 
-void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int group, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask, bool clear, PHOENIX::Type::real t ) {
+void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int group, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask, bool clear, PHOENIX::Type::real t, bool fold_temporal ) {
     std::vector<char> seeds_buffer( amp.size(), 0 );
     for ( int c = 0; c < (int)amp.size(); c++ ) {
         if ( group >= 0 && ( c >= (int)group_identifier.size() || group_identifier[c] != group ) )
@@ -207,7 +207,7 @@ void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int gro
 
                 PHOENIX::Type::complex contribution = amplitude * base_shape * charge * momentum_phase;
 
-                if ( chain_ ) {
+                if ( fold_temporal && isTemporalChain() ) {
                     PHOENIX::Type::complex temporal_factor( 1.0, 0.0 );
                     for ( int j = 0; j < (int)temporal.size(); j++ ) {
                         const int attached = ( j < (int)temporal_term.size() ) ? temporal_term[(std::size_t)j] : 0;
@@ -268,6 +268,8 @@ PHOENIX::Type::complex PHOENIX::Envelope::temporalComponentValue( int j, PHOENIX
 void PHOENIX::Envelope::updateTemporal( const PHOENIX::Type::real t ) {
     if ( chain_ ) {
         temporal_envelope.assign( (std::size_t)std::max( 1, layer_count_ ), PHOENIX::Type::complex( 1.0, 0.0 ) );
+        if ( separable_ )
+            for ( const int j : chain_factor_ ) temporal_envelope[0] *= temporalComponentValue( j, t );
         return;
     }
     if ( (int)temporal_envelope.size() != layer_count_ )

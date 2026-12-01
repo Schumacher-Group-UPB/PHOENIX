@@ -123,7 +123,7 @@ const char* kernelFamilyName( KernelFamily family );
 std::string kernelLiteral( double value );
 
 /**
- * @brief Slang fp64 literal for a baked scalar.
+ * @brief Slang fp64 literal for a baked scalar; the backend spelling of `DSL::doubleLiteral()`.
  * Slang's double suffix `lf` is only valid on a floating literal, so an integer-valued
  * `%.17g` result (`0`, `5`) gets a `.0` before the suffix.
  * @param[in] value [double] The value to format.

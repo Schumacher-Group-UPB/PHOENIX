@@ -3,6 +3,7 @@
  * @brief Resolves, substitutes and wraps a DSL body into a complete kernel.
  */
 
+#include <algorithm>
 #include <map>
 #include <vector>
 #include <cctype>
@@ -185,6 +186,33 @@ void markUsedBindings( const std::string& body, const std::map<std::string, std:
 
 }
 
+namespace {
+
+/**
+ * @brief Turns the time scalar of a stage body into the stage time.
+ * Every standalone read of `t` becomes `(t + w * dt)`, where `t` is the uploaded step-start
+ * time and `w` the stage abscissa, so a body and its inline envelopes sample the time the stage
+ * represents. `dt` (and `w`, unless @p declares_w is false) is declared with `t`'s types when
+ * the source does not already declare it.
+ * @param[in,out] src [DslSource&] Source after envelope injection; untouched when it declares no `t`.
+ * @param[in] declares_w [bool] False for the fused skeleton, whose body declares `w` per stage.
+ */
+void applyStageTime( DslSource& src, bool declares_w ) {
+    const auto it = std::find_if( src.scalars.begin(), src.scalars.end(),
+                                  []( const DeclaredScalar& s ) { return s.name == "t"; } );
+    if ( it == src.scalars.end() ) return;
+    const std::vector<VectorType> types = it->types;
+    src.body = replaceIdentifier( src.body, "t", "(t + w * dt)" );
+    const auto declare = [&]( const char* name ) {
+        const auto has = [&]( const DeclaredScalar& s ) { return s.name == name; };
+        if ( std::none_of( src.scalars.begin(), src.scalars.end(), has ) ) src.scalars.push_back( { name, types } );
+    };
+    declare( "dt" );
+    if ( declares_w ) declare( "w" );
+}
+
+}
+
 bool bodyMentions( const std::string& body, const std::map<std::string, std::string>& flags,
                    const std::string& token ) {
     return containsToken( resolveFlagBlocks( body, flags ), token );
@@ -200,6 +228,8 @@ DslKernel emitKernel( const DslSource& src, const EmitConfig& cfg, SkeletonBacke
     DslSource  injected_src = src;
     if ( !effective.env_slots.empty() )
         effective.env_prelude = injectEnvelopeCompute( injected_src, effective );
+    if ( effective.stage_time )
+        applyStageTime( injected_src, effective.kind != SkeletonKind::Fused );
 
     ResolvedBindings b = resolveBindings( injected_src, effective );
     const std::string body = substituteBody( injected_src.body, b );

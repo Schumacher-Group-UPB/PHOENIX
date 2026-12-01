@@ -103,6 +103,37 @@ slots for `gpscalar` are `initial_state`, `initial_reservoir`, `pump`, `pulse`,
 `potential` and `fft_mask`; `gptetm` adds the `_plus` / `_minus` variants. An
 undeclared slot name is an error.
 
+### Operator chains
+
+A slot whose components are all `add` keeps one buffer per spatial/temporal signature,
+and each buffer's temporal profile is applied by the kernel. Any other behaviour turns
+the slot into one ordered operator chain, combined term by term, where each term's
+temporal factor is the product of its `time` components. The chain is then classified:
+
+- **Separable**: the chain is exactly `S(x) * T(t)`. This holds when every time-dependent
+  factor is real-valued (`gauss`, `cos`, or `iexp` with `freq 0`) and the factors carried
+  by the running value and by each term agree: `multiply` multiplies them, `replace` takes
+  the term's, `adaptive` multiplies the term by the running value's, `divide` must divide
+  by a constant term, and every other operator (`add`, `subtract`, `average`, `max`, `min`)
+  needs both sides to carry the same components. A chain of constant terms is always
+  separable. `S` is computed once like any cached envelope and the kernel multiplies
+  `T(t)` in through the slot's temporal amplitude, interpolated within the step like any
+  other temporal profile.
+- **Temporal**: otherwise (for example a constant term followed by a `max` term with a
+  `gauss` drive, or any complex `iexp` factor). The chain is evaluated inside the kernel
+  every step with each term's temporal factor computed from `t` (`compute auto` resolves
+  to `device`, and `compute cached` is overridden with a warning). Like a moving envelope,
+  such a layer is evaluated at each Runge-Kutta stage's own time `t_n + c_i dt` (the step
+  start plus the stage node; SSFM samples the step start, like its temporal amplitudes),
+  and it disables step batching.
+- A temporal chain holding a file-loaded profile (`load`) or a `time load` component
+  cannot be inlined. It stays a cached matrix that is re-evaluated on the host every step;
+  the run warns about it, and batching is disabled.
+
+Initial conditions (`& init envelope`) and FFT masks never apply temporal profiles: a
+separable chain yields `S`, a temporal chain is evaluated with every temporal factor set
+to 1, the same as an `add` envelope ignores its `time` components there.
+
 ## Grid and boundaries
 
 | Flag | Meaning |

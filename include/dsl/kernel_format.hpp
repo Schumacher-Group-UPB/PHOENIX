@@ -66,6 +66,16 @@ inline const char* vectorTypeName( VectorType t ) {
 std::string slangElementType( VectorType t );
 
 /**
+ * @brief Slang fp64 literal for a baked constant.
+ * Slang reads an unsuffixed floating literal as `float`, so `double(0.1)` rounds to fp32
+ * before the cast; the `lf` suffix keeps the full double. The suffix is only valid on a
+ * floating literal, so an integer-valued `%.17g` result (`0`, `5`) gets a `.0` first.
+ * @param[in] value [double] The value to format.
+ * @return [std::string] `%.17g` form that always contains a decimal point or exponent, followed by `lf`.
+ */
+std::string doubleLiteral( double value );
+
+/**
  * @brief Arguments struct member name for @p t (the catalog spelling).
  *
  * Body access is `arguments.<member>[i]`.
@@ -281,6 +291,16 @@ struct EnvMoveSpec {
 };
 
 /**
+ * @brief One temporal component folded into a term of an inline operator chain.
+ * @note Mirrors `Envelope::temporalComponentValue`; constant components are dropped and
+ * file-loaded ones cannot be expressed.
+ */
+struct EnvTemporalSpec {
+    int kind = 4;                         ///< resolved kind: 1 iexp, 2 cos, 4 gauss (the `Envelope::Temporal` bit).
+    double t0 = 0, sigma = 1, freq = 0;   ///< Centre time, width and frequency (the power for gauss).
+};
+
+/**
  * @brief One spatial envelope term (mirrors the host `Envelope` term).
  */
 struct EnvTermSpec {
@@ -288,8 +308,9 @@ struct EnvTermSpec {
     int m = 0;                                  ///< topological charge.
     bool ring = false, normalize = false, outer_exponent = false, local = false; ///< Ring profile, area normalisation, exponent applied outside the exponential, and normalised [-1, 1] coordinates instead of physical ones.
     int  shape = 0;                             ///< 0 gauss, 1 sech, 2 lorentz, 3 disk, 4 parabola, 5 sinc, 6 exp, 7 lattice, 8 cross.
-    int behavior = 1;                           ///< bitmask: Add=1,Multiply=2,Replace=4,Adaptive=8,Complex=16.
+    int behavior = 1;                           ///< `Envelope::Behavior` bitmask: Add=1, Multiply=2, Replace=4, Adaptive=8, Complex=16, Subtract=32, Divide=64, Max=128, Min=256, Average=512, Conjugate=1024, Real=2048, Imag=4096.
     EnvMoveSpec move;                           ///< movement over time.
+    std::vector<EnvTemporalSpec> temporals;     ///< Temporal factors multiplied into the term before its modifiers; only filled for a temporal operator chain, empty otherwise.
 };
 
 /**
@@ -346,6 +367,7 @@ struct EmitConfig {
     std::vector<EnvSlotSpec> env_slots; ///< Envelope slots to compute on the device: inline or fill kernel. Empty leaves the emitted source byte-identical to the cached path. When non-empty, `emitKernel` injects a `phx_env_<slot>` helper per slot and rewrites the body's `slot[...]` reads to calls into it; `env_geometry` must be set alongside.
     EnvGeometry env_geometry; ///< geometry for the generated envelope helpers.
     std::string env_prelude; ///< Extra file-scope Slang emitted after the baked defines: the generated envelope helpers. Filled by emitKernel(); an explicit value is preserved.
+    bool stage_time = false; ///< The body evaluates one Runge-Kutta stage at abscissa `w`: emitKernel() rewrites every read of the time scalar `t` (including the injected envelope calls) to `(t + w * dt)`, so the uploaded step-start time becomes the stage time. Only applied when the source declares `t`; `dt` is declared when missing, and `w` too except in the fused skeleton, which declares `w` per stage itself.
 };
 
 /**

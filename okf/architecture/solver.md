@@ -150,11 +150,18 @@ mirrors: `Solver::outputMatrices()` gathers the requested region **on device**
 6. `computeBatchSteps()`; if the length changed, `setPlanBatchSteps()` and
    `parameters_are_dirty = true` so the plan re-records;
 7. `updateKernelTime()` — push `t`, `dt`, `t_max` and the batch-sliced envelope
-   amplitudes (`t` and `t+dt` per slice) as runtime parameters, no re-bake;
+   amplitudes (`t` and `t+dt` per slice) as runtime parameters, no re-bake. `t` is the
+   step-start time: the kernels read it when the plan replays inside `step()`, before
+   `t` advances (see [stage time](#stage-time));
 8. `updateEnvelopeMotion()` (adaptive move-layer caching) and
-   `refreshChainEnvelopes()` (operator chains are host-evaluated per step);
-9. `system.p.t += dt * batch_steps_`;
-10. `step(use_adaptive_timestep && !force_fixed_time_step)`;
+   `refreshHostEnvelopeChains()`, which re-evaluates on the host only the rare operator
+   chain that can neither be factored nor inlined (see
+   [operator chains](/usage/cli.md#operator-chains)); every other envelope is uploaded
+   once and reaches the kernel through its temporal amplitude or its inline helper;
+9. `step(use_adaptive_timestep && !force_fixed_time_step)`;
+10. `system.p.t = t_start + step_dt_ * batch_steps_`, where `step_dt_` is the `dt` the
+    step ran with (`step()` updates it per adaptive attempt, so a rejected attempt no
+    longer leaves `t` advanced by the discarded `dt`);
 11. imaginary-time renormalization when `imag_time_amplitude != 0`;
 12. `system.iteration += batch_steps_`;
 13. the FFT filter cadence (`--fft every <X>` in iterations, ps or walltime), with
@@ -176,6 +183,21 @@ estimate is accepted, copying buffer over current only on acceptance. The error 
 scheme-aware default `dt` / `dt_max` are in
 [integrators](/architecture/integrators.md#stability-and-the-default-timestep).
 
+### Stage time
+
+Every kernel's `t` scalar holds the step-start time `t_n`. A Runge-Kutta stage body (the
+`-- Kernel --` compute block, sequential or fused) is emitted with
+`EmitConfig::stage_time`, which rewrites each read of `t` — the body's own and the
+`phx_env_<slot>(..., t)` calls of inline envelopes — to `(t + w * dt)`, with `w` the stage
+node `c_i` (baked per stage kernel as an `lf` literal at fp64, a per-stage `var w` in the
+fused kernel). Inline moving envelopes, inline temporal chains and custom bodies therefore
+sample `t_n + c_i dt` in every stage, which is the time the cached envelopes' temporal
+amplitudes are interpolated to (`amp * (1 - w) + w * amp_next`). This holds for every
+tableau scheme (fixed and adaptive, where each attempt reads its own `dt`). The kernels
+without a stage node read `t_n` itself: the summation kernels and the fused summation hook
+(declared with `w = 0`), the SSFM blocks (whose envelope amplitudes are also sampled at the
+step start), and the envelope fill kernel.
+
 The recorded sequence is `dispatcher().solverSequence(content)`. While
 the plan **records**, `content` runs once per subgrid; afterwards the recorded
 graph or command buffer is replayed and `content` is never called. That is the
@@ -194,7 +216,9 @@ of the shipped schemes), a non-positive `dt`, imaginary time, stochastic noise, 
 periodic boundary on a scheme that carries halo rings (the wrap is realised by the
 halo exchange; SSFM has no halos and realises its walls inside the FFT step, so it
 batches under any boundary), a kernel body that references `t`,
-an inline (moving) envelope, or a chained envelope.
+a time-dependent inline envelope layer (a moving layer, or the layer of a temporal
+operator chain), or a host-refreshed operator chain. A separable chain batches like an
+additive envelope.
 
 Otherwise it takes the nearest boundary in steps — `t_max`, the next exact event
 (an `exactly` output or `at` time, or a dt-schedule change) set by the session via

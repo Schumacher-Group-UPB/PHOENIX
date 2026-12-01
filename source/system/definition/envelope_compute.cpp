@@ -10,6 +10,38 @@
 
 namespace PHOENIX::System {
 
+namespace {
+
+/**
+ * @brief The non-constant temporal components attached to spatial term @p term, resolved to one kind.
+ * The kind follows the precedence of `Envelope::temporalComponentValue` (iexp, cos, gauss); constant
+ * components are dropped because they multiply by one. The caller has excluded `time load`
+ * components through `Envelope::chainNeedsHost()`.
+ * @param[in] env [const Envelope&] Finalized envelope owning the components.
+ * @param[in] term [int] Spatial term index.
+ * @return [std::vector<DSL::EnvTemporalSpec>] The term's temporal factors, in declaration order.
+ */
+std::vector<DSL::EnvTemporalSpec> termTemporals( const Envelope& env, int term ) {
+    std::vector<DSL::EnvTemporalSpec> out;
+    for ( int j = 0; j < int( env.temporal.size() ); ++j ) {
+        const int attached = j < int( env.temporal_term.size() ) ? env.temporal_term[std::size_t( j )] : 0;
+        if ( attached != term ) continue;
+        const Envelope::Temporal k = env.temporal[std::size_t( j )];
+        if ( k & Envelope::Temporal::Constant ) continue;
+        DSL::EnvTemporalSpec ts;
+        if ( k & Envelope::Temporal::IExp )      ts.kind = int( Envelope::Temporal::IExp );
+        else if ( k & Envelope::Temporal::Cos )  ts.kind = int( Envelope::Temporal::Cos );
+        else                                     ts.kind = int( Envelope::Temporal::Gauss );
+        ts.t0 = env.t0[std::size_t( j )];
+        ts.sigma = env.sigma[std::size_t( j )];
+        ts.freq = env.freq[std::size_t( j )];
+        out.push_back( ts );
+    }
+    return out;
+}
+
+}
+
 DSL::EnvGeometry envelopeGeometry( const SystemParameters& sys ) {
     DSL::EnvGeometry g;
     g.L_x = sys.p.L_x;
@@ -29,10 +61,11 @@ bool envelopeComputeSpec( const Envelope& env, const std::string& slot,
                           DSL::PrecisionCeiling ceiling, DSL::EnvSlotSpec& out ) {
     if ( env.groupSize() <= 0 )
         return false;
-    if ( env.isChain() )
+    if ( env.chainNeedsHost() )
         return false;
     for ( const std::string& p : env.load_path )
         if ( !p.empty() ) return false;
+    const bool temporal_chain = env.isTemporalChain();
 
     out.slot = slot;
     out.elem = DSL::resolveType( types, ceiling, slot );
@@ -75,6 +108,8 @@ bool envelopeComputeSpec( const Envelope& env, const std::string& slot,
             if ( i < int( env.move_points.size() ) )
                 t.move.points = env.move_points[std::size_t( i )];
         }
+        if ( temporal_chain )
+            t.temporals = termTemporals( env, i );
         out.layers[std::size_t( g )].terms.push_back( std::move( t ) );
     }
 
@@ -84,7 +119,7 @@ bool envelopeComputeSpec( const Envelope& env, const std::string& slot,
         bool moving = false;
         for ( const DSL::EnvTermSpec& t : layer.terms )
             if ( t.move.kind != 0 ) { moving = true; break; }
-        layer.inline_layer = all_inline || ( cm == Envelope::ComputeMode::Device && moving );
+        layer.inline_layer = all_inline || temporal_chain || ( cm == Envelope::ComputeMode::Device && moving );
     }
     return true;
 }

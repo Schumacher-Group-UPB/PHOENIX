@@ -226,7 +226,12 @@ names:
 | `local_tid`, `group_id` | Thread and group index; SSFM Linear block only. |
 | `dx`, `dy`, `dV`, `N_c`, `N_r`, `pi` | Geometry, from the built-in scalar set. |
 | `w` | Stage weight of the current Runge-Kutta stage (0..1). |
-| `dt`, `t`, `t_max` | Timestep, simulation time, end time. |
+| `dt` | Timestep. |
+
+`t` and `t_max` are not visible to kernel bodies; a body that names them fails to
+compile. Time enters a kernel only through envelope reads: an inline envelope
+evaluates its time dependence at the stage time `t_n + w * dt` in `-- Kernel --`,
+and at the step-start time `t_n` in every other block.
 
 State matrices are read and written through `in(<matrix>)[i]` and
 `out(<matrix>)[i]`; other declared matrices are read by name at

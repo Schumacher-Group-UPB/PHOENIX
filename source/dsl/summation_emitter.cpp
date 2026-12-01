@@ -5,8 +5,6 @@
 
 #include "dsl/summation_emitter.hpp"
 
-#include <iomanip>
-#include <sstream>
 #include <stdexcept>
 #include <cctype>
 #include <cstddef>
@@ -36,25 +34,6 @@ std::vector<VectorType> realTypesOf( const std::vector<VectorType>& types ) {
         }
     }
     return out;
-}
-
-/**
- * @brief A Butcher weight as a double-precision Slang literal.
- * The `lf` suffix is Slang's double literal syntax, not C. Slang treats an unsuffixed
- * floating literal as `float`, so `1.0/6.0` would round to fp32 before the bake cast and
- * quietly lose the fp64 tableau.
- * @param[in] w [double] Weight value.
- * @return [std::string] Literal with 17 significant digits and an `lf` suffix.
- */
-std::string weightLiteral( double w ) {
-    std::ostringstream os;
-    os << std::setprecision( 17 ) << w;
-    std::string s = os.str();
-    if ( s.find( '.' ) == std::string::npos && s.find( 'e' ) == std::string::npos
-         && s.find( 'E' ) == std::string::npos )
-        s += ".0";
-    s += "lf";
-    return s;
 }
 
 /**
@@ -451,7 +430,7 @@ SummationSpec emitSummationSource( const SummationOptions& opts ) {
 
     src.body = buildBody( opts );
 
-    for ( std::size_t k = 0; k < n; ++k ) out.baked_weights["w" + std::to_string( k )] = weightLiteral( opts.weights[k] );
+    for ( std::size_t k = 0; k < n; ++k ) out.baked_weights["w" + std::to_string( k )] = doubleLiteral( opts.weights[k] );
     return out;
 }
 

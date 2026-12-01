@@ -1,8 +1,10 @@
 /**
  * @file envelope_move_test.cpp
- * @brief Pins the envelope `move`/`compute` grammar, the Auto compute rule, and the host movement math.
+ * @brief Pins the envelope `move`/`compute` grammar, the Auto compute rule, the host movement math, and
+ * the separable/temporal classification of operator chains.
  */
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
@@ -390,6 +392,192 @@ static void testBehaviourChain() {
 }
 
 /**
+ * @brief One temporal component of a chain-test term.
+ */
+struct ChainTemporal {
+    std::string kind; ///< `gauss`, `cos`, `iexp` or `constant`.
+    Type::real t0, sigma, freq; ///< Component parameters.
+};
+
+/**
+ * @brief One spatial term of a chain test: a profile, a behaviour and its temporal components.
+ */
+struct ChainTerm {
+    Type::real amp, width, x, exponent; ///< Amplitude, width (both axes), centre x and exponent.
+    std::string type, behaviour;        ///< Shape flags and behaviour flags.
+    std::vector<ChainTemporal> temporals; ///< Attached temporal components; empty attaches none.
+};
+
+/**
+ * @brief Host value of one temporal component, from the shared helpers in envelope.hpp.
+ */
+static Type::complex chainTemporalValue( const ChainTemporal& c, Type::real t ) {
+    if ( c.kind == "gauss" ) return Type::complex( gaussian_envelope( t, c.t0, c.sigma, c.freq ), 0.0 );
+    if ( c.kind == "cos" ) return Type::complex( gaussian_oscillator( t, c.t0, c.sigma, c.freq ), 0.0 );
+    if ( c.kind == "iexp" ) return gaussian_complex_oscillator( t, c.t0, c.sigma, c.freq );
+    return Type::complex( 1.0, 0.0 );
+}
+
+/**
+ * @brief Builds and finalizes a chain from @p terms; with @p at_t set, each term instead carries its
+ * temporal factor at that time folded into its amplitude and no temporal component.
+ * @note The folded form is the per-term evaluation the host used for every chain: each term's
+ * contribution scaled by the product of its temporal components before combining.
+ */
+static Envelope buildChain( const std::vector<ChainTerm>& terms, const Type::real* at_t = nullptr ) {
+    Envelope e;
+    for ( const ChainTerm& c : terms ) {
+        Type::real amp = c.amp;
+        if ( at_t )
+            for ( const ChainTemporal& ct : c.temporals ) amp *= Math::real( chainTemporalValue( ct, *at_t ) );
+        e.addSpacial( amp, c.width, c.width, c.x, 0.0, c.exponent, c.type, c.behaviour, "none" );
+        if ( !at_t )
+            for ( const ChainTemporal& ct : c.temporals ) e.addTemporal( ct.t0, ct.sigma, ct.freq, ct.kind );
+    }
+    e.finalizeLayers( std::string(), false );
+    return e;
+}
+
+/**
+ * @brief Pins the separable / temporal classification of operator chains and the resulting compute modes.
+ */
+static void testChainSeparability() {
+    std::printf( "-- unit: chain separability --\n" );
+    const ChainTemporal f{ "gauss", 20.0, 10.0, 1.0 };
+    const ChainTemporal g{ "cos", 5.0, 30.0, 0.3 };
+    const ChainTemporal h{ "iexp", 10.0, 8.0, 0.0 };
+    const ChainTemporal z{ "iexp", 10.0, 8.0, 0.3 };
+    const ChainTemporal k{ "constant", 0.0, 1.0, 0.0 };
+    struct Case {
+        const char* name;
+        std::vector<ChainTerm> terms;
+        bool separable;
+    };
+    const auto term = []( const std::string& b, std::vector<ChainTemporal> ts ) {
+        return ChainTerm{ 2.0, 10.0, 1.0, 1.0, "gauss", b, std::move( ts ) };
+    };
+    const std::vector<Case> cases = {
+        { "constant multiply chain", { term( "add", { k } ), term( "multiply", { k } ) }, true },
+        { "A add, B*f multiply", { term( "add", { k } ), term( "multiply", { f } ) }, true },
+        { "A*f multiply B*g", { term( "add", { f } ), term( "multiply", { g } ) }, true },
+        { "A*f add B*f", { term( "multiply", { f } ), term( "add", { f } ) }, true },
+        { "A*f subtract B add C*f", { term( "add", { f } ), term( "subtract", {} ), term( "add", { f } ) }, false },
+        { "A*f subtract B*f", { term( "add", { f } ), term( "subtract", { f } ) }, true },
+        { "A*f add B*g", { term( "multiply", { f } ), term( "add", { g } ) }, false },
+        { "A max B*f", { term( "add", { k } ), term( "max", { f } ) }, false },
+        { "A*f max B*f", { term( "add", { f } ), term( "max", { f } ) }, true },
+        { "A*f min B*g", { term( "add", { f } ), term( "min", { g } ) }, false },
+        { "A*f average B*f*g", { term( "add", { f, g } ), term( "average", { g, f } ) }, true },
+        { "A*f multiply B*iexp(freq 0.3)", { term( "add", { f } ), term( "multiply", { z } ) }, false },
+        { "A*f multiply B*iexp(freq 0)", { term( "add", { f } ), term( "multiply", { h } ) }, true },
+        { "A*f divide B*g", { term( "add", { f } ), term( "divide", { g } ) }, false },
+        { "A*f divide B", { term( "add", { f } ), term( "divide", { k } ) }, true },
+        { "A*f, adaptive+add B", { term( "add", { f } ), term( "adaptive+add", {} ) }, true },
+        { "A*f, adaptive+divide B", { term( "add", { f } ), term( "adaptive+divide", {} ) }, false },
+        { "A*f, replace B*g, add C*g", { term( "add", { f } ), term( "replace", { g } ), term( "add", { g } ) }, true },
+        { "A*f, add+conjugate+real B*f", { term( "add", { f } ), term( "add+conjugate+real", { f } ) }, true },
+        { "A*f, add+complex B*f", { term( "add", { f } ), term( "add+complex", { f } ) }, true },
+    };
+    for ( const Case& c : cases ) {
+        Envelope e = buildChain( c.terms );
+        CHECK( e.isChain(), ( std::string( "is a chain: " ) + c.name ).c_str() );
+        CHECK( e.isSeparableChain() == c.separable && e.isTemporalChain() == !c.separable,
+               ( std::string( "separability: " ) + c.name ).c_str() );
+        CHECK( e.resolvedComputeMode() == ( c.separable ? Envelope::ComputeMode::Cached : Envelope::ComputeMode::Device ),
+               ( std::string( "compute mode: " ) + c.name ).c_str() );
+        CHECK( !e.chainNeedsHost(), ( std::string( "no host refresh: " ) + c.name ).c_str() );
+        e.updateTemporal( 13.0 );
+        CHECK( e.temporal_envelope.size() == 1, ( std::string( "one kernel weight: " ) + c.name ).c_str() );
+        if ( !c.separable )
+            CHECK( std::abs( e.temporal_envelope[0] - Type::complex( 1.0, 0.0 ) ) < 1e-15,
+                   ( std::string( "a temporal chain has a unit kernel weight: " ) + c.name ).c_str() );
+    }
+
+    Envelope sep = buildChain( { term( "add", { f } ), term( "multiply", { g } ) } );
+    sep.updateTemporal( 13.0 );
+    const Type::complex fg = chainTemporalValue( f, 13.0 ) * chainTemporalValue( g, 13.0 );
+    CHECK( std::abs( sep.temporal_envelope[0] - fg ) < 1e-15, "a separable chain's weight is the product of its factors" );
+
+    Envelope moving = buildChain( { term( "add", { f } ), term( "multiply", { k } ) } );
+    moving.addMove( Envelope::Move::Linear, 1.0, 0.0 );
+    CHECK( moving.isSeparableChain() && moving.resolvedComputeMode() == Envelope::ComputeMode::Device,
+           "a moving separable chain is inlined for its motion" );
+
+    Envelope cached = buildChain( { term( "add", {} ), term( "max", { f } ) } );
+    cached.compute_mode = Envelope::ComputeMode::Cached;
+    cached.normalizeComputeMode( "pump", false );
+    CHECK( cached.compute_mode == Envelope::ComputeMode::Device, "'compute cached' on a temporal chain becomes device" );
+
+    Envelope loaded;
+    loaded.addSpacial( 1.0, 10.0, 10.0, 0.0, 0.0, 1.0, "gauss", "add", "none" );
+    loaded.addSpacial( 1.0, 10.0, 10.0, 0.0, 0.0, 1.0, "gauss", "multiply", "none" );
+    loaded.addTemporal( "drive.txt" );
+    loaded.finalizeLayers( std::string(), false );
+    CHECK( loaded.isTemporalChain() && loaded.chainNeedsHost(), "a `time load` factor keeps the chain on the host" );
+    CHECK( loaded.resolvedComputeMode() == Envelope::ComputeMode::Cached, "a host-refreshed chain resolves to cached" );
+    loaded.compute_mode = Envelope::ComputeMode::Device;
+    loaded.normalizeComputeMode( "pump", false );
+    CHECK( loaded.compute_mode == Envelope::ComputeMode::Cached, "'compute device' on a host-refreshed chain becomes cached" );
+
+    Envelope file_sep;
+    file_sep.addSpacial( "profile.npy", 1.0, "add" );
+    file_sep.addSpacial( 1.0, 10.0, 10.0, 0.0, 0.0, 1.0, "gauss", "multiply", "none" );
+    file_sep.addTemporal( 20.0, 10.0, 1.0, "gauss" );
+    file_sep.finalizeLayers( std::string(), false );
+    CHECK( file_sep.isSeparableChain() && !file_sep.chainNeedsHost(), "a separable chain may hold a file-loaded term" );
+
+    Envelope file_tmp;
+    file_tmp.addSpacial( "profile.npy", 1.0, "add" );
+    file_tmp.addSpacial( 1.0, 10.0, 10.0, 0.0, 0.0, 1.0, "gauss", "max", "none" );
+    file_tmp.addTemporal( 20.0, 10.0, 1.0, "gauss" );
+    file_tmp.finalizeLayers( std::string(), false );
+    CHECK( file_tmp.isTemporalChain() && file_tmp.chainNeedsHost(), "a temporal chain with a file-loaded term stays on the host" );
+}
+
+/**
+ * @brief Pins that a separable chain's cached spatial part times its temporal weight equals the
+ * per-term evaluation (each term scaled by its temporal factor before combining) at several times.
+ */
+static void testSeparableEqualsPerTerm() {
+    std::printf( "-- unit: separable chain S(x)*T(t) == per-term evaluation --\n" );
+    const ChainTemporal f{ "gauss", 20.0, 10.0, 1.0 };
+    const ChainTemporal g{ "cos", 5.0, 30.0, 0.3 };
+    const ChainTemporal h{ "gauss", 8.0, 4.0, 2.0 };
+    const ChainTemporal z{ "iexp", 10.0, 8.0, 0.0 };
+    const std::vector<std::vector<ChainTerm>> chains = {
+        { { 30.0, 30.0, 0.0, 4.0, "lattice", "add", {} }, { 1.0, 50.0, 0.0, 8.0, "sech", "multiply", { f } } },
+        { { 3.0, 12.0, 1.0, 1.0, "gauss", "add", { g } }, { 2.0, 20.0, -3.0, 2.0, "sech", "subtract", { g } },
+          { 4.0, 8.0, 2.0, 1.0, "lorentz", "max", { g } }, { 1.0, 30.0, 0.0, 1.0, "gauss", "min+conjugate", { g } } },
+        { { 3.0, 12.0, 1.0, 1.0, "gauss", "add", { f } }, { 0.5, 20.0, -3.0, 1.0, "gauss", "adaptive+complex+add", {} },
+          { 2.0, 15.0, 0.0, 1.0, "disk", "replace", { h } }, { 1.0, 25.0, 4.0, 1.0, "parabola", "average+real", { h } },
+          { 2.0, 25.0, 0.0, 1.0, "exp", "divide", {} }, { 1.5, 25.0, 0.0, 1.0, "gauss", "multiply", { z, f } } },
+    };
+    const int N = 16;
+    const Envelope::Dimensions dim( N, N, 60.0, 60.0, 4.0, 4.0 );
+    for ( std::size_t ci = 0; ci < chains.size(); ++ci ) {
+        Envelope sep = buildChain( chains[ci] );
+        CHECK( sep.isSeparableChain(), "test chain is separable" );
+        std::vector<Type::complex> s( (std::size_t)N * N );
+        sep.cache.resize( sep.size() );
+        sep.calculate( s.data(), 0, dim, 0.0, true, 0.0 );
+        for ( const Type::real t : { 0.0, 7.5, 20.0, 33.0 } ) {
+            sep.updateTemporal( t );
+            const Type::complex T = sep.temporal_envelope[0];
+            Envelope ref = buildChain( chains[ci], &t );
+            std::vector<Type::complex> r( (std::size_t)N * N );
+            ref.cache.resize( ref.size() );
+            ref.calculate( r.data(), 0, dim, 0.0, true, t );
+            double scale = 1e-300, worst = 0.0;
+            for ( const auto& v : r ) scale = std::max( scale, (double)std::abs( v ) );
+            for ( std::size_t i = 0; i < r.size(); ++i ) worst = std::max( worst, (double)std::abs( s[i] * T - r[i] ) / scale );
+            char msg[128];
+            std::snprintf( msg, sizeof( msg ), "chain %zu: S*T equals the per-term evaluation at t=%.1f (err %.2e)", ci, (double)t, worst );
+            CHECK( worst < 1e-13, msg );
+        }
+    }
+}
+
+/**
  * @brief Pins the cache_after keyword's parsing, serialization, and default.
  */
 static void testCacheAfterKeyword() {
@@ -448,6 +636,8 @@ int main() {
     testCustomMoveShift();
     testStaticMovingSplit();
     testBehaviourChain();
+    testChainSeparability();
+    testSeparableEqualsPerTerm();
     testCacheAfterKeyword();
     testUnknownTokens();
 

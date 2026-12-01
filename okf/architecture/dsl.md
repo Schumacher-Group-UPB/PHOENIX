@@ -151,7 +151,7 @@ writes a skeleton or touches the compiler.
 | Emitter | Entry point | Produces |
 | --- | --- | --- |
 | Stencil | `expandStencilCalls()` (`source/dsl/stencil_emitter.cpp`) | Expands `hamilton_2d(...)`, `derivative_stencil_2d(...)` and their concrete variants (`_9cell_4th`, …) into plain `in_psi[i + …]` text *before* emission, and reports the built-in scalars it introduced. Macro-like on purpose: the sequential path compiles the expression a hand-written body would, and the fused emitter's `in_psi[...]` → groupshared-tile rewrite still sees expanded accesses. Also `zeroStencilCalls()` / `zeroNeighbourReads()` for the SSFM `auto` block and `maxStencilRadius()`. |
-| Envelope | `emitEnvelopeFunction()`, `envelopeCallExpression()`, `injectEnvelopeCompute()` | The single source of truth for spatial-envelope math: one `phx_env_<slot>(idx, ox, oy, t)` helper per slot, rendered for both the inlined read path and the device fill kernel (`EnvLayerFilter::All` vs `CachedOnly`). |
+| Envelope | `emitEnvelopeFunction()`, `envelopeCallExpression()`, `injectEnvelopeCompute()` | The single source of truth for spatial-envelope math: one `phx_env_<slot>(idx, ox, oy, t)` helper per slot, rendered for both the inlined read path and the device fill kernel (`EnvLayerFilter::All` vs `CachedOnly`). Terms combine with every behaviour in the host's precedence (replace, divide, multiply, subtract, add, max, min, average, after the adaptive/complex and conjugate/real/imag modifiers). A temporal operator chain's terms carry `EnvTemporalSpec` factors (gauss, cos, iexp) that the helper evaluates from `t`, mirroring `Envelope::temporalComponentValue`. |
 | Summation | `emitSummationSource()` | The K-sum body for `SumToInput` / `AddToInput` / `Error`, weights named `w0..wN-1` and returned as `baked_weights`; `elements_per_thread = kSummationElementsPerThread = 2` selects the vectorized prologue and the body's own flat-index loop. Equation-specific terms come from the document's `-- Summation Hook --`, selected per component by `sliceSummationHook()`. |
 | Fused | `emitFusedSource()` | One tiled kernel computing the whole fixed-step plan: the physics body inlined once per stage, `out(<c>)` reads rewritten onto that stage's `groupshared` tile, K stages and the running state held in shared memory. Returns the `FusedGeometry` (tile, blocks, stages, `shared_bytes`, `fits`) the caller bakes into `EmitConfig`. |
 
@@ -222,8 +222,9 @@ serially. `beginPrepare()` then runs the same content again to allocate scalar
 buffers and build arglists *without launching*, because a `cudaMalloc` or a
 synchronous H2D copy is illegal inside stream capture. `beginCapture()` suppresses
 the scalar refill during the capture itself. A replayed plan never calls `launch()`,
-so `syncPlanKernelScalars()` re-uploads the unbaked scalars (`t`, `dt`, `t_max`)
-before every submission, gated by a byte comparison so an unchanged value costs
+so `syncPlanKernelScalars()` re-uploads the unbaked scalars (`t`, `dt`, `t_max`; `t` is
+the step-start time, which a stage body reads as `t + w * dt`, see
+[stage time](/architecture/solver.md#stage-time)) before every submission, gated by a byte comparison so an unchanged value costs
 nothing.
 
 ## Cost accounting

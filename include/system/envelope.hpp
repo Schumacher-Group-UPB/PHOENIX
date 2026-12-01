@@ -285,24 +285,50 @@ class Envelope {
      * @return [bool] true when the slot is one ordered operator chain.
      * @note A slot of only `add` terms keeps the fast per-layer representation. One
      * non-`add` term makes the operators depend on the running value, so
-     * `finalizeLayers()` collapses the slot into a single layer, re-evaluated on the host
-     * each step and never inlined.
+     * `finalizeLayers()` collapses the slot into a single layer.
      */
     bool isChain() const { return chain_; }
     /**
-     * @brief The effective compute mode: `Device` whenever a term moves.
-     * A chain is materialized on the host and always read as a matrix, because it
-     * needs the running value of the slot including its per-term temporal factors.
-     * Motion dominates: a moving envelope cannot be cached, so even an explicit
-     * `Cached` resolves to `Device`.
-     * @return [ComputeMode] `Device` when a term moves or the slot is a chain, otherwise the stored compute mode.
+     * @brief True when the chain factors exactly into a spatial part times one temporal factor.
+     * Set by finalizeLayers(): the chain equals `S(x) * T(t)`, where `S` is the chain evaluated
+     * without temporal factors and `T` is the product of the components in `chain_factor_`.
+     * `calculate()` then yields `S` and `updateTemporal()` yields `T` in temporal_envelope[0], so
+     * the chain is cached like an additive layer. Only real-valued temporal factors qualify, which
+     * makes every `conjugate`/`real`/`imag`/`complex` modifier commute with the factor and keeps
+     * `Re(S*T) == Re(S)*T` for real-valued slots.
+     * @return [bool] true for a separable chain; false for a non-chain slot or a chain whose
+     * temporal factors do not factor out.
+     */
+    bool isSeparableChain() const { return chain_ && separable_; }
+    /**
+     * @brief True when the chain's per-term temporal factors must be evaluated inside the chain.
+     * Such a chain is computed inline in the kernel (`Device`) with each term's temporal factor
+     * evaluated from `t`, unless it is not expressible there; see chainNeedsHost().
+     * @return [bool] true for a chain that is not separable.
+     */
+    bool isTemporalChain() const { return chain_ && !separable_; }
+    /**
+     * @brief True when a temporal chain cannot be inlined and is re-evaluated on the host every step.
+     * The device helper can express neither a file-loaded spatial term nor a `time load` temporal
+     * component, so such a chain stays a cached matrix that the solver refreshes each step.
+     * @return [bool] true for a temporal chain holding a file-loaded spatial or temporal component.
+     */
+    bool chainNeedsHost() const;
+    /**
+     * @brief The effective compute mode.
+     * A temporal chain resolves to `Device` (its temporal factors are evaluated inline), or to
+     * `Cached` when chainNeedsHost(). Otherwise motion dominates: a moving envelope cannot be
+     * cached, so even an explicit `Cached` resolves to `Device`.
+     * @return [ComputeMode] `Device` when a term moves, the slot is an inlinable temporal chain or
+     * `compute device` was requested; otherwise `Cached`.
      */
     ComputeMode resolvedComputeMode() const;
     /**
      * @brief Rewrites an impossible compute mode on the object and warns once.
-     * A chain is host-evaluated, so an explicit `device` becomes `cached`. Explicit
-     * `cached` plus motion becomes `device`. Both rewrites are idempotent, so a
-     * second call never re-warns; the GUI preview rebuilds pass `warn = false`.
+     * An explicit `cached` on an inlinable temporal chain or on a moving envelope becomes
+     * `device`; an explicit `device` on a host-refreshed chain (chainNeedsHost()) becomes
+     * `cached`. The rewrites are idempotent, so a second call never re-warns; the GUI
+     * preview rebuilds pass `warn = false`.
      * @param[in] slot [const std::string&] Slot name used in the warning; may be empty.
      * @param[in] warn [bool] Print one warning naming @p slot.
      * @note A no-op otherwise, so repeated calls never re-warn.
@@ -325,7 +351,7 @@ class Envelope {
      * because a merged buffer is written once and then translated by a single move:
      * a static and a moving layer, or two layers moving differently, can never share
      * one. When any non-`add` operator is present the whole slot becomes one ordered
-     * chain instead. A term dropped by a pass-1 collapse is remapped onto its layer's
+     * chain instead, classified as separable or temporal (see isSeparableChain()). A term dropped by a pass-1 collapse is remapped onto its layer's
      * kept term; the temporal arrays keep every component and only their term/layer
      * indices move. The compute mode is normalized at the end because this is the one
      * point every rebuild passes through, including rebuildEnvelope(), which does not
@@ -363,32 +389,38 @@ class Envelope {
      * @param[in] clear [bool] Controls multi-slot stacking: the first slot that writes a matrix clears
      * it and applies @p default_value_if_no_mask when no component matches; later slots
      * accumulate onto the existing contents and never write the default.
-     * @param[in] t [PHOENIX::Type::real] Simulation time [ps] for moving terms.
+     * @param[in] t [PHOENIX::Type::real] Simulation time [ps] for moving terms and a temporal chain's factors.
+     * @param[in] fold_temporal [bool] false evaluates a temporal chain with every temporal factor set to 1,
+     * the form initial conditions and FFT masks use; ignored for any other envelope.
      */
-    void calculate( PHOENIX::Type::real* buffer, const int group, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0, bool clear = true, PHOENIX::Type::real t = 0.0 );
+    void calculate( PHOENIX::Type::real* buffer, const int group, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0, bool clear = true, PHOENIX::Type::real t = 0.0, bool fold_temporal = true );
     /**
      * @brief Evaluates the envelope into a complex buffer.
      * The first term written into a zeroed buffer seeds the accumulator with its own
      * contribution instead of combining with zero, so multiply/adaptive/complex always
      * have a defined left operand; the seed index is precomputed once, since term order
      * does not vary per pixel. On a stacking pass (`clear == false`) the previous
-     * slot's value is the left operand and the term combines normally. A chain folds
-     * each term's temporal factor into the term, so `replace`/`multiply` apply `B(t)`
-     * itself. `ring` multiplies by r^2, which keeps the historical r^2/2 factor on the
+     * slot's value is the left operand and the term combines normally. A temporal chain
+     * folds each term's temporal factor (the product of its components at @p t) into the
+     * term, so `replace`/`multiply` apply `B(t)` itself; a separable chain yields only its
+     * spatial part `S`, its temporal factor being supplied by updateTemporal(). `ring` multiplies by r^2, which keeps the historical r^2/2 factor on the
      * default Gaussian.
      * @param[in,out] buffer [PHOENIX::Type::complex*] Buffer of N_c * N_r values in row-major order that receives the evaluation.
      * @param[in] group [const int] Layer index to evaluate; a negative value evaluates every layer.
      * @param[in] dim [Dimensions] Grid geometry.
      * @param[in] default_value_if_no_mask [PHOENIX::Type::real] Value written where no component contributes.
      * @param[in] clear [bool] true to zero the buffer first; false to accumulate onto the existing contents.
-     * @param[in] t [PHOENIX::Type::real] Simulation time [ps] for moving terms.
+     * @param[in] t [PHOENIX::Type::real] Simulation time [ps] for moving terms and a temporal chain's factors.
+     * @param[in] fold_temporal [bool] false evaluates a temporal chain with every temporal factor set to 1,
+     * the form initial conditions and FFT masks use; ignored for any other envelope.
      */
-    void calculate( PHOENIX::Type::complex* buffer, const int group, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0, bool clear = true, PHOENIX::Type::real t = 0.0 );
+    void calculate( PHOENIX::Type::complex* buffer, const int group, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0, bool clear = true, PHOENIX::Type::real t = 0.0, bool fold_temporal = true );
 
     /**
      * @brief Sums every layer's temporal components into temporal_envelope.
-     * A chain folds its temporal factors into the terms inside calculate(), so the
-     * kernel must see a unit weight for the single buffer instead of a per-layer sum.
+     * A separable chain writes its single factor `T(t)` (the product of the components in
+     * `chain_factor_`) instead. A temporal chain folds its temporal factors into the terms
+     * (in calculate() or the inline helper), so the kernel sees a unit weight.
      * @param[in] t [const PHOENIX::Type::real] Simulation time [ps] at which the temporal components are evaluated.
      */
     void updateTemporal( const PHOENIX::Type::real t );
@@ -453,12 +485,13 @@ class Envelope {
      * @param[in] dim [Dimensions] Grid geometry.
      * @param[in] default_value_if_no_mask [PHOENIX::Type::real] Value written where no component contributes.
      * @param[in] clear [bool] true to zero the buffer first; false to accumulate onto the existing contents.
-     * @param[in] t [PHOENIX::Type::real] Simulation time [ps] for moving terms.
+     * @param[in] t [PHOENIX::Type::real] Simulation time [ps] for moving terms and a temporal chain's factors.
+     * @param[in] fold_temporal [bool] false evaluates a temporal chain with every temporal factor set to 1.
      */
     template <class FH, typename T>
-    void calculate( FH& filehandler, T* buffer, const int group, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0, bool clear = true, PHOENIX::Type::real t = 0.0 ) {
+    void calculate( FH& filehandler, T* buffer, const int group, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0, bool clear = true, PHOENIX::Type::real t = 0.0, bool fold_temporal = true ) {
         prepareCache( filehandler, dim );
-        calculate( buffer, group, dim, default_value_if_no_mask, clear, t );
+        calculate( buffer, group, dim, default_value_if_no_mask, clear, t, fold_temporal );
     }
 
     /**
@@ -540,6 +573,8 @@ class Envelope {
    private:
     int layer_count_ = 0; ///< Number of layers (buffers); maintained by addSpacial and finalizeLayers().
     bool chain_ = false; ///< One ordered operator chain, set by finalizeLayers() when any non-add behaviour is present.
+    bool separable_ = false; ///< The chain factors into `S(x) * T(t)`; set by finalizeLayers().
+    std::vector<int> chain_factor_; ///< Temporal components whose product is a separable chain's `T(t)`; empty means `T = 1`.
 
     /**
      * @brief Value of temporal component @p j at time @p t, as updateTemporal() computes it.

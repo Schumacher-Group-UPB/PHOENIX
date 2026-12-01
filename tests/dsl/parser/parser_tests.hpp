@@ -46,6 +46,7 @@ void devicePreludeComplex( TestDevice& dev );
 void devicePreludeSpectral( TestDevice& dev );
 void devicePreludeMath( TestDevice& dev );
 void devicePreludeRng( TestDevice& dev );
+void deviceEnvelopeChain( TestDevice& dev );
 
 #ifdef PHOENIX_BACKEND_CUDA
 void roundTripGpScalar( CudaTestDevice& dev, const PHOENIX::DSL::DslKernel& k_unbaked,

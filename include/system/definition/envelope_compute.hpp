@@ -28,17 +28,21 @@ DSL::EnvGeometry envelopeGeometry( const SystemParameters& sys );
 
 /**
  * @brief Fills one `EnvSlotSpec` from a finalized envelope.
- * Returns false for an operator chain (host-evaluated per-term temporal factors
- * the generated helper does not model) and for a file-loaded term (the cache
- * matrix lives on the host). Per layer, `device` inlines everything while
- * `auto` inlines only the moving layers; the decision uses the resolved mode,
- * so a moving layer is never frozen at t=0.
+ * Returns false for a file-loaded term (the cache matrix lives on the host) and for
+ * a temporal operator chain with a `time load` component. A temporal chain carries
+ * each term's non-constant temporal components and its layer is always inlined, so
+ * its time dependence is evaluated from `t` in the kernel; a separable chain carries
+ * none, because its temporal factor is applied through the slot's temporal amplitude.
+ * Otherwise, per layer, `device` inlines everything while `auto` inlines only the
+ * moving layers; the decision uses the resolved mode, so a moving layer is never
+ * frozen at t=0.
  * @param[in] env [const Envelope&] Finalized envelope to describe.
  * @param[in] slot [const std::string&] Envelope slot name the spec is generated for.
  * @param[in] types [const std::vector<DSL::VectorType>&] Vector types the helper is emitted for.
  * @param[in] ceiling [DSL::PrecisionCeiling] Highest precision the helper may use.
  * @param[in,out] out [DSL::EnvSlotSpec&] Receives the spec on success.
- * @return [bool] false when the slot has no layers or uses a file-loaded term.
+ * @return [bool] false when the slot has no layers, uses a file-loaded term, or is a
+ * temporal chain with a `time load` component.
  */
 bool envelopeComputeSpec( const Envelope& env, const std::string& slot,
                           const std::vector<DSL::VectorType>& types,

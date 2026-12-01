@@ -6,6 +6,7 @@
 #include "dsl/substitution.hpp"
 
 #include <cctype>
+#include <functional>
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
@@ -38,16 +39,17 @@ int ceilingRank( PrecisionCeiling c ) {
 bool isInt( VectorType t ) { return t == VectorType::Int32 || t == VectorType::Int64; }
 
 /**
- * @brief Rewrites standalone scalar names in @p body to their argument accesses.
+ * @brief Rewrites standalone identifiers in @p body through @p replace.
  * The scanner skips comments, string literals and `.`-member accesses, so only whole
- * identifiers outside those contexts are replaced; a baked scalar is left as written
- * because its name resolves through a `#define`.
+ * identifiers outside those contexts are offered to @p replace.
  * @param[in] body [const std::string&] Kernel body text.
- * @param[in] scalars [const std::unordered_map<std::string, Binding>&] Scalar bindings keyed by declared name.
- * @return [std::string] Body with unbaked scalar names replaced by their arguments accesses.
+ * @param[in] replace [const std::function<bool( const std::string&, std::string& )>&] Called with each
+ * identifier; returns true and appends the replacement to its second argument, or returns false to keep
+ * the identifier as written.
+ * @return [std::string] Body with the replaced identifiers.
  */
-std::string rewriteBody( const std::string& body,
-                         const std::unordered_map<std::string, Binding>& scalars ) {
+std::string rewriteIdentifiers( const std::string& body,
+                                const std::function<bool( const std::string&, std::string& )>& replace ) {
     std::string out;
     out.reserve( body.size() + 64 );
 
@@ -87,16 +89,7 @@ std::string rewriteBody( const std::string& body,
             std::size_t end = p + 1;
             while ( end < n && Str::isIdentChar( static_cast<unsigned char>( body[end] ) ) ) ++end;
             const std::string tok = body.substr( p, end - p );
-
-            const auto it = scalars.find( tok );
-            if ( !member_access && it != scalars.end() && !it->second.baked_value.empty() ) {
-                out.append( tok );
-            } else if ( !member_access && it != scalars.end() ) {
-                out.append( "arguments." ).append( vectorMemberName( it->second.selected ) )
-                    .append( "[" ).append( std::to_string( it->second.index ) ).append( "]" );
-            } else {
-                out.append( tok );
-            }
+            if ( member_access || !replace( tok, out ) ) out.append( tok );
             member_access = false;
             p = end;
             continue;
@@ -285,9 +278,23 @@ ResolvedBindings resolveBindings( const DslSource& src, const EmitConfig& cfg ) 
 }
 
 std::string substituteBody( const std::string& body, const ResolvedBindings& r ) {
-    std::unordered_map<std::string, Binding> scalars;
-    for ( const Binding& b : r.scalars ) scalars[b.name] = b;
-    return rewriteBody( body, scalars );
+    std::unordered_map<std::string, const Binding*> scalars;
+    for ( const Binding& b : r.scalars ) scalars[b.name] = &b;
+    return rewriteIdentifiers( body, [&]( const std::string& tok, std::string& out ) {
+        const auto it = scalars.find( tok );
+        if ( it == scalars.end() || !it->second->baked_value.empty() ) return false;
+        out.append( "arguments." ).append( vectorMemberName( it->second->selected ) )
+            .append( "[" ).append( std::to_string( it->second->index ) ).append( "]" );
+        return true;
+    } );
+}
+
+std::string replaceIdentifier( const std::string& body, const std::string& name, const std::string& replacement ) {
+    return rewriteIdentifiers( body, [&]( const std::string& tok, std::string& out ) {
+        if ( tok != name ) return false;
+        out.append( replacement );
+        return true;
+    } );
 }
 
 }

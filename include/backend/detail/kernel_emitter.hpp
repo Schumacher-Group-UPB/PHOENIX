@@ -54,6 +54,8 @@ class KernelEmitter {
 
     /**
      * @brief Physics (RK right-hand side) kernel, generated from the system document's compute block.
+     * The stage abscissa `w` is baked (an `lf` literal at fp64), and the body is emitted with
+     * `EmitConfig::stage_time`, so its `t` reads and inline envelopes see the stage time `t + w * dt`.
      * @return [DSL::DslKernel] The emitted kernel.
      */
     DSL::DslKernel emitPhysics();
@@ -72,6 +74,7 @@ class KernelEmitter {
 
     /**
      * @brief The fused fixed-step kernel: the whole stage sequence inlined into one tiled kernel.
+     * Emitted with `EmitConfig::stage_time`, so every stage reads `t + w * dt` with its own `w`.
      * @throws std::runtime_error When the tile exceeds the static shared-memory budget.
      * @return [DSL::DslKernel] The emitted kernel.
      */

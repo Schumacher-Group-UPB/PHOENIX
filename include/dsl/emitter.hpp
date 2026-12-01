@@ -19,7 +19,9 @@ namespace PHOENIX::DSL {
  * @brief Emits a kernel from an already-parsed metadata model.
  * Envelope injection rewrites `<slot>[...]` reads and runs before binding resolution,
  * because it changes the body the bindings are resolved against; an empty `env_slots`
- * leaves the output byte-identical to the cached path. Usage analysis then merges the
+ * leaves the output byte-identical to the cached path. With `cfg.stage_time` the time
+ * scalar `t` is then rewritten to the stage time `(t + w * dt)`, after the injection so the
+ * envelope calls it created are covered too (see applyStageTime()). Usage analysis then merges the
  * backend target defines with the feature flags, so it sees the same branch the
  * compiler will.
  * @param[in] src [const DslSource&] Parsed DSL metadata and body; must not be empty.

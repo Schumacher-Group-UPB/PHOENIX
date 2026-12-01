@@ -118,29 +118,34 @@ class Solver : public PHOENIX::Bench::Sink {
     const std::map<std::string, std::vector<bool>>& forcedCachedLayers() const { return env_forced_cache_; }
 
     /**
-     * @brief True while any envelope still has an inline (moving) layer.
+     * @brief True while any envelope still has a time-dependent inline layer.
      *
-     * The inline helper uses the batch-start `t`, so batching falls back to one step while this
-     * holds.
-     * @return [bool] `true` when at least one envelope layer is still evaluated inline.
-     * @note Such a layer reads the batch-start `t`, so a batched plan would freeze its movement.
+     * A moving layer that the adaptive detector has not switched to a cached read counts, and so
+     * does the inline layer of a temporal operator chain, whose temporal factors are evaluated from
+     * `t` inside the helper. The inline helper uses the batch-start `t`, so batching falls back to
+     * one step while this holds.
+     * @return [bool] `true` when at least one time-dependent envelope layer is evaluated inline.
+     * @note Such a layer reads the batch-start `t`, so a batched plan would freeze its movement
+     * or its temporal factors.
      */
     bool anyEnvelopeInline() const;
 
     /**
-     * @brief True while any slot is an ordered operator chain, which a batched plan would freeze.
-     * @return [bool] `true` when at least one slot is an ordered operator chain.
-     * @note A chain is evaluated on the host once per step, which rules out folding several steps
-     * into one plan.
+     * @brief True while any slot is a host-refreshed operator chain, which a batched plan would freeze.
+     * @return [bool] `true` when at least one slot's chain satisfies `Envelope::chainNeedsHost()`.
+     * @note Such a chain is evaluated on the host once per step, which rules out folding several
+     * steps into one plan. Separable and inline chains are not counted.
      */
-    bool anyEnvelopeChain() const;
+    bool anyHostEnvelopeChain() const;
 
     /**
-     * @brief Re-evaluate every operator-chain slot at the current simulation time and upload it.
-     * A fresh cleared set per slot keeps `replace` / `multiply` semantics independent of the order
-     * the slots are visited in, because each chain writes only its own matrix.
+     * @brief Re-evaluate every host-refreshed operator chain at the current simulation time and upload it.
+     * Only chains satisfying `Envelope::chainNeedsHost()` are visited: their time dependence neither
+     * factors out nor can be inlined into the kernel. Every other slot is uploaded once and never
+     * touched per step. A fresh cleared set per slot keeps `replace` / `multiply` semantics
+     * independent of the order the slots are visited in, because each chain writes only its own matrix.
      */
-    void refreshChainEnvelopes();
+    void refreshHostEnvelopeChains();
 
     /**
      * @brief Fills a declared slot's device matrix, or returns false when it is not expressible.
@@ -178,6 +183,8 @@ class Solver : public PHOENIX::Bench::Sink {
     int batch_index_ = 0; ///< Batch slice index the dispatcher is recording (0..batch_steps_-1).
 
     int batch_steps_ = 1; ///< Batch length the current plan was recorded with; slices filled.
+
+    Type::real step_dt_ = 0; ///< The dt the current step runs with: set by iterate() before step() and by each adaptive attempt, so iterate() advances `t` by the dt of the accepted attempt rather than the one adaptTimeStep() chose for the next step.
 
     double next_boundary_time_ = 0.0; ///< Caller-set output boundary (0 = none), so no sample is skipped.
 
@@ -549,8 +556,9 @@ class Solver : public PHOENIX::Bench::Sink {
     /**
      * @brief Push t, dt, t_max and the temporal envelope amplitudes to the device for the next step.
      * These are named runtime parameters in DeviceArguments, vector-loaded rather than baked, so
-     * updating them needs no plan re-record. The amplitudes are uploaded at both t and t+dt
-     * because the RK stages evaluate in between.
+     * updating them needs no plan re-record. `t` is the step-start time (iterate() advances it only
+     * after step()); the amplitudes are uploaded at both t and t+dt because the RK stages evaluate in
+     * between, interpolated with the stage abscissa `w`.
      *
      * The parameters are created on the first call, with a vector type chosen from the run's
      * precision ceiling. The amplitude buffers are allocated to kMaxBatchSteps slices and never
@@ -666,6 +674,7 @@ class Solver : public PHOENIX::Bench::Sink {
      * two error reductions as one plan; the loop replays it and copies the candidate over the current
      * state (Dispatcher::commitCandidate) only when adaptTimeStep() accepts the step. A rejected
      * attempt leaves the current state untouched, because the stages write only the step buffer.
+     * Each attempt stores the dt it runs with in step_dt_, which iterate() advances `t` by.
      * A run with adaptive stepping on always replays the adaptive plan, so a step forced to the current
      * `dt` (an exact output boundary) needs no re-record: it takes one attempt and commits it without
      * the accept test, leaving `dt` untouched.
@@ -694,13 +703,16 @@ class Solver : public PHOENIX::Bench::Sink {
     virtual ~Solver();
 
     /**
-     * @brief Run one simulation step: dt schedule, noise, time push, step(), imaginary-time
-     * normalization, FFT cadence, benchmark drain.
+     * @brief Run one simulation step: dt schedule, noise, time push, step(), time advance,
+     * imaginary-time normalization, FFT cadence, benchmark drain.
      * The dt schedule is consumed first, then the step is folded into the recorded plan, whose
      * length comes from computeBatchSteps() and forces a re-record when it changes. Time scalars,
-     * envelope motion and chain slots are refreshed before the step; the state generation counter is
-     * bumped after it so host-mirror readers share one download per batch. The FFT cadence is
-     * evaluated after advancing t, and a `once` cadence latches itself off.
+     * envelope motion and chain slots are refreshed before the step. `system.p.t` holds the
+     * step-start time while step() runs, so every kernel's `t` scalar (synced at replay) is the
+     * step start and a stage body reads its stage time `t + w * dt`; afterwards `t` advances by
+     * `step_dt_` per folded step, i.e. by the dt of the accepted attempt on an adaptive run. The
+     * state generation counter is bumped after the step so host-mirror readers share one download per
+     * batch. The FFT cadence is evaluated after advancing t, and a `once` cadence latches itself off.
      * @param[in] force_fixed_time_step [bool] Suppresses the adaptive path for this step even on an adaptive
      * scheme, where a step must land on an exact time.
      * @return [bool] false when t has reached t_max and the run is over; true while it should continue.

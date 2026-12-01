@@ -75,7 +75,7 @@ four verbs.
 
 | Verb | Effect |
 | --- | --- |
-| `CalculateK` | Evaluate the RHS into k-stage `index` at abscissa `w`, reading `Current` for stage 1 and `Buffer` otherwise |
+| `CalculateK` | Evaluate the RHS into k-stage `index` at abscissa `w`, reading `Current` for stage 1 and `Buffer` otherwise; the body's `t` is the stage time `t + w * dt` ([stage time](/architecture/solver.md#stage-time)) |
 | `IntermediateSum` | `buffer = current + dt * Σ weights·k` for the next stage |
 | `FinalSum` | `current += dt * Σ weights·k`, completing the step |
 | `Error` | Accumulate the embedded error estimate |

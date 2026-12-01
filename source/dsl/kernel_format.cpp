@@ -6,8 +6,17 @@
 #include "dsl/kernel_format.hpp"
 
 #include <cstdint>
+#include <cstdio>
 
 namespace PHOENIX::DSL {
+
+std::string doubleLiteral( double value ) {
+    char buf[64];
+    std::snprintf( buf, sizeof( buf ), "%.17g", value );
+    std::string s = buf;
+    if ( s.find_first_of( ".eEn" ) == std::string::npos ) s += ".0";
+    return s + "lf";
+}
 
 std::string slangElementType( VectorType t ) {
     switch ( t ) {

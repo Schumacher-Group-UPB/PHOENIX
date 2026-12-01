@@ -185,31 +185,46 @@ bool PHOENIX::Envelope::hasMove() const {
     return false;
 }
 
+bool PHOENIX::Envelope::chainNeedsHost() const {
+    if ( !isTemporalChain() ) return false;
+    for ( const std::string& p : load_path )
+        if ( !p.empty() ) return true;
+    for ( const Temporal k : temporal )
+        if ( !( k & Temporal::Constant ) && ( k & Temporal::Loaded ) ) return true;
+    return false;
+}
+
 PHOENIX::Envelope::ComputeMode PHOENIX::Envelope::resolvedComputeMode() const {
-    if ( chain_ ) return ComputeMode::Cached;
+    if ( isTemporalChain() ) return chainNeedsHost() ? ComputeMode::Cached : ComputeMode::Device;
     if ( hasMove() ) return ComputeMode::Device;
     if ( compute_mode == ComputeMode::Device ) return ComputeMode::Device;
     return ComputeMode::Cached;
 }
 
 void PHOENIX::Envelope::normalizeComputeMode( const std::string& slot, bool warn ) {
-    if ( chain_ ) {
-        if ( compute_mode == ComputeMode::Device ) {
-            compute_mode = ComputeMode::Cached;
-            if ( warn ) {
-                const std::string label = slot.empty() ? std::string( "<envelope>" ) : ( "'" + slot + "'" );
-                PHOENIX::print::warn( "Envelope " + label + ": an operator chain is evaluated as one ordered "
-                                      "expression on the host, so 'compute device' is overridden to 'cached'." );
-            }
-        }
+    const std::string label = slot.empty() ? std::string( "<envelope>" ) : ( "'" + slot + "'" );
+    if ( chainNeedsHost() ) {
+        if ( compute_mode != ComputeMode::Device ) return;
+        compute_mode = ComputeMode::Cached;
+        if ( warn )
+            PHOENIX::print::warn( "Envelope " + label + ": an operator chain with time-dependent factors and a "
+                                  "file-loaded component cannot be computed on the device, so 'compute device' is "
+                                  "overridden to 'cached' (re-evaluated on the host every step)." );
         return;
     }
-    if ( compute_mode != ComputeMode::Cached || !hasMove() )
+    if ( compute_mode != ComputeMode::Cached ) return;
+    if ( isTemporalChain() ) {
+        compute_mode = ComputeMode::Device;
+        if ( warn )
+            PHOENIX::print::warn( "Envelope " + label + ": an operator chain whose time dependence does not factor "
+                                  "out cannot be cached, so 'compute cached' is overridden to 'device' (inline). "
+                                  "Remove 'compute cached' (or use 'compute auto') to silence this warning." );
         return;
+    }
+    if ( !hasMove() ) return;
     compute_mode = ComputeMode::Device;
     if ( !warn )
         return;
-    const std::string label = slot.empty() ? std::string( "<envelope>" ) : ( "'" + slot + "'" );
     PHOENIX::print::warn( "Envelope " + label + ": 'compute cached' and a moving envelope are INCOMPATIBLE settings. "
                           "A moving envelope cannot be cached, so move wins over the compute type: using 'device' "
                           "(inline). Remove 'compute cached' (or use 'compute auto') to silence this warning." );

@@ -88,4 +88,15 @@ ResolvedBindings resolveBindings( const DslSource& src, const EmitConfig& cfg );
  */
 std::string substituteBody( const std::string& body, const ResolvedBindings& r );
 
+/**
+ * @brief Replaces every standalone use of the identifier @p name in @p body.
+ * Uses the same scanner as substituteBody(): comments, string literals and `.`-member
+ * accesses are left untouched, and only whole identifiers match.
+ * @param[in] body [const std::string&] Kernel body text.
+ * @param[in] name [const std::string&] Identifier to replace.
+ * @param[in] replacement [const std::string&] Text written in place of each use.
+ * @return [std::string] Body with every use of @p name replaced.
+ */
+std::string replaceIdentifier( const std::string& body, const std::string& name, const std::string& replacement );
+
 }
