@@ -123,7 +123,10 @@ dW   : complex64 | complex32 & auxiliary & regen & only_when PHOENIX_USE_STOCHAS
 ```
 
 - **Role**, exactly one: `& state` (integrated by the solver, the only role
-  `in()`/`out()` accepts), `& input`, `& auxiliary`.
+  `in()`/`out()` accepts), `& input`, `& auxiliary`. A state must be complex
+  (`complex64 | complex32`): the solver stores and steps every state component as
+  complex, so a real type on a state is a parse error. A physically real state
+  (a density) is a complex matrix whose imaginary part stays zero.
 - **Flags**: `& output` (written to disk), `& envelope` (the matrix *is* an
   envelope slot; illegal on a state), `& normalize` (rescaled by `--imagTime`),
   `& error_exclude` (state only: left out of the adaptive error norm),
@@ -245,10 +248,22 @@ Multi-layer envelopes are summed in the body, one loop per layer:
 ```
 [unroll]
 for (int k = 0; k < n_pump; ++k) {
-    var gauss = pump_amp[k] * (1.0 - w) + w * pump_amp_next[k];
-    rv_plus = cadd(rv_plus, cmul_scalar(gauss, pump[i + k * stage_stride]));
+    var amp = w == 0.0 ? pump_amp[k] : (w == 1.0 ? pump_amp_next[k] : pump_amp[k] + w * (pump_amp_next[k] - pump_amp[k]));
+    rv_plus = cadd(rv_plus, cmul_scalar(amp, pump[i + k * stage_stride]));
 }
 ```
+
+`pump_amp` / `pump_amp_next` are the layer's temporal amplitude at the start and
+the end of the step, interpolated to the stage weight `w`. The selection reads
+only the amplitude a stage needs: `w` is a literal per stage in the fused kernel,
+so the branches fold at compile time, whereas the plain lerp
+`pump_amp[k] * (1.0 - w) + w * pump_amp_next[k]` keeps the dead `0 * amp_next`
+load and multiply at `w = 0`, because IEEE arithmetic does not allow folding it.
+
+An inline (device-computed) envelope replaces each `<slot>[...]` read with a call
+to the generated helper; any other reference to the slot name in code is
+rejected. Comments and string literals are not code, so naming a slot in a
+comment is fine.
 
 ## Stencils
 

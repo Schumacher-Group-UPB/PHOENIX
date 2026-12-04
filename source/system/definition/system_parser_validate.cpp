@@ -9,6 +9,7 @@
 #include "system/definition/builtin_scalars.hpp"
 #include "system/definition/formula_eval.hpp"
 
+#include <algorithm>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -90,6 +91,12 @@ void Parser::validateMatrices() {
     for ( const MatrixDecl& m : doc.matrices ) {
         if ( m.envelope && m.role == MatrixRole::State )
             error( m.line, 1, "matrix '" + m.name + "' cannot be both '& state' and '& envelope' (a state is never an envelope)" );
+        if ( m.role == MatrixRole::State
+             && std::any_of( m.types.begin(), m.types.end(), []( DSL::VectorType t ) {
+                    return t != DSL::VectorType::Complex32 && t != DSL::VectorType::Complex64;
+                } ) )
+            error( m.line, 1, "state matrix '" + m.name + "' must be complex (complex64 | complex32): the solver stores "
+                              "and integrates every state component as complex" );
         if ( m.only_when && !doc.guard( *m.only_when ) )
             error( m.line, 1, "matrix '" + m.name + "' references unknown guard '" + *m.only_when + "'" );
         if ( m.fft_mask && doc.findMatrix( *m.fft_mask ) < 0 )

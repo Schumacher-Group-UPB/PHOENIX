@@ -10,6 +10,7 @@
  */
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -566,7 +567,8 @@ class Dispatcher {
      * back to the sequential path.
      * @note The component step buffers are bound as the kernel's stable input snapshot and the
      * current state as its output: the emitted `in_<c>`/`out_<c>` pair must not alias, because
-     * tiled blocks overlap by the halo. The tile is chosen once and cached; an adaptive plan is
+     * tiled blocks overlap by the halo. The tile is chosen once and cached, and re-chosen with a
+     * warning when a guard change makes it exceed the shared-memory budget; an adaptive plan is
      * rejected.
      */
     bool launchFusedRK( const StepPlan& plan );
@@ -851,8 +853,9 @@ class Dispatcher {
 
     Type::uint32 plan_batch_steps_ = 1; ///< How many fixed steps the recorded plan folds in (1 = un-batched).
 
-    int fused_tile_c_ = -1; ///< The fused-RK interior tile chosen by the one-time fit probe. @note `-1` = not probed, `0` = no tile fits, `>0` = the cached winner. Fixed for the run, so it is decided on the first launchFusedRK() and reused by every subgrid.
-    int fused_tile_r_ = -1; ///< The fused-RK interior tile height chosen by the one-time fit probe; same encoding as fused_tile_c_.
+    int fused_tile_c_ = -1; ///< The fused-RK interior tile chosen by the fit probe (or preset by setFusedTile()). @note `-1` = not probed, `0` = no tile fits, `>0` = the cached winner. Decided on the first launchFusedRK() and reused by every subgrid; re-chosen only when a guard change makes it stop fitting.
+    int fused_tile_r_ = -1; ///< The fused-RK interior tile height; same encoding as fused_tile_c_.
+    std::map<std::string, int> fused_tile_guards_; ///< The guard state (`SystemParameters::guard_defines`) the cached fused tile was last chosen or checked under. @note A different guard state changes which state components the fused kernel holds in groupshared tiles, so launchFusedRK() re-checks the tile against it.
 
     bool fused_unavailable_ = false; ///< Set once the fused path is ruled out for this run, so launchFusedRK returns false immediately and the caller's fallback happens exactly once.
     bool fused_no_fit_noted_ = false; ///< Whether the no-fit note has been printed (guards the repeat).

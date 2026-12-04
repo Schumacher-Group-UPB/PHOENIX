@@ -89,17 +89,30 @@ The grammar, the attribute list and the kernel-body rules are in
 
 ## The equation is the kernel
 
-`gpscalar`'s `-- Kernel --` reads the state and writes its rate:
+`gpscalar`'s `-- Kernel --` reads the state and writes its rate
+`d psi/dt = -i K psi + c psi + drive`:
 
 ```
 var wf = in(psi)[i];
-var hamilton = hamilton_2d(in(psi), i, m_eff_scaled);
-var wf_plus = cmul_scalar(cmi_conjugate(hamilton), one_over_h_bar_s);
-wf_plus = cadd(wf_plus, cmul_scalar(wf_mi, one_over_h_bar_s * g_c * norm));
-wf_plus = csub(wf_plus, cmul_scalar(wf, 0.5 * gamma_c));
+var norm = cabs2(wf);
+var hk = hamilton_2d(in(psi), i, m_eff_scaled * one_over_h_bar_s);
+var c_re = -0.5 * gamma_c;
+var c_im = (-one_over_h_bar_s * g_c) * norm;
+...
+var wf_plus = cmake(cimag(hk) + c_re * creal(wf) - c_im * cimag(wf),
+                    c_re * cimag(wf) + c_im * creal(wf) - creal(hk));
 ...
 out(psi)[i] = wf_plus;
 ```
+
+`hk` is the kinetic term already divided by `h_bar_s`. Every term that acts on
+`psi` pointwise (nonlinearity, loss, reservoir gain and blueshift, potential,
+stochastic correction) is accumulated into the one complex coefficient
+`c = c_re + i c_im`, which is applied with a single complex multiply. The
+expanded form, one complex product per term, computes the same rate with about a
+third more floating-point instructions; the folded form made the fused RK4
+kernel 2-6 % faster at fp32 and 8-33 % faster at fp64 (RTX 3070 Ti, 400², every
+pump/pulse/potential combination).
 
 Everything the body names — `psi`, `m_eff_scaled`, `g_c`, `gamma_c`,
 `one_over_h_bar_s` — comes from the same document, so a parameter that is

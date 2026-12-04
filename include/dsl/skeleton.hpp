@@ -47,7 +47,10 @@ struct SkeletonOutput {
  * input matrices, then output/inout, then the Arguments struct, then the thread id, and
  * groupshared storage must precede the entry point because Slang allows it only at file
  * scope. The Arguments parameter is spelled `uniform` to avoid the E38040 warning Slang
- * would otherwise emit for an implicitly-uniform non-resource parameter.
+ * would otherwise emit for an implicitly-uniform non-resource parameter. A fused kernel
+ * also gets `PHOENIX_FUSED_CPT`, the cells each thread owns in its tile
+ * (`ceil(TW * TH / PHOENIX_BLOCK_SIZE)`), as an integer literal so it can size the
+ * per-thread arrays of point-local state components.
  * @param[in] backend [SkeletonBackend] Codegen backend; only CUDA is implemented.
  * @param[in] kernel_name [const std::string&] Entry-point name.
  * @param[in] bindings [const ResolvedBindings&] The resolved scalar, matrix and shared bindings.

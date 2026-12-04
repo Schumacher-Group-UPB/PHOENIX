@@ -7,6 +7,7 @@
  * Owns the resolve, substitute and skeleton stages and the text debug report.
  */
 
+#include <map>
 #include <string>
 
 #include "dsl/kernel_format.hpp"
@@ -56,11 +57,26 @@ DslKernel emitKernel( const std::string& source_text, const std::string& name,
 std::string debugReport( const DslKernel& kernel );
 
 /**
+ * @brief Rewrites @p body with its `#if` / `#elif` / `#else` / `#endif` blocks resolved.
+ * This cannot be left to the downstream compiler: the flags are emitted as
+ * `#define PHOENIX_USE_* 0|1`, so disabled text is still present in the emitted source
+ * and only disappears inside slangc/NVRTC, while usage analysis has to know what the
+ * kernel really touches. Only a bare symbol condition per branch is supported — no
+ * expressions — which is all the bodies use and what makes the backend-specialised
+ * `#if ... #elif ... #else` sections work.
+ * @param[in] body [const std::string&] Kernel body possibly containing preprocessor blocks.
+ * @param[in] flags [const std::map<std::string, std::string>&] Baked flag values; an unknown symbol reads as false.
+ * @return [std::string] The body containing only the branches that survive.
+ */
+std::string resolveFlagBlocks( const std::string& body,
+                               const std::map<std::string, std::string>& flags );
+
+/**
  * @brief Whether @p body references @p token with the baked `#if` blocks
  *        resolved against @p flags.
  * Unknown flag symbols read as false, per C preprocessor semantics, and matching
  * is whole-identifier so `in_psi` does not match `in_psi_plus`. The fused emitter
- * uses this to decide which state components need groupshared tiles.
+ * uses this to decide which state components are active.
  * @param[in] body [const std::string&] Kernel body text.
  * @param[in] flags [const std::map<std::string, std::string>&] Baked feature flag values; an unset or "0" or empty flag reads as false.
  * @param[in] token [const std::string&] Identifier to look for.

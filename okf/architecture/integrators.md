@@ -247,7 +247,20 @@ read and write the global-memory K-stage matrices.
 and falls back to the sequential path for an adaptive plan, or when no tile fits
 the backend's `fusedSharedMemoryBudget()`. Both cases print a one-time warning;
 the no-fit verdict is cached on the dispatcher and the adaptive check is
-process-global, so neither repeats per step.
+process-global, so neither repeats per step. The tile is chosen once
+(`KernelRuntime::chooseFusedTile()`: the largest candidate that fits and still
+yields at least one block per SM), unless the autotuner or `--solver ... tile`
+preset it. Guards decide which state components the fused kernel holds in
+`groupshared` tiles, so when the guard state differs from the one the tile was
+chosen or last checked under (an envelope switched on in the GUI or by a
+`--timeline` event), `Dispatcher::launchFusedRK()` re-checks the tile with
+`fusedTileFits()`. A tile that no longer fits is re-chosen with a warning naming the
+old and new tile (and saying so when it was the pinned `--solver` tile); with no
+fitting tile the run falls back to the sequential path like the initial no-fit
+case. The tile is never grown back when components deactivate. The re-emitted
+kernel cannot be confused with the old one: the emit memo is validated against a
+context fingerprint that includes the guard map, and the compiled-kernel key
+hashes the emitted source.
 `makeExecutionStrategy(mode, dispatcher)` maps `sequential`/`fused` (and `auto`,
 already resolved by then) to one of them.
 

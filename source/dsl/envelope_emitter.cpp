@@ -19,17 +19,43 @@ namespace PHOENIX::DSL {
 namespace {
 
 /**
- * @brief Whole-identifier presence, so `pump` does not match `pump_amp`.
- * @param[in] hay [const std::string&] Text to search.
+ * @brief Whole-identifier presence in code, so `pump` does not match `pump_amp`.
+ * @param[in] hay [const std::string&] Slang text to search.
  * @param[in] needle [const std::string&] Identifier to look for.
- * @return [bool] True when @p needle occurs delimited by non-identifier characters; false for an empty needle.
+ * @return [bool] True when @p needle occurs as a whole identifier token in code; false for an empty needle.
+ * @note Skips comments, string literals and `.needle` member accesses, the same spans
+ *       rewriteSlotReads() leaves untouched, so a slot named in a comment is not a read.
  */
 bool containsIdent( const std::string& hay, const std::string& needle ) {
     if ( needle.empty() ) return false;
-    for ( std::size_t at = hay.find( needle ); at != std::string::npos; at = hay.find( needle, at + 1 ) ) {
-        const bool left = at > 0 && Str::isIdentChar( (unsigned char)hay[at - 1] );
-        const bool right = at + needle.size() < hay.size() && Str::isIdentChar( (unsigned char)hay[at + needle.size()] );
-        if ( !left && !right ) return true;
+    const std::size_t n = hay.size();
+    std::size_t p = 0;
+    bool member = false;
+    while ( p < n ) {
+        const char c = hay[p];
+        if ( c == '/' && p + 1 < n && ( hay[p + 1] == '/' || hay[p + 1] == '*' ) ) {
+            const bool line = hay[p + 1] == '/';
+            const std::size_t close = line ? hay.find( '\n', p ) : hay.find( "*/", p + 2 );
+            p = close == std::string::npos ? n : close + ( line ? 0 : 2 );
+            member = false;
+            continue;
+        }
+        if ( c == '"' || c == '\'' ) {
+            const std::size_t close = hay.find( c, p + 1 );
+            p = close == std::string::npos ? n : close + 1;
+            member = false;
+            continue;
+        }
+        if ( Str::isIdentStart( (unsigned char)c ) ) {
+            std::size_t e = p + 1;
+            while ( e < n && Str::isIdentChar( (unsigned char)hay[e] ) ) ++e;
+            if ( !member && hay.compare( p, e - p, needle ) == 0 && e - p == needle.size() ) return true;
+            member = false;
+            p = e;
+            continue;
+        }
+        member = c == '.';
+        ++p;
     }
     return false;
 }

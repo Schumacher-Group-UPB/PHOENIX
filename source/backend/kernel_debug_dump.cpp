@@ -36,7 +36,9 @@ KernelDebugDump::KernelDebugDump( Solver& solver ) : solver_( solver ) {}
 std::string KernelDebugDump::directory() const {
     auto& system = solverSystem( solver_ );
     const auto& dbg = system.jit.debug;
-    return dbg.path.empty() ? system.filehandler.outputPath + "debug/kernels/" : dbg.path;
+    if ( dbg.path.empty() ) return system.filehandler.outputPath + "debug/kernels/";
+    const char last = dbg.path.back();
+    return ( last == '/' || last == '\\' ) ? dbg.path : dbg.path + "/";
 }
 
 bool KernelDebugDump::selects( const KernelKey& key, const DSL::DslKernel& meta ) const {

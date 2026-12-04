@@ -1,6 +1,6 @@
 /**
  * @file fused_emitter.cpp
- * @brief Emits a fused RK kernel whose tile lives in groupshared memory.
+ * @brief Emits a fused RK kernel whose stencil-read state tiles live in groupshared memory and whose point-local state stays per thread.
  */
 
 #include "dsl/fused_emitter.hpp"
@@ -135,21 +135,108 @@ std::size_t matchBracket( const std::string& s, std::size_t open ) {
 }
 
 /**
- * @brief Rewrites `in_<c>[...]` / `out_<c>[...]` reads into the stage's shared tiles.
- * The `in` tile is the pre-stage working state — `cur_<c>` for stage 1 and `x_<c>`
- * otherwise — and the `out` tile is the stage's K tile. The index expression is
- * remapped into the tile-local frame.
+ * @brief End of the comment or string literal that starts at @p p.
+ * @param[in] s [const std::string&] Source text.
+ * @param[in] p [std::size_t] Position to test.
+ * @return [std::size_t] Position just past the `//` comment (its newline excluded), the
+ *         block comment or the quoted literal starting at @p p (the text end when it is
+ *         unterminated); npos when none starts at @p p.
+ */
+std::size_t literalEnd( const std::string& s, std::size_t p ) {
+    const std::size_t n = s.size();
+    const char c = s[p];
+    if ( c == '/' && p + 1 < n && s[p + 1] == '/' ) {
+        const std::size_t nl = s.find( '\n', p );
+        return nl == std::string::npos ? n : nl;
+    }
+    if ( c == '/' && p + 1 < n && s[p + 1] == '*' ) {
+        const std::size_t close = s.find( "*/", p + 2 );
+        return close == std::string::npos ? n : close + 2;
+    }
+    if ( c == '"' || c == '\'' ) {
+        const std::size_t close = s.find( c, p + 1 );
+        return close == std::string::npos ? n : close + 1;
+    }
+    return std::string::npos;
+}
+
+/**
+ * @brief Whether every access to state component @p name in @p live touches only the centre cell.
+ * A point-local component never has a neighbour read, so its per-cell values can stay in the
+ * owning thread instead of a groupshared tile. Every `in_<name>` and `out_<name>` token must be
+ * followed by a `[...]` whose whitespace-trimmed index is exactly `i`; any other index, or a
+ * bare token (the matrix passed whole somewhere), classifies the component as tiled. Comments
+ * and string literals are skipped.
+ * @param[in] live [const std::string&] Physics body with its `#if` blocks already resolved against the run's flags.
+ * @param[in] name [const std::string&] State component name (no `in_`/`out_` prefix).
+ * @return [bool] True when no access to @p name reads or writes any cell but `i`.
+ */
+bool isPointLocal( const std::string& live, const std::string& name ) {
+    const std::string in = "in_" + name;
+    const std::string out = "out_" + name;
+    const std::size_t n = live.size();
+    std::size_t p = 0;
+    while ( p < n ) {
+        if ( const std::size_t end = literalEnd( live, p ); end != std::string::npos ) {
+            p = end;
+            continue;
+        }
+        if ( !Str::isIdentStart( static_cast<unsigned char>( live[p] ) ) ) {
+            ++p;
+            continue;
+        }
+        std::size_t e = p + 1;
+        while ( e < n && Str::isIdentChar( static_cast<unsigned char>( live[e] ) ) ) ++e;
+        const std::string tok = live.substr( p, e - p );
+        p = e;
+        if ( tok != in && tok != out ) continue;
+        std::size_t k = e;
+        while ( k < n && std::isspace( static_cast<unsigned char>( live[k] ) ) ) ++k;
+        if ( k >= n || live[k] != '[' ) return false;
+        const std::size_t close = matchBracket( live, k );
+        if ( close == std::string::npos || Str::trim( live.substr( k + 1, close - k - 1 ) ) != "i" ) return false;
+        p = close + 1;
+    }
+    return true;
+}
+
+/**
+ * @brief Opens a loop over the tile cells the calling thread owns.
+ * Thread `phx_tid` owns cells `phx_tid + phx_j * PHOENIX_BLOCK_SIZE` for
+ * `phx_j < PHOENIX_FUSED_CPT`. The loop is unrolled so `phx_j` is a compile-time index and
+ * the per-thread arrays of point-local components it subscripts stay in registers; every
+ * cell loop of the kernel uses this same mapping, so cell `phx_j` of one loop is cell
+ * `phx_j` of every other.
+ * @return [std::string] The loop head and the opening brace, with `phx_cell` declared and
+ *         out-of-tile iterations left via `break`; the caller closes the brace.
+ */
+std::string cellLoop() {
+    return "[unroll]\n"
+           "for (int phx_j = 0; phx_j < PHOENIX_FUSED_CPT; ++phx_j)\n{\n"
+           "    const int phx_cell = phx_tid + phx_j * PHOENIX_BLOCK_SIZE;\n"
+           "    if (phx_cell >= phx_elems) break;\n";
+}
+
+/**
+ * @brief Rewrites `in_<c>[...]` / `out_<c>[...]` reads into the stage's tiles.
+ * The `in` storage is the pre-stage working state — `cur_<c>` for stage 1 and `x_<c>`
+ * otherwise — and the `out` storage is the stage's K storage. A tiled component's index
+ * expression is remapped into the tile-local frame; a point-local component's index (always
+ * `i`) becomes the per-thread slot `phx_j`.
  * @param[in] body [const std::string&] Physics body using `in_<c>[...]` and `out_<c>[...]`.
  * @param[in] stage [int] 1-based RK stage number.
  * @param[in] components [const std::vector<std::string>&] State component names.
- * @return [std::string] Body with each accessor replaced by the stage's tile and its index remapped.
+ * @param[in] point_local [const std::set<std::string>&] The subset of @p components held in per-thread arrays.
+ * @return [std::string] Body with each accessor replaced by the stage's storage and its index remapped.
  */
 std::string rewriteStateAccessors( const std::string& body, int stage,
-                                   const std::vector<std::string>& components ) {
-    std::map<std::string, std::string> accessor; ///< "in_psi" to its replacement head
+                                   const std::vector<std::string>& components,
+                                   const std::set<std::string>& point_local ) {
+    std::map<std::string, std::pair<std::string, bool>> accessor; ///< "in_psi" to its replacement head and whether it is point-local
     for ( const std::string& c : components ) {
-        accessor["in_" + c] = ( stage == 1 ? "cur_" : "x_" ) + c;
-        accessor["out_" + c] = "k" + std::to_string( stage ) + "_" + c;
+        const bool local = point_local.count( c ) > 0;
+        accessor["in_" + c] = { ( stage == 1 ? "cur_" : "x_" ) + c, local };
+        accessor["out_" + c] = { "k" + std::to_string( stage ) + "_" + c, local };
     }
 
     std::string out;
@@ -158,23 +245,7 @@ std::string rewriteStateAccessors( const std::string& body, int stage,
     std::size_t p = 0;
     while ( p < n ) {
         const char c = body[p];
-        if ( c == '/' && p + 1 < n && body[p + 1] == '/' ) {
-            const std::size_t nl = body.find( '\n', p );
-            const std::size_t end = nl == std::string::npos ? n : nl;
-            out.append( body, p, end - p );
-            p = end;
-            continue;
-        }
-        if ( c == '/' && p + 1 < n && body[p + 1] == '*' ) {
-            const std::size_t close = body.find( "*/", p + 2 );
-            const std::size_t end = close == std::string::npos ? n : close + 2;
-            out.append( body, p, end - p );
-            p = end;
-            continue;
-        }
-        if ( c == '"' || c == '\'' ) {
-            const std::size_t close = body.find( c, p + 1 );
-            const std::size_t end = close == std::string::npos ? n : close + 1;
+        if ( const std::size_t end = literalEnd( body, p ); end != std::string::npos ) {
             out.append( body, p, end - p );
             p = end;
             continue;
@@ -190,9 +261,9 @@ std::string rewriteStateAccessors( const std::string& body, int stage,
                 const std::size_t close = matchBracket( body, k );
                 if ( close != std::string::npos ) {
                     const std::string expr = body.substr( k + 1, close - k - 1 );
-                    out += it->second;
+                    out += it->second.first;
                     out += "[";
-                    out += rewriteIndexTokens( expr );
+                    out += it->second.second ? "phx_j" : rewriteIndexTokens( expr );
                     out += "]";
                     p = close + 1;
                     continue;
@@ -212,36 +283,21 @@ std::string rewriteStateAccessors( const std::string& body, int stage,
  * @brief Rewrites the summation hook's accessors for the fused kernel.
  * @param[in] body [const std::string&] Hook body using `in(<name>)` and `out(<name>)` accessors.
  * @param[in] target [const std::string&] Component the hook computes; the only legal `out(...)` target.
+ * @param[in] idx [const std::string&] Index of the target's own storage: `phx_li` for a tiled target, `phx_j` for a point-local one.
  * @throws std::runtime_error When an index bracket is unbalanced or the hook writes `out(<name>)` of a different component.
  * @return [std::string] Body with the accessors rewritten.
- * @note The target's own accessors bind to the groupshared result and current tiles at
- *       the tile-local index, while `in(<other>)` stays a global input read at the global
- *       padded index. Only statements assigning `out(<target>)` survive the slicer.
+ * @note The target's own accessors bind to its result (`x_<target>`) and current
+ *       (`cur_<target>`) storage at @p idx, while `in(<other>)` stays a global input read at
+ *       the global padded index. Only statements assigning `out(<target>)` survive the slicer.
  */
-std::string rewriteFusedHook( const std::string& body, const std::string& target ) {
+std::string rewriteFusedHook( const std::string& body, const std::string& target, const std::string& idx ) {
     std::string out;
     out.reserve( body.size() + 32 );
     const std::size_t n = body.size();
     std::size_t p = 0;
     while ( p < n ) {
         const char c = body[p];
-        if ( c == '/' && p + 1 < n && body[p + 1] == '/' ) {
-            const std::size_t nl = body.find( '\n', p );
-            const std::size_t end = nl == std::string::npos ? n : nl;
-            out.append( body, p, end - p );
-            p = end;
-            continue;
-        }
-        if ( c == '/' && p + 1 < n && body[p + 1] == '*' ) {
-            const std::size_t close = body.find( "*/", p + 2 );
-            const std::size_t end = close == std::string::npos ? n : close + 2;
-            out.append( body, p, end - p );
-            p = end;
-            continue;
-        }
-        if ( c == '"' || c == '\'' ) {
-            const std::size_t close = body.find( c, p + 1 );
-            const std::size_t end = close == std::string::npos ? n : close + 1;
+        if ( const std::size_t end = literalEnd( body, p ); end != std::string::npos ) {
             out.append( body, p, end - p );
             p = end;
             continue;
@@ -277,10 +333,10 @@ std::string rewriteFusedHook( const std::string& body, const std::string& target
                             if ( name != target )
                                 throw std::runtime_error( "emitFusedSource: hook writes out(" + name
                                                           + ") but this component is " + target );
-                            out += "x_" + target + "[phx_li]";
+                            out += "x_" + target + "[" + idx + "]";
                         } else {
                             if ( name == target )
-                                out += "cur_" + target + "[phx_li]";
+                                out += "cur_" + target + "[" + idx + "]";
                             else
                                 out += "in_" + name + bracket;
                         }
@@ -300,23 +356,25 @@ std::string rewriteFusedHook( const std::string& body, const std::string& target
 }
 
 /**
- * @brief Builds the right-associative weighted sum of the K tiles.
- * @param[in] weights [const std::vector<double>&] Butcher weights, one per K tile.
+ * @brief Builds the right-associative weighted sum of the K storage.
+ * @param[in] weights [const std::vector<double>&] Butcher weights, one per K stage.
  * @param[in] real_type [const std::string&] Real type name used for the weight cast.
- * @param[in] component [const std::string&] Component whose K tiles the weights multiply.
- * @return [std::string] Slang expression summing the nonzero weights times their K tiles.
+ * @param[in] component [const std::string&] Component whose K storage the weights multiply.
+ * @param[in] idx [const std::string&] Index into that storage: `phx_li` for a tile, `phx_j` for a per-thread array.
+ * @return [std::string] Slang expression summing the nonzero weights times their K values.
  * @note Zero weights are skipped; with no weight the result is the exact zero
  *       `k1_<component> - k1_<component>`.
  */
 std::string weightedSum( const std::vector<double>& weights, const std::string& real_type,
-                         const std::string& component ) {
+                         const std::string& component, const std::string& idx ) {
+    const std::string at = "[" + idx + "]";
     std::vector<std::string> terms;
     for ( std::size_t j = 0; j < weights.size(); ++j ) {
         if ( weights[j] == 0.0 ) continue;
         terms.push_back( real_type + "(" + doubleLiteral( weights[j] ) + ") * k"
-                         + std::to_string( j + 1 ) + "_" + component + "[phx_li]" );
+                         + std::to_string( j + 1 ) + "_" + component + at );
     }
-    if ( terms.empty() ) return "k1_" + component + "[phx_li] - k1_" + component + "[phx_li]";
+    if ( terms.empty() ) return "k1_" + component + at + " - k1_" + component + at;
     std::string s = terms.back();
     for ( std::size_t t = terms.size() - 1; t-- > 0; )
         s = terms[t] + " + (" + s + ")";
@@ -363,7 +421,9 @@ std::string regionGuard( int lo, int tw, int th, const char* r0, const char* c0 
  * so the walls sit where the sequential path puts them and the wider ring the fused kernel evolves is overwritten.
  * @param[in] opts [const FusedOptions&] Wall rules and subgrid size.
  * @param[in] geo [const FusedGeometry&] Tile geometry; the halo is the ghost depth.
- * @param[in] names [const std::vector<std::string>&] Active state components, whose `x_<name>` tiles are filled.
+ * @param[in] names [const std::vector<std::string>&] Tiled state components, whose `x_<name>` tiles are filled. A
+ *            point-local component is left out: each of its ghost cells is read only by its own thread and never
+ *            written back, so the interior result does not depend on it.
  * @param[in] real_type [const std::string&] Slang scalar type the wall constants are spelled in.
  * @return [std::string] The fill loop followed by a barrier.
  */
@@ -379,8 +439,7 @@ std::string wallFill( const FusedOptions& opts, const FusedGeometry& geo, const 
         if ( w.rule == 3 ) return ref + "              " + x + "[phx_cell] = (phx_ref - phx_ref) + " + lit( w.value ) + ";\n";
         return ref + "              " + x + "[phx_cell] = phx_ref - phx_ref;\n";
     };
-    std::string s;
-    s += "for (int phx_cell = phx_tid; phx_cell < phx_elems; phx_cell += PHOENIX_BLOCK_SIZE)\n{\n";
+    std::string s = cellLoop();
     s += "    const int phx_gr = phx_r0 + phx_cell / phx_TW;\n";
     s += "    const int phx_gc = phx_c0 + phx_cell % phx_TW;\n";
     s += "    if (phx_gr < phx_P_r && phx_gc < phx_P_c)\n    {\n";
@@ -465,7 +524,10 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
         std::string name;
         std::vector<VectorType> types;
         const SummationOptions* hook = nullptr;
+        bool point_local = false; ///< every access is at the centre cell, so per-thread arrays replace the tiles
+        std::string idx;          ///< subscript of its stage storage: `phx_li` (tile) or `phx_j` (per-thread array)
     };
+    const std::string live = resolveFlagBlocks( opts.physics.body, opts.flags );
     std::vector<Active> active;
     for ( const DeclaredMatrix& out : opts.physics.outputs ) {
         if ( !Str::startsWith( out.name, "out_" ) ) continue;
@@ -479,6 +541,8 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
         Active a;
         a.name = name;
         a.types = out.types;
+        a.point_local = isPointLocal( live, name );
+        a.idx = a.point_local ? "phx_j" : "phx_li";
         const auto it = supplied.find( name );
         if ( it != supplied.end() && !it->second->hook.hook_body.empty() )
             a.hook = &it->second->hook;
@@ -488,7 +552,13 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
         throw std::runtime_error( "emitFusedSource: no active state component" );
 
     std::vector<std::string> comp_names;
-    for ( const Active& a : active ) comp_names.push_back( a.name );
+    std::vector<std::string> tiled_names;
+    std::set<std::string> point_local;
+    for ( const Active& a : active ) {
+        comp_names.push_back( a.name );
+        if ( a.point_local ) point_local.insert( a.name );
+        else tiled_names.push_back( a.name );
+    }
 
     FusedGeometry geo;
     geo.halo = opts.halo;
@@ -501,9 +571,11 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
     geo.blocks_c = ( opts.subgrid_N_c + opts.tile_c - 1 ) / opts.tile_c;
     geo.blocks_r = ( opts.subgrid_N_r + opts.tile_r - 1 ) / opts.tile_r;
     const VectorType tile_type = resolveType( active.front().types, opts.ceiling );
-    geo.shared_bytes = static_cast<long long>( active.size() )
-                       * ( stages + 2 ) * geo.tw * geo.th
-                       * static_cast<long long>( vectorTypeSize( tile_type ) );
+    geo.shared_bytes = 0;
+    for ( const Active& a : active )
+        if ( !a.point_local )
+            geo.shared_bytes += static_cast<long long>( stages + 2 ) * geo.tw * geo.th
+                                * static_cast<long long>( vectorTypeSize( resolveType( a.types, opts.ceiling ) ) );
     geo.fits = geo.shared_bytes <= opts.max_shared_bytes;
 
     DslSource src;
@@ -550,6 +622,7 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
 
     const int tile_elems = geo.tw * geo.th;
     for ( const Active& a : active ) {
+        if ( a.point_local ) continue;
         src.shared.push_back( { "cur_" + a.name, a.types, tile_elems } );
         src.shared.push_back( { "x_" + a.name, a.types, tile_elems } );
         for ( int st = 1; st <= stages; ++st )
@@ -559,37 +632,47 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
     const std::string real_type = slangElementType( realOf( tile_type ) );
     std::string body;
 
-    body += "for (int phx_cell = phx_tid; phx_cell < phx_elems; phx_cell += PHOENIX_BLOCK_SIZE)\n{\n";
+    for ( const Active& a : active ) {
+        if ( !a.point_local ) continue;
+        const std::string type = slangElementType( resolveType( a.types, opts.ceiling ) );
+        body += type + " cur_" + a.name + "[PHOENIX_FUSED_CPT];\n";
+        body += type + " x_" + a.name + "[PHOENIX_FUSED_CPT];\n";
+        for ( int st = 1; st <= stages; ++st )
+            body += type + " k" + std::to_string( st ) + "_" + a.name + "[PHOENIX_FUSED_CPT];\n";
+    }
+
+    body += cellLoop();
     body += "    const int phx_sy = phx_cell / phx_TW;\n";
     body += "    const int phx_sx = phx_cell % phx_TW;\n";
     body += "    const int phx_gr = phx_r0 + phx_sy;\n";
     body += "    const int phx_gc = phx_c0 + phx_sx;\n";
     body += "    const bool phx_ok = phx_gr < phx_P_r && phx_gc < phx_P_c;\n";
+    body += "    const int phx_li = phx_cell;\n";
     for ( const Active& a : active )
-        body += "    cur_" + a.name + "[phx_cell] = in_" + a.name
+        body += "    cur_" + a.name + "[" + a.idx + "] = in_" + a.name
                 + "[phx_ok ? (phx_row * phx_gr + phx_gc) : 0];\n";
     body += "}\nGroupMemoryBarrierWithGroupSync();\n";
 
     for ( int st = 1; st <= stages; ++st ) {
         if ( st >= 2 ) {
-            body += "for (int phx_cell = phx_tid; phx_cell < phx_elems; phx_cell += PHOENIX_BLOCK_SIZE)\n{\n";
+            body += cellLoop();
             body += "    const int phx_sy = phx_cell / phx_TW;\n";
             body += "    const int phx_sx = phx_cell % phx_TW;\n";
             body += "    const int phx_li = phx_cell;\n";
             body += "    if (" + regionGuard( ( st - 1 ) * stencil_radius, geo.tw, geo.th, "phx_r0", "phx_c0" ) + ")\n    {\n";
             for ( const Active& a : active ) {
-                const std::string sum = weightedSum( row_of[st - 1], real_type, a.name );
-                body += "        x_" + a.name + "[phx_cell] = "
-                        + dtUpdate( "cur_" + a.name + "[phx_cell]", sum, opts.complex_dt ) + ";\n";
+                const std::string sum = weightedSum( row_of[st - 1], real_type, a.name, a.idx );
+                body += "        x_" + a.name + "[" + a.idx + "] = "
+                        + dtUpdate( "cur_" + a.name + "[" + a.idx + "]", sum, opts.complex_dt ) + ";\n";
             }
             body += "    }\n}\nGroupMemoryBarrierWithGroupSync();\n";
         }
 
-        if ( st >= 2 && opts.wall_x.rule >= 0 && opts.wall_y.rule >= 0 )
-            body += wallFill( opts, geo, comp_names, real_type );
+        if ( st >= 2 && opts.wall_x.rule >= 0 && opts.wall_y.rule >= 0 && !tiled_names.empty() )
+            body += wallFill( opts, geo, tiled_names, real_type );
 
-        const std::string rewritten = rewriteStateAccessors( opts.physics.body, st, comp_names );
-        body += "for (int phx_cell = phx_tid; phx_cell < phx_elems; phx_cell += PHOENIX_BLOCK_SIZE)\n{\n";
+        const std::string rewritten = rewriteStateAccessors( opts.physics.body, st, comp_names, point_local );
+        body += cellLoop();
         body += "    const int phx_sy = phx_cell / phx_TW;\n";
         body += "    const int phx_sx = phx_cell % phx_TW;\n";
         body += "    if (" + regionGuard( st * stencil_radius, geo.tw, geo.th, "phx_r0", "phx_c0" ) + ")\n    {\n";
@@ -602,15 +685,15 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
 
     const int final_lo = std::max( stages * stencil_radius, geo.halo );
     for ( const Active& a : active ) {
-        body += "for (int phx_cell = phx_tid; phx_cell < phx_elems; phx_cell += PHOENIX_BLOCK_SIZE)\n{\n";
+        body += cellLoop();
         body += "    const int phx_sy = phx_cell / phx_TW;\n";
         body += "    const int phx_sx = phx_cell % phx_TW;\n";
         body += "    if (" + regionGuard( final_lo, geo.tw, geo.th, "phx_r0", "phx_c0" ) + ")\n    {\n";
         body += "        const int phx_li = phx_cell;\n";
         body += "        const int i = phx_row * (phx_r0 + phx_sy) + (phx_c0 + phx_sx);\n";
-        const std::string sum = weightedSum( final_weights, real_type, a.name );
-        body += "        x_" + a.name + "[phx_li] = "
-                + dtUpdate( "cur_" + a.name + "[phx_li]", sum, opts.complex_dt ) + ";\n";
+        const std::string sum = weightedSum( final_weights, real_type, a.name, a.idx );
+        body += "        x_" + a.name + "[" + a.idx + "] = "
+                + dtUpdate( "cur_" + a.name + "[" + a.idx + "]", sum, opts.complex_dt ) + ";\n";
         if ( a.hook ) {
             const std::string sliced = sliceSummationHook( a.hook->hook_body, a.name );
             if ( !sliced.empty() ) {
@@ -618,11 +701,11 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
                 for ( double v : final_weights ) total += v;
                 body += "        var w_sum = " + real_type + "(" + doubleLiteral( total ) + ");\n";
                 body += "        var w = " + real_type + "(0.0);\n";
-                body += indentBlock( rewriteFusedHook( sliced, a.name ), 8 );
+                body += indentBlock( rewriteFusedHook( sliced, a.name, a.idx ), 8 );
             }
         }
         body += "        out_" + a.name + "[phx_row * (phx_r0 + phx_sy) + (phx_c0 + phx_sx)] = x_"
-                + a.name + "[phx_li];\n";
+                + a.name + "[" + a.idx + "];\n";
         body += "    }\n}\n";
     }
 

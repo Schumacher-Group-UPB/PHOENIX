@@ -83,34 +83,39 @@ PHOENIX_USE_POTENTIAL  : potential not empty
 PHOENIX_USE_STOCHASTIC : stochastic_amplitude > 0.0
 
 -- Kernel --
+    // d psi/dt = -i * K psi + c * psi + coherent drive, where K is the kinetic
+    // operator already scaled by 1/h_bar_s and c is the complex per-cell
+    // coefficient collecting every term diagonal in psi (nonlinearity, loss,
+    // reservoir gain and blueshift, external confinement, stochastic correction).
     var wf = in(psi)[i];
-    var wf_mi = cmi_conjugate(wf);
     var norm = cabs2(wf);
+    // The built-in 2D Laplacian (stencil selected at run time with
+    // `--solver ... hamilton 5cell|9cell|9cell4th`), scaled by -h_bar_s / (2 m_eff).
+    var hk = hamilton_2d(in(psi), i, m_eff_scaled * one_over_h_bar_s);
 
-    // Kinetic Hamiltonian: the built-in 2D Laplacian (the concrete stencil is
-    // selected at run time with `--solver ... hamilton 5cell|9cell|9cell4th`)
-    // scaled by -h_bar_s^2 / (2 m_eff). The DSL emitter expands this call to
-    // the selected stencil's cells, so it is still plain generated Slang.
-    var hamilton = hamilton_2d(in(psi), i, m_eff_scaled);
+    var c_re = -0.5 * gamma_c;
+    var c_im = (-one_over_h_bar_s * g_c) * norm;
+    #if PHOENIX_USE_STOCHASTIC
+        c_im = c_im + (one_over_h_bar_s * g_c) / dV;
+    #endif
 
-    var wf_plus = cmul_scalar(cmi_conjugate(hamilton), one_over_h_bar_s);
-    wf_plus = cadd(wf_plus, cmul_scalar(wf_mi, one_over_h_bar_s * g_c * norm));
-    wf_plus = csub(wf_plus, cmul_scalar(wf, 0.5 * gamma_c));
-
+    // An envelope amplitude is read only at the stage weights that need it: an
+    // unused `0 * amp_next` term is not folded away under IEEE rules.
     #if PHOENIX_USE_RESERVOIR
         var rv = in(n)[i];
-        wf_plus = cadd(wf_plus, cmul(cmul_scalar(rv, one_over_h_bar_s * g_r), wf_mi));
-        wf_plus = cadd(wf_plus, cmul(cmul_scalar(rv, 0.5 * R), wf));
-        var rv_plus = cmul_scalar(rv, -(gamma_r + R * norm));
+        c_re = c_re + (0.5 * R) * creal(rv) + (one_over_h_bar_s * g_r) * cimag(rv);
+        c_im = c_im + (0.5 * R) * cimag(rv) - (one_over_h_bar_s * g_r) * creal(rv);
+        #if PHOENIX_USE_STOCHASTIC
+            var rv_plus = cmul_scalar(rv, R / dV - gamma_r - R * norm);
+        #else
+            var rv_plus = cmul_scalar(rv, -gamma_r - R * norm);
+        #endif
         #if PHOENIX_USE_PUMP
             [unroll]
             for (int k = 0; k < n_pump; ++k) {
-                var gauss = pump_amp[k] * (1.0 - w) + w * pump_amp_next[k];
-                rv_plus = cadd(rv_plus, cmul_scalar(gauss, pump[i + k * stage_stride]));
+                var amp = w == 0.0 ? pump_amp[k] : (w == 1.0 ? pump_amp_next[k] : pump_amp[k] + w * (pump_amp_next[k] - pump_amp[k]));
+                rv_plus = cadd(rv_plus, cmul_scalar(amp, pump[i + k * stage_stride]));
             }
-        #endif
-        #if PHOENIX_USE_STOCHASTIC
-            rv_plus = cadd(rv_plus, cdiv_scalar(cmul_scalar(rv, R), dV));
         #endif
         out(n)[i] = rv_plus;
     #endif
@@ -118,21 +123,22 @@ PHOENIX_USE_STOCHASTIC : stochastic_amplitude > 0.0
     #if PHOENIX_USE_POTENTIAL
         [unroll]
         for (int k = 0; k < n_potential; ++k) {
-            var potential_val = potential[i + k * stage_stride] * (potential_amp[k] * (1.0 - w) + w * potential_amp_next[k]);
-            wf_plus = cadd(wf_plus, cmul(cmul_scalar(potential_val, one_over_h_bar_s), wf_mi));
+            var amp = w == 0.0 ? potential_amp[k] : (w == 1.0 ? potential_amp_next[k] : potential_amp[k] + w * (potential_amp_next[k] - potential_amp[k]));
+            var v = potential[i + k * stage_stride] * one_over_h_bar_s;
+            c_re = c_re + v * cimag(amp);
+            c_im = c_im - v * creal(amp);
         }
     #endif
+
+    var wf_plus = cmake(cimag(hk) + c_re * creal(wf) - c_im * cimag(wf),
+                        c_re * cimag(wf) + c_im * creal(wf) - creal(hk));
 
     #if PHOENIX_USE_PULSE
         [unroll]
         for (int k = 0; k < n_pulse; ++k) {
-            var gauss = pulse_amp[k] * (1.0 - w) + w * pulse_amp_next[k];
-            wf_plus = cadd(wf_plus, cmul(cmul_scalar(pulse[i + k * stage_stride], one_over_h_bar_s), gauss));
+            var amp = w == 0.0 ? pulse_amp[k] : (w == 1.0 ? pulse_amp_next[k] : pulse_amp[k] + w * (pulse_amp_next[k] - pulse_amp[k]));
+            wf_plus = cadd(wf_plus, cmul(pulse[i + k * stage_stride], cmul_scalar(amp, one_over_h_bar_s)));
         }
-    #endif
-
-    #if PHOENIX_USE_STOCHASTIC
-        wf_plus = csub(wf_plus, cdiv_scalar(cmul_scalar(wf_mi, one_over_h_bar_s * g_c), dV));
     #endif
 
     out(psi)[i] = wf_plus;

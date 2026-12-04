@@ -110,7 +110,9 @@ ghosts are then held for the whole step; a Neumann ghost is the mirror image of 
 (`stageGhostsFollowInterior()`), which is what keeps a zero-flux wall conserving the
 norm (without it RK4 lost 0.17 % over 20 000 steps). The fused kernel applies the same
 rules to its stage inputs (`wallFill()` in `source/dsl/fused_emitter.cpp`, after each
-stage input is formed and before the stencil reads it), so a wall run with both axes
+stage input is formed and before the stencil reads it; only for its `groupshared`-tiled
+components, since a point-local component's ghost cells are read by no other cell and
+never written back), so a wall run with both axes
 zero, Dirichlet or Neumann on one subgrid stays fused; next to a periodic or absorber
 axis, or on several subgrids, `SolverFactory::create()` falls back to sequential. The value applies to every state
 component, so a reservoir sees the same `v`. A corner ghost where both axes are walls

@@ -593,6 +593,181 @@ static PHOENIX::SchemeSpec syntheticFixedScheme( int s ) {
 }
 
 /**
+ * @brief Fused RK4 options (2x2 tile, halo 4, 32x32 subgrid) for an inline or built-in system text.
+ * @param text [const std::string&] System source.
+ * @param name [const char*] Name the source is parsed under.
+ * @param flags [const std::map<std::string, std::string>&] Baked flags; each one also gates the summation hooks.
+ * @param ceiling [PHOENIX::DSL::PrecisionCeiling] Run precision ceiling.
+ * @param[out] o [PHOENIX::DSL::FusedOptions&] The filled options.
+ * @return [bool] False when the source does not parse or has no compute block.
+ */
+static bool fusedLayoutOptions( const std::string& text, const char* name, const std::map<std::string, std::string>& flags,
+                                PHOENIX::DSL::PrecisionCeiling ceiling, PHOENIX::DSL::FusedOptions& o ) {
+    using namespace PHOENIX;
+    using namespace PHOENIX::System;
+    const SystemParseResult r = parseSystemSource( text, name );
+    if ( !r.ok() ) return false;
+    const KernelBlock* block = r.document.kernel( KernelKind::Compute );
+    if ( !block ) return false;
+    std::map<std::string, int> guards;
+    for ( const auto& [flag, value] : flags ) guards[flag] = value == "1" ? 1 : 0;
+    o.physics = dslSourceFromKernelBlock( r.document, *block, solverScalarCatalog() );
+    o.plan = buildPlan( syntheticFixedScheme( 4 ), false );
+    o.flags = flags;
+    o.subgrid_N_c = 32;
+    o.subgrid_N_r = 32;
+    o.halo = 4;
+    o.row_offset = 32 + 2 * 4;
+    o.tile_c = 2;
+    o.tile_r = 2;
+    o.ceiling = ceiling;
+    for ( int mi : r.document.stateMatrices() ) {
+        const MatrixDecl& m = r.document.matrices[std::size_t( mi )];
+        DSL::FusedComponent c;
+        c.name = m.name;
+        c.types = m.types;
+        applySummationHook( r.document, solverScalarCatalog(), guards, m.name, c.hook );
+        o.components.push_back( std::move( c ) );
+    }
+    return true;
+}
+
+/**
+ * @brief Emits the full fused kernel for @p f under the geometry fusedLayoutOptions() sets up.
+ * @param f [const PHOENIX::DSL::FusedSpec&] Fused source and geometry.
+ * @param o [const PHOENIX::DSL::FusedOptions&] The options @p f was emitted from.
+ * @param target [PHOENIX::DSL::DslTarget] Compile target.
+ * @param kernel_name [const std::string&] Entry-point name.
+ * @return [PHOENIX::DSL::DslKernel] The emitted kernel.
+ */
+static PHOENIX::DSL::DslKernel fusedLayoutKernel( const PHOENIX::DSL::FusedSpec& f, const PHOENIX::DSL::FusedOptions& o,
+                                                  PHOENIX::DSL::DslTarget target, const std::string& kernel_name ) {
+    using namespace PHOENIX;
+    DSL::EmitConfig cfg;
+    cfg.target = target;
+    cfg.kernel_name = kernel_name;
+    cfg.ceiling = o.ceiling;
+    cfg.geometry = { 32, 32, o.halo, 0, 32 + 2 * o.halo };
+    cfg.kind = DSL::SkeletonKind::Fused;
+    cfg.fused_tile_c = f.geometry.tile_c;
+    cfg.fused_tile_r = f.geometry.tile_r;
+    cfg.fused_blocks_c = f.geometry.blocks_c;
+    cfg.fused_blocks_r = f.geometry.blocks_r;
+    cfg.fused_stages = f.geometry.stages;
+    cfg.flag_defines = o.flags;
+    return DSL::emitKernel( f.source, cfg );
+}
+
+/**
+ * @brief Whether @p f declares a groupshared tile named @p name.
+ * @param f [const PHOENIX::DSL::FusedSpec&] Fused source.
+ * @param name [const std::string&] Tile name, e.g. `cur_n`.
+ * @return [bool] True when the source's shared declarations contain @p name.
+ */
+static bool hasSharedTile( const PHOENIX::DSL::FusedSpec& f, const std::string& name ) {
+    for ( const auto& s : f.source.shared )
+        if ( s.name == name ) return true;
+    return false;
+}
+
+/**
+ * @brief A two-component system: psi is stencil-read, the reservoir n either stencil-read or touched only at `i`.
+ * @param stencil [bool] Whether n's update reads its right neighbour.
+ * @param n_types [const char*] n's declared type union.
+ * @return [std::string] The system source.
+ */
+static std::string reservoirSystem( bool stencil, const char* n_types ) {
+    return std::string( "-- Matrices --\n"
+                        "psi : complex64 | complex32 & state & output\n"
+                        "n   : " ) + n_types + " & state & output\n"
+           "-- Kernel --\n"
+           "    out(psi)[i] = cadd(hamilton_2d(in(psi), i, 1.0), in(n)[i]);\n"
+           + ( stencil ? "    out(n)[i] = csub(in(n)[i + 1], in(n)[i]);\n" : "    out(n)[ i ] = cneg(in(n)[i]);\n" );
+}
+
+/**
+ * @brief Checks the fused emitter's tiled / point-local component layout and its shared-memory accounting.
+ */
+static void unitFusedLayout() {
+    using namespace PHOENIX;
+    const std::map<std::string, std::string> on = {
+        { "PHOENIX_USE_RESERVOIR", "1" }, { "PHOENIX_USE_PUMP", "1" }, { "PHOENIX_USE_PULSE", "1" },
+        { "PHOENIX_USE_POTENTIAL", "1" }, { "PHOENIX_USE_STOCHASTIC", "1" } };
+    const long long elems = ( 2 + 2 * 4 ) * ( 2 + 2 * 4 );
+    try {
+        DSL::FusedOptions o;
+        CHECK( fusedLayoutOptions( kSystemSource_gpscalar, "gpscalar", on, DSL::PrecisionCeiling::FP32, o ),
+               "layout: gpscalar parses" );
+        const DSL::FusedSpec f = DSL::emitFusedSource( o );
+        CHECK( hasSharedTile( f, "cur_psi" ) && hasSharedTile( f, "k4_psi" ), "layout: gpscalar psi is tiled" );
+        CHECK( !hasSharedTile( f, "cur_n" ) && !hasSharedTile( f, "x_n" ) && !hasSharedTile( f, "k1_n" ),
+               "layout: gpscalar n has no groupshared tile" );
+        CHECK( f.source.body.find( "complex<float> k4_n[PHOENIX_FUSED_CPT];" ) != std::string::npos,
+               "layout: gpscalar n lives in per-thread arrays" );
+        CHECK( f.source.body.find( "x_n[phx_j]" ) != std::string::npos, "layout: gpscalar n indexed by phx_j" );
+        CHECK( f.source.body.find( "_n[phx_li" ) == std::string::npos, "layout: gpscalar n never tile-indexed" );
+        CHECK( f.geometry.shared_bytes == 6 * elems * 8, "layout: gpscalar shared bytes count psi only" );
+
+        const DSL::DslKernel k = fusedLayoutKernel( f, o, DSL::DslTarget::CUDA, "fused_layout_gpscalar" );
+        CHECK( k.source.find( "#define PHOENIX_FUSED_CPT 1\n" ) != std::string::npos,
+               "layout: PHOENIX_FUSED_CPT = ceil(100 / 256)" );
+        CHECK( k.source.find( "groupshared complex<float> cur_n" ) == std::string::npos,
+               "layout: gpscalar kernel declares no n tile" );
+    } catch ( const std::exception& e ) {
+        CHECK( false, ( std::string( "layout: gpscalar: " ) + e.what() ).c_str() );
+    }
+    try {
+        std::map<std::string, std::string> off = on;
+        off["PHOENIX_USE_RESERVOIR"] = "0";
+        DSL::FusedOptions o;
+        CHECK( fusedLayoutOptions( kSystemSource_gpscalar, "gpscalar", off, DSL::PrecisionCeiling::FP32, o ),
+               "layout: gpscalar parses (reservoir off)" );
+        const DSL::FusedSpec f = DSL::emitFusedSource( o );
+        bool has_out_n = false;
+        for ( const auto& m : f.source.outputs ) has_out_n = has_out_n || m.name == "out_n";
+        CHECK( !has_out_n && f.source.body.find( "x_n" ) == std::string::npos, "layout: reservoir off leaves n inactive" );
+        CHECK( f.geometry.shared_bytes == 6 * elems * 8, "layout: reservoir off shared bytes" );
+    } catch ( const std::exception& e ) {
+        CHECK( false, ( std::string( "layout: reservoir off: " ) + e.what() ).c_str() );
+    }
+    try {
+        DSL::FusedOptions o;
+        CHECK( fusedLayoutOptions( reservoirSystem( true, "complex64 | complex32" ), "stencil_n", on,
+                                   DSL::PrecisionCeiling::FP32, o ),
+               "layout: stencil-read reservoir parses" );
+        const DSL::FusedSpec f = DSL::emitFusedSource( o );
+        CHECK( hasSharedTile( f, "cur_n" ) && hasSharedTile( f, "k4_n" ), "layout: stencil-read n is tiled" );
+        CHECK( f.source.body.find( "phx_j]" ) == std::string::npos, "layout: no per-thread arrays when every component is tiled" );
+        CHECK( f.geometry.shared_bytes == 6 * elems * ( 8 + 8 ), "layout: two fp32 tiles" );
+    } catch ( const std::exception& e ) {
+        CHECK( false, ( std::string( "layout: stencil-read n: " ) + e.what() ).c_str() );
+    }
+    try {
+        DSL::FusedOptions o;
+        CHECK( fusedLayoutOptions( reservoirSystem( true, "complex64" ), "stencil_n_wide", on,
+                                   DSL::PrecisionCeiling::FP32, o ),
+               "layout: fp64-only stencil-read reservoir parses" );
+        CHECK( DSL::emitFusedSource( o ).geometry.shared_bytes == 6 * elems * ( 8 + 16 ),
+               "layout: mixed-size tiles sum their own element sizes" );
+    } catch ( const std::exception& e ) {
+        CHECK( false, ( std::string( "layout: mixed-size tiles: " ) + e.what() ).c_str() );
+    }
+    try {
+        DSL::FusedOptions o;
+        CHECK( fusedLayoutOptions( reservoirSystem( false, "complex64" ), "point_n_wide", on,
+                                   DSL::PrecisionCeiling::FP32, o ),
+               "layout: fp64-only point-local reservoir parses" );
+        const DSL::FusedSpec f = DSL::emitFusedSource( o );
+        CHECK( !hasSharedTile( f, "cur_n" ), "layout: point-local n is untiled" );
+        CHECK( f.source.body.find( "complex<double> cur_n[PHOENIX_FUSED_CPT];" ) != std::string::npos,
+               "layout: point-local n keeps its own element type" );
+        CHECK( f.geometry.shared_bytes == 6 * elems * 8, "layout: point-local n adds no shared bytes" );
+    } catch ( const std::exception& e ) {
+        CHECK( false, ( std::string( "layout: point-local n: " ) + e.what() ).c_str() );
+    }
+}
+
+/**
  * @brief Checks the fused RK emitter's tiles, index model and geometry.
  */
 void unitFusedEmitter() {
@@ -747,6 +922,7 @@ void unitFusedEmitter() {
             }
         }
     }
+    unitFusedLayout();
 }
 
 /**
@@ -995,6 +1171,31 @@ void compileFusedKernels( TestDevice& dev ) {
                     CHECK( false, ( std::string( "radius-2 fused stencil: " ) + e.what() ).c_str() );
                 }
             }
+        }
+    }
+
+    struct Layout { const char* name; std::string text; DSL::PrecisionCeiling ceiling; };
+    const Layout layouts[] = {
+        { "gpscalar_fp64", kSystemSource_gpscalar, DSL::PrecisionCeiling::FP64 },
+        { "stencil_n", reservoirSystem( true, "complex64 | complex32" ), DSL::PrecisionCeiling::FP32 },
+        { "point_n", reservoirSystem( false, "complex64 | complex32" ), DSL::PrecisionCeiling::FP32 },
+        { "point_n_fp64", reservoirSystem( false, "complex64 | complex32" ), DSL::PrecisionCeiling::FP64 },
+    };
+    for ( const Layout& l : layouts ) {
+        const std::string label = std::string( "fused layout " ) + l.name;
+        try {
+            DSL::FusedOptions o;
+            if ( !fusedLayoutOptions( l.text, l.name, flags, l.ceiling, o ) ) {
+                CHECK( false, ( label + " parses" ).c_str() );
+                continue;
+            }
+            o.tile_c = o.tile_r = 8;
+            const DSL::FusedSpec f = DSL::emitFusedSource( o );
+            (void)dev.compile( fusedLayoutKernel( f, o, dev.target(), "fused_layout_" + std::string( l.name ) ),
+                               "fused_layout_" + std::string( l.name ) );
+            CHECK( true, ( label + " emits + compiles" ).c_str() );
+        } catch ( const std::exception& e ) {
+            CHECK( false, ( label + ": " + e.what() ).c_str() );
         }
     }
 }

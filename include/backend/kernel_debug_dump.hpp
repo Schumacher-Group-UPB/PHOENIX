@@ -90,7 +90,8 @@ class KernelDebugDump {
    private:
     /**
      * @brief The directory the dumps are written to.
-     * @return [std::string] The `--jit debug` path, or `<output>/debug/kernels/` when none was given.
+     * @return [std::string] The `--jit debug` path with a trailing separator appended when it has none,
+     *         or `<output>/debug/kernels/` when none was given.
      */
     std::string directory() const;
 

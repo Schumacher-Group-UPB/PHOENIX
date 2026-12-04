@@ -122,7 +122,7 @@ static void testHelperText() {
     CHECK( has( cf, "return v;" ), "complex slot returns the value" );
 }
 
-/** @brief Checks the body rewrite and the input and scalar surgery. */
+/** @brief Checks the body rewrite, the input and scalar surgery, and that only a bare code reference to the slot is rejected. */
 static void testInjection() {
     std::printf( "-- unit: body rewrite + input surgery --\n" );
     DslSource src = makeSource();
@@ -149,6 +149,26 @@ static void testInjection() {
     CHECK( has_amp, "the temporal amplitude input is kept" );
     CHECK( has_origin, "the origin input is declared" );
     CHECK( has_t, "the time scalar is declared" );
+
+    DslSource commented = makeSource();
+    commented.body = "    // the pump term; /* pump */ \"pump\"\n" + commented.body;
+    bool comment_ok = true;
+    try {
+        (void)injectEnvelopeCompute( commented, cfg );
+    } catch ( const std::exception& ) {
+        comment_ok = false;
+    }
+    CHECK( comment_ok, "a slot name in a comment or string is not a bare read" );
+
+    DslSource bare = makeSource();
+    bare.body += "    var p = pump;\n";
+    bool bare_rejected = false;
+    try {
+        (void)injectEnvelopeCompute( bare, cfg );
+    } catch ( const std::exception& ) {
+        bare_rejected = true;
+    }
+    CHECK( bare_rejected, "a bare slot reference is still rejected" );
 }
 
 /** @brief Checks that an inline slot emits the helper and a cached slot does not. */

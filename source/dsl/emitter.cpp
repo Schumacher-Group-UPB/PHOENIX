@@ -84,18 +84,8 @@ bool containsToken( const std::string& hay, const std::string& needle ) {
     return false;
 }
 
-/**
- * @brief Rewrites @p body with its `#if` / `#elif` / `#else` / `#endif` blocks resolved.
- * This cannot be left to the downstream compiler: the flags are emitted as
- * `#define PHOENIX_USE_* 0|1`, so disabled text is still present in the emitted source
- * and only disappears inside slangc/NVRTC, while usage analysis has to know what the
- * kernel really touches. Only a bare symbol condition per branch is supported — no
- * expressions — which is all the bodies use and what makes the backend-specialised
- * `#if ... #elif ... #else` sections work.
- * @param[in] body [const std::string&] Kernel body possibly containing preprocessor blocks.
- * @param[in] flags [const std::map<std::string, std::string>&] Baked flag values; an unknown symbol reads as false.
- * @return [std::string] The body containing only the branches that survive.
- */
+}
+
 std::string resolveFlagBlocks( const std::string& body,
                                const std::map<std::string, std::string>& flags ) {
     std::string out;
@@ -166,6 +156,8 @@ std::string resolveFlagBlocks( const std::string& body,
     }
     return out;
 }
+
+namespace {
 
 /**
  * @brief Marks every binding used when the live body still mentions its name.

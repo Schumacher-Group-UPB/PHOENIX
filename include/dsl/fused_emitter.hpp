@@ -81,7 +81,7 @@ struct FusedGeometry {
     int blocks_c = 0;      ///< tiles along the width
     int blocks_r = 0;      ///< tiles along the height
     int stages = 0;        ///< number of RK stages inlined
-    long long shared_bytes = 0; ///< groupshared bytes the emitted kernel requests
+    long long shared_bytes = 0; ///< groupshared bytes the emitted kernel requests: `(stages + 2) * tw * th` elements per tiled component, each at that component's resolved element size; point-local components add nothing
     bool fits = false;     ///< shared_bytes <= FusedOptions::max_shared_bytes
 };
 
@@ -100,7 +100,17 @@ struct FusedSpec {
  * `Dispatcher::currentHaloFor`, so each stage's bounds are compile-time literals.
  * Blocks overlap by `2H` and only the tile interior is written back. The inlined
  * body keeps its global padded index `i` for the auxiliary envelope matrices while
- * the shared tiles are indexed by the tile-local `phx_li`. Each stage declares its own
+ * the shared tiles are indexed by the tile-local `phx_li`.
+ *
+ * Each active component is classified on the flag-resolved body. A component whose every
+ * `in_<c>[...]` / `out_<c>[...]` access indexes exactly `i` is point-local: no other cell
+ * reads it, so its `cur`, `x` and K values live in per-thread arrays of
+ * `PHOENIX_FUSED_CPT` slots indexed by the cell-loop iteration `phx_j`, take no
+ * groupshared memory and skip the wall fill. Every other component gets `stages + 2`
+ * groupshared tiles. All cell loops share one unrolled thread-to-cell mapping
+ * (`phx_cell = phx_tid + phx_j * PHOENIX_BLOCK_SIZE`), so slot `phx_j` is the same cell in
+ * every loop. Because the classification follows @p opts.flags, re-emitting under a
+ * different guard state re-classifies. Each stage declares its own
  * abscissa `var w`; a summation hook runs with `w = 0`, so under `EmitConfig::stage_time`
  * it reads the step-start time like the sequential summation kernel. Host-only and
  * backend-neutral: it builds a `DslSource` and hands it to `emitKernel`.

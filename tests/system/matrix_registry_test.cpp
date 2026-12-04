@@ -134,7 +134,8 @@ static void testSyntheticDoc() {
     const std::string src =
         "-- Matrices --\n"
         "a : complex64 | complex32 & state & group left\n"
-        "b : float64 & state & group right\n"
+        "b : complex64 & state & group right\n"
+        "d : float64 & input\n"
         "c : complex64 & input & envelope\n"
         "-- Kernel --\n"
         "    out(a)[i] = in(a)[i];\n";
@@ -146,7 +147,8 @@ static void testSyntheticDoc() {
     CHECK( reg.stateComponents().size() == 2, "two state components" );
     CHECK( reg.stateComponentsInGroup( "left" ).size() == 1, "left group has one state" );
     CHECK( reg.stateComponentsInGroup( "right" ).size() == 1, "right group has one state" );
-    CHECK( !reg.slot( "b" )->complex_family, "b is real" );
+    CHECK( reg.slot( "b" )->complex_family, "b is complex" );
+    CHECK( reg.slot( "d" ) && !reg.slot( "d" )->complex_family, "d is real" );
     CHECK( reg.slot( "c" )->role == MatrixRole::Input, "c is input" );
     CHECK( r.document.matrix( "c" )->envelope, "c is an envelope matrix" );
     CHECK( reg.slot( "c_amp" ) && reg.slot( "c_amp_next" ), "c amp pair synthesized" );

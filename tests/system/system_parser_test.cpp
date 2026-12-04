@@ -469,6 +469,10 @@ static void testInvalid() {
                  "-- Matrices --\nm : complex64 & state & only_when NOPE\n-- Kernel --\nout(m)[i] = 0;\n",
                  "unknown guard 'NOPE'" );
 
+    expectError( "real state matrix",
+                 "-- Matrices --\nn : float64 | float32 & state\n-- Kernel --\nout(n)[i] = in(n)[i];\n",
+                 "state matrix 'n' must be complex" );
+
     expectError( "in()/out() on a non-state matrix",
                  "-- Matrices --\nm : complex64 & input\n-- Kernel --\nout(m)[i] = in(m)[i];\n",
                  "only valid for a state matrix" );

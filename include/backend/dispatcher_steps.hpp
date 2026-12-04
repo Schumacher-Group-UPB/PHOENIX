@@ -393,7 +393,11 @@ inline void Dispatcher::commitCandidate() {
  * reverse, so no copy is needed. The ping-pong run must have even length for the newest state to
  * land in `current`; with an odd batch the first step takes the snapshot path and the rest
  * ping-pong. The capability gate (fixed-step plans, a tile that fits groupshared memory) is
- * settled once and cached.
+ * settled once and cached. The tile is re-checked whenever the guard state differs from the one
+ * it was chosen or last checked under, since guards decide which state components need
+ * groupshared tiles: if it no longer fits, the fit probe picks a new one (never growing it back
+ * when components deactivate) and a warning names the change, and when nothing fits the fused
+ * path is given up like the initial no-fit case.
  * @param[in] plan [const StepPlan&] Fixed-step plan whose fused tile and counts are launched.
  * @return [bool] false when the fused path is unavailable, so the caller falls back to the
  * global-intermediate plan.
@@ -419,6 +423,22 @@ inline bool Dispatcher::launchFusedRK( const StepPlan& plan ) {
         const std::pair<int, int> tile = kernels_->chooseFusedTile( base );
         fused_tile_c_ = tile.first;
         fused_tile_r_ = tile.second;
+        fused_tile_guards_ = system.guard_defines;
+    } else if ( fused_tile_c_ > 0 && fused_tile_guards_ != system.guard_defines ) {
+        fused_tile_guards_ = system.guard_defines;
+        if ( !kernels_->fusedTileFits( base, fused_tile_c_, fused_tile_r_ ) ) {
+            const std::string old_tile = std::to_string( fused_tile_c_ ) + "x" + std::to_string( fused_tile_r_ );
+            const bool pinned = system.fused_tile_explicit && Type::uint32( fused_tile_c_ ) == system.fused_tile_c
+                                && Type::uint32( fused_tile_r_ ) == system.fused_tile_r;
+            const std::pair<int, int> tile = kernels_->chooseFusedTile( base );
+            fused_tile_c_ = tile.first;
+            fused_tile_r_ = tile.second;
+            std::string note = std::string( "Fused execution: " ) + ( pinned ? "the pinned --solver tile " : "tile " )
+                               + old_tile + " no longer fits the shared-memory budget after a guard change";
+            note += fused_tile_c_ > 0 ? "; using tile " + std::to_string( fused_tile_c_ ) + "x" + std::to_string( fused_tile_r_ ) + "."
+                                      : std::string( "." );
+            PHOENIX::print::warn( note );
+        }
     }
     if ( fused_tile_c_ < 1 ) {
         fused_unavailable_ = true;

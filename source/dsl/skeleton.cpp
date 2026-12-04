@@ -191,6 +191,8 @@ SkeletonOutput emitSkeleton( SkeletonBackend backend, const std::string& kernel_
         out.defines["PHOENIX_FUSED_TW"] = std::to_string( cfg.fused_tile_c + 2 * cfg.geometry.halo );
         out.defines["PHOENIX_FUSED_TH"] = std::to_string( cfg.fused_tile_r + 2 * cfg.geometry.halo );
         out.defines["PHOENIX_FUSED_STAGES"] = std::to_string( cfg.fused_stages );
+        const int fused_elems = ( cfg.fused_tile_c + 2 * cfg.geometry.halo ) * ( cfg.fused_tile_r + 2 * cfg.geometry.halo );
+        out.defines["PHOENIX_FUSED_CPT"] = std::to_string( ( fused_elems + cfg.block_size - 1 ) / cfg.block_size );
     }
 
     if ( cfg.elements_per_thread > 1 )
