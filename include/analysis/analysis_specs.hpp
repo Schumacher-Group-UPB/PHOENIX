@@ -7,6 +7,7 @@
  * `AnalysisEngine`; the `*View` structs expose accumulated series to GUI readers.
  */
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -75,7 +76,7 @@ struct MatrixStatsSpec {
  */
 struct ObservableSpec {
     std::string name;              ///< Observable name (scalar column / CSV stem).
-    std::string reducer = "sum";   ///< sum | mean | max | min | absmax.
+    std::string reducer = "sum";   ///< sum | mean | max | min | absmax | field (`none` is an alias). A field observable keeps the whole grid per sample and ignores `key`.
     std::string expression;        ///< Pointwise expression text.
     std::string key = "scalar";    ///< scalar (scalar.txt column) | analysis (CSV).
     int every = 1;                 ///< Sample every N cadence hits (analysis key only).
@@ -131,6 +132,16 @@ struct ObservableSeriesView {
     std::string name, reducer, key; ///< Observable name, reducer and output key.
     const std::vector<double>* times  = nullptr; ///< Sample times (ps).
     const std::vector<double>* values = nullptr; ///< Reduced value per sample.
+};
+/**
+ * @brief Copy of the latest field of a `field` observable.
+ */
+struct ObservableField {
+    std::vector<double> data;      ///< Row-major values (`row * n_c + col`).
+    int                 n_c = 0;   ///< Columns.
+    int                 n_r = 0;   ///< Rows.
+    double              time = 0.0; ///< Simulation time of the sample (ps).
+    std::uint64_t       version = 0; ///< Sample counter; 0 until the first field was computed.
 };
 /**
  * @brief GUI/consumer read-only view of one topology track's accumulated series.

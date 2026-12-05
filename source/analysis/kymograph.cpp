@@ -4,6 +4,7 @@
  */
 
 #include "analysis/kymograph.hpp"
+#include "analysis/grid_coords.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -104,6 +105,7 @@ void argmaxTrack( const std::vector<float>& flat, int n_frames, int n_cols,
     if ( phys_len <= 0.0 ) return;
     out.x.resize( (size_t)n_frames );
     out.y.resize( (size_t)n_frames );
+    const GridAxis axis = GridAxis::of( phys_len, n_cols );
     for ( int r = 0; r < n_frames; ++r ) {
         int   best = 0;
         float bestv = flat[(size_t)r * (size_t)n_cols];
@@ -111,7 +113,7 @@ void argmaxTrack( const std::vector<float>& flat, int n_frames, int n_cols,
             const float val = flat[(size_t)r * (size_t)n_cols + c];
             if ( val > bestv ) { bestv = val; best = c; }
         }
-        out.x[r] = (float)( -0.5 * phys_len + ( (double)best + 0.5 ) * phys_len / (double)n_cols );
+        out.x[r] = (float)axis.at( best );
         out.y[r] = times[frame_offset + r];
     }
 }

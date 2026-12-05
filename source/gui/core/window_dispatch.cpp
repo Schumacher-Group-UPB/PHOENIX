@@ -12,6 +12,7 @@
 #include <cstring>
 
 #include "gui/core/gui_context.hpp"
+#include "gui/core/workbench.hpp"
 #include "gui/core/window_frame.hpp"
 #include "gui/envelope/envelope_editor_window.hpp"
 #include "gui/panels/matrix_panel_window.hpp"
@@ -75,32 +76,19 @@ void appendPanels( WindowTable& table, Panels& panels, Render&& render ) {
 
 }
 
-WindowTable buildWindowTable( GuiContext& ctx, bool include_other_mode ) {
+WindowTable buildWindowTable( GuiContext& ctx ) {
     WindowTable table;
     auto&       w = ctx.windows;
 
-    const auto setupEntry = [&]() -> WindowEntry {
-        return { "Setup##setup", "Setup", []( GuiContext& c ) { c.windows.setup.render( c ); },
-                 nullptr, lazyTabs( w.setup, ctx ) };
-    };
-
-    if ( ctx.mode == AppMode::Running )
-        table.push_back( { "Control##ctrl", "Control", []( GuiContext& c ) { c.windows.control.render( c ); } } );
-    else
-        table.push_back( setupEntry() );
-    if ( include_other_mode && ctx.mode == AppMode::Running )
-        table.push_back( setupEntry() );
-
-    table.push_back( { "Parameters###params", "Parameters", []( GuiContext& c ) { c.windows.parameters.render( c ); },
-                       &w.parameters.open } );
+    table.push_back( { kPropertiesWindowId, "Properties", []( GuiContext& c ) { c.windows.properties.render( c ); },
+                       &w.properties.open, lazyTabs( w.properties, ctx ) } );
 
     table.push_back( { "\xCE\x94t Schedule##dtsched", "\xCE\x94t Schedule",
                        []( GuiContext& c ) { c.windows.dt_schedule.render( c ); },
                        &w.dt_schedule.open } );
 
-    table.push_back( { "Snapshots##snap", "Snapshots", []( GuiContext& c ) { c.windows.snapshots.render( c ); },
-                       &w.snapshots.open } );
-
+    if ( ctx.panels.panels.empty() )
+        table.push_back( { kMatrixPlaceholderWindowId, "Matrix", []( GuiContext& c ) { renderMatrixPlaceholderWindow( c ); } } );
     appendPanels( table, ctx.panels.panels, []( GuiContext& c, size_t i ) {
         renderMatrixPanelWindow( c, c.panels.panels[i] );
     } );
@@ -147,8 +135,6 @@ WindowTable buildWindowTable( GuiContext& ctx, bool include_other_mode ) {
                                &tc.show_temporal_fft } );
         }
     }
-    table.push_back( { "Developer##dev", "Developer", []( GuiContext& c ) { c.windows.developer.render( c ); },
-                       &w.developer.open, lazyTabs( w.developer, ctx ) } );
     table.push_back( { "Runstring##rswin", "Runstring", []( GuiContext& c ) { c.windows.runstring.render( c ); },
                        &w.runstring.open } );
     table.push_back( { "Timeline##timeline", "Timeline", []( GuiContext& c ) { c.windows.timeline.render( c ); },

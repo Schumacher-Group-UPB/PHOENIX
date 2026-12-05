@@ -20,6 +20,7 @@
 #include "system/system_parameters.hpp"
 #include "system/definition/active_system.hpp"
 #include "system/definition/guard_eval.hpp"
+#include "system/envelope_runstring.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
 #include "misc/string_util.hpp"
@@ -246,71 +247,8 @@ void SystemParameters::buildEnvelopeRegistry( int, char** ) {
 }
 
 void SystemParameters::parseEnvelopeSlots( int argc, char** argv ) {
-    std::vector<std::string> order;
-    std::unordered_map<std::string, std::vector<std::string>> blocks;
-
-    for ( int i = 1; i < argc; ++i ) {
-        const std::string tok = argv[i] ? argv[i] : "";
-        if ( tok != "--envelope" ) continue;
-
-        if ( i + 1 >= argc || !argv[i + 1] || argv[i + 1][0] == '-' || argv[i + 1][0] == '\0' )
-            throw std::runtime_error( "--envelope requires a declared slot name." );
-        const std::string spec = argv[i + 1];
-
-        std::vector<std::string> slots;
-        std::size_t start = 0;
-        while ( start <= spec.size() ) {
-            const std::size_t plus = spec.find( '+', start );
-            const std::string s = ( plus == std::string::npos ) ? spec.substr( start )
-                                                                : spec.substr( start, plus - start );
-            if ( !s.empty() ) slots.push_back( s );
-            if ( plus == std::string::npos ) break;
-            start = plus + 1;
-        }
-        if ( slots.empty() )
-            throw std::runtime_error( "--envelope requires a declared slot name." );
-
-        for ( const std::string& slot : slots ) {
-            if ( envelope_registry.find( slot ) < 0 ) {
-                std::string names;
-                for ( const System::EnvelopeSlot& e : envelope_registry.slots() )
-                    names += ( names.empty() ? "" : ", " ) + e.name;
-                const System::SystemDocument& doc = System::activeDocument();
-                throw std::runtime_error( "Unknown envelope slot '" + slot + "' for system '" + doc.name +
-                                          "'. Declared slots: " + ( names.empty() ? std::string( "(none)" ) : names ) + "." );
-            }
-            if ( blocks.find( slot ) == blocks.end() ) order.push_back( slot );
-        }
-
-        for ( const std::string& slot : slots ) {
-            auto& toks = blocks[slot];
-            toks.push_back( "--" + slot );
-            for ( int j = i + 2; j < argc; ++j ) {
-                const std::string t = argv[j] ? argv[j] : "";
-                if ( t == "--envelope" ) break;
-                toks.push_back( t );
-            }
-        }
-        ++i;
-    }
-
-    for ( const std::string& slot : order ) {
-        std::vector<std::string> storage;
-        storage.push_back( "phoenix" );
-        for ( const std::string& t : blocks[slot] ) storage.push_back( t );
-
-        std::vector<char*> ptrs;
-        ptrs.reserve( storage.size() );
-        for ( std::string& s : storage ) ptrs.push_back( s.data() );
-
-        Envelope::setUnitSystem( unitsReady() ? &units() : nullptr );
-        Envelope parsed = Envelope::fromCommandlineArguments( (int)ptrs.size(), ptrs.data(), slot, true );
-
-        Envelope* target = envelopeSlot( slot );
-        if ( !target )
-            throw std::runtime_error( "Envelope slot '" + slot + "' has no storage." );
-        *target = std::move( parsed );
-    }
+    Envelope::setUnitSystem( unitsReady() ? &units() : nullptr );
+    EnvelopeText::parseSlots( argc, argv, envelope_registry, System::activeDocument().name );
 }
 
 Envelope* SystemParameters::envelopeSlot( const std::string& name ) {

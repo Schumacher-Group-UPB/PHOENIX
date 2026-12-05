@@ -67,6 +67,8 @@ struct SpatialComponentEdit {
     std::vector<TemporalComponentEdit> temporals; ///< Per-component temporal components (summed on the host into the layer amp). Always at least one entry; a layer with several `time` clauses keeps them all here.
     bool locked = false;  ///< prevent editing and dragging this component via the UI
     bool enabled = true;  ///< toggling off skips this component in preview and apply (without deleting)
+    bool        use_expr = false; ///< Formula term: the profile is `expr` evaluated in x and y instead of an analytic shape (`expr "<formula>"`); amplitude and behaviour still apply, shape and movement are ignored.
+    std::string expr;         ///< Formula text of a formula term; meaningful when `use_expr`.
     std::string load_path; ///< `load <file>`: a matrix file that replaces the analytic profile (amp and behaviour still apply, shape and movement are ignored); empty = analytic.
     bool is_noise_layer = false; ///< Noise layer: static noise applied before the envelope components. A component is either a spatial envelope layer or a noise layer; regular layers carry no noise.
     bool link_width = false, link_center = false, link_k0 = false; ///< Link toggles (Shape / Placement / Phase & momentum): when on, editing the primary field (Width X / Center X / k0_x) writes its partner too.
@@ -130,7 +132,6 @@ struct EnvelopeEditorPanel {
     bool        log_scale = false; ///< log10 display transform.
 
     float zoom_scale = 1.f, pan_u = 0.f, pan_v = 0.f; ///< Zoom/pan (same logic as MatrixPanel) zoom_scale = image zoom, pan_u/pan_v = pan in logical UV space.
-    bool  square_aspect = false; ///< letterbox so grid pixels appear square
 
     /**
      * @brief Right-panel preview tab: Spatial = 0, Temporal = 1.
@@ -167,8 +168,22 @@ struct EnvelopeEditorPanel {
     bool        reference_mode = false; ///< Reference-build mode, opened by the Mode window's "Build matrix…". When set, the panel offers "Save as mode reference…", which evaluates the panel's envelope to a standalone host grid and writes it into the workspace with no device target. The path is handed back through GuiContext::saved_mode_reference.
     std::string reference_name;         ///< default file stem for the saved reference
 
-    bool live_apply        = false; ///< every preview rebuild is immediately pushed to the GPU matrix
+    bool live_apply        = false; ///< Every edit is committed at once (written to the matrix, or staged for the launch) without a revision. Off by default.
     bool live_apply_warned = false; ///< set after the user confirms the first-use warning
+
+    bool        loaded       = false; ///< Whether the components were read from the slot envelope (and the matrix snapshot taken) at least once.
+    std::string synced_text;          ///< Clause text of the slot envelope at the last load or commit; a different text with no staged edits triggers a reload.
+    bool        staged       = false; ///< Edits not yet committed to the slot (Apply mode).
+    bool        pending_edit = false; ///< An edit happened this frame and still has to be committed (Live) or staged (Apply); consumed by EnvelopeEditorManager::flushEdit().
+    bool        was_focused  = false; ///< Focus state of the viewport window last frame; a gain of focus makes the panel the Sources target.
+
+    /**
+     * @brief Flags an edit of the components or the compute settings: the preview is rebuilt and the edit is committed or staged on the next flush.
+     */
+    void markEdited() {
+        preview_dirty = true;
+        pending_edit  = true;
+    }
 
     std::vector<Type::complex> matrix_snapshot;                 ///< Matrix snapshot (current device data, loaded when no source envelope)
     bool                       matrix_snapshot_is_real = false; ///< whether the snapshot is real-valued.

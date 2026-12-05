@@ -41,7 +41,7 @@ DSL::EnvGeometry envelopeGeometry( const SystemParameters& sys );
  * @param[in] types [const std::vector<DSL::VectorType>&] Vector types the helper is emitted for.
  * @param[in] ceiling [DSL::PrecisionCeiling] Highest precision the helper may use.
  * @param[in,out] out [DSL::EnvSlotSpec&] Receives the spec on success.
- * @return [bool] false when the slot has no layers, uses a file-loaded term, or is a
+ * @return [bool] false when the slot has no layers, uses a file-loaded or formula term, or is a
  * temporal chain with a `time load` component.
  */
 bool envelopeComputeSpec( const Envelope& env, const std::string& slot,

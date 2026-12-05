@@ -5,6 +5,7 @@
 
 #ifdef SFML_RENDER
 
+#include "gui/widgets/kit.hpp"
 #include "gui/windows/overview_window.hpp"
 
 #include <algorithm>
@@ -66,10 +67,11 @@ void renderIdleHub( GuiContext& ctx ) {
         ImGui::PushStyleColor( ImGuiCol_Text, Theme::danger() );
         ImGui::TextWrapped( "The last run stopped: its state became non-finite." );
         ImGui::PopStyleColor();
-        if ( ImGui::Button( "Open Run Summary" ) ) ctx.windows.run_summary.open = true;
+        if ( buttonSecondary( "Open Run Summary" ) ) ctx.windows.run_summary.open = true;
         ImGui::Spacing();
     }
-    (void)emptyState( ICON_PLAY, "No run is active. Configure and launch one in Setup; live numbers and shortcuts appear here." );
+    if ( emptyState( ICON_PLAY, "No run is active. Launch the configured run to see live numbers and shortcuts here.", "Launch" ) )
+        ctx.windows.setup.requestLaunch( ctx );
 }
 
 }
@@ -86,7 +88,7 @@ void OverviewWindow::renderRun( GuiContext& ctx ) {
 
 void OverviewWindow::renderRunToolbar( GuiContext& ctx ) {
     windowToolbarBegin();
-    if ( toolbarButton( ICON_IMAGE, "Snapshot", "Store the current state as a snapshot (S)." ) )
+    if ( headerAction( "ov_snapshot", ICON_IMAGE, "Snapshot", "Store the current state as a snapshot (S)." ) )
         ctx.shortcuts.snapshot = true;
     toolbarPopover( "open", ICON_LAYER_GROUP, "Open", [&]() {
         auto& w = ctx.windows;
@@ -96,7 +98,7 @@ void OverviewWindow::renderRunToolbar( GuiContext& ctx ) {
         ImGui::MenuItem( "Observables",     nullptr, &w.observables.open );
         ImGui::MenuItem( "Mode",            nullptr, &w.mode.open );
         ImGui::Separator();
-        ImGui::MenuItem( "Snapshots",       nullptr, &w.snapshots.open );
+        if ( ImGui::MenuItem( "Snapshots" ) ) w.properties.show( RailTab::Data );
         ImGui::MenuItem( "History Matrix",  nullptr, &w.history_matrix.open );
         ImGui::MenuItem( "Run Summary",     nullptr, &w.run_summary.open );
     }, ToolbarSide::Left, "Open an analysis or data window." );

@@ -23,8 +23,8 @@ void PHOENIX::SystemParameters::parseInitRandomClause( int argc, char** argv ) {
         if ( index < argc && std::string( argv[index] )[0] != '-' ) {
             random_system_amplitude = PHOENIX::CLIO::getNextInput( argv, argc, "random_system_amplitude", index );
         } else {
-            PHOENIX::print::warn( "--initRandom needs an amplitude; using 1.0." );
-            random_system_amplitude = 1.0;
+            PHOENIX::print::warn( "--initRandom needs an amplitude; using " + PHOENIX::CLIO::to_str( kDefaultInitRandomAmplitude ) + "." );
+            random_system_amplitude = kDefaultInitRandomAmplitude;
         }
         random_seed = std::random_device{}();
 

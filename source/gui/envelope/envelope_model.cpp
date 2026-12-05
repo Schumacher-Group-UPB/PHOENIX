@@ -11,7 +11,6 @@
 #include <exception>
 #include <random>
 
-#include "system/filehandler.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -109,6 +108,18 @@ int moveArity( int move_idx ) {
     }
 }
 
+void moveOffsetAt( const SpatialComponentEdit& c, Type::real t, Type::real& ox, Type::real& oy ) {
+    if ( c.move_idx == 5 ) {
+        const std::vector<Type::real> pts( c.move_points.begin(), c.move_points.end() );
+        evaluateCustomMove( pts, t, ox, oy );
+        return;
+    }
+    const EnvelopeMoveState mv = evaluateEnvelopeMove(
+        static_cast<Envelope::Move>( c.move_idx ), c.move_p1, c.move_p2, c.move_p3, c.move_p4, t );
+    ox = mv.offset_x;
+    oy = mv.offset_y;
+}
+
 std::string envTypeString( const SpatialComponentEdit& c ) {
     std::string s = shapeNames()[(std::size_t)std::max( 0, std::min( 8, c.shape_idx ) )];
     if ( c.flag_ring )     s += ( s.empty() ? "" : "+" ) + std::string( "ring" );
@@ -122,7 +133,10 @@ void appendComponentToEnvelope( Envelope& env, const SpatialComponentEdit& comp,
                                 const std::vector<TemporalComponentEdit>& temporals ) {
     const char* behaviour = behaviorNames()[(std::size_t)std::max( 0, std::min( 13, comp.behavior_idx ) )];
     const bool loaded = !comp.load_path.empty();
-    if ( loaded ) {
+    const bool formula = !loaded && comp.use_expr && !comp.expr.empty();
+    if ( formula ) {
+        env.addSpacialExpression( comp.expr, comp.amp, behaviour );
+    } else if ( loaded ) {
         env.addSpacial( comp.load_path, comp.amp, behaviour );
     } else {
         env.addSpacial(
@@ -135,10 +149,10 @@ void appendComponentToEnvelope( Envelope& env, const SpatialComponentEdit& comp,
             (Type::real)comp.ads_value
         );
     }
-    if ( !loaded && comp.move_idx > 0 && comp.move_idx < 5 )
+    if ( !loaded && !formula && comp.move_idx > 0 && comp.move_idx < 5 )
         env.addMove( static_cast<Envelope::Move>( comp.move_idx ),
                      comp.move_p1, comp.move_p2, comp.move_p3, comp.move_p4 );
-    else if ( !loaded && comp.move_idx == 5 ) {
+    else if ( !loaded && !formula && comp.move_idx == 5 ) {
         std::vector<Type::real> pts( comp.move_points.begin(), comp.move_points.end() );
         env.addMove( Envelope::Move::Custom, 0, 0, 0, 0, std::move( pts ), comp.move_path );
     }
@@ -191,6 +205,10 @@ void populatePanelFromEnvelope( EnvelopeEditorPanel& p, const EnvelopeDescriptor
         c.k0_y     = (float)env->k0_y[i];
         c.m        = env->m[i];
         if ( i < (int)env->load_path.size() ) c.load_path = env->load_path[(std::size_t)i];
+        if ( i < (int)env->expr.size() && !env->expr[(std::size_t)i].empty() ) {
+            c.use_expr = true;
+            c.expr     = env->expr[(std::size_t)i];
+        }
         c.flag_ring     = ( env->type[i] & Envelope::EnvType::Ring );
         c.flag_normalize = ( env->type[i] & Envelope::EnvType::Normalize );
         c.flag_outerExp = ( env->type[i] & Envelope::EnvType::OuterExponent );
@@ -257,37 +275,6 @@ void populatePanelFromEnvelope( EnvelopeEditorPanel& p, const EnvelopeDescriptor
     }
     p.selected_component = p.components.empty() ? -1 : 0;
     p.preview_dirty = true;
-}
-
-bool loadEnvelopeFiles( Envelope& env, FileHandler& filehandler, const Envelope::Dimensions& dim, std::string& error ) {
-    const auto named = []( const std::vector<std::string>& paths ) {
-        return std::any_of( paths.begin(), paths.end(), []( const std::string& s ) { return !s.empty(); } );
-    };
-    if ( !named( env.load_path ) && !named( env.load_path_temporal ) ) return true;
-    try {
-        env.prepareCache( filehandler, dim );
-    } catch ( const std::exception& e ) {
-        error = e.what();
-        return false;
-    }
-    return true;
-}
-
-void loadMatrixSnapshot( EnvelopeEditorPanel& p, const EnvelopeDescriptor& desc ) {
-    p.matrix_snapshot.clear();
-    p.matrix_snapshot_is_real = false;
-    if ( desc.host_target ) {
-        p.matrix_snapshot.assign( desc.host_target->begin(), desc.host_target->end() );
-    } else if ( desc.cmplx_target ) {
-        const auto& hv = desc.cmplx_target->getHostVector();
-        p.matrix_snapshot.assign( hv.begin(), hv.end() );
-    } else if ( desc.real_target ) {
-        const auto& hv = desc.real_target->getHostVector();
-        p.matrix_snapshot.resize( hv.size() );
-        for ( size_t i = 0; i < hv.size(); ++i )
-            p.matrix_snapshot[i] = Type::complex{ hv[i], 0 };
-        p.matrix_snapshot_is_real = true;
-    }
 }
 
 void resolveNoiseSeed( NoiseState& ns ) {

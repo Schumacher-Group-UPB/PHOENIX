@@ -81,6 +81,12 @@ A full cold run compiles on the order of 2000 kernels and takes roughly an hour
 separate kernel per tile and grid); afterwards the JIT disk cache makes a re-run
 a few minutes. `QUICK = True` cuts that to roughly a third.
 
+The kernel cache is global, not per notebook or per `--path`: `PHOENIX_CACHE_DIR`
+if set, else `~/.cache/phoenix` (`%USERPROFILE%\.cache\phoenix` on Windows).
+Every harness sweep, isolated-kernel run and interactive launch shares it, and
+the key is the emitted source plus the device/driver/architecture tag, so a
+configuration compiled once is reused across processes and builds.
+
 ## Sanity check: the same Fig. 4 from plain headless runs
 
 `--harness` runs every configuration twice and injects `--benchmark` into the

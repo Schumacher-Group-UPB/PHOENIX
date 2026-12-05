@@ -4,31 +4,39 @@
 
 /**
  * @file dock_layout.hpp
- * @brief Fullscreen dockspace host, per-mode default layouts and panel tiling.
+ * @brief The two dockspace hosts (sticky Properties column, editor area), the default editor layout and panel tiling.
  */
 
 #include <string>
 #include <vector>
 #include "imgui.h"
 
+#include "gui/core/layout_tokens.hpp"
+#include "gui/core/workbench.hpp"
+
 namespace PHOENIX::Gui {
 
 /**
- * @brief Fullscreen dockspace host, the default layout and panel tiling.
+ * @brief The dockspace hosts, the default layout, panel tiling and the workbench set.
  *
- * Control above a tabbed hub (Overview, Snapshots, Parameters) in a 28 % left column, the
- * centre node for matrix views (and for Setup before a run) and a tabbed analysis dock below
- * it. Every window is docked by title, so a window that is opened later appears in its slot
- * instead of floating. New matrix panels auto-dock into the centre node (default_dock_id), which
+ * The work area right of the rail is split into two dockspaces: a left column of one global,
+ * resizable width (default 520 design px) that hosts the Properties window and is sticky across
+ * workbenches, and the editor area that holds everything else: a centre node for matrix views
+ * and a tabbed analysis dock to its right (42 %; the Analysis preset splits it into a Spectrum node above and the rest below). Every window is docked by title, so a window that is
+ * opened later appears in its slot instead of floating. New matrix panels auto-dock into the centre node (default_dock_id), which
  * is re-read from the dockspace's central node every frame, so it is also valid for a layout
  * restored from imgui.ini. A restored layout is left alone; only a reset request replaces it.
  */
 class DockLayout {
    public:
+    WorkbenchSet workbenches; ///< Named editor arrangements switched from the top bar.
+    float        props_width = Layout::kPropsW; ///< Width of the Properties column in design px; changed by its splitter and persisted in layouts.
     ImGuiID default_dock_id = 0; ///< dock node new matrix panels auto-dock into: the central node of the dockspace, 0 before the first frame.
 
     /**
-     * @brief Renders the transparent fullscreen dockspace host window and applies the default layout when due.
+     * @brief Renders the Properties column host, its splitter and the editor-area host, and applies the default layout when due.
+     * The Properties dockspace is created once (when absent from the restored ini) and never rebuilt by a reset;
+     * only the editor dockspace is rebuilt.
      * The default tree is built on the first call when the restored layout has no node or a bare
      * leaf, and on a reset request. A rebuild invalidates the previous node ids, so default_dock_id
      * is refreshed first and the panels are tiled into the new centre node. Without a rebuild,

@@ -7,22 +7,23 @@
 
 #ifdef SFML_RENDER
 
+#include "gui/core/parameter_editor.hpp"
 #include "gui/windows/benchmark_window.hpp"
 #include "gui/windows/control_window.hpp"
 #include "gui/windows/developer_window.hpp"
 #include "gui/windows/dt_schedule_window.hpp"
 #include "gui/windows/history_matrix_window.hpp"
-#include "gui/windows/menu_bar.hpp"
 #include "gui/windows/mode_window.hpp"
 #include "gui/windows/observables_window.hpp"
 #include "gui/windows/overview_window.hpp"
-#include "gui/windows/parameters_window.hpp"
 #include "gui/windows/project_dialog.hpp"
+#include "gui/windows/properties_window.hpp"
 #include "gui/windows/run_summary_window.hpp"
 #include "gui/windows/runstring_window.hpp"
 #include "gui/windows/snapshots_window.hpp"
 #include "gui/windows/snapshot_compare_window.hpp"
 #include "gui/windows/setup_window.hpp"
+#include "gui/windows/shell_bars.hpp"
 #include "gui/windows/shortcuts_window.hpp"
 #include "gui/windows/snapshot_preview_window.hpp"
 #include "gui/windows/timeline_window.hpp"
@@ -36,15 +37,16 @@ namespace PHOENIX::Gui {
  * @brief The singleton GUI windows.
  *
  * Owned by GuiApp for the whole program lifetime and reachable from any window through
- * GuiContext (the menu bar toggling open flags, a matrix panel opening the Time
+ * GuiContext (the top bar toggling open flags, a matrix panel opening the Time
  * Evolution window after a right-click).
  */
 struct WindowRegistry {
-    MenuBar             menu_bar;             ///< Top application menu bar.
-    ControlWindow       control; ///< Control and Setup are mode-exclusive: buildWindowTable() submits exactly one of them per frame.
-    SetupWindow         setup;                ///< Shown instead of Control while no run is active.
-    SnapshotsWindow     snapshots; ///< Ordinary closable windows that exist in BOTH modes, unlike Control.
-    ParametersWindow    parameters;           ///< Live editing of runtime parameters.
+    ShellBars           shell;                ///< Top bar, rail and status bar.
+    PropertiesWindow    properties;           ///< The Properties window hosting the rail tabs.
+    ControlWindow       control;              ///< Run-state rows of the Properties Run and Output tabs (not a window).
+    SetupWindow         setup;                ///< Staged-launch content of the Properties tabs (not a window).
+    SnapshotsWindow     snapshots;            ///< Snapshot list content of the Properties Data tab (not a window).
+    ParameterEditor     parameters;           ///< The apply path of Properties edits (direct, live or staged).
     DtScheduleWindow    dt_schedule;          ///< Interactive timeline editor for the dt schedule.
     OverviewWindow      overview;             ///< Envelope histories and per-matrix statistics.
     RunSummaryWindow    run_summary;          ///< Final statistics of the last finished run.

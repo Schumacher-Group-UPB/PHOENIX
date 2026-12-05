@@ -161,6 +161,16 @@ class MatrixSource {
      * @return [double] Extent along the rows.
      */
     virtual double physLenY() const = 0;
+    /**
+     * @brief Whether the grid wraps around along x, for the observable derivatives.
+     * @return [bool] True for a periodic x axis; false by default.
+     */
+    virtual bool periodicX() const { return false; }
+    /**
+     * @brief Whether the grid wraps around along y, for the observable derivatives.
+     * @return [bool] True for a periodic y axis; false by default.
+     */
+    virtual bool periodicY() const { return false; }
 };
 
 }

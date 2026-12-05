@@ -59,13 +59,13 @@ private:
  * @param[in] tooltip [const char*] Optional hover text, or nullptr.
  * @return [bool] True when the state changed this frame.
  * @note @p v already reflects the new state when this returns true. With @p label the
- * switch is drawn first and the text follows, baseline-aligned.
+ * text is drawn first and the 46x26 pill switch follows, baseline-aligned (the one switch style of the kit).
  */
 [[nodiscard]] bool switchControl( const char* id, bool& v, const char* label = nullptr,
                                   const char* tooltip = nullptr );
 
 /**
- * @brief Form-row convenience: switch on the left, @p label text to its right.
+ * @brief Form-row convenience: @p label text on the left, switch to its right.
  * @param[in] label [const char*] Row label.
  * @param[in,out] v [bool&] State toggled on click.
  * @param[in] id [const char*] Optional ImGui id of the switch; derived from @p label when nullptr.
@@ -85,6 +85,13 @@ private:
  * @return [bool] True when the chip was clicked.
  */
 [[nodiscard]] bool toggleChip( const char* label, bool& v, const ImVec4& active_color );
+
+/**
+ * @brief Continues the current row after the previous item when a toggleChip() with @p next_label still fits
+ * before the right edge of the window content, and otherwise starts a new row (chip rows wrap instead of clipping).
+ * @param[in] next_label [const char*] Label of the chip drawn next, as passed to toggleChip().
+ */
+void sameLineOrWrap( const char* next_label );
 
 /**
  * @brief One entry of a segmented bar. @p label may carry a "##id" suffix.
@@ -120,9 +127,10 @@ struct SegmentItem {
  * @param[in] items [const SegmentItem*] Array of @p count segments.
  * @param[in] count [int] Number of segments.
  * @param[in,out] idx [int&] Index of the active segment; updated on click.
+ * @param[in] width [float] Total bar width in pixels; the segments grow equally to fill it. 0 keeps the natural text width.
  * @return [bool] True when the active segment changed.
  */
-[[nodiscard]] bool segmentedSingle( const char* id, const SegmentItem* items, int count, int& idx );
+[[nodiscard]] bool segmentedSingle( const char* id, const SegmentItem* items, int count, int& idx, float width = 0.f );
 
 /**
  * @brief Large single-choice card for the Setup pickers (system / backend).
@@ -196,7 +204,7 @@ struct SegmentItem {
                               float width = 0.f, const char* fmt = "%d" );
 
 /**
- * @brief Quiet, secondary action button (Reset view, etc.), sized to its label.
+ * @brief Secondary action button (Reset view, etc.), sized to its label; forwards to buttonSecondary().
  * @param[in] label [const char*] Button text.
  * @param[in] size [const ImVec2&] Button size in pixels; a zero component sizes to the label.
  * @return [bool] True when the button was clicked.
@@ -218,7 +226,7 @@ struct SegmentItem {
  * auto-sized. BeginChild may report false when clipped, but EndChild must still be called, so
  * callers always pair this with sectionCardEnd().
  */
-bool sectionCardBegin( const char* id, float pad_x = 14.f, float pad_y = 12.f, float height = 0.f );
+bool sectionCardBegin( const char* id, float pad_x = 16.f, float pad_y = 6.f, float height = 0.f );
 
 /**
  * @brief End the card begun with sectionCardBegin().

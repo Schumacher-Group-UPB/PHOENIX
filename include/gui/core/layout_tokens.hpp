@@ -24,6 +24,47 @@ constexpr float kDesignFontPx = 18.0f; ///< Font size, in pixels, at which the t
  */
 inline float px( float design_px ) { return design_px * ImGui::GetFontSize() / kDesignFontPx; }
 
+constexpr float kTopBarH  = 52.f;  ///< Shell top bar height, design px.
+constexpr float kStatusH  = 32.f;  ///< Status bar height, design px.
+constexpr float kRailW    = 56.f;  ///< Left icon rail width, design px.
+constexpr float kPropsW   = 520.f; ///< Default width of the Properties column, design px.
+constexpr float kSidebarW = 320.f; ///< Default width of an editor settings sidebar, design px.
+constexpr float kRowH     = 48.f;  ///< Property row height, design px.
+constexpr float kFieldH   = 34.f;  ///< Height of fields, buttons and segmented bars, design px.
+constexpr float kLabelW   = 150.f; ///< Label column width of a property row, design px.
+constexpr float kUnitW    = 72.f;  ///< Unit column width of a property row, design px.
+constexpr float kDecoW    = 18.f;  ///< Decorator slot width of a property row (staged dot, lock), design px.
+constexpr float kRadius   = 10.f;  ///< Card and window corner radius, design px.
+constexpr float kRadiusSm = 8.f;   ///< Field and button corner radius, design px.
+constexpr float kFontSm   = 15.f;  ///< Secondary text size (status bar, hints, callouts), design px.
+constexpr float kFontXs   = 13.f;  ///< Tertiary text size (small caps titles, tags), design px.
+
+/**
+ * @brief Height of a property row at the current scale.
+ * @return [float] Row height in pixels.
+ */
+inline float rowH() { return px( kRowH ); }
+/**
+ * @brief Height of a field, button or segmented bar at the current scale.
+ * @return [float] Field height in pixels.
+ */
+inline float fieldH() { return px( kFieldH ); }
+/**
+ * @brief Label column width of a property row at the current scale.
+ * @return [float] Width in pixels.
+ */
+inline float labelW() { return px( kLabelW ); }
+/**
+ * @brief Unit column width of a property row at the current scale.
+ * @return [float] Width in pixels.
+ */
+inline float unitW() { return px( kUnitW ); }
+/**
+ * @brief Decorator slot width of a property row at the current scale.
+ * @return [float] Width in pixels.
+ */
+inline float decoW() { return px( kDecoW ); }
+
 /**
  * @brief Width of a very narrow field (a small integer or a unit combo).
  * @return [float] Width in pixels.

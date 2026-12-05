@@ -280,7 +280,7 @@ struct SummationHook {
  */
 struct ObservableDecl {
     std::string name;       ///< Observable name (the scalar column / CSV stem).
-    std::string reducer;    ///< sum | mean | max | min | absmax.
+    std::string reducer;    ///< sum | mean | max | min | absmax | field (`none` is stored as `field`).
     std::string expression; ///< Pointwise real-valued expression text (accessor/params/coords).
     std::string unit;       ///< Optional unit annotation (`& unit <u>`).
     int every = 1;          ///< Sample every Nth cadence hit (`& every <n>`; analysis key only).

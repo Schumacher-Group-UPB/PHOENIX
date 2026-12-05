@@ -117,10 +117,29 @@ inline ImVec4 textDim() { return styleCol( ImGuiCol_TextDisabled ); }
 inline ImVec4 border() { return styleCol( ImGuiCol_Border ); }
 
 /**
- * @brief Card background: window bg lifted toward the frame colour.
- * @return [ImVec4] Blend of window background and surface at 55 percent.
+ * @brief Application background: the colour behind the rail, the properties column and the shell chrome.
+ * @return [ImVec4] The ImGuiCol_MenuBarBg colour.
  */
-inline ImVec4 cardBg() { return mix( windowBg(), surface(), 0.55f ); }
+inline ImVec4 appBg() { return styleCol( ImGuiCol_MenuBarBg ); }
+
+/**
+ * @brief Card background: the surface of section cards and list bodies.
+ * @return [ImVec4] The ImGuiCol_ChildBg colour.
+ */
+inline ImVec4 cardBg() { return styleCol( ImGuiCol_ChildBg ); }
+
+/**
+ * @brief Standard button fill.
+ * @return [ImVec4] The ImGuiCol_Button colour.
+ */
+inline ImVec4 buttonFill() { return styleCol( ImGuiCol_Button ); }
+
+/**
+ * @brief Soft accent wash behind selected rows, active rail tabs and toggled-on buttons.
+ * @return [ImVec4] Accent at 16 percent alpha.
+ */
+inline ImVec4 accentSoft() { return withAlpha( accent(), 0.16f ); }
+
 
 /**
  * @brief OFF-state switch track.
@@ -157,17 +176,22 @@ inline bool isLight() {
  * @brief Success (green) status colour, darker on a light theme so it keeps contrast.
  * @return [ImVec4] Opaque green.
  */
-inline ImVec4 success() { return isLight() ? ImVec4( 0.10f, 0.52f, 0.30f, 1.0f ) : ImVec4( 0.35f, 0.78f, 0.55f, 1.0f ); }
+inline ImVec4 success() { return isLight() ? ImVec4( 0.10f, 0.52f, 0.30f, 1.0f ) : ImVec4( 0.298f, 0.765f, 0.541f, 1.0f ); }
 /**
  * @brief Warning (amber) status colour, darker on a light theme so it keeps contrast.
  * @return [ImVec4] Opaque amber.
  */
-inline ImVec4 warning() { return isLight() ? ImVec4( 0.74f, 0.44f, 0.02f, 1.0f ) : ImVec4( 0.86f, 0.60f, 0.20f, 1.0f ); }
+inline ImVec4 warning() { return isLight() ? ImVec4( 0.74f, 0.44f, 0.02f, 1.0f ) : ImVec4( 0.898f, 0.663f, 0.294f, 1.0f ); }
 /**
  * @brief Danger (red) status colour, darker on a light theme so it keeps contrast.
  * @return [ImVec4] Opaque red.
  */
-inline ImVec4 danger() { return isLight() ? ImVec4( 0.78f, 0.16f, 0.16f, 1.0f ) : ImVec4( 0.74f, 0.28f, 0.28f, 1.0f ); }
+inline ImVec4 danger() { return isLight() ? ImVec4( 0.78f, 0.16f, 0.16f, 1.0f ) : ImVec4( 0.878f, 0.376f, 0.310f, 1.0f ); }
+/**
+ * @brief Information (blue) status colour, darker on a light theme so it keeps contrast.
+ * @return [ImVec4] Opaque blue.
+ */
+inline ImVec4 info() { return isLight() ? ImVec4( 0.12f, 0.38f, 0.78f, 1.0f ) : ImVec4( 0.416f, 0.659f, 1.0f, 1.0f ); }
 
 /**
  * @brief Marks that a fixed-size layout quantity is expressed in ems.

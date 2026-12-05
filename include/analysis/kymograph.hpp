@@ -133,7 +133,7 @@ struct ArgmaxTrack {
  * @param[in] n_cols [int] Number of columns (cut points) in @p flat.
  * @param[in] times [const std::deque<float>&] Per-frame simulation times (ps).
  * @param[in] frame_offset [int] Index into @p times of the first frame in @p flat.
- * @param[in] phys_len [double] Physical length of the cut (um); the column centres span [-phys_len/2, +phys_len/2].
+ * @param[in] phys_len [double] Physical length of the cut (um); the nodes span [-phys_len/2, +phys_len/2] with the solver spacing phys_len / (n_cols - 1).
  * @param[out] out [ArgmaxTrack&] Receives one position and one time per frame; reset to an empty state first.
  * @note Frames with fewer than 2 points are skipped.
  * @note Nothing is produced when @p phys_len is not positive.

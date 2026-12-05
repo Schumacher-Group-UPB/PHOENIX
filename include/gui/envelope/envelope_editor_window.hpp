@@ -7,6 +7,8 @@
  * @brief Owns all Envelope Editor panels.
  */
 
+#include <map>
+#include <string>
 #include <vector>
 #include "gui/envelope/envelope_edit_state.hpp"
 #include "misc/matrix_io.hpp"
@@ -14,17 +16,49 @@
 namespace PHOENIX::Gui {
 
 struct GuiContext;
+struct EnvelopeDescriptor;
 
 /**
  * @brief Owns all Envelope Editor panels.
  *
  * Each panel edits one target matrix: spatial components with per-component
  * temporal and noise settings, a live CPU preview, apply-to-GPU and a revision
- * history.
+ * history. A panel is the single editing state of its envelope slot: an open
+ * viewport window (`panels`) or, while no viewport is open, a parked panel
+ * (`slot_panels`). The Properties Sources tab edits the panel selected by
+ * `sources_target_id`, so a slot's viewport and its Sources entry always share
+ * one object. Mode Reference panels are tied to no slot and are listed in
+ * Sources beside the slots.
  */
 class EnvelopeEditorManager {
    public:
-    std::vector<EnvelopeEditorPanel> panels; ///< the open editor panels.
+    std::vector<EnvelopeEditorPanel> panels;           ///< the open editor panels (viewport windows), reference panels included.
+    std::map<int, EnvelopeEditorPanel> slot_panels;    ///< slot index -> panel parked while no viewport shows the slot; created on first selection in Sources, moved into `panels` when a viewport opens and back when it closes.
+    int                                sources_target_id = 0; ///< `panel_id` of the panel the Sources tab edits; 0 selects a default.
+    bool                               sources_link_tetm = false; ///< Link TE/TM: every commit also writes the partner polarization slot.
+
+    /**
+     * @brief Finds a panel by its id among the open and parked panels.
+     * @param[in] panel_id [int] Panel id.
+     * @return [EnvelopeEditorPanel*] The panel, or nullptr when no panel has that id.
+     */
+    EnvelopeEditorPanel* findPanel( int panel_id );
+
+    /**
+     * @brief Finds the panel that edits an envelope slot: its open viewport, else its parked panel.
+     * Reference panels are tied to no slot and never match.
+     * @param[in] slot [int] Index into the envelope registry.
+     * @return [EnvelopeEditorPanel*] The panel, or nullptr when none exists yet.
+     */
+    EnvelopeEditorPanel* panelForSlot( int slot );
+
+    /**
+     * @brief Moves the slot's parked panel into `panels` as a viewport; the state is moved, not copied.
+     * Sets the window title and marks the panel open.
+     * @param[in] slot [int] Index into the envelope registry.
+     * @return [bool] true when a parked panel existed and was moved.
+     */
+    bool adoptSlotPanel( int slot );
 
     /**
      * @brief Open a new editor panel docked into the default node.
@@ -47,7 +81,9 @@ class EnvelopeEditorManager {
     void refreshTitles( const GuiContext& ctx );
 
     /**
-     * @brief Drop panels the user closed via the × button.
+     * @brief Drops panels the user closed via the × button.
+     * A closed slot viewport is parked in `slot_panels` instead of destroyed, so the Sources tab keeps its staged edits, revisions and Live setting;
+     * a closed reference panel is discarded.
      */
     void removeClosed();
 
@@ -82,48 +118,75 @@ class EnvelopeEditorManager {
     bool recomputeEnvelopeToMatrix( GuiContext& ctx, const std::string& matrix_name,
                                     Type::real t, std::string& status );
 
+    /**
+     * @brief Draws the Sources rail tab: the Envelopes list (slots and reference panels), the target panel's components, presets and apply controls.
+     * Edits go to the target panel (`sources_target_id`), the same object a viewport of that slot shows. Works before a launch
+     * (edits are staged into the slot envelopes, so the launch runstring and its preview reflect them) and while running
+     * (edits are applied to the solver through applyToMatrix).
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the envelope registry, solver and workspace.
+     */
+    void renderSources( GuiContext& ctx );
+
    private:
     int next_id_ = 1; ///< next panel id to hand out.
 
     /**
-     * @brief Render the left column: target, component list and editor, apply, revisions.
-     * The apply footer is pinned below a fixed-height scrolling body so a long
-     * component list can never push the Apply controls off-screen. Applying also
-     * records a timeline event under the slot name with the polarization suffix
-     * stripped, so a later replay targets the same slot.
+     * @brief Returns the panel that edits a slot, creating and loading a parked one on first use.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the registry and solver.
+     * @param[in] slot [int] Index into the envelope registry.
+     * @return [EnvelopeEditorPanel&] The slot's viewport panel or parked panel.
+     */
+    EnvelopeEditorPanel& slotPanel( GuiContext& ctx, int slot );
+
+    /**
+     * @brief The panel the Sources tab edits; falls back to the first slot that has an envelope when the target is unset or gone.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the registry.
+     * @return [EnvelopeEditorPanel*] The target panel, or nullptr when no slot is available.
+     */
+    EnvelopeEditorPanel* sourcesPanel( GuiContext& ctx );
+
+    /**
+     * @brief Reads the panel's components from its slot envelope when it was never loaded, or when the envelope changed elsewhere and no edit is staged.
+     * The first load also downloads the target matrix snapshot, which parks the solver around the device read.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the registry and solver.
+     * @param[in,out] p [EnvelopeEditorPanel&] Panel synchronised; reference panels are left alone.
+     */
+    void syncPanel( GuiContext& ctx, EnvelopeEditorPanel& p );
+
+    /**
+     * @brief Writes the panel to its slot (and to the TE/TM partner when linked): to the solver while a run exists, otherwise staged for the launch.
+     * Clears the staged flag and records the new slot text as synchronised. Reference panels have no slot and are left alone.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the registry, solver and timeline.
+     * @param[in,out] p [EnvelopeEditorPanel&] Panel committed; `selected_target` is restored on return.
+     * @param[in] push_revision [bool] True to record a revision.
+     * @param[in] record [bool] True to record the apply on the timeline (only for a run).
+     */
+    void commitPanel( GuiContext& ctx, EnvelopeEditorPanel& p, bool push_revision, bool record );
+
+    /**
+     * @brief Consumes a pending edit: commits it at once when Live is on, otherwise marks the panel staged.
      * @param[in,out] ctx [GuiContext&] GUI context.
-     * @param[in,out] p [EnvelopeEditorPanel&] Panel being edited.
+     * @param[in,out] p [EnvelopeEditorPanel&] Panel whose `pending_edit` flag is consumed.
      */
-    void renderLeftColumn( GuiContext& ctx, EnvelopeEditorPanel& p );
+    void flushEdit( GuiContext& ctx, EnvelopeEditorPanel& p );
 
     /**
-     * @brief Draws the target matrix selector and the compute strategy.
-     * Switching the target reloads the components from the target's envelope under a solver pause.
+     * @brief Rebuilds a slot's source envelope from the panel's regular components without touching any device.
+     * Sets the compute mode and cache steps, normalises the mode and resets the temporal weights.
+     * @param[in,out] desc [EnvelopeDescriptor&] Slot whose `source_env` is replaced.
+     * @param[in,out] p [EnvelopeEditorPanel&] Panel supplying components; its compute mode index is normalised.
+     * @param[in] use_per_group [bool] True to keep every component's temporal list, false to share the first one.
+     */
+    void commitSourceEnvelope( EnvelopeDescriptor& desc, EnvelopeEditorPanel& p, bool use_per_group );
+
+    /**
+     * @brief Stages the panel into its target slot's source envelope only (no solver required).
      * @param[in,out] ctx [GuiContext&] GUI context supplying the envelope registry.
-     * @param[in,out] p [EnvelopeEditorPanel&] Panel being edited.
+     * @param[in,out] p [EnvelopeEditorPanel&] Panel staged.
+     * @param[in] push_revision [bool] True to record a revision.
+     * @return [bool] false when the target has no source envelope.
      */
-    void renderTargetControls( GuiContext& ctx, EnvelopeEditorPanel& p );
-
-    /**
-     * @brief Draws the component table (enabled, index, amplitude, position, size) with add and remove.
-     * @param[in,out] p [EnvelopeEditorPanel&] Panel whose components are listed and edited.
-     */
-    void renderComponentList( EnvelopeEditorPanel& p );
-
-    /**
-     * @brief Draws the pinned apply bar: Apply to matrix, the Live chip, Revisions and the state sentence.
-     * In reference mode it offers Save as mode reference instead.
-     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
-     * @param[in,out] p [EnvelopeEditorPanel&] Panel being applied.
-     */
-    void renderApplyBar( GuiContext& ctx, EnvelopeEditorPanel& p );
-
-    /**
-     * @brief Draws the revisions popup opened from the apply bar.
-     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
-     * @param[in,out] p [EnvelopeEditorPanel&] Panel whose revisions are listed.
-     */
-    void renderRevisionsPopover( GuiContext& ctx, EnvelopeEditorPanel& p );
+    bool stageToSource( GuiContext& ctx, EnvelopeEditorPanel& p, bool push_revision );
 
     /**
      * @brief Records the just-applied envelope and its noise layers as timeline events.
@@ -133,16 +196,6 @@ class EnvelopeEditorManager {
      * @param[in] p [const EnvelopeEditorPanel&] Panel that was applied.
      */
     void recordApply( GuiContext& ctx, const EnvelopeEditorPanel& p );
-    /**
-     * @brief Renders the selected component's form, one collapsible section per group.
-     * The section open flags are per panel rather than per component, so the layout a
-     * user sets up survives switching components. Shape, Placement and Movement exist
-     * only for regular layers; a noise layer shows its NoiseState widgets instead.
-     * @param[in,out] ctx [GuiContext&] GUI context.
-     * @param[in,out] p [EnvelopeEditorPanel&] Panel being edited.
-     */
-    void renderComponentEditor( GuiContext& ctx, EnvelopeEditorPanel& p );
-
     /**
      * @brief Load revision `idx`'s components into the panel and rebuild the preview
      * (shared by the "Preview" and "Restore (Apply)" revision buttons).
@@ -161,6 +214,7 @@ class EnvelopeEditorManager {
     void renderPreviewColumn( GuiContext& ctx, EnvelopeEditorPanel& p );
     /**
      * @brief Draws the preview image with pan, zoom and the component drag handles.
+     * The image is letterboxed to the physical aspect ratio L_x:L_y, so a round pulse draws round.
      * The image quad is V-flipped so physical +y points up, and a screen-down drag
      * therefore decreases physical y. Panning is suppressed while a component drag is
      * active so the two gestures stay exclusive. The hit-testing button spans the whole

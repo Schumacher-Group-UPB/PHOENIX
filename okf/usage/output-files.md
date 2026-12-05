@@ -178,7 +178,7 @@ The cut files are:
 
 | File | Columns |
 | --- | --- |
-| `_kymograph.csv` | `time_ps` and one column per cut cell, headed by its physical position in micrometres (cell centres, `-L/2 + (k + 0.5) dx`) |
+| `_kymograph.csv` | `time_ps` and one column per cut cell, headed by its physical position in micrometres (grid nodes, `-L/2 + k * L/(N-1)`) |
 | `_kfft.csv` | `frame, k_1um, mag, phase` |
 | `_tfft.csv` | `freq_1ps, x, mag, phase` |
 | `_argmax.csv` | `time_ps, position_um`, position of the maximum of the recorded component per frame (`track`) |

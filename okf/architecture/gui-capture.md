@@ -26,6 +26,15 @@ and `<dir>/<window>_<tab>.png` (names are unique), plus `screenshots.json`
 `content_w`, `content_h`, `truncated`, and `skipped` / `failed` lists). The
 Developer Capture button and the CLI share it through `ScreenshotRequest`.
 
+Setup, Control, Parameters, Snapshots and Developer are not windows any more; the rail tabs are the tabs of the
+`Properties` window, so `Properties_<tab>.png` (for example `Properties_Grid.png`, `Properties_Time___solver.png`)
+is the capture of a tab. The old names stay valid in `windows <names>` and `open <names>` as aliases:
+`Setup` captures the System, Grid, Initial state, Time & solver, Output and Hardware tabs, `Control` the Run tab,
+`Parameters` the System and Time & solver tabs,
+`Snapshots` the Data tab and `Developer` the Developer tab. The Properties window is captured in the real
+mode (the Run tab shows the Launch section when idle and the run state while a run exists; rows that cannot change while running are captured Locked). The workbench is
+selected with `open "Workbench: <name>"` (default: the Run workbench).
+
 A capture never trusts a window's default size. The canvas is the GPU's maximum
 texture size capped at 4096 px. Each window starts from the size it took on its
 first capture, with scroll reset, and is drawn until its size and content size
@@ -33,7 +42,7 @@ are stable (3 to 12 frames); while `ScrollMax` is positive it is enlarged and
 settled again (3 rounds). `truncated` is set when it still scrolls by more than
 16 px afterwards: at the canvas limit, or because its content tracks the window
 size (`overflow_w` / `overflow_h` in the manifest give the remainder). The mouse is parked off-canvas.
-While a capture runs, `GuiContext::capturing` is set: windows that scroll inside a child region (Setup, Parameters) skip that child, so the window itself grows to the whole content. A window that waits for asynchronous data (the History browser loading a frame) calls `GuiContext::notifyCaptureBusy()`; the capture then keeps drawing, 10 ms apart for at most 600 frames, until a frame passes without the flag.
+While a capture runs, `GuiContext::capturing` is set: windows that scroll inside a child region (Properties) skip that child, so the window itself grows to the whole content. A window that waits for asynchronous data (the History browser loading a frame) calls `GuiContext::notifyCaptureBusy()`; the capture then keeps drawing, 10 ms apart for at most 600 frames, until a frame passes without the flag.
 
 `--screenshot` (see [CLI](/usage/cli.md)) is parsed into `SystemParameters::screenshot`
 and copied into `GuiApp` at `init()`. `armCliScreenshot()` waits until the
@@ -42,7 +51,7 @@ and copied into `GuiApp` at `init()`. `armCliScreenshot()` waits until the
 solver thread starts; the thread refreshes the display mirrors at that step and
 parks (`hold`) until the batch has been written, so the capture shows exactly
 that point. A run without a solver, i.e. without `-start`, qualifies at once, so
-it captures Setup, grabs the docked main window
+it captures the idle Properties tabs, grabs the docked main window
 for `full`, then raises the request. With `exit` the batch sets
 `exitCode()` (1 when nothing was captured or a file failed) and `doFrame()`
 closes the window, so shutdown takes the normal path. `hidden` hides the main
@@ -50,14 +59,14 @@ window at `init()`.
 
 Window titles are the text before `###`; the id after it is stable. Popout OS
 windows are titled `PHOENIX | <title>`. Matrix views, Kymograph FFT windows,
-envelope editors and Parameters follow this rule; duplicate matrix views are
+envelope editors follow this rule; duplicate matrix views are
 numbered (`psi_plus (2)`).
 
 ## Readiness
 
 A capture is taken only when everything it shows is ready; four independent rules apply.
 
-* **Trigger.** `cliShotConditionHolds()` is true at once without a solver (Setup), once the first
+* **Trigger.** `cliShotConditionHolds()` is true at once without a solver, once the first
   mirror is published for `ready`, when the solver thread is parked at the requested time or step for
   `after <T> ps` and `after steps <N>`, and when the thread has finished for `after end`. The condition
   must keep holding for `kCliShotSettleFrames` (8) frames and no launch may be in flight, so panel textures and plots
@@ -69,7 +78,7 @@ A capture is taken only when everything it shows is ready; four independent rule
   (the History browser while a frame loads); the capture keeps drawing, 10 ms apart for at most 600
   frames, until a frame passes without the flag.
 * **Capture mode.** While a capture runs `GuiContext::capturing` is set, so windows that scroll in an
-  inner child (Setup, Parameters) skip it and grow to their whole content, and every analysis FFT
+  inner child (Properties) skip it and grow to their whole content, and every analysis FFT
   panel is forced on so each tab has something to draw.
 
 A window whose content follows its own height (an item sized to the available height) keeps an overflow of
@@ -89,12 +98,12 @@ from an empty directory inherits the layout of the previous run (see
 
 ## Scenarios
 
-`tools/gui_ux_scenarios.sh [-o <dir>] [S1 ...]` runs the scenario set (Setup, a gpscalar pulse with all trackers,
+`tools/gui_ux_scenarios.sh [-o <dir>] [S1 ...]` runs the scenario set (idle Properties, a gpscalar pulse with all trackers,
 gptetm, adaptive and Δt schedule, history, benchmark, envelopes, scale 1.5 and the light theme) with `full hidden exit`,
 one directory per scenario; `RUN_DIR` holds the run outputs. Run it from an empty working directory, because
 SFML writes `imgui.ini` there. Stage-dependent windows are opened with `open`: `Envelope Editor:<label>` opens the
 editor on that target (for example `Envelope Editor:pulse`, so its component table is populated), `Mode Reference` and
-`Time Evolution FFT` are on-demand windows. The Setup window is captured in Setup mode regardless of the run.
+`Time Evolution FFT` are on-demand windows. Properties is captured in the real mode, so an idle run shows the launch content of the Run tab.
 
 # Why
 

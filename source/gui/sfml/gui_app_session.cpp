@@ -104,11 +104,6 @@ void GuiApp::onSessionLaunched() {
     env_histories_.build( sys );
     matrix_stats_.rebuild( ctx_ );
 
-    if ( session_->hasSolver() && !hub_opened_ ) {
-        hub_opened_            = true;
-        windows_.overview.open = true;
-    }
-
     if ( !layout_autoloaded_ ) {
         layout_autoloaded_        = true;
         const std::string def     = sys.filehandler.workspacePath + "default.layout";
@@ -132,6 +127,7 @@ void GuiApp::onSessionLaunched() {
     registerCliAnalysis();
 
     windows_.parameters.initDefaults( sys );
+    windows_.setup.discardRunstringEdits();
 
     setup_.seedFrom( sys );
 
@@ -157,8 +153,8 @@ void GuiApp::registerCliAnalysis() {
         tp.engine_idx = (int)si;
         tp.col        = spec.col;
         tp.row        = spec.row;
-        tp.x_phys     = (float)( cellCentre( spec.col, (double)sys.p.dx, (double)sys.p.L_x ) );
-        tp.y_phys     = (float)( cellCentre( spec.row, (double)sys.p.dy, (double)sys.p.L_y ) );
+        tp.x_phys     = (float)( nodeCoord( spec.col, (int)sys.p.N_c, (double)sys.p.L_x ) );
+        tp.y_phys     = (float)( nodeCoord( spec.row, (int)sys.p.N_r, (double)sys.p.L_y ) );
         if ( !spec.tag.empty() ) {
             tp.label = spec.tag;
         } else {

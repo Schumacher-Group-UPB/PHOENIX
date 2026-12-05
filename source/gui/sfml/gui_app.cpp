@@ -13,6 +13,7 @@
 #include "solver/solver.hpp"
 #include "gui/core/phoenix_theme.hpp"
 #include "gui/core/theme_palette.hpp"
+#include "gui/core/workbench.hpp"
 #include "gui/widgets/layout_widgets.hpp"
 
 namespace PHOENIX::Gui {
@@ -138,6 +139,7 @@ bool GuiApp::doFrame() {
         applyLayout( *ctx_.pending_load_layout );
         ctx_.pending_load_layout.reset();
     }
+    dock_.workbenches.process( ctx_ );
 
     ImGui::SFML::Update( surface_.rw.window, surface_.rw.tick() );
 
@@ -178,11 +180,6 @@ bool GuiApp::doFrame() {
     panels_.disambiguateTitles();
     env_editors_.refreshTitles( ctx_ );
 
-    if ( dock_.renderDockspaceHost( panels_.openTitles() ) ) {
-        for ( auto& p : panels_.panels )     p.saved_dock_id = dock_.default_dock_id;
-        for ( auto& p : env_editors_.panels ) p.saved_dock_id = dock_.default_dock_id;
-    }
-
     {
         auto& sys = session_->system();
         char title_buf[80];
@@ -197,7 +194,11 @@ bool GuiApp::doFrame() {
     surface_.rw.window.clear( themeClearColor() );
 
     const WindowTable table = buildWindowTable( ctx_ );
-    windows_.menu_bar.render( ctx_, table );
+    windows_.shell.render( ctx_, table );
+    if ( dock_.renderDockspaceHost( panels_.openTitles() ) ) {
+        for ( auto& p : panels_.panels )     p.saved_dock_id = dock_.default_dock_id;
+        for ( auto& p : env_editors_.panels ) p.saved_dock_id = dock_.default_dock_id;
+    }
     for ( const auto& e : table )
         if ( !popouts_.isPoppedOut( e.id ) )
             e.render( ctx_ );

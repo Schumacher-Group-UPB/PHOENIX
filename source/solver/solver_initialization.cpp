@@ -443,12 +443,12 @@ void reinitializeEnvelopeMatrices( Solver& solver ) {
             DSL::EnvSlotSpec probe;
             if ( !m || !System::envelopeComputeSpec( *slot.envelope, slot.name, m->types, system.precision, probe ) )
                 PHOENIX::print::warn( "Envelope '" + slot.name
-                                      + "' requested device compute but uses a file-loaded term; keeping the cached path." );
+                                      + "' requested device compute but uses a file-loaded or formula term; keeping the cached path." );
         }
         if ( slot.envelope->chainNeedsHost() )
             PHOENIX::print::warn( "Envelope '" + slot.name
                                   + "': the operator chain's time dependence does not factor out and a file-loaded "
-                                    "component prevents device compute, so it is re-evaluated on the host every step "
+                                    "or formula component prevents device compute, so it is re-evaluated on the host every step "
                                     "(slow, and step batching is disabled)." );
         uploadEnvelopeSlot( solver, slot, cleared );
     }

@@ -81,7 +81,7 @@ help text you were reading.
 
 | Notebook | Flags | What it shows |
 |---|---|---|
-| [`initial_random`](06_random/initial_random.ipynb) | `--initRandom <amp> [seed] [uniform\|gauss\|perlin] [corr <len>]`, `--seed` | uniform vs Gaussian vs correlated initial states, amplitude dependence, correlation length, and seed reproducibility |
+| [`initial_random`](06_random/initial_random.ipynb) | `--initRandom <amp> [<seed>\|random] [gauss\|uniform\|perlin] [corr <len>]`, `--seed` | uniform vs Gaussian vs correlated initial states, amplitude dependence, correlation length, and seed reproducibility |
 | [`stochastic_noise`](06_random/stochastic_noise.ipynb) | `stochastic_amplitude`, `--noise <type> [corr <len>] [engine <name>]` | gaussian vs uniform vs Perlin noise, the correlation length, and Philox vs cuRAND streams |
 
 ### 07 - Envelopes

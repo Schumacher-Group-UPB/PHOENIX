@@ -188,13 +188,32 @@ norm        : sum cabs2(in(psi)) & unit 1
 left_weight : sum cabs2(in(psi)) * step(0.0 - coord_x) & key analysis & every 2
 ```
 
-Reducers: `sum`, `mean`, `max`, `min`, `absmax`. The expression is evaluated
-pointwise over the grid and may use `in(<matrix>)`, parameters, `coord_x` /
-`coord_y`, the operators `+ - * / ^`, and the functions `cabs2`/`norm`/`abs2`,
-`cabs`/`abs`, `real`/`re`, `imag`/`im`, `conj`, `sqrt`, `exp`, `sin`, `cos`,
-`tanh`, `step`, `sign`, `neg`, `cmul`, `cadd`. `& key scalar` (the default)
-appends a column to `scalar.txt`; `& key analysis` writes
-`analysis/observable_<name>.csv`; `& every <n>` subsamples the stats cadence.
+Reducers: `sum`, `mean`, `max`, `min`, `absmax`, and `field` (alias `none`).
+The expression is evaluated pointwise over the grid and may use `in(<matrix>)`,
+parameters, `coord_x` / `coord_y`, the operators `+ - * / ^`, and the functions
+`cabs2`/`norm`/`abs2`, `cabs`/`abs`, `real`/`re`, `imag`/`im`, `arg` (phase),
+`atan2(y, x)`, `conj`, `sqrt`, `exp`, `sin`, `cos`, `tanh`, `step`, `sign`,
+`neg`, `cmul`, `cadd`, and the spatial derivatives `ddx(f)`, `ddy(f)`, `lap(f)`.
+`& key scalar` (the default) appends a column to `scalar.txt`; `& key analysis`
+writes `analysis/observable_<name>.csv`; `& every <n>` subsamples the stats cadence.
+
+`ddx`, `ddy` and `lap` take any sub-expression, nest, and use central differences
+with the solver spacing `L / (N - 1)`. A periodic boundary wraps the neighbour
+index; any other boundary clamps it at the edge (one-sided first difference,
+zero-gradient second difference). `coord_x` / `coord_y` are the grid-point
+coordinates `-L / 2 + index * L / (N - 1)`, the same grid and spacing as the
+solver and the derivatives. `field` keeps the real part of the expression
+for every cell instead of reducing it, so `& key` is ignored. A field observable
+is shown by the GUI as a matrix and every sample, on the observable's own
+`& every <n>` cadence of the stats channel, is written as
+`analysis/observable_<name>_field_<t>ps.txt` (matrix text format, `<t>` the
+sample time in ps):
+
+```
+phase   : field arg(in(psi))
+density : field abs2(in(psi))
+curv    : field lap(abs2(in(psi))) & every 4
+```
 
 There is no generic energy observable: the energy functional depends on the
 system's Hamiltonian, so a system that wants one declares it here.

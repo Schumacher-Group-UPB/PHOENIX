@@ -123,9 +123,9 @@ void drawLinePreviewInset( GuiContext& ctx, const MatrixPanel& p,
     p0.y = std::clamp( p0.y, img_cursor.y + margin, img_p1.y - ih - margin );
     const ImVec2 p1( p0.x + iw, p0.y + ih );
 
-    const double coord_min = -0.5 * cs.L_along;
-    const double xscale    = cs.L_along / (double)n;
-    const double xstart    = coord_min + 0.5 * xscale;
+    const auto   grid   = PHOENIX::Analysis::GridAxis::of( cs.L_along, n );
+    const double xscale = grid.step;
+    const double xstart = grid.origin;
     const auto comps = standardComponents();
 
     const ImVec2 cursor_before = ImGui::GetCursorPos();
@@ -217,7 +217,7 @@ struct Canvas {
      */
     std::pair<double, double> cellToPhys( int c, int r ) const {
         const auto& sys = ctx.system();
-        return { cellCentre( c, (double)sys.p.dx, (double)sys.p.L_x ), cellCentre( r, (double)sys.p.dy, (double)sys.p.L_y ) };
+        return { nodeCoord( c, (int)sys.p.N_c, (double)sys.p.L_x ), nodeCoord( r, (int)sys.p.N_r, (double)sys.p.L_y ) };
     }
 
     /**
@@ -325,8 +325,8 @@ void pointTool( const Canvas& cv ) {
             ok  = true;
         }
     }
-    const double x_phys = cellCentre( c, (double)sys.p.dx, (double)sys.p.L_x );
-    const double y_phys = cellCentre( r, (double)sys.p.dy, (double)sys.p.L_y );
+    const double x_phys = nodeCoord( c, (int)sys.p.N_c, (double)sys.p.L_x );
+    const double y_phys = nodeCoord( r, (int)sys.p.N_r, (double)sys.p.L_y );
     char buf[192];
     if ( ok )
         std::snprintf( buf, sizeof( buf ), "(%d, %d)\nx=%.3f  y=%.3f\nval=%.4e", c, r, x_phys, y_phys, val );
@@ -525,8 +525,8 @@ void handleHover( const Canvas& cv ) {
         }
 
         if ( ok ) {
-            const double x_phys = cellCentre( ci, (double)p.result_L_x / (double)p.result_N_c, (double)p.result_L_x );
-            const double y_phys = cellCentre( ri, (double)p.result_L_y / (double)p.result_N_r, (double)p.result_L_y );
+            const double x_phys = nodeCoord( ci, p.result_N_c, (double)p.result_L_x );
+            const double y_phys = nodeCoord( ri, p.result_N_r, (double)p.result_L_y );
             showTooltipf( "x = %s\ny = %s\nval = %s", formatValue( x_phys, Unit::Kind::Length ).c_str(),
                           formatValue( y_phys, Unit::Kind::Length ).c_str(), formatValue( val, Unit::Kind::Amplitude, false ).c_str() );
         }
@@ -563,8 +563,8 @@ void handleHover( const Canvas& cv ) {
             }
         }
 
-        const double x_phys = cellCentre( ci, (double)sys.p.dx, (double)sys.p.L_x );
-        const double y_phys = cellCentre( ri, (double)sys.p.dy, (double)sys.p.L_y );
+        const double x_phys = nodeCoord( ci, (int)sys.p.N_c, (double)sys.p.L_x );
+        const double y_phys = nodeCoord( ri, (int)sys.p.N_r, (double)sys.p.L_y );
 
         showTooltipf( "x = %s\ny = %s\nval = %s\nRight click to track", formatValue( x_phys, Unit::Kind::Length ).c_str(),
                       formatValue( y_phys, Unit::Kind::Length ).c_str(), formatValue( val, Unit::Kind::Amplitude, false ).c_str() );
@@ -618,8 +618,8 @@ void trackOnRightClick( const Canvas& cv ) {
     const int    src_ri = fftShiftCoord( rri, p.image.height, p.fft_shift );
     const int    src_ci = fftShiftCoord( rci, p.image.width, p.fft_shift );
 
-    const double rx_phys = cellCentre( src_ci, (double)sys.p.dx, (double)sys.p.L_x );
-    const double ry_phys = cellCentre( src_ri, (double)sys.p.dy, (double)sys.p.L_y );
+    const double rx_phys = nodeCoord( src_ci, (int)sys.p.N_c, (double)sys.p.L_x );
+    const double ry_phys = nodeCoord( src_ri, (int)sys.p.N_r, (double)sys.p.L_y );
 
     TrackedPoint tp;
     tp.matrix_idx = p.selected;
@@ -749,8 +749,8 @@ void drawTrackedPoints( const Canvas& cv, int hovered_pt ) {
     ImGui::PushID( p.panel_id );
     if ( hovered_pt >= 0 && ctx.matrices.validIndex( p.selected ) ) {
         const auto& tp = tracked[hovered_pt];
-        const double px = cellCentre( tp.col, (double)sys.p.dx, (double)sys.p.L_x );
-        const double py = cellCentre( tp.row, (double)sys.p.dy, (double)sys.p.L_y );
+        const double px = nodeCoord( tp.col, (int)sys.p.N_c, (double)sys.p.L_x );
+        const double py = nodeCoord( tp.row, (int)sys.p.N_r, (double)sys.p.L_y );
         double val = 0.0;
         if ( tp.is_complex ) {
             const Type::complex z( tp.values_re.empty() ? 0.f : tp.values_re.back(),
@@ -815,8 +815,8 @@ void drawTopologyOverlay( const Canvas& cv ) {
     const float uv_size = cv.uv_size;
     const std::string& matname = ctx.matrices[p.selected].name;
     const auto physToScreen = [&]( double px, double py, float& sx, float& sy ) {
-        const float u  = (float)( ( px + 0.5 * (double)sys.p.L_x ) / (double)sys.p.L_x );
-        const float rr = (float)( ( py + 0.5 * (double)sys.p.L_y ) / (double)sys.p.L_y );
+        const float u  = (float)imageFrac( px, (int)sys.p.N_c, (double)sys.p.L_x );
+        const float rr = (float)imageFrac( py, (int)sys.p.N_r, (double)sys.p.L_y );
         const float vv = 1.0f - rr;
         sx = img_cursor.x + ( ( u - p.pan_u ) / uv_size ) * img_size.x;
         sy = img_cursor.y + ( ( vv - p.pan_v ) / uv_size ) * img_size.y;
@@ -900,12 +900,14 @@ void drawColorbarAndAxes( const Canvas& cv ) {
         drawColorbar( dl, cp, img_cursor, img_p1, img_size, cb_vmin, cb_vmax );
     }
 
+    drawTimeStamp( dl, img_cursor, p.is_result ? p.result_t : (double)sys.p.t );
+
     if ( p.show_axis_ticks && p.image.width > 0 && p.image.height > 0 ) {
         const float axis_L_x = p.is_result ? p.result_L_x : (float)sys.p.L_x;
         const float axis_L_y = p.is_result ? p.result_L_y : (float)sys.p.L_y;
         drawAxisTicksOutside( dl, img_cursor, img_p1, img_size,
                               p.zoom_scale, p.pan_u, p.pan_v,
-                              axis_L_x, axis_L_y );
+                              axis_L_x, axis_L_y, p.image.width, p.image.height );
     }
 }
 
@@ -914,14 +916,14 @@ void drawColorbarAndAxes( const Canvas& cv ) {
 void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     if ( avail.x < 1.f ) return;
 
-    const float full_w = avail.x;
+    const float full_w = std::max( 1.f, avail.x - ( p.show_colorbar ? 92.f : 16.f ) );
     const float full_h = std::max( 10.f, avail.y );
     const float axis_margin_l = p.show_axis_ticks ? 46.f : 0.f;
     const float axis_margin_b = p.show_axis_ticks ? 22.f : 0.f;
     const auto layout = computeLetterboxLayoutInset( ImVec2( full_w, full_h ), p.image.width, p.image.height,
                                                      p.square_aspect, axis_margin_l, axis_margin_b );
     ImVec2 img_size = layout.img_size;
-    const float off_x = layout.cursor_offset.x, off_y = layout.cursor_offset.y;
+    const float off_x = layout.cursor_offset.x, off_y = 0.f;
 
     if ( !p.image.tex ) return;
 
@@ -942,7 +944,7 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     ImVec2 img_cursor( pre_cursor.x + off_x, pre_cursor.y + off_y );
     ImVec2 img_p1( img_cursor.x + img_size.x, img_cursor.y + img_size.y );
 
-    ImGui::InvisibleButton( "##canvas", ImVec2( full_w, full_h ) );
+    ImGui::InvisibleButton( "##canvas", ImVec2( std::max( 1.f, full_w ), std::max( 1.f, full_h ) ) );
     const bool is_hovered = ImGui::IsItemHovered();
     const bool is_active  = ImGui::IsItemActive();
 

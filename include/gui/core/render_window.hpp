@@ -60,11 +60,11 @@ struct RenderWindow {
 };
 
 /**
- * @brief Clear colour of a GUI surface: the window background of the active theme.
+ * @brief Clear colour of a GUI surface: the application background of the active theme (the colour behind the rail, the properties column and the dock splitters).
  * @return [sf::Color] Opaque colour read from the current ImGui style.
  */
 inline sf::Color themeClearColor() {
-    const ImVec4 bg = ImGui::GetStyleColorVec4( ImGuiCol_WindowBg );
+    const ImVec4 bg = ImGui::GetStyleColorVec4( ImGuiCol_MenuBarBg );
     return sf::Color( (std::uint8_t)( bg.x * 255.f ), (std::uint8_t)( bg.y * 255.f ), (std::uint8_t)( bg.z * 255.f ) );
 }
 

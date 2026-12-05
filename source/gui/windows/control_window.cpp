@@ -1,6 +1,6 @@
 /**
  * @file control_window.cpp
- * @brief Run state, live solver statistics and the retained-result readout of the Control window.
+ * @brief Run state, speed limit, live statistics and the retained-result readout of the Run tab.
  */
 
 #ifdef SFML_RENDER
@@ -13,166 +13,210 @@
 #include <cstdio>
 #include <string>
 #include <vector>
+
 #include "imgui.h"
-#include "imspinner.h"
+#include "session/simulation_session.hpp"
 #include "solver/solver.hpp"
 #include "gui/core/gui_context.hpp"
-#include "gui/core/icons.hpp"
-#include "gui/core/parameter_registry.hpp"
+#include "gui/core/gui_fonts.hpp"
 #include "gui/core/render_window.hpp"
 #include "gui/core/solver_control.hpp"
 #include "gui/core/theme_palette.hpp"
-#include "gui/core/window_frame.hpp"
 #include "gui/panels/panel_manager.hpp"
 #include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
+#include "gui/widgets/kit.hpp"
 #include "gui/widgets/mini_plot.hpp"
 #include "gui/widgets/value_format.hpp"
+#include "gui/windows/detail/property_rows.hpp"
 #include "gui/windows/window_registry.hpp"
 #include "gui/core/layout_tokens.hpp"
 
 namespace PHOENIX::Gui {
 
-void ControlWindow::render( GuiContext& ctx ) {
-    ImGui::SetNextWindowPos( ImVec2( 10, 10 ), ImGuiCond_FirstUseEver );
-    beginWindow( ctx, "Control##ctrl", nullptr, 0, WindowSize::Medium );
-
-    sectionCardBegin( "##run_card" );
-    renderRunButtons( ctx );
-    sectionCardEnd();
-
-    renderProgress( ctx );
-
-    sectionCardBegin( "##processing_card" );
-    const SectionHeaderResult proc_hdr =
-        collapsibleSection( "processing", "Processing", processing_open_, ICON_DOWNLOAD "  Save matrices now",
-                            "Write every output matrix once, right now, with a \"_manual\" suffix.",
-                            ctx.hasSolver() );
-    processing_open_ = proc_hdr.open;
-    renderProcessing( ctx, proc_hdr.action_clicked, proc_hdr.open );
-    sectionCardEnd();
-
-    if ( ctx.panels.retainedResultBytes() > 0 ) {
-        sectionCardBegin( "##results_card" );
-        const SectionHeaderResult hdr = collapsibleSection( "results", "Results", results_open_ );
-        results_open_                 = hdr.open;
-        if ( hdr.open ) renderRetainedMemory( ctx );
-        sectionCardEnd();
+void ControlWindow::renderCustom( GuiContext& ctx, CustomRow row ) {
+    switch ( row ) {
+        case CustomRow::StateProgress: renderState( ctx ); break;
+        case CustomRow::Speed:         renderSpeed( ctx ); break;
+        case CustomRow::Statistics:    renderStatistics( ctx ); break;
+        case CustomRow::ParamMode:     renderParamMode( ctx ); break;
+        case CustomRow::SaveMatrices:  renderSaveMatrices( ctx ); break;
+        case CustomRow::ChannelTable:  renderChannels( ctx ); break;
+        case CustomRow::FftFilter:     renderFftFilter( ctx ); break;
+        case CustomRow::Results:       renderRetainedMemory( ctx ); break;
+        default: break;
     }
-
-    endWindow();
 }
 
-void ControlWindow::renderRunButtons( GuiContext& ctx ) {
-    const bool paused  = ctx.solver_ctl.paused();
-    const bool live    = ctx.hasSolver();
-    const bool running = live && !paused;
+void ControlWindow::renderState( GuiContext& ctx ) {
+    auto&        sys  = ctx.system();
+    const double frac = ( sys.t_max > 0.0 ) ? (double)sys.p.t / sys.t_max : 0.0;
 
-    const ImGuiStyle& st      = ImGui::GetStyle();
-    const float       frame_h = ImGui::GetFrameHeight();
-    const float       spacing = st.ItemSpacing.x;
-    const ImVec2      p       = ImGui::GetCursorScreenPos();
-    const float       avail   = ImGui::GetContentRegionAvail().x;
+    const float  bar_h = Layout::px( 8.f );
+    const ImVec2 p     = ImGui::GetCursorScreenPos();
+    const float  w     = ImGui::GetContentRegionAvail().x;
+    ImDrawList*  dl    = ImGui::GetWindowDrawList();
+    const float  y0    = p.y + Layout::px( 14.f );
+    dl->AddRectFilled( ImVec2( p.x, y0 ), ImVec2( p.x + w, y0 + bar_h ), ImGui::GetColorU32( Theme::withAlpha( Theme::chipOff(), 0.85f ) ), bar_h * 0.5f );
+    const float fill = w * std::clamp( (float)frac, 0.f, 1.f );
+    if ( fill > 1.f )
+        dl->AddRectFilledMultiColor( ImVec2( p.x, y0 ), ImVec2( p.x + fill, y0 + bar_h ), ImGui::GetColorU32( Theme::accentDeep() ),
+                                     ImGui::GetColorU32( Theme::accentBright() ), ImGui::GetColorU32( Theme::accentBright() ),
+                                     ImGui::GetColorU32( Theme::accentDeep() ) );
+    ImGui::Dummy( ImVec2( w, Layout::px( 36.f ) ) );
 
-    const char*  icon   = running ? ICON_PAUSE : ICON_PLAY;
-    const char*  action = running ? "Pause" : "Resume";
-    const char*  hint   = "Space";
-    const float  gap    = Layout::px( 8.f );
-    const float  pad    = Layout::px( 10.f );
-    const ImVec2 is     = ImGui::CalcTextSize( icon );
-    const ImVec2 as     = ImGui::CalcTextSize( "Resume" );
-    const ImVec2 hs     = ImGui::CalcTextSize( hint );
-    const float  block  = is.x + gap + as.x;
-
-    const float stop_w    = ImGui::CalcTextSize( ICON_SQUARE "  Stop" ).x + 2.f * st.FramePadding.x;
-    const float min_w     = block + 2.f * pad;
-    const float kSpinR    = Layout::px( 7.f );
-    const float spin_w    = 2.f * kSpinR;
-    const char* title     = running ? "Running" : live ? "Paused" : "Idle";
-    const float title_end = spin_w + spacing + Layout::px( 2.f ) + ImGui::CalcTextSize( title ).x + pad;
-    const float resume_w  = std::max( min_w, std::min( { Layout::px( 170.f ), avail * 0.42f,
-                                                          avail - stop_w - spacing - title_end } ) );
-    const bool  show_hint = resume_w >= block + hs.x + 4.f * pad;
-    const float stop_x    = p.x + avail - stop_w;
-    const float resume_x  = stop_x - spacing - resume_w;
-
-    ImGui::SetCursorScreenPos(
-        ImVec2( p.x, p.y + frame_h * 0.5f - kSpinR - st.FramePadding.y ) );
-    spinner_nextdot_ -= running ? 0.07f : 0.010f;
-    const ImColor spin_col = running ? ImColor( Theme::text() )
-                             : live  ? ImColor( Theme::warning() )
-                                     : ImColor( Theme::withAlpha( Theme::textDim(), 0.8f ) );
-
-    spinner_phase_ += ImGui::GetIO().DeltaTime * ( running ? 2.f : 0.35f );
-    const double now   = ImGui::GetTime();
-    const float  speed = ( now > 1e-4 ) ? (float)( spinner_phase_ / now ) : 0.f;
-    ImSpinner::SpinnerDots( "##run_spinner", &spinner_nextdot_, kSpinR, Layout::px( 2.f ), spin_col, speed, 8 );
-
-    {
-        const ImVec2 tsz   = ImGui::CalcTextSize( title );
-        const float  bx    = p.x + spin_w + spacing + Layout::px( 2.f );
-        const float  by    = p.y + ( frame_h - tsz.y ) * 0.5f;
-        ImDrawList*  dl    = ImGui::GetWindowDrawList();
-        const ImU32  tc    = ImGui::GetColorU32( live ? Theme::text() : Theme::textDim() );
-        dl->AddText( ImVec2( bx, by ), tc, title );
-        dl->AddText( ImVec2( bx + 0.6f, by ), tc, title );
-
-        const float div_x = resume_x - spacing * 0.5f;
-        if ( div_x > bx + tsz.x + pad )
-            dl->AddLine( ImVec2( div_x, p.y + 3.f ), ImVec2( div_x, p.y + frame_h - 3.f ),
-                         ImGui::GetColorU32( Theme::withAlpha( Theme::border(), 0.8f ) ), 1.f );
-    }
-
-    const ImVec4 base = !live    ? Theme::textDim()
-                        : running ? Theme::success()
-                                  : Theme::warning();
-    ImGui::SetCursorScreenPos( ImVec2( resume_x, p.y ) );
-    ImGui::PushStyleColor( ImGuiCol_Button, base );
-    ImGui::PushStyleColor( ImGuiCol_ButtonHovered, Theme::shade( base, 1.25f ) );
-    ImGui::PushStyleColor( ImGuiCol_ButtonActive, Theme::shade( base, 0.82f ) );
-    {
-        ScopedDisabled lock( !live );
-        if ( ImGui::Button( "##ctrl", ImVec2( resume_w, 0 ) ) )
-            ctx.solver_ctl.togglePaused();
-    }
-    ImGui::PopStyleColor( 3 );
-    attachTooltip( paused ? "Resume stepping the solver (Space)." : "Park the solver between iterations (Space)." );
-
-    {
-        const ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
-        const float  cy = mn.y + ( mx.y - mn.y ) * 0.5f;
+    const char* state = !ctx.hasSolver() ? "Idle" : ctx.solver_ctl.paused() ? "Paused" : "Running";
+    valueRow( "t / t_max", formatNumber( (double)sys.p.t, "%.1f" ) + " / " + formatNumber( (double)sys.t_max, "%.6g" ), Unit::kPs,
+              "Simulation time reached and the end time of the run." );
+    valueRow( "\xCE\x94t", formatNumber( (double)sys.p.dt, "%.4g" ), Unit::kPs, "Current timestep." );
+    valueRow( "State", state );
+    sample( ctx );
+    RowOpts o;
+    o.span = true;
+    o.desc = "The timestep over the recent frames; flat means a constant step.";
+    propertyRow( "\xCE\x94t history", o, [&]( float w ) {
+        const ImVec2 p0 = ImGui::GetCursorScreenPos();
+        const float  h  = Layout::fieldH();
         ImDrawList*  dl = ImGui::GetWindowDrawList();
-        const ImU32  txt = ImGui::GetColorU32( live ? Theme::contrastOn( base ) : Theme::textDim() );
-
-        const ImVec2 act_size = ImGui::CalcTextSize( action );
-        const float  hint_w   = show_hint ? hs.x + 2.f * pad : 0.f;
-        const float  region   = ( mx.x - mn.x ) - hint_w;
-        const float  start    = mn.x + std::max( pad, ( region - ( is.x + gap + act_size.x ) ) * 0.5f );
-        dl->AddText( ImVec2( start, cy - is.y * 0.5f ), txt, icon );
-        dl->AddText( ImVec2( start + is.x + gap, cy - act_size.y * 0.5f ), txt, action );
-
-        if ( show_hint )
-            dl->AddText( ImVec2( mx.x - hs.x - pad, cy - hs.y * 0.5f ),
-                         ImGui::GetColorU32( live ? Theme::withAlpha( Theme::contrastOn( base ), 0.8f )
-                                                  : Theme::withAlpha( Theme::textDim(), 0.30f ) ),
-                         hint );
-    }
-
-    ImGui::SetCursorScreenPos( ImVec2( stop_x, p.y ) );
-    {
-        ScopedDisabled lock( !live );
-        if ( dangerButton( ICON_SQUARE "  Stop##ctrl", ImVec2( stop_w, 0 ) ) )
-            ctx.pending_stop = true;
-    }
-    attachTooltip( "End the run: finalize output, then destroy the solver.\n"
-                   "Panels, plots, tracked points/cuts and snapshots are kept as results.\n"
-                   "The window stays open." );
-
-    ImGui::SetCursorScreenPos( ImVec2( p.x, p.y + frame_h ) );
-    ImGui::Dummy( ImVec2( 0.f, 0.f ) );
+        const std::vector<float> dtv( dt_history_.begin(), dt_history_.end() );
+        if ( dtv.size() >= 2 ) {
+            const auto [lo, hi] = std::minmax_element( dtv.begin(), dtv.end() );
+            if ( *lo == *hi )
+                dl->AddText( ImVec2( p0.x, p0.y + ( h - ImGui::GetTextLineHeight() ) * 0.5f ), ImGui::GetColorU32( Theme::textDim() ), "constant step" );
+            else
+                drawMiniHistPlot( dl, p0, ImVec2( p0.x + w, p0.y + h ), dtv.data(), (int)dtv.size(), ImGui::GetColorU32( Theme::withAlpha( Theme::success(), 0.86f ) ), nullptr );
+        }
+        ImGui::Dummy( ImVec2( w, h ) );
+        return false;
+    } );
 }
 
-ControlWindow::Rates ControlWindow::sampleRates( GuiContext& ctx ) {
+void ControlWindow::renderSpeed( GuiContext& ctx ) {
+    constexpr double kMinRate = 0.01;   ///< slowest cap, simulated ps per wall-second
+    constexpr double kDecades = 5.0;    ///< decades covered by the slider below Max
+    constexpr float  kMaxEdge = 0.999f; ///< slider positions from here on mean Max
+
+    const bool   live = ctx.hasSolver();
+    const double rate = ctx.session->maxSimPsPerSecond();
+    float        pos  = rate <= 0.0 ? 1.f : std::clamp( (float)( std::log10( rate / kMinRate ) / kDecades ), 0.f, kMaxEdge - 0.001f );
+
+    char label[48];
+    if ( rate <= 0.0 ) std::snprintf( label, sizeof( label ), "Max" );
+    else               std::snprintf( label, sizeof( label ), "%.3g ps/s", rate );
+
+    const double dt = (double)ctx.system().p.dt;
+    std::string  desc = "Simulated time per wall-clock second, log scale. The right end is Max: no limit.";
+    if ( rate > 0.0 && dt > 0.0 ) {
+        char extra[96];
+        std::snprintf( extra, sizeof( extra ), " About %.4g iterations/s at dt = %.4g ps.", rate / dt, dt );
+        desc += extra;
+    }
+
+    RowOpts o;
+    o.state = live ? RowState::Normal : RowState::Disabled;
+    o.why   = live ? nullptr : "Available while a run exists.";
+    o.desc  = desc.c_str();
+    o.span  = true;
+    propertyRow( "Limit", o, [&]( float w ) {
+        const float reset_w = Layout::fieldH();
+        bool        changed = false;
+        ImGui::SetNextItemWidth( std::max( 1.f, w - reset_w - Layout::px( 8.f ) ) );
+        if ( ImGui::SliderFloat( "##speed", &pos, 0.f, 1.f, label ) ) {
+            ctx.session->setMaxSimPsPerSecond( pos >= kMaxEdge ? 0.0 : kMinRate * std::pow( 10.0, (double)pos * kDecades ) );
+            changed = true;
+        }
+        ImGui::SameLine( 0.f, Layout::px( 8.f ) );
+        if ( buttonIcon( "##speed_max", Icon::kDiscard, "Back to Max: no limit." ) ) {
+            ctx.session->setMaxSimPsPerSecond( 0.0 );
+            changed = true;
+        }
+        return changed;
+    } );
+
+    {
+        ScopedUiFont f( UiFont::Tiny );
+        const ImVec2 p  = ImGui::GetCursorScreenPos();
+        const float  w  = ImGui::GetContentRegionAvail().x;
+        const float  lw = Layout::labelW() + Layout::px( 8.f );
+        const char*  mx = "Max";
+        ImDrawList*  dl = ImGui::GetWindowDrawList();
+        const ImU32  c  = ImGui::GetColorU32( Theme::textDim() );
+        dl->AddText( ImVec2( p.x + lw, p.y ), c, "slow" );
+        dl->AddText( ImVec2( p.x + w - Layout::decoW() - Layout::px( 8.f ) - ImGui::CalcTextSize( mx ).x, p.y ), c, mx );
+        ImGui::Dummy( ImVec2( w, ImGui::GetTextLineHeight() + Layout::px( 4.f ) ) );
+    }
+
+    const double sim_t   = ctx.frame.simulation_time;
+    const double elapsed = ctx.frame.elapsed_time;
+    char         cur[32];
+    std::snprintf( cur, sizeof( cur ), elapsed > 0.0 ? "%.1f" : "--", elapsed > 0.0 ? sim_t / elapsed : 0.0 );
+    valueRow( "Current", cur, "ps/s", "Simulated picoseconds per wall-clock second." );
+}
+
+void ControlWindow::renderStatistics( GuiContext& ctx ) {
+    sample( ctx );
+    const double elapsed = ctx.frame.elapsed_time;
+    const size_t iter    = ctx.frame.iterations;
+
+    char buf[48];
+    std::snprintf( buf, sizeof( buf ), "%zu", iter );
+    valueRow( "Iterations", buf, nullptr, "Total solver iterations completed." );
+
+    std::snprintf( buf, sizeof( buf ), rates_.ms_per_it >= 0.0 ? "%.3f" : "--", rates_.ms_per_it >= 0.0 ? rates_.ms_per_it : 0.0 );
+    valueRow( "Step cost", buf, "ms/it", "Wall milliseconds per iteration over the recent window." );
+
+    std::snprintf( buf, sizeof( buf ), elapsed > 0.0 ? "%.0f" : "--", elapsed > 0.0 ? (double)iter / elapsed : 0.0 );
+    valueRow( "Throughput", buf, "it/s", "Solver iterations per second." );
+
+    std::snprintf( buf, sizeof( buf ), "%d", ctx.window.fps );
+    valueRow( "Frame rate", buf, "FPS", "GUI frames per second." );
+
+    std::string eta = "\xE2\x80\x94";
+    if ( rates_.eta_s >= 0.0 && !ctx.solver_ctl.paused() ) {
+        const int h = (int)rates_.eta_s / 3600, m = ( (int)rates_.eta_s % 3600 ) / 60, s = (int)rates_.eta_s % 60;
+        if ( h > 0 )      std::snprintf( buf, sizeof( buf ), "%dh %02dm", h, m );
+        else if ( m > 0 ) std::snprintf( buf, sizeof( buf ), "%dm %02ds", m, s );
+        else              std::snprintf( buf, sizeof( buf ), "%ds", s );
+        eta = buf;
+    }
+    valueRow( "ETA", eta, nullptr, "Estimated wall-clock time to t_max at the current rate." );
+}
+
+void ControlWindow::renderParamMode( GuiContext& ctx ) {
+    auto& editor = ctx.windows.parameters;
+
+    static const char* const kModes[] = { "Live", "Staged" };
+    int                      mode     = editor.live ? 0 : 1;
+    RowOpts o;
+    o.span = true;
+    o.desc = "Live applies every edit to the running solver at once. Staged holds edits (amber dot) until you press Apply.";
+    if ( propertyRow( "Edits", o, [&]( float w ) { return choice( "##edit_mode", kModes, 2, mode, w ); } ) ) {
+        editor.live = ( mode == 0 );
+        if ( editor.live ) editor.applyStaged( ctx );
+    }
+
+    ImGui::Dummy( ImVec2( 0.f, Layout::px( 4.f ) ) );
+    if ( buttonSecondary( ( std::string( Icon::kSave ) + "  Save as default##param_save" ).c_str() ) ) editor.captureDefaults( ctx.system() );
+    if ( ImGui::IsItemHovered() ) tooltipRich( "Save as default", "Remember the current values as the baseline for Revert to default." );
+    ImGui::SameLine();
+    if ( buttonSecondary( ( std::string( Icon::kDiscard ) + "  Revert to default##param_revert" ).c_str() ) ) editor.revertToDefaults( ctx );
+    if ( ImGui::IsItemHovered() ) tooltipRich( "Revert to default", "Restore every runtime-editable parameter to the saved baseline." );
+    ImGui::Dummy( ImVec2( 0.f, Layout::px( 4.f ) ) );
+}
+
+void ControlWindow::renderSaveMatrices( GuiContext& ctx ) {
+    auto& sys = ctx.system();
+    ScopedDisabled lock( !ctx.hasSolver() );
+    if ( buttonSecondary( ( std::string( Icon::kSave ) + "  Save matrices now##proc_save" ).c_str() ) ) {
+        ScopedSolverPause pause( ctx.solver_ctl );
+        ctx.solver().outputMatrices( 0, sys.p.N_c, 0, sys.p.N_r, 1, 1, "_manual" );
+    }
+    if ( ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) )
+        tooltipRich( "Save matrices now", "Write every output matrix once, right now, with a \"_manual\" suffix." );
+    ImGui::Dummy( ImVec2( 0.f, Layout::px( 6.f ) ) );
+}
+
+ControlWindow::Rates ControlWindow::computeRates( GuiContext& ctx ) {
     auto&        sys     = ctx.system();
     const double sim_t   = ctx.frame.simulation_time;
     const double elapsed = ctx.frame.elapsed_time;
@@ -203,189 +247,11 @@ ControlWindow::Rates ControlWindow::sampleRates( GuiContext& ctx ) {
     return r;
 }
 
-void ControlWindow::renderProgress( GuiContext& ctx ) {
-    const Rates rates = sampleRates( ctx );
-
-    const float pair_h = ImGui::GetTextLineHeight() + Layout::px( 6.f + 40.f + 2.f * 10.f );
-    if ( ImGui::BeginTable( "##sim_stats", 2, ImGuiTableFlags_SizingStretchProp ) ) {
-        ImGui::TableSetupColumn( "bar", ImGuiTableColumnFlags_WidthStretch, 1.2f );
-        ImGui::TableSetupColumn( "plot", ImGuiTableColumnFlags_WidthStretch, 1.0f );
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex( 0 );
-        renderProgressBar( ctx, pair_h );
-        ImGui::TableSetColumnIndex( 1 );
-        renderDtPlot( ctx, pair_h );
-        ImGui::EndTable();
-    }
-
-    ImGui::Spacing();
-    renderRateGrid( ctx, rates );
-}
-
-void ControlWindow::renderProgressBar( GuiContext& ctx, float height ) {
-    auto&        sys   = ctx.system();
-    const double frac  = ( sys.t_max > 0.0 ) ? (double)sys.p.t / sys.t_max : 0.0;
-    const float  cap_h = ImGui::GetTextLineHeight();
-
-    sectionCardBegin( "##prog_left", 12.f, 10.f, height );
-
-    char pct[16];
-    std::snprintf( pct, sizeof( pct ), "%.0f%%", frac * 100.0 );
-    const std::string pair_text = formatValue( (double)sys.p.t, Unit::Kind::Time ) + " / " +
-                                  formatValue( (double)sys.t_max, Unit::Kind::Time );
-    const char*       pair      = pair_text.c_str();
-
-    ImDrawList*  dl        = ImGui::GetWindowDrawList();
-    const ImVec2 top       = ImGui::GetCursorScreenPos();
-    const float  bar_w     = ImGui::GetContentRegionAvail().x;
-    const float  content_h = ImGui::GetContentRegionAvail().y;
-
-    const float bar_h = Layout::px( 20.f );
-    const float gap   = Layout::px( 14.f );
-    const float block = cap_h + gap + bar_h;
-    const float y0    = top.y + std::max( 0.f, ( content_h - block ) * 0.5f );
-
-    const ImU32 text_col = ImGui::GetColorU32( Theme::text() );
-    const float sep_x      = top.x + ImGui::CalcTextSize( pct ).x + Layout::px( 12.f );
-    const float pair_x     = sep_x + Layout::px( 12.f );
-    const bool  pct_fits   = pair_x + ImGui::CalcTextSize( pair ).x <= top.x + bar_w;
-    if ( pct_fits ) {
-        dl->AddText( ImVec2( top.x, y0 ), text_col, pct );
-        dl->AddLine( ImVec2( sep_x, y0 + 2.f ), ImVec2( sep_x, y0 + cap_h - 2.f ),
-                     ImGui::GetColorU32( Theme::border() ), 1.f );
-    }
-    dl->AddText( ImVec2( pct_fits ? pair_x : top.x, y0 ), text_col, pair );
-
-    const float  bar_y = y0 + cap_h + gap;
-    const float  r     = bar_h * 0.5f;
-    const ImVec2 b0( top.x, bar_y );
-    const ImVec2 b1( top.x + bar_w, bar_y + bar_h );
-
-    dl->AddRectFilled( b0, b1, ImGui::GetColorU32( Theme::withAlpha( Theme::chipOff(), 0.85f ) ), r );
-    for ( float m = 0.25f; m < 0.99f; m += 0.25f ) {
-        const float tx = top.x + bar_w * m;
-        dl->AddLine( ImVec2( tx, bar_y + 4.f ), ImVec2( tx, bar_y + bar_h - 4.f ),
-                     ImGui::GetColorU32( Theme::withAlpha( Theme::border(), 0.55f ) ), 1.f );
-    }
-
-    const float fill_w = bar_w * std::clamp( (float)frac, 0.f, 1.f );
-    if ( fill_w > 1.f ) {
-        const ImU32 cL = ImGui::GetColorU32( Theme::accentDeep() );
-        const ImU32 cR = ImGui::GetColorU32( Theme::accentBright() );
-        dl->AddRectFilled( b0, ImVec2( top.x + fill_w, bar_y + bar_h ), cL, r, ImDrawFlags_RoundCornersLeft );
-        if ( fill_w > r )
-            dl->AddRectFilledMultiColor( ImVec2( top.x + r, bar_y ), ImVec2( top.x + fill_w, bar_y + bar_h ),
-                                         cL, cR, cR, cL );
-    }
-    sectionCardEnd();
-}
-
-void ControlWindow::renderDtPlot( GuiContext& ctx, float height ) {
-    auto&       sys    = ctx.system();
-    const float cap_h  = ImGui::GetTextLineHeight();
-    const float plot_h = Layout::px( 40.f );
-
-    sectionCardBegin( "##prog_right", 12.f, 10.f, height );
-
-    const ImVec2 top   = ImGui::GetCursorScreenPos();
-    const float  col_w = ImGui::GetContentRegionAvail().x;
-
-    const std::string cap = "\xCE\x94t = " + formatValue( (double)sys.p.dt, Unit::Kind::Time );
-
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddText( top, ImGui::GetColorU32( Theme::text() ), cap.c_str() );
-
-    const ImVec2 plot0( top.x, top.y + cap_h + Layout::px( 6.f ) );
-    if ( (int)dt_history_.size() >= 2 ) {
-        const std::vector<float> dtv( dt_history_.begin(), dt_history_.end() );
-        const auto [lo, hi] = std::minmax_element( dtv.begin(), dtv.end() );
-        if ( *lo == *hi ) {
-            const char*  note = "constant step";
-            const ImVec2 sz   = ImGui::CalcTextSize( note );
-            dl->AddText( ImVec2( plot0.x + 0.5f * ( col_w - sz.x ), plot0.y + 0.5f * ( plot_h - sz.y ) ),
-                         ImGui::GetColorU32( Theme::textDim() ), note );
-        } else {
-            drawMiniHistPlot( dl, plot0, ImVec2( plot0.x + col_w, plot0.y + plot_h ), dtv.data(), (int)dtv.size(),
-                              ImGui::GetColorU32( Theme::withAlpha( Theme::success(), 0.86f ) ), nullptr );
-        }
-    }
-    ImGui::SetCursorScreenPos( plot0 );
-    ImGui::Dummy( ImVec2( col_w, plot_h ) );
-    sectionCardEnd();
-}
-
-void ControlWindow::renderRateGrid( GuiContext& ctx, const Rates& rates ) {
-    const double sim_t   = ctx.frame.simulation_time;
-    const double elapsed = ctx.frame.elapsed_time;
-    const size_t iter    = ctx.frame.iterations;
-
-    std::string eta_str = "--";
-    if ( rates.eta_s >= 0.0 ) {
-        const int h = (int)rates.eta_s / 3600;
-        const int m = ( (int)rates.eta_s % 3600 ) / 60;
-        const int s = (int)rates.eta_s % 60;
-        char ebuf[32];
-        if ( h > 0 )      std::snprintf( ebuf, sizeof( ebuf ), "%dh %02dm", h, m );
-        else if ( m > 0 ) std::snprintf( ebuf, sizeof( ebuf ), "%dm %02ds", m, s );
-        else              std::snprintf( ebuf, sizeof( ebuf ), "%ds", s );
-        eta_str = ebuf;
-    }
-
-    sectionCardBegin( "##stats_card", 12.f, 10.f );
-    const ImVec2 grid_top = ImGui::GetCursorScreenPos();
-    float        center_x = 0.f;
-    ImGui::PushStyleVar( ImGuiStyleVar_CellPadding, ImVec2( ImGui::GetStyle().CellPadding.x, Layout::tableCellPadY() ) );
-    if ( ImGui::BeginTable( "##ctrl_rates", 4,
-                            ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerH |
-                                ImGuiTableFlags_PadOuterX ) ) {
-        ImGui::TableSetupColumn( "l0", ImGuiTableColumnFlags_WidthStretch, 1.0f );
-        ImGui::TableSetupColumn( "v0", ImGuiTableColumnFlags_WidthStretch, 0.9f );
-        ImGui::TableSetupColumn( "l1", ImGuiTableColumnFlags_WidthStretch, 1.0f );
-        ImGui::TableSetupColumn( "v1", ImGuiTableColumnFlags_WidthStretch, 0.9f );
-
-        const auto cell = [&]( int col, const char* label, const std::string& value, const char* tip ) {
-            ImGui::TableSetColumnIndex( col );
-            if ( col == 2 && center_x == 0.f ) center_x = ImGui::GetCursorScreenPos().x;
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextDisabled( "%s", label );
-            if ( tip ) attachTooltip( "%s", tip );
-            ImGui::TableSetColumnIndex( col + 1 );
-            ImGui::AlignTextToFramePadding();
-            const float tw    = ImGui::CalcTextSize( value.c_str() ).x;
-            const float avail = ImGui::GetContentRegionAvail().x;
-            ImGui::SetCursorPosX( ImGui::GetCursorPosX() + std::max( 0.f, avail - tw ) );
-            ImGui::TextUnformatted( value.c_str() );
-        };
-
-        char buf[32];
-        std::snprintf( buf, sizeof( buf ), "%zu", iter );
-        ImGui::TableNextRow();
-        cell( 0, "iter", buf, "Total solver iterations completed." );
-        std::snprintf( buf, sizeof( buf ), rates.ms_per_it >= 0.0 ? "%.3f" : "--",
-                       rates.ms_per_it >= 0.0 ? rates.ms_per_it : 0.0 );
-        cell( 2, "ms/it", buf, "Milliseconds per iteration" );
-
-        std::snprintf( buf, sizeof( buf ), elapsed > 0.0 ? "%.1f" : "--", elapsed > 0.0 ? sim_t / elapsed : 0.0 );
-        ImGui::TableNextRow();
-        cell( 0, "ps/s", buf, "Simulated picoseconds per wall-clock second" );
-        std::snprintf( buf, sizeof( buf ), "%d", ctx.window.fps );
-        cell( 2, "FPS", buf, "GUI frames per second" );
-
-        std::snprintf( buf, sizeof( buf ), elapsed > 0.0 ? "%.0f" : "--", elapsed > 0.0 ? (double)iter / elapsed : 0.0 );
-        ImGui::TableNextRow();
-        cell( 0, "it/s", buf, "Solver iterations per second" );
-        cell( 2, "ETA", eta_str, "Estimated wall-clock time to t_max at the current rate" );
-        ImGui::EndTable();
-    }
-    ImGui::PopStyleVar();
-
-    if ( center_x > 0.f ) {
-        const float bot = ImGui::GetCursorScreenPos().y - ImGui::GetStyle().ItemSpacing.y;
-        const float x   = center_x - ImGui::GetStyle().CellPadding.x;
-        ImGui::GetWindowDrawList()->AddLine( ImVec2( x, grid_top.y ), ImVec2( x, bot ),
-                                             ImGui::GetColorU32( Theme::withAlpha( Theme::border(), 0.9f ) ), 1.f );
-    }
-    sectionCardEnd();
+void ControlWindow::sample( GuiContext& ctx ) {
+    const int frame = ImGui::GetFrameCount();
+    if ( frame == sampled_frame_ ) return;
+    sampled_frame_ = frame;
+    rates_         = computeRates( ctx );
 }
 
 void ControlWindow::renderRetainedMemory( GuiContext& ctx ) {
@@ -397,12 +263,12 @@ void ControlWindow::renderRetainedMemory( GuiContext& ctx ) {
         if ( p.is_result && p.retainedBytes() > 0 )
             ++result_panels;
 
-    ImGui::Text( "%.1f MB retained in %d result panel%s",
-                 (double)bytes / ( 1024.0 * 1024.0 ), result_panels,
-                 result_panels == 1 ? "" : "s" );
-    attachTooltip( "Result panels keep the raw matrix values of the run they froze,\n"
-                   "which is what lets them keep switching display mode and colormap.\n"
-                   "Closing a result panel releases its share." );
+    char text[64];
+    std::snprintf( text, sizeof( text ), "%.1f MB in %d result panel%s", (double)bytes / ( 1024.0 * 1024.0 ), result_panels,
+                   result_panels == 1 ? "" : "s" );
+    valueRow( "Retained", text, nullptr,
+              "Result panels keep the raw matrix values of the run they froze, which is what lets them keep switching "
+              "display mode and colormap. Closing a result panel releases its share." );
 }
 
 }

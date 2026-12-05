@@ -73,15 +73,41 @@ struct HistoryBufferState {
 };
 
 /**
+ * @brief One workbench: the editor arrangement of the workspace under a name.
+ *
+ * Holds what belongs to the editor area only: the ini snapshot without the sticky Properties
+ * window and its dockspace, the matrix panels and the singleton-window open flags. An empty
+ * ini snapshot means "build the default dock tree" for the workbench.
+ */
+struct WorkbenchState {
+    std::string                   name;               ///< Tab label shown in the top bar.
+    int                           preset = -1;        ///< Built-in preset the default arrangement comes from: 0 Setup, 1 Run, 2 Analysis, 3 blank, -1 user workbench (reset gives blank).
+    std::string                   imgui_ini_snapshot; ///< ini text without the sticky sections; empty = default dock tree.
+    std::vector<PanelLayoutState> panels;             ///< Matrix panels open in this workbench.
+    std::map<std::string, bool>   windows_open;       ///< Singleton-window open flags of this workbench.
+};
+
+/**
  * @brief Snapshot of an entire workspace: raw imgui.ini, panel content state and
- * singleton-window open flags.
+ * singleton-window open flags, plus the workbenches and the sticky shell state.
  */
 struct LayoutState {
     std::string                  imgui_ini_snapshot; ///< raw imgui.ini (window geometry and docking).
     std::vector<PanelLayoutState> panels;            ///< persisted panel content state.
     std::map<std::string, bool>  windows_open;       ///< singleton-window open flags.
     HistoryBufferState            history;           ///< persisted history-buffer settings.
+    std::vector<WorkbenchState>  workbenches;        ///< Every workbench; the active entry mirrors the fields above. Empty in files that predate workbenches.
+    int                          active_workbench = 1; ///< Index of the active workbench.
+    int                          rail_tab         = 0; ///< Active rail tab (RailTab) of the Properties window.
+    bool                         properties_open  = true; ///< Whether the Properties window is open.
+    float                        properties_width = 0.f;  ///< Width of the Properties column in design pixels; 0 keeps the default.
 };
+
+/**
+ * @brief The persisted keys of the singleton-window open flags (the set a workbench stores per arrangement).
+ * @return [const std::vector<std::string>&] Keys, in table order.
+ */
+const std::vector<std::string>& openWindowKeys();
 
 /**
  * @brief Field copy between a live panel and its persisted state, the single source

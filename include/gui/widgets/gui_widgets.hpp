@@ -153,8 +153,8 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
 [[nodiscard]] bool toggleButton( const char* label_off, const char* label_on, bool& state, ImVec4 base_color );
 
 /**
- * @brief Buttons that carry an action's weight: @p accentButton is a window's PRIMARY
- * action, @p dangerButton a destructive one (stop, delete, reset).
+ * @brief Buttons that carry an action's weight: @p accentButton (forwards to buttonPrimary) is a window's PRIMARY
+ * action, @p dangerButton (forwards to buttonDanger) a destructive one (stop, delete, reset).
  *
  * Both size to their label unless a size is passed; behaviour is otherwise exactly
  * ImGui::Button.
@@ -164,8 +164,8 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
  */
 bool accentButton( const char* label, const ImVec2& size = ImVec2( 0, 0 ) );
 /**
- * @brief Buttons that carry an action's weight: @p accentButton is a window's PRIMARY
- * action, @p dangerButton a destructive one (stop, delete, reset).
+ * @brief Buttons that carry an action's weight: @p accentButton (forwards to buttonPrimary) is a window's PRIMARY
+ * action, @p dangerButton (forwards to buttonDanger) a destructive one (stop, delete, reset).
  *
  * Both size to their label unless a size is passed; behaviour is otherwise exactly
  * ImGui::Button.

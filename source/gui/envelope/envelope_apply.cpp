@@ -138,6 +138,48 @@ void EnvelopeEditorManager::rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel
     p.preview.upload();
 }
 
+void EnvelopeEditorManager::commitSourceEnvelope( EnvelopeDescriptor& desc, EnvelopeEditorPanel& p, bool use_per_group ) {
+    if ( !desc.source_env ) return;
+    *desc.source_env = Envelope{};
+
+    TemporalComponentEdit fb{};
+    for ( const auto& comp : p.components )
+        if ( !comp.is_noise_layer && comp.enabled ) {
+            if ( !comp.temporals.empty() ) fb = comp.temporals.front();
+            break;
+        }
+
+    for ( const auto& comp : p.components ) {
+        if ( comp.is_noise_layer || !comp.enabled ) continue;
+        if ( use_per_group )
+            appendComponentToEnvelope( *desc.source_env, comp, comp.temporals );
+        else
+            appendComponentToEnvelope( *desc.source_env, comp, std::vector<TemporalComponentEdit>{ fb } );
+    }
+    desc.source_env->finalizeLayers( std::string(), false );
+    desc.source_env->compute_mode = static_cast<Envelope::ComputeMode>(
+        std::max( 0, std::min( 2, p.compute_mode_idx ) ) );
+    desc.source_env->cache_after_steps = p.cache_after;
+    desc.source_env->normalizeComputeMode( desc.label, true );
+    p.compute_mode_idx = static_cast<int>( desc.source_env->compute_mode );
+    const int ng = desc.source_env->groupSize();
+    desc.source_env->temporal_envelope.assign( ng > 0 ? ng : 1, Type::complex{ 1.0, 0.0 } );
+}
+
+bool EnvelopeEditorManager::stageToSource( GuiContext& ctx, EnvelopeEditorPanel& p, bool push_revision ) {
+    if ( !ctx.envelopes.validIndex( p.selected_target ) || !ctx.envelopes[p.selected_target].source_env ) return false;
+    auto& desc = ctx.envelopes[p.selected_target];
+    if ( push_revision ) {
+        EnvelopeEditorPanel::Revision rev;
+        rev.label      = "Rev " + std::to_string( p.revisions.size() + 1 ) + "  (" + desc.label + ", staged)";
+        rev.components = p.components;
+        p.revisions.push_back( std::move( rev ) );
+    }
+    commitSourceEnvelope( desc, p, true );
+    p.last_apply_status = "Staged for launch";
+    return true;
+}
+
 void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel& p, bool push_revision ) {
     ScopedSolverPause pause( ctx.solver_ctl );
 
@@ -247,35 +289,12 @@ void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel&
     }
 
     if ( desc.source_env ) {
-        *desc.source_env = Envelope{};
-
-        TemporalComponentEdit fb{};
-        for ( const auto& comp : p.components )
-            if ( !comp.is_noise_layer && comp.enabled ) {
-                if ( !comp.temporals.empty() ) fb = comp.temporals.front();
-                break;
-            }
-
-        for ( const auto& comp : p.components ) {
-            if ( comp.is_noise_layer || !comp.enabled ) continue;
-            if ( use_per_group )
-                appendComponentToEnvelope( *desc.source_env, comp, comp.temporals );
-            else
-                appendComponentToEnvelope( *desc.source_env, comp, std::vector<TemporalComponentEdit>{ fb } );
-        }
-        desc.source_env->finalizeLayers( std::string(), false );
-        desc.source_env->compute_mode = static_cast<Envelope::ComputeMode>(
-            std::max( 0, std::min( 2, p.compute_mode_idx ) ) );
-        desc.source_env->cache_after_steps = p.cache_after;
-        desc.source_env->normalizeComputeMode( desc.label, true );
-        p.compute_mode_idx = static_cast<int>( desc.source_env->compute_mode );
+        commitSourceEnvelope( desc, p, use_per_group );
         if ( desc.source_env->resolvedComputeMode() != mode_before ) {
             const bool dev = desc.source_env->resolvedComputeMode() == Envelope::ComputeMode::Device;
             PHOENIX::print::info( "Envelope '" + desc.label + "': compute mode -> "
                                   + ( dev ? std::string( "device (inline)" ) : std::string( "cached matrix" ) ) );
         }
-        const int ng = desc.source_env->groupSize();
-        desc.source_env->temporal_envelope.assign( ng > 0 ? ng : 1, Type::complex{ 1.0, 0.0 } );
     }
 
     if ( Solver* solver = ctx.solverOrNull() ) {

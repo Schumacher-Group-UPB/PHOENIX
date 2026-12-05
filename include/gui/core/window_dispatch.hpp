@@ -46,26 +46,21 @@ using WindowTable = std::vector<WindowEntry>;
  * @brief Builds the single list of poppable subwindows.
  *
  * Rebuilt every frame so the dynamic sets (matrix panels, envelope editors) stay in
- * sync. The menu bar and the modal config dialogs are deliberately absent: neither
+ * sync. The top bar and the modal config dialogs are deliberately absent: neither
  * is a dockable window, so neither can be popped out.
  * Entry ids must equal each window's own Begin id: they are the keys users'
  * imgui.ini dock layouts reference. Ids with a `###` suffix keep their identity while the
  * visible title before it changes, so a title can be improved without losing the layout. Windows
- * fall into three tiers — mode-exclusive (one of Control/Setup), parameters-only
- * (present in both modes, guarded internally by hasSolver()) and solver-backed
- * (dropped from the table rather than shown empty). Benchmarking is the one
- * solver-backed exception: it stays listed while it holds the stopped run's
- * timings, which outlive the solver. FFT popouts are listed only while their
+ * fall into two tiers: always listed (Properties, the editors and views, which show an empty
+ * state with a Launch action while no run exists; Benchmarking stays listed while it holds the stopped run's
+ * timings, which outlive the solver) and solver-backed (Snapshot Preview, dropped from the table
+ * rather than shown empty). FFT popouts are listed only while their
  * toggle is on, and pumpAll() docks one back through findWindow()'s null check
  * when it disappears.
  * @param[in,out] ctx [GuiContext&] GUI context supplying the mode and window state the entries bind to.
- * @param[in] include_other_mode [bool] Also list the mode-exclusive window of the other mode
- *        (Setup while running). Off for frame rendering, which submits exactly one
- *        of Control and Setup; on for the screenshot capture, which materialises
- *        both.
  * @return [WindowTable] The window entries.
  */
-WindowTable buildWindowTable( GuiContext& ctx, bool include_other_mode = false );
+WindowTable buildWindowTable( GuiContext& ctx );
 
 /**
  * @brief Finds the entry carrying @p id, or null when the table has none.

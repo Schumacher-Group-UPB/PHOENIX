@@ -5,6 +5,7 @@
 
 #ifdef SFML_RENDER
 
+#include "gui/widgets/kit.hpp"
 #include "gui/windows/snapshot_preview_window.hpp"
 
 #include <cstdio>
@@ -114,7 +115,7 @@ void SnapshotPreviewWindow::render( GuiContext& ctx ) {
             ImGui::TextUnformatted( "Field" );
             ImGui::SameLine();
             ImGui::SetNextItemWidth( Layout::fieldXxl() );
-            if ( ImGui::BeginCombo( "##snaprev_field", fields[cur].second.c_str() ) ) {
+            if ( comboBegin( "##snaprev_field", fields[cur].second.c_str() ) ) {
                 for ( int i = 0; i < (int)fields.size(); ++i ) {
                     const bool sel = ( i == cur );
                     if ( ImGui::Selectable( fields[i].second.c_str(), sel ) ) {
@@ -145,7 +146,7 @@ void SnapshotPreviewWindow::render( GuiContext& ctx ) {
         ImGui::EndChild();
     }
 
-    if ( ImGui::CollapsingHeader( "Parameters at capture", ImGuiTreeNodeFlags_DefaultOpen ) ) {
+    if ( subSectionBegin( "##snaprev_params_sec", nullptr, "Parameters at capture" ) ) {
         if ( beginDataTable( "##snaprev_params", { { "Parameter" }, { "Value" } } ) ) {
             for ( const auto& d : ParameterRegistry::all() ) {
                 if ( !d.runtime_updatable ) continue;
@@ -171,8 +172,9 @@ void SnapshotPreviewWindow::render( GuiContext& ctx ) {
             endDataTable();
         }
     }
+    subSectionEnd();
 
-    if ( ImGui::CollapsingHeader( "Envelopes at capture", ImGuiTreeNodeFlags_DefaultOpen ) ) {
+    if ( subSectionBegin( "##snaprev_env_sec", nullptr, "Envelopes at capture" ) ) {
         for ( const auto& [key, run] : s.envelopes ) {
             int spatial = 0;
             for ( char c : run ) if ( c == '\n' ) spatial++;
@@ -183,6 +185,7 @@ void SnapshotPreviewWindow::render( GuiContext& ctx ) {
         if ( s.envelopes.empty() )
             ImGui::TextDisabled( "No envelopes were captured." );
     }
+    subSectionEnd();
 
     endWindow();
 }

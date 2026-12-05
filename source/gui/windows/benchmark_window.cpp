@@ -5,6 +5,7 @@
 
 #ifdef SFML_RENDER
 
+#include "gui/widgets/kit.hpp"
 #include "gui/windows/benchmark_window.hpp"
 
 #include <algorithm>
@@ -756,28 +757,22 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
 
     renderKernelDetail( ctx, d );
 
-    if ( d.peak_gbs > 0.0 && ImGui::CollapsingHeader( "Roofline" ) ) renderRoofline( d );
+    if ( d.peak_gbs > 0.0 ) {
+        if ( subSectionBegin( "##bench_roofline", nullptr, "Roofline", false ) ) renderRoofline( d );
+        subSectionEnd();
+    }
 }
 
 namespace {
 
 /**
- * @brief Draws one isolated-benchmark result section as a table.
- * The columns mirror the text report so a screenshot and the exported .txt say the
- * same thing. A cold time at or below the hot time cannot be real — the eviction
- * sweep's jitter swamped the subtraction — so it is shown muted with that reason
- * rather than printed as if the kernel got faster.
- * @param[in] id [const char*] ImGui table id; must be unique within the window.
- * @param[in] title [const char*] Collapsing-header title of the section.
- * @param[in] rows [const std::vector<PHOENIX::BenchKernels::Row>&] Result rows; an empty vector draws nothing.
+ * @brief Draws the table of one isolated-benchmark result section; the body of isolatedTable().
+ * @param[in] id [const char*] ImGui table id.
+ * @param[in] rows [const std::vector<PHOENIX::BenchKernels::Row>&] Result rows.
  * @param[in] cold_on [bool] true to include the cold-time and percent-of-peak columns.
  * @param[in] peak_gbs [double] Measured device bandwidth in GB/s used for the percent-of-peak column.
  */
-void isolatedTable( const char* id, const char* title, const std::vector<PHOENIX::BenchKernels::Row>& rows,
-                    bool cold_on, double peak_gbs ) {
-    if ( rows.empty() ) return;
-    if ( !ImGui::CollapsingHeader( title, ImGuiTreeNodeFlags_DefaultOpen ) ) return;
-
+void isolatedTableBody( const char* id, const std::vector<PHOENIX::BenchKernels::Row>& rows, bool cold_on, double peak_gbs ) {
     const int ncols = cold_on ? 7 : 5;
     if ( !ImGui::BeginTable( id, ncols, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingStretchProp ) )
         return;
@@ -840,6 +835,26 @@ void isolatedTable( const char* id, const char* title, const std::vector<PHOENIX
         }
     }
     ImGui::EndTable();
+}
+
+/**
+ * @brief Draws one isolated-benchmark result section as a table.
+ * The columns mirror the text report so a screenshot and the exported .txt say the
+ * same thing. A cold time at or below the hot time cannot be real — the eviction
+ * sweep's jitter swamped the subtraction — so it is shown muted with that reason
+ * rather than printed as if the kernel got faster.
+ * @param[in] id [const char*] ImGui table id; must be unique within the window.
+ * @param[in] title [const char*] Collapsing-header title of the section.
+ * @param[in] rows [const std::vector<PHOENIX::BenchKernels::Row>&] Result rows; an empty vector draws nothing.
+ * @param[in] cold_on [bool] true to include the cold-time and percent-of-peak columns.
+ * @param[in] peak_gbs [double] Measured device bandwidth in GB/s used for the percent-of-peak column.
+ */
+void isolatedTable( const char* id, const char* title, const std::vector<PHOENIX::BenchKernels::Row>& rows,
+                    bool cold_on, double peak_gbs ) {
+    if ( rows.empty() ) return;
+    const bool open = subSectionBegin( ( std::string( id ) + "_sec" ).c_str(), nullptr, title, true );
+    if ( open ) isolatedTableBody( id, rows, cold_on, peak_gbs );
+    subSectionEnd();
 }
 
 }
@@ -972,13 +987,13 @@ void BenchmarkWindow::renderIsolatedTab( GuiContext& ctx ) {
     windowToolbarBegin();
     {
         ScopedDisabled lock( !ctx.hasSolver() );
-        if ( toolbarButton( ICON_PLAY, "Run isolated benchmark##kb", "Pauses the simulation, measures every kernel on its own, then resumes.\nTakes a few seconds; longer with the cold-cache column on." ) &&
+        if ( headerAction( "kb_run", ICON_PLAY, "Run", "Pauses the simulation, measures every kernel on its own, then resumes.\nTakes a few seconds; longer with the cold-cache column on." ) &&
              ctx.hasSolver() )
             runIsolated( ctx );
     }
     toolbarPopover( "protocol", ICON_SLIDERS, "Protocol", [&] { renderIsolatedProtocol( ctx ); }, ToolbarSide::Left,
                     "Warmup, batch size, replays, sweep and cold-cache options" );
-    if ( isolated_has_results_ && toolbarButton( ICON_DOWNLOAD, "Export report##kb", nullptr, ToolbarSide::Right ) )
+    if ( isolated_has_results_ && headerAction( "kb_export", ICON_DOWNLOAD, "", "Export report" ) )
         exportIsolated( ctx );
     windowToolbarEnd();
 
@@ -1009,7 +1024,10 @@ void BenchmarkWindow::renderIsolatedTab( GuiContext& ctx ) {
     isolatedTable( "##kb_sweep", "Summation order sweep", isolated_.sweep, cold_on, isolated_.peak_gbs );
     isolatedTable( "##kb_reduce", "Reductions", isolated_.reduce, cold_on, isolated_.peak_gbs );
 
-    if ( isolated_.sweep.size() > 1 && ImGui::CollapsingHeader( "Summation cost vs order" ) ) renderSweepPlot( ctx );
+    if ( isolated_.sweep.size() > 1 ) {
+        if ( subSectionBegin( "##kb_sweep_plot", nullptr, "Summation cost vs order", false ) ) renderSweepPlot( ctx );
+        subSectionEnd();
+    }
 
     if ( isolated_.peak_gbs > 0.0 ) ImGui::TextDisabled( "Device bandwidth (measured): %.0f GB/s", isolated_.peak_gbs );
     ImGui::TextDisabled( "FFT is not measured: its interface takes no stream, so it cannot be batched." );

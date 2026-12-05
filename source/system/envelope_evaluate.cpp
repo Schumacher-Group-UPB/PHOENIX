@@ -7,9 +7,13 @@
 #include <cmath>
 #include <memory>
 #include <numbers>
+#include <stdexcept>
+#include <string>
 #include <vector>
 #include "core/types.hpp"
+#include "misc/print.hpp"
 #include "system/envelope.hpp"
+#include "system/envelope_expression.hpp"
 
 namespace PHOENIX {
 
@@ -153,6 +157,13 @@ void PHOENIX::Envelope::calculate( PHOENIX::Type::real* buffer, const int group,
 }
 
 void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int group, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask, bool clear, PHOENIX::Type::real t, bool fold_temporal ) {
+    std::vector<EnvelopeExpression> formulas( amp.size() );
+    for ( std::size_t c = 0; c < amp.size() && c < expr.size(); ++c ) {
+        std::string error;
+        if ( !expr[c].empty() && !EnvelopeExpression::compile( expr[c], formulas[c], error ) )
+            PHOENIX::print::error( "Envelope formula '" + expr[c] + "': " + error );
+    }
+    std::string non_finite_formula;
     std::vector<char> seeds_buffer( amp.size(), 0 );
     for ( int c = 0; c < (int)amp.size(); c++ ) {
         if ( group >= 0 && ( c >= (int)group_identifier.size() || group_identifier[c] != group ) )
@@ -186,7 +197,15 @@ void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int gro
                 PHOENIX::Type::real    base_shape = 1.0;
                 PHOENIX::Type::complex charge( 1.0, 0 );
 
-                if ( cache[c] != nullptr ) {
+                if ( c < (int)expr.size() && !expr[c].empty() ) {
+                    const std::complex<double> f = formulas[(std::size_t)c].evaluate( -dim.L_x / 2.0 + dim.dx * col, -dim.L_y / 2.0 + dim.dy * row );
+                    amplitude = PHOENIX::Type::complex( amp[c] * f.real(), amp[c] * f.imag() );
+                    if ( !std::isfinite( f.real() ) || !std::isfinite( f.imag() ) ) {
+#pragma omp critical( phoenix_envelope_formula )
+                        if ( non_finite_formula.empty() )
+                            non_finite_formula = expr[c];
+                    }
+                } else if ( cache[c] != nullptr ) {
                     amplitude = cache[c][i] * amp[c];
                 } else {
                     const auto T = type[c];
@@ -231,6 +250,9 @@ void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int gro
         }
     }
     cache.clear();
+    if ( !non_finite_formula.empty() )
+        throw std::runtime_error( "Envelope formula '" + non_finite_formula + "' evaluates to a non-finite value (inf or nan) on the grid; "
+                                  "check for overflow, e.g. exp() of a large argument." );
 }
 
 PHOENIX::Type::complex PHOENIX::Envelope::temporalComponentValue( int j, PHOENIX::Type::real t ) const {

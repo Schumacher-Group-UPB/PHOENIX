@@ -43,9 +43,14 @@ using namespace PHOENIX::Gui::fft_util;
 void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
     if ( !show_fft_ ) return;
     auto& points = ctx.tracked_points.points;
-    if ( points.empty() ) return;
 
     if ( !beginWindow( ctx, kTimeEvolutionFftWindowId, &show_fft_, 0, WindowSize::Medium ) ) {
+        endWindow();
+        return;
+    }
+    if ( points.empty() ) {
+        (void)emptyState( Icon::kSpectrum, "No points tracked yet. Right-click a 2D matrix view to track a point; "
+                                           "its spectrum is plotted here." );
         endWindow();
         return;
     }

@@ -267,6 +267,7 @@ void drawCutPlot( MatrixPanel& p, const std::vector<const std::vector<float>*>& 
     const std::vector<float>& g = *curves[3];
     const double coord_min = -0.5 * L_plot;
     const double coord_max =  0.5 * L_plot;
+    const auto   axis      = PHOENIX::Analysis::GridAxis::of( L_plot, slice_len );
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     const ImVec2 plot_sz( -1.f, std::max( 10.f, avail.y ) );
 
@@ -275,8 +276,8 @@ void drawCutPlot( MatrixPanel& p, const std::vector<const std::vector<float>*>& 
               a.back(), coord_min, coord_max );
     ImGui::TextUnformatted( overlay );
 
-    const double xscale = L_plot / (double)slice_len;
-    const double xstart = coord_min + 0.5 * xscale;
+    const double xscale = axis.step;
+    const double xstart = axis.origin;
     const char* axis_label = ( p.slice_axis == 0 ) ? "y (\xc2\xb5m)" : "x (\xc2\xb5m)";
 
     const auto comps = standardComponents();
@@ -344,8 +345,10 @@ void drawCutMinimap( GuiContext& ctx, const MatrixPanel& p, int N_c, int N_r, Im
         const MinimapRect rect = drawPlotMinimap(
             plot_pos, plot_size, p.minimap_thumb.data(), p.minimap_h, p.minimap_w,
             (double)tvmin, (double)tvmax, cmap,
-            -0.5 * L_x_full, 0.5 * L_x_full, -0.5 * L_y_full, 0.5 * L_y_full,
-            -0.5 * L_x_full, 0.5 * L_x_full, -0.5 * L_y_full, 0.5 * L_y_full );
+            imageCoord( 0.0, N_c, L_x_full ), imageCoord( 1.0, N_c, L_x_full ),
+            imageCoord( 0.0, N_r, L_y_full ), imageCoord( 1.0, N_r, L_y_full ),
+            imageCoord( 0.0, N_c, L_x_full ), imageCoord( 1.0, N_c, L_x_full ),
+            imageCoord( 0.0, N_r, L_y_full ), imageCoord( 1.0, N_r, L_y_full ) );
         ImGui::PopID();
 
         const int   cut_size = ( p.slice_axis == 0 ) ? N_c : N_r;

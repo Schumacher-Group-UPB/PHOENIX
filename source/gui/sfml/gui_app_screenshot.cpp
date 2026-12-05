@@ -18,6 +18,9 @@
 #include <nlohmann/json.hpp>
 
 #include "misc/print.hpp"
+#include "gui/core/rail_tabs.hpp"
+#include "gui/core/workbench.hpp"
+#include "gui/windows/window_registry.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -62,6 +65,41 @@ std::string fileStem( const std::string& label ) {
 }
 
 /**
+ * @brief Old window names that now live in the Properties window: normalised name and the rail tab(s) that replace it.
+ */
+struct TabAlias {
+    const char*      key;  ///< Normalised old window name.
+    std::vector<RailTab> tabs; ///< Rail tabs captured for the name.
+};
+
+/**
+ * @brief The aliases of the windows folded into Properties: Setup, Control, Parameters, Snapshots and Developer.
+ * @return [const std::vector<TabAlias>&] The alias table.
+ */
+const std::vector<TabAlias>& tabAliases() {
+    static const std::vector<TabAlias> kAliases = {
+        { "setup", { RailTab::System, RailTab::Grid, RailTab::InitialState, RailTab::TimeSolver, RailTab::Output, RailTab::Hardware } },
+        { "control", { RailTab::Run } },
+        { "parameters", { RailTab::System, RailTab::TimeSolver } },
+        { "snapshots", { RailTab::Data } },
+        { "developer", { RailTab::Developer } },
+        { "widgets", { RailTab::Developer } },
+    };
+    return kAliases;
+}
+
+/**
+ * @brief The alias entry for a normalised name, or null.
+ * @param[in] key [const std::string&] Normalised filter key.
+ * @return [const TabAlias*] The alias, or nullptr when the key is not an old window name.
+ */
+const TabAlias* aliasFor( const std::string& key ) {
+    for ( const auto& a : tabAliases() )
+        if ( key == a.key ) return &a;
+    return nullptr;
+}
+
+/**
  * @brief True when the normalised filter key @p key names @p e by label (with or without its id suffix) or by id.
  * @param[in] key [const std::string&] Normalised filter key.
  * @param[in] e [const WindowEntry&] Table entry under test.
@@ -96,7 +134,7 @@ bool GuiApp::cliShotConditionHolds() const {
 }
 
 void GuiApp::applyCliOpenWindows() {
-    const WindowTable        table = buildWindowTable( ctx_, true );
+    const WindowTable        table = buildWindowTable( ctx_ );
     std::vector<std::string> unmatched;
     for ( const auto& name : cli_shot_.open_windows ) {
         constexpr const char* kEditorPrefix = "Envelope Editor:";
@@ -107,6 +145,28 @@ void GuiApp::applyCliOpenWindows() {
             continue;
         }
         const std::string key = normalizeName( name );
+        constexpr const char* kBenchPrefix = "Workbench:";
+        if ( name.rfind( kBenchPrefix, 0 ) == 0 ) {
+            std::string target = name.substr( std::strlen( kBenchPrefix ) );
+            target.erase( 0, target.find_first_not_of( ' ' ) );
+            const auto& items = ctx_.dock.workbenches.items();
+            bool        found = false;
+            for ( int i = 0; i < (int)items.size(); ++i )
+                if ( normalizeName( items[(size_t)i].name ) == normalizeName( target ) ) {
+                    ctx_.dock.workbenches.requestSwitch( i );
+                    found = true;
+                }
+            if ( !found ) unmatched.push_back( name );
+            continue;
+        }
+        if ( const TabAlias* alias = aliasFor( key ) ) {
+            ctx_.windows.properties.show( alias->tabs.front() );
+            continue;
+        }
+        if ( key == "editortypemenu" ) {
+            ctx_.open_type_menu = true;
+            continue;
+        }
         if ( key == "timeevolutionfft" ) {
             ctx_.windows.tracked_points.show_fft_ = true;
             continue;
@@ -172,6 +232,7 @@ void GuiApp::runPendingScreenshot() {
     std::vector<std::string> filter;
     for ( const auto& w : req.windows ) filter.push_back( normalizeName( w ) );
 
+    if ( std::find( filter.begin(), filter.end(), "widgets" ) != filter.end() ) ctx_.windows.properties.developer_tab = 6;
     const bool tev_fft_saved = ctx_.windows.tracked_points.show_fft_;
     ctx_.windows.tracked_points.show_fft_ = true;
     struct CutToggle { int cut; bool spatial; bool saved; };
@@ -203,10 +264,11 @@ void GuiApp::runPendingScreenshot() {
     {
         ScopedSolverPause pause( solver_ctl_ );
 
-        const WindowTable table = buildWindowTable( ctx_, true );
+        const WindowTable table = buildWindowTable( ctx_ );
         for ( const auto& w : req.windows ) {
             const std::string key = normalizeName( w );
-            if ( std::none_of( table.begin(), table.end(), [&]( const WindowEntry& e ) { return names( key, e ); } ) )
+            if ( !aliasFor( key ) &&
+                 std::none_of( table.begin(), table.end(), [&]( const WindowEntry& e ) { return names( key, e ); } ) )
                 unmatched.push_back( w );
         }
         if ( !unmatched.empty() ) {
@@ -217,8 +279,15 @@ void GuiApp::runPendingScreenshot() {
             PHOENIX::print::warn( "--screenshot windows: no such window: " + missing + ". Available now: " + available );
         }
         for ( const auto& e : table ) {
-            if ( !selected( filter, e ) ) continue;
-            ctx_.mode = ( e.id == "Setup##setup" ) ? AppMode::Setup : AppMode::Running;
+            const bool is_props = e.id == kPropertiesWindowId;
+            std::vector<RailTab> alias_tabs;
+            if ( is_props )
+                for ( const auto& f : filter )
+                    if ( const TabAlias* a = aliasFor( f ) )
+                        alias_tabs.insert( alias_tabs.end(), a->tabs.begin(), a->tabs.end() );
+            const bool whole = selected( filter, e );
+            if ( !whole && alias_tabs.empty() ) continue;
+            ctx_.mode = ( e.id == kPropertiesWindowId ) ? mode_saved : AppMode::Running;
 
             const bool was_open = e.open ? *e.open : true;
             if ( e.open ) *e.open = true;
@@ -251,9 +320,11 @@ void GuiApp::runPendingScreenshot() {
                 }
             };
 
-            capture( tabs.empty() ? -1 : 0, "" );
-            for ( int i = 0; i < (int)tabs.size(); i++ )
-                capture( i, tabs[i] );
+            if ( whole ) capture( tabs.empty() ? -1 : 0, "" );
+            for ( int i = 0; i < (int)tabs.size(); i++ ) {
+                const bool wanted = whole || std::find( alias_tabs.begin(), alias_tabs.end(), static_cast<RailTab>( i ) ) != alias_tabs.end();
+                if ( wanted ) capture( i, tabs[i] );
+            }
 
             ctx_.screenshot_force_tab = force_saved;
             if ( e.open ) *e.open = was_open;
@@ -278,6 +349,7 @@ void GuiApp::runPendingScreenshot() {
         workspace_image_ = sf::Image();
     }
 
+    ctx_.windows.properties.developer_tab = -1;
     ctx_.mode = mode_saved;
     ctx_.screenshot_force_tab = force_saved;
     ctx_.windows.tracked_points.show_fft_ = tev_fft_saved;

@@ -11,17 +11,42 @@
 #include <cstddef>
 #include <vector>
 
+#include "analysis/grid_coords.hpp"
+
 namespace PHOENIX::Gui {
 
 /**
- * @brief Physical coordinate of the centre of grid cell @p index, with the grid centred on the origin.
- * @param[in] index [double] Cell index along the axis; fractional values interpolate.
- * @param[in] spacing [double] Cell size along the axis.
- * @param[in] length [double] Total physical length of the axis.
- * @return [double] Coordinate of the cell centre, in the units of @p spacing.
+ * @brief Physical coordinate of grid node @p index in the solver's node-centred convention (`x_i = -L/2 + i L/(N-1)`).
+ * @param[in] index [double] Node index along the axis; fractional values interpolate.
+ * @param[in] n [int] Number of nodes along the axis.
+ * @param[in] length [double] Physical length L of the axis.
+ * @return [double] Coordinate of the node [mum].
  */
-inline double cellCentre( double index, double spacing, double length ) {
-    return ( index + 0.5 ) * spacing - 0.5 * length;
+inline double nodeCoord( double index, int n, double length ) {
+    return PHOENIX::Analysis::GridAxis::of( length, n ).at( index );
+}
+
+/**
+ * @brief Physical coordinate of a position inside the displayed image, where the image is the N pixels drawn around the N nodes.
+ * @param[in] frac [double] Position across the image in [0, 1] (0 = first pixel edge).
+ * @param[in] n [int] Number of nodes (pixels) along the axis.
+ * @param[in] length [double] Physical length L of the axis.
+ * @return [double] Coordinate [mum]; frac 0 and 1 are half a node step outside the first and last node.
+ */
+inline double imageCoord( double frac, int n, double length ) {
+    return nodeCoord( frac * n - 0.5, n, length );
+}
+
+/**
+ * @brief Inverse of imageCoord(): position across the displayed image of a physical coordinate.
+ * @param[in] coord [double] Physical coordinate [mum].
+ * @param[in] n [int] Number of nodes (pixels) along the axis.
+ * @param[in] length [double] Physical length L of the axis.
+ * @return [double] Fraction across the image in [0, 1] when the coordinate lies inside it.
+ */
+inline double imageFrac( double coord, int n, double length ) {
+    const auto axis = PHOENIX::Analysis::GridAxis::of( length, n );
+    return ( ( coord - axis.origin ) / axis.step + 0.5 ) / n;
 }
 
 /**

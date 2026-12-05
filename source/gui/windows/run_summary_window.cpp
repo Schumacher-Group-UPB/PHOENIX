@@ -5,6 +5,8 @@
 
 #ifdef SFML_RENDER
 
+#include "gui/windows/window_registry.hpp"
+#include "gui/widgets/kit.hpp"
 #include "gui/windows/run_summary_window.hpp"
 
 #include <algorithm>
@@ -387,7 +389,7 @@ void RunSummaryWindow::renderMatrixView( GuiContext& ctx, RunSummaryMatrixRow& r
         attachTooltip( "Open a result panel for this matrix" );
     } else {
         ImGui::BeginDisabled();
-        (void)ImGui::Button( "Closed" );
+        (void)buttonSecondary( "Closed" );
         ImGui::EndDisabled();
         attachTooltip( "This result panel was closed; its retained data was released." );
     }
@@ -447,20 +449,20 @@ void RunSummaryWindow::render( GuiContext& ctx ) {
                              "Stop run", "End the run now and capture its statistics." ) )
                 ctx.pending_stop = true;
         } else {
-            (void)emptyState( ICON_CHART_SIMPLE,
-                              "No finished run yet. Launch one from Setup; its final statistics appear here when it ends." );
+            if ( emptyState( ICON_CHART_SIMPLE,
+                             "No finished run yet. Launch the configured run; its final statistics appear here when it ends.", "Launch" ) )
+                ctx.windows.setup.requestLaunch( ctx );
         }
         endWindow();
         return;
     }
 
     windowToolbarBegin();
-    if ( toolbarButton( ICON_FLOPPY, "Copy summary##runsum_copy", "Copy the whole summary as plain text." ) )
+    if ( headerAction( "rs_copy", ICON_FLOPPY, "", "Copy summary: copy the whole summary as plain text." ) )
         ImGui::SetClipboardText( toText().c_str() );
-    const bool dismiss = toolbarButton( ICON_XMARK, "Dismiss run##runsum_dismiss",
-                                        "Close this summary and every result view belonging to this run.\n"
-                                        "The run's retained data is released.",
-                                        ToolbarSide::Right );
+    const bool dismiss = headerAction( "rs_dismiss", ICON_XMARK, "",
+                                       "Dismiss run: close this summary and every result view belonging to this run.\n"
+                                       "The run's retained data is released." );
     windowToolbarEnd();
 
     renderOutcome();

@@ -80,6 +80,15 @@ std::string axisLabel( const char* quantity, const char* unit );
  */
 std::string axisLabel( const char* quantity, Unit::Kind kind );
 
+/**
+ * @brief Typesets a unit expression for display.
+ * `mum` becomes the micro sign + m, `*` becomes a middle dot and `^n` becomes superscript digits,
+ * so `ps^-1`, `eV*mum^2` and `ps^-1*mum^2` read as ps⁻¹, eV·µm² and ps⁻¹·µm².
+ * @param[in] unit [const std::string&] Unit as declared in the registry or the system document; may be empty.
+ * @return [std::string] UTF-8 text for the unit column.
+ */
+std::string typesetUnit( const std::string& unit );
+
 }
 
 #endif

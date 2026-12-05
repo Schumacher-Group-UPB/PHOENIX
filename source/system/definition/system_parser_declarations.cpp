@@ -447,13 +447,14 @@ void Parser::parseObservable( const Declaration& decl ) {
     if ( rhs.empty() ) { error( line_no, 1, "observable '" + name + "' has no definition" ); return; }
 
     const std::vector<std::string> toks = splitWhitespace( rhs );
-    const std::string reducer = Str::toLower( toks[0] );
+    std::string reducer = Str::toLower( toks[0] );
+    if ( reducer == "none" ) reducer = "field";
     bool reducer_ok = false;
     for ( const char* r : PHOENIX::Analysis::kObservableReducers )
         if ( reducer == r ) { reducer_ok = true; break; }
     if ( !reducer_ok ) {
         error( line_no, 1, "observable '" + name + "': unknown reducer '" + toks[0]
-                               + "' (expected sum|mean|max|min|absmax)" );
+                               + "' (expected sum|mean|max|min|absmax|field)" );
         return;
     }
 

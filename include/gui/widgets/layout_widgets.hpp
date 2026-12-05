@@ -72,6 +72,7 @@ void toolbarLabel( const char* text, ToolbarSide side = ToolbarSide::Right );
 
 /**
  * @brief Toolbar button that opens a popover holding a group of settings.
+ * Inside an editor window the popover becomes a section of the editor's settings sidebar instead (see addSidebarSection()).
  * @param[in] name [const char*] Unique name within the window; scopes the popup id.
  * @param[in] icon [const char*] ICON_* glyph.
  * @param[in] label [const char*] Short label shown on the button.
@@ -83,7 +84,7 @@ void toolbarPopover( const char* name, const char* icon, const char* label, cons
                      ToolbarSide side = ToolbarSide::Left, const char* tooltip = nullptr );
 
 /**
- * @brief Ends the toolbar row and draws the rule under it.
+ * @brief Ends the toolbar row and draws the rule under it; an editor window whose row stayed empty draws nothing.
  */
 void windowToolbarEnd();
 

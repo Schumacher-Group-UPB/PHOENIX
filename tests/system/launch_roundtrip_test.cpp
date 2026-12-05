@@ -100,6 +100,17 @@ int main() {
     testCase( "boundary", "--boundary absorber 0.25 dirichlet 0.5", { "--boundary absorber 0.25", "dirichlet 0.5" }, scratch );
     testCase( "neumann", "--boundary neumann 0.1 periodic", { "neumann 0.1 periodic" }, scratch );
     testCase( "initRandom", "--seed 7 --initRandom 0.1 7 perlin corr 2", { "--initRandom 0.1", "perlin corr 2" }, scratch );
+    testCase( "initRandom uniform", "--initRandom 0.1 7 uniform", { "--initRandom 0.1 7 uniform" }, scratch );
+    testCase( "initRandom default amplitude", "--initRandom", { "--initRandom 0.01 " }, scratch );
+    {
+        std::string out;
+        roundTrip( "--initRandom 0.1 7", scratch, out );
+        check( out.find( "uniform" ) == std::string::npos && out.find( "perlin" ) == std::string::npos,
+               "initRandom default distribution: gauss is implicit and is not emitted" );
+        roundTrip( "--initRandom 0.1 7 gauss", scratch, out );
+        check( out.find( "--initRandom 0.1 7" ) != std::string::npos && out.find( "uniform" ) == std::string::npos,
+               "initRandom gauss round-trips to the default spelling" );
+    }
     testCase( "size", "--L 10.5 20.25", { "--L 10.5 20.25" }, scratch );
     testCase( "output", "--time 100 --process output initial never --process output interval every 5ps exactly mat type txt --process output final mat",
               { "--process output initial never", "--process output interval every 5ps exactly", "--process output final" }, scratch );
@@ -110,6 +121,17 @@ int main() {
               { "--process output psi at 5ps 12.3ps 25% exactly type npy precision 4" }, scratch );
     testCase( "stability", "--time 100 --process stability at 10% 20ps", { "--process stability at 10% 20ps" }, scratch );
     testCase( "snapshot", "--time 100 --process snapshot at 10ps 50% exactly", { "--process snapshot at 10ps 50% exactly" }, scratch );
+
+    testCase( "expr leading minus", "--envelope pump 1 add expr \"-x^2\" time constant", { "expr \" -x^2\"" }, scratch );
+    testCase( "expr leading minus paren", "--envelope pump 1 add expr \"-(x)\"", { "expr \" -(x)\"" }, scratch );
+    testCase( "expr double minus", "--envelope pump 1 add expr \"--x\"", { "expr \" --x\"" }, scratch );
+    testCase( "expr plain", "--envelope pump 4 multiply expr \"exp(-(x^2+y^2)/100)\"", { "expr \"exp(-(x^2+y^2)/100)\"" }, scratch );
+    testCase( "shared slots", "--system gptetm --envelope pump_plus+pump_minus 5 add width 4 4", { "--envelope pump_plus+pump_minus 5 add" }, scratch );
+    {
+        std::string out;
+        const int code = roundTrip( "--envelope pump 1 add expr \"-x^2\" --N 32 32", scratch, out );
+        check( code == 0 && out.find( "Unknown option" ) == std::string::npos, "expr leading minus is not read as a flag next to other options" );
+    }
 
     std::filesystem::remove_all( scratch );
     std::printf( "%d checks, %d failures\n", g_checks, g_failures );

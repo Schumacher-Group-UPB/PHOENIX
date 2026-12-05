@@ -85,6 +85,7 @@ inline bool isOutputChannelToken( const std::string& s ) {
  */
 struct OutputSchedule {
     Cadence global{ 0.5, CadenceUnit::Seconds, true };            ///< `--process output ... every X UNIT` default
+    Cadence gui_default{ 0.033, CadenceUnit::Seconds, true };     ///< Cadence of the `gui` channel until it is overridden: about 30 display refreshes per wall-clock second instead of the global cadence.
     std::array<Cadence, kOutputChannelCount> channel{};           ///< per-channel override cadences
     std::array<bool, kOutputChannelCount> overridden{};           ///< whether channel[i] is used
     std::array<std::vector<AtTime>, kOutputChannelCount> at{};    ///< per-channel `at` times, in the order given; `stability` starts with 5 10 50 100 percent
@@ -105,13 +106,15 @@ struct OutputSchedule {
     /**
      * @brief The cadence a channel actually runs at (override or default).
      * @param[in] c [OutputChannel] Channel to query.
-     * @return [const Cadence&] Override cadence when set, otherwise the global cadence, or a
-     * disabled cadence for the `stability` and `snapshot` channels, which fire from their `at` lists instead.
+     * @return [const Cadence&] Override cadence when set, otherwise `gui_default` for the `gui` channel and the
+     * global cadence for the others, or a disabled cadence for the `stability` and `snapshot` channels, which
+     * fire from their `at` lists instead.
      */
     const Cadence& effective( OutputChannel c ) const {
         static const Cadence off{ 0.0, CadenceUnit::Seconds, false };
         const int i = static_cast<int>( c );
         if ( overridden[static_cast<std::size_t>( i )] ) return channel[static_cast<std::size_t>( i )];
+        if ( c == OutputChannel::Gui ) return gui_default;
         return c == OutputChannel::Stability || c == OutputChannel::Snapshot ? off : global;
     }
     /**

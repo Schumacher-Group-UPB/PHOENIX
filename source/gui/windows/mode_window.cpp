@@ -3,6 +3,8 @@
  * @brief Mode-projection window: reference sourcing, add flow and overlap plots.
  */
 
+#include "gui/windows/window_registry.hpp"
+#include "gui/widgets/kit.hpp"
 #include "gui/windows/mode_window.hpp"
 
 #ifdef SFML_RENDER
@@ -83,8 +85,9 @@ void ModeWindow::render( GuiContext& ctx ) {
     beginWindow( ctx, kModeWindowId, &open, 0, WindowSize::Medium );
 
     if ( !ctx.hasSolver() ) {
-        (void)emptyState( ICON_CROSSHAIRS, "No active run. A mode track projects a state matrix onto a reference mode; "
-                                           "start a run to add one." );
+        if ( emptyState( ICON_CROSSHAIRS, "No active run. A mode track projects a state matrix onto a reference mode; "
+                                          "launch the configured run to add one.", "Launch" ) )
+            ctx.windows.setup.requestLaunch( ctx );
         endWindow();
         return;
     }
@@ -101,10 +104,10 @@ void ModeWindow::render( GuiContext& ctx ) {
     if ( none ) {
         (void)emptyState( ICON_CROSSHAIRS, "No mode tracks yet. Choose a reference below and press Add mode track, "
                                            "or pass `--trackMode ...` at launch. The overlap with the reference is plotted here." );
-        ImGui::SetNextItemOpen( true, ImGuiCond_Once );
     }
-    if ( ImGui::CollapsingHeader( "New mode track##mode_form" ) )
+    if ( sectionBegin( "##mode_form", Icon::kMode, "New mode track", { none } ) )
         renderAddForm( ctx, *eng );
+    sectionEnd();
 
     if ( !none ) {
         renderList( ctx );

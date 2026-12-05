@@ -48,6 +48,9 @@ struct SpatialSpec {
     PHOENIX::Type::real move_p[4] = { 0.0, 0.0, 0.0, 0.0 }; ///< Motion parameters.
     std::vector<PHOENIX::Type::real> move_points; ///< Flat (t, x, y) triples of a custom motion.
     std::string move_path; ///< Source file of a custom motion.
+    std::string expr; ///< Formula of an `expr` term.
+    bool has_expr = false; ///< An `expr` keyword was given (its formula may still be empty, which is an error).
+    std::string shape_keyword; ///< Last shape-only keyword given (width, pos, ...), to reject it next to `expr`.
 };
 
 /**
@@ -90,13 +93,29 @@ class SlotParser {
     SlotParser( int argc_, char** argv_, const std::string& key_ ) : argc( argc_ ), argv( argv_ ), key( key_ ) {}
 
     /**
+     * @brief Reads the next token as a number; the whole token must be numeric (`2x` is an error).
+     * @param[in] name [const std::string&] Parameter name used in the message.
+     * @return [PHOENIX::Type::real] The value; zero when the arguments are exhausted.
+     * @throws std::runtime_error When the token is not a number.
+     */
+    PHOENIX::Type::real readNumber( const std::string& name ) {
+        const std::string text = PHOENIX::CLIO::getNextStringInput( argv, argc, name, index );
+        if ( text.empty() ) return 0.0;
+        char* end = nullptr;
+        const double value = std::strtod( text.c_str(), &end );
+        if ( end == text.c_str() || *end != '\0' )
+            throw std::runtime_error( "Envelope " + key + ": '" + text + "' is not a number (" + name + ")." );
+        return (PHOENIX::Type::real)value;
+    }
+
+    /**
      * @brief Parses one spatial term written as `load <path> <amp> <behaviour>` and appends it.
      * @param[in,out] ret [Env&] Envelope receiving the term.
      */
     void parseLoadedTerm( Env& ret ) {
         auto path = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_path", index );
         PHOENIX::print::debug( "Queuing envelope '" + key + "' to be loaded from file: '" + path + "'", PHOENIX::print::Style::Secondary );
-        PHOENIX::Type::real amp = PHOENIX::CLIO::getNextInput( argv, argc, key + "_amp", index );
+        PHOENIX::Type::real amp = readNumber( key + "_amp" );
         auto sbehavior = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_behaviour", index );
         ret.addSpacial( path, amp, sbehavior );
     }
@@ -107,18 +126,19 @@ class SlotParser {
      * @throws std::runtime_error When the behaviour is followed by something that is not a keyword.
      */
     void parseNamedTerm( Env& ret ) {
-        PHOENIX::Type::real amp = PHOENIX::CLIO::getNextInput( argv, argc, key + "_amp", index );
+        PHOENIX::Type::real amp = readNumber( key + "_amp" );
         auto sbehavior = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_behaviour", index );
 
         const auto syntax_peek = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_syntax_peek", index );
         const bool is_keyword = ( syntax_peek == "width" || syntax_peek == "pos" ||
                                   syntax_peek == "exponent" || syntax_peek == "charge" || syntax_peek == "type" ||
                                   syntax_peek == "momenta" || syntax_peek == "time" || syntax_peek == "ads" ||
-                                  syntax_peek == "move" || syntax_peek == "compute" || syntax_peek == "cache_after" );
+                                  syntax_peek == "move" || syntax_peek == "compute" || syntax_peek == "cache_after" ||
+                                  syntax_peek == "expr" );
         if ( !is_keyword && !syntax_peek.empty() && syntax_peek[0] != '-' )
             throw std::runtime_error( "Envelope " + key + ": expected a keyword after the behaviour, got '" + syntax_peek +
                                       "'. Envelope parameters are named (width, pos, exponent, charge, type, momenta, ads, "
-                                      "time, move, compute, cache_after), e.g. `--envelope " + key + " 1 add width 10 10 pos 0 0`." );
+                                      "time, move, compute, cache_after, expr), e.g. `--envelope " + key + " 1 add width 10 10 pos 0 0`." );
         if ( !is_keyword && !syntax_peek.empty() ) index--;
 
         SpatialSpec s;
@@ -131,7 +151,14 @@ class SlotParser {
             }
         }
 
-        ret.addSpacial( amp, s.width_x, s.width_y, s.pos_x, s.pos_y, s.exponent, s.type, sbehavior, s.charge, s.k0_x, s.k0_y, s.ads_mode, s.ads_value );
+        if ( s.has_expr ) {
+            if ( !s.shape_keyword.empty() )
+                throw std::runtime_error( "Envelope " + key + ": an `expr` term is evaluated in absolute coordinates and cannot be combined with `" +
+                                          s.shape_keyword + "`; put the shape into the formula." );
+            ret.addSpacialExpression( s.expr, amp, sbehavior );
+        } else {
+            ret.addSpacial( amp, s.width_x, s.width_y, s.pos_x, s.pos_y, s.exponent, s.type, sbehavior, s.charge, s.k0_x, s.k0_y, s.ads_mode, s.ads_value );
+        }
         if ( s.move != Env::Move::None )
             ret.addMove( s.move, s.move_p[0], s.move_p[1], s.move_p[2], s.move_p[3], std::move( s.move_points ), s.move_path );
         PHOENIX::print::debug( "Added spatial component to envelope '" + key + "'", PHOENIX::print::Style::Secondary );
@@ -236,7 +263,7 @@ class SlotParser {
             }
         }
 
-        if ( !saw_keyword && index < argc && argv[index] && argv[index][0] != '-' ) {
+        if ( !saw_keyword && index < argc && argv[index] && argv[index][0] != '-' && argv[index][0] != ' ' ) {
             ts.t0 = Env::readQuantity( argv, argc, key + "_t0", index, "ps" );
             ts.sigma = Env::readQuantity( argv, argc, key + "_sigma", index, "ps" );
             ts.freq = Env::readQuantity( argv, argc, key + "_freq", index, "1/ps" );
@@ -322,6 +349,8 @@ class SlotParser {
      * @return [bool] False when @p kw is not a term keyword; nothing is consumed in that case.
      */
     bool parseKeyword( const std::string& kw, SpatialSpec& s, Env& ret ) {
+        if ( kw == "width" || kw == "pos" || kw == "exponent" || kw == "charge" || kw == "type" || kw == "momenta" || kw == "ads" || kw == "move" )
+            s.shape_keyword = kw;
         if ( kw == "width" ) {
             s.width_x = Env::readQuantity( argv, argc, key + "_width_x", index, "mum" );
             s.width_y = Env::readQuantity( argv, argc, key + "_width_y", index, "mum" );
@@ -329,7 +358,7 @@ class SlotParser {
             s.pos_x = Env::readQuantity( argv, argc, key + "_X", index, "mum" );
             s.pos_y = Env::readQuantity( argv, argc, key + "_Y", index, "mum" );
         } else if ( kw == "exponent" ) {
-            s.exponent = PHOENIX::CLIO::getNextInput( argv, argc, key + "_exponent", index );
+            s.exponent = readNumber( key + "_exponent" );
         } else if ( kw == "charge" ) {
             s.charge = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_m", index );
         } else if ( kw == "type" ) {
@@ -337,6 +366,9 @@ class SlotParser {
         } else if ( kw == "momenta" ) {
             s.k0_x = Env::readQuantity( argv, argc, key + "_k0_x", index, "1/mum" );
             s.k0_y = Env::readQuantity( argv, argc, key + "_k0_y", index, "1/mum" );
+        } else if ( kw == "expr" ) {
+            s.expr = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_expr", index );
+            s.has_expr = true;
         } else if ( kw == "time" ) {
             TemporalSpec ts;
             parseTemporalClause( ts );

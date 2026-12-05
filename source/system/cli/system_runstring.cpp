@@ -18,6 +18,7 @@
 #include "misc/print.hpp"
 #include "misc/shortest_real.hpp"
 #include "system/cli_clause_helpers.hpp"
+#include "system/envelope_runstring.hpp"
 
 namespace PHOENIX {
 
@@ -243,17 +244,14 @@ void emitInputs( const SystemParameters& sys, std::ostringstream& ss ) {
         ss << "--seed " << sys.random_seed << "\n";
     if ( sys.randomly_initialize_system ) {
         ss << "--initRandom " << sys.random_system_amplitude << " " << sys.random_seed;
-        if ( sys.init_noise_type != "uniform" )
+        if ( sys.init_noise_type != "gauss" )
             ss << " " << sys.init_noise_type;
         if ( sys.init_noise_type == "perlin" && sys.init_noise_correlation_length != Type::real( 1 ) )
             ss << " corr " << sys.init_noise_correlation_length;
         ss << "\n";
     }
 
-    for ( const System::EnvelopeSlot& s : sys.envelope_registry.slots() ) {
-        if ( !s.envelope || s.envelope->size() == 0 ) continue;
-        ss << s.envelope->toRunstring( s.name, true );
-    }
+    ss << EnvelopeText::clauses( sys.envelope_registry );
 }
 
 /**

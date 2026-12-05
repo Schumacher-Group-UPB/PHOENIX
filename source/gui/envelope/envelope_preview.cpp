@@ -14,6 +14,7 @@
 #include "implot.h"
 #include "solver/solver.hpp"
 #include "system/envelope.hpp"
+#include "gui/render/grid_sampling.hpp"
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/icons.hpp"
@@ -59,9 +60,6 @@ void spatialViewBody( GuiContext& ctx, EnvelopeEditorPanel& p, bool is_complex_t
     if ( toggleChip( "Log##envplog", p.log_scale, Theme::accent() ) ) p.preview_dirty = true;
     ImGui::SameLine();
     if ( toggleChip( "Fixed range##envpfr", p.use_manual_range, Theme::accent() ) ) p.preview_dirty = true;
-    ImGui::SameLine();
-    (void)toggleChip( "Square##envsq", p.square_aspect, Theme::accent() );
-    attachTooltip( "Force square pixels (letterbox to N_c:N_r aspect ratio)" );
     if ( p.use_manual_range ) {
         if ( inlineDouble( "min", "##envpmin", &p.manual_min, Layout::fieldSm(), "%.2e" ) ) p.preview_dirty = true;
         ImGui::SameLine();
@@ -80,10 +78,11 @@ void spatialViewBody( GuiContext& ctx, EnvelopeEditorPanel& p, bool is_complex_t
  * @param[in,out] p [EnvelopeEditorPanel&] Panel whose preview time options are edited.
  */
 void previewTimeRow( const SystemParameters& sys, EnvelopeEditorPanel& p ) {
-    if ( toggleChip( "Weight by time##envptime", p.preview_time_mode, Theme::accent() ) ) p.preview_dirty = true;
-    attachTooltip( "Preview the superposition the simulation sees: each temporal group is weighted by\n"
-                   "its temporal envelope at a chosen time. Off = static sum of the raw spatial parts\n"
-                   "(all groups weight 1)." );
+    if ( labeledSwitch( "Weight by time", p.preview_time_mode, "##envptime",
+                        "Preview the superposition the simulation sees: each temporal group is weighted by\n"
+                        "its temporal envelope at a chosen time. Off = static sum of the raw spatial parts\n"
+                        "(all groups weight 1)." ) )
+        p.preview_dirty = true;
     if ( !p.preview_time_mode ) return;
     const float tmax = (float)( sys.t_max > 0.0 ? sys.t_max : 1.0 );
     if ( p.preview_follow_sim ) p.preview_time = (float)sys.p.t;
@@ -96,8 +95,7 @@ void previewTimeRow( const SystemParameters& sys, EnvelopeEditorPanel& p ) {
     }
     attachTooltip( "Preview time from 0 to t_max. With a movement this is the envelope's position at that time." );
     ImGui::SameLine();
-    if ( toggleChip( "Follow run##envptfollow", p.preview_follow_sim, Theme::accent() ) ) p.preview_dirty = true;
-    attachTooltip( "Track the live simulation time." );
+    if ( labeledSwitch( "Follow run", p.preview_follow_sim, "##envptfollow", "Track the live simulation time." ) ) p.preview_dirty = true;
 }
 
 /**
@@ -282,7 +280,7 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
                     const double shift = t0_d - (double)t.t0;
                     t.t0 = (float)t0_d;
                     sigma_lo += shift; sigma_hi += shift;
-                    p.preview_dirty = true;
+                    p.markEdited();
                 }
 
                 const ImVec4 sigma_col = Theme::withAlpha( col, 0.55f );
@@ -290,13 +288,13 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
                 if ( sl ) {
                     t.sigma = (float)( (double)t.t0 - sigma_lo );
                     if ( t.sigma < 0.001f ) t.sigma = 0.001f;
-                    p.preview_dirty = true;
+                    p.markEdited();
                 }
                 bool sr = ImPlot::DragLineX( ci * 3 + 2, &sigma_hi, sigma_col, 1.5f );
                 if ( sr ) {
                     t.sigma = (float)( sigma_hi - (double)t.t0 );
                     if ( t.sigma < 0.001f ) t.sigma = 0.001f;
-                    p.preview_dirty = true;
+                    p.markEdited();
                 }
             }
         }
@@ -331,9 +329,7 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
     const float full_w = std::max( 1.f, avail.x );
     const float full_h = std::max( 1.f, avail.y );
 
-    const auto layout = computeLetterboxLayout( ImVec2( full_w, full_h ),
-                                                p.preview.width, p.preview.height,
-                                                p.square_aspect );
+    const auto layout = computeLetterboxLayout( ImVec2( full_w, full_h ), (float)sys.p.L_x, (float)sys.p.L_y, true );
     const ImVec2 img_size = layout.img_size;
 
     const float uv_size = 1.0f / p.zoom_scale;
@@ -343,10 +339,7 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 pre_cursor = ImGui::GetCursorScreenPos();
 
-    if ( p.square_aspect )
-        dl->AddRectFilled( pre_cursor,
-                           ImVec2( pre_cursor.x + full_w, pre_cursor.y + full_h ),
-                           ImGui::GetColorU32( ImGuiCol_WindowBg ) );
+    dl->AddRectFilled( pre_cursor, ImVec2( pre_cursor.x + full_w, pre_cursor.y + full_h ), ImGui::GetColorU32( ImGuiCol_WindowBg ) );
 
     ImVec2 img_cursor( pre_cursor.x + layout.cursor_offset.x, pre_cursor.y + layout.cursor_offset.y );
     ImVec2 img_p1( img_cursor.x + img_size.x, img_cursor.y + img_size.y );
@@ -359,7 +352,7 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
         dl->AddRectFilled( img_cursor, img_p1, ImGui::GetColorU32( Theme::windowBg() ) );
     }
 
-    ImGui::InvisibleButton( "##canvas", ImVec2( full_w, full_h ) );
+    ImGui::InvisibleButton( "##canvas", ImVec2( std::max( 1.f, full_w ), std::max( 1.f, full_h ) ) );
     const bool canvas_hovered = ImGui::IsItemHovered();
     const bool canvas_active  = ImGui::IsItemActive();
 
@@ -374,15 +367,15 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
 
     const float L_x = (float)sys.p.L_x, L_y = (float)sys.p.L_y;
     auto physToScreen = [&]( float phx, float phy ) -> ImVec2 {
-        float u = ( phx + L_x * 0.5f ) / L_x;
-        float v = 1.0f - ( phy + L_y * 0.5f ) / L_y;
+        float u = (float)imageFrac( phx, (int)sys.p.N_c, L_x );
+        float v = 1.0f - (float)imageFrac( phy, (int)sys.p.N_r, L_y );
         return { img_cursor.x + ( u - p.pan_u ) * p.zoom_scale * img_size.x,
                  img_cursor.y + ( v - p.pan_v ) * p.zoom_scale * img_size.y };
     };
     auto screenToPhys = [&]( ImVec2 sc ) -> std::pair<float, float> {
         float u = p.pan_u + ( sc.x - img_cursor.x ) / ( p.zoom_scale * img_size.x );
         float v = p.pan_v + ( sc.y - img_cursor.y ) / ( p.zoom_scale * img_size.y );
-        return { u * L_x - L_x * 0.5f, ( 1.0f - v ) * L_y - L_y * 0.5f };
+        return { (float)imageCoord( u, (int)sys.p.N_c, L_x ), (float)imageCoord( 1.0f - v, (int)sys.p.N_r, L_y ) };
     };
 
     {
@@ -438,7 +431,7 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
                 } else if ( p.drag_mode == EnvelopeEditorPanel::DragMode::ResizeY ) {
                     comp.width_y = std::max( 0.01f, p.drag_start_wy + dy_phys );
                 }
-                p.preview_dirty = true;
+                p.markEdited();
             } else {
                 p.drag_mode = EnvelopeEditorPanel::DragMode::None;
             }
@@ -452,7 +445,7 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
             nc.temporals.push_back( TemporalComponentEdit{} );
             p.components.push_back( nc );
             p.selected_component = (int)p.components.size() - 1;
-            p.preview_dirty = true;
+            p.markEdited();
         }
     }
 

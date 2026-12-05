@@ -1,119 +1,140 @@
 ---
 type: Architecture
 title: GUI windows
-description: The menu bar and shortcuts, the Overview hub, the Setup launch configuration, Parameters and Runstring, and the Control, Run Summary, Timeline and Δt Schedule windows.
+description: The editor windows of the redesigned GUI: the editor frame and settings sidebar, the matrix view, the Overview hub, Runstring, Run Summary, Timeline and Δt Schedule, the window-table contract and the overlay coordinate convention.
 resource: source/gui/windows
-tags: [gui, imgui, setup, control, parameters]
+tags: [gui, imgui, editors, sidebar]
 status: stable
-generated: { by: agent:phoenix-docs/1.0, at: 2026-11-25T00:00:00Z }
+generated: { by: agent:phoenix-docs/1.0, at: 2026-12-05T00:00:00Z }
 ---
 
 # What
 
-The singleton windows that configure and watch a run. Setup builds the runstring the next
-launch runs; Control, the Overview hub, Run Summary, Timeline and Δt Schedule watch and steer a live
-run; Parameters and Runstring show the same configuration as values and as text. They are
-rows of `buildWindowTable()` (see [the GUI](/architecture/gui.md#windows-panels-and-tabs)) built from
-the shared widgets in [the design system](/architecture/gui-design-system.md); none computes a number.
+The editors live in the editor dockspace next to the sticky Properties column (see
+[GUI shell and Properties](/architecture/gui-shell.md)). Every editor shares one frame: a header, an optional
+settings sidebar and a rounded card body. They are rows of `buildWindowTable()` and use the
+[widget kit](/architecture/gui-widget-kit.md); none computes a number.
 
 # How
 
-## Menus, shortcuts and the Overview hub
+## Editor frame and settings sidebar
 
-The menu bar is organised by task: **Run** (pause/resume, stop, snapshot, then Parameters, Δt Schedule, Timeline, Run Summary), **View** (new/tile views, the view list, Overview, Layout: reset, save, load, defaults, pop out), **Analysis** (Time Evolution, Kymograph, Topology, Observables, Mode, then Benchmarking and Developer), **Data** (Snapshots, Snapshot Compare, History Matrix, New Envelope Editor), **Project** and **Help** (Keyboard Shortcuts). Menu labels equal the window titles. The right end of the bar shows the run state and `t / t_end`. Entries that need a live solver are disabled in Setup mode.
+`beginWindow()` / `endWindow()` (`include/gui/core/window_frame.hpp`) wrap every subwindow. Windows for which
+`editorTypeOf()` answers (`editor_types.hpp`: matrix views, Time Evolution, Spectrum, Kymograph, Topology,
+Observables, Mode, Overview, Run Summary, Timeline, History, Snapshot Compare/Preview, Benchmarking, Runstring,
+Envelope editors, Δt Schedule, Shortcuts) get the uniform header; Properties and the dialogs do not.
 
-`kShortcuts` (`include/gui/core/shortcuts.hpp`) is the single table of global keys: `handleShortcut()` dispatches from it, menu accelerators come from `shortcutLabel()`, and the Keyboard Shortcuts window lists it with the mouse gestures.
+* **Header.** The type chip (its popup, the **Editor Type Menu**, lists `editorTypes()` and calls `openEditorType()`),
+  the data-selector slot, the editor's header actions (`HeaderAction`: icon, optional label, tooltip, toggled state,
+  click callback), the settings gear, a split button, pop-out (dock back when hosted) and close. The split button
+  opens a new editor of the type: matrix views and envelope editors get a new instance, singleton editors are
+  focused. A docked editor is a rounded card without an ImGui tab bar (the bar appears only while several editors
+  share a dock node); its free header area drags and undocks it.
+* **Chrome.** A window fills the slot, actions and sidebar through `setEditorChrome( EditorChrome )` just before
+  `beginWindow()`: `data`, `actions`, `sidebar` and `sidebar_default_open`. The callbacks run inside `beginWindow()`
+  (data) and `endWindow()` (sidebar), so they may capture locals by reference.
+* **Sidebar.** The gear toggles a right-hand sidebar (`kSidebarW` 320 design px, resizable) that `endWindow()` draws
+  with compact kit rows. Besides `chrome.sidebar`, a body adds sections with `addSidebarSection( id, icon, title,
+  body )`; the bodies run in `endWindow()`, so they capture state by reference, never body locals.
+  `toolbarPopover()` does this itself inside an editor: its content becomes a sidebar section with the button's icon
+  and title, and a toolbar row left empty draws nothing. Time Evolution (View, Points, Buffer, Export), Spectrum,
+  Kymograph, Topology, History, Benchmarking, Δt Schedule, Timeline, Run Summary and Snapshot windows therefore
+  keep their popover controls in the gear sidebar, closed by default. `sidebar_rows.hpp` has the one-line row helpers.
+* **Header actions from the body.** `headerAction( id, icon, label, tooltip, active )` draws a button in the header
+  of the innermost editor and returns true on the frame it was clicked, so a body keeps its `if ( click ) ...` code.
+  The header is drawn before the body, so the button appears one frame after the first call and a click is handed to
+  the call of the same frame; inside a `ScopedDisabled` block it is drawn disabled. It replaced the plain toolbar
+  buttons: Snapshot (Overview), Copy summary and Dismiss run, Timeline Record / Import / Export / Reset replay / Reset
+  view / Clear, the Δt schedule buttons, the Topology overlay toggle and Benchmark Run / Export. Outside an editor it
+  falls back to an in-body `toolbarButton()`. Only Record, Snapshot and Run carry a text label; the rest are icon
+  buttons whose tooltip names them.
+* **Empty states.** An editor without data draws the kit `emptyState()` (centred icon tile, sentence and, where a GUI
+  action exists, a button such as Launch, which calls `SetupWindow::requestLaunch()`).
+* **Size classes.** `WindowSize` (Small 440x600, Medium 720x520, Large 900x700 design px, each with a minimum) sets
+  the first-use size; a popout host always fills its OS window.
 
-The Overview's first tab, **Run**, is the hub: quick actions (snapshot, an Open popover of analysis and data windows), a per-matrix max and mean |z| table fed by the stats series, and the tracker inventory with open/hide buttons. It does not repeat the run state or progress: those are in the menu bar (`runState()`) and in Control, which also owns the rates, ETA and iteration count. Without a live run it shows an empty state pointing to Setup. The Envelopes, Panels and Matrices tabs follow; their readouts use `formatValue()`.
+## Matrix view
 
-## Setup: launch configuration
+Header: type, matrix picker, Image / Line cut / 3D segmented switch, Save. Sidebar (open by default): Source (matrix,
+component), Scale & colormap (log, range, colormap, read-only data range), View, Tools (track tools in the image view,
+line-cut components in the line-cut view), Envelope preview (device-computed envelopes) and Advanced (link, freeze,
+redraw rate, stride, minimap, history region). The image fills the card (aspect kept with Square pixels, stretched
+without) with a colour bar (max and min printed beside the bar ends, mid tick), axes in micrometres at round values
+(1, 2 or 5 times a power of ten inside the visible region) and a time stamp chip; the Tools chips wrap at the sidebar
+edge (`sameLineOrWrap()`). While a capture runs the available height is capped at the available width, so the
+fill-height image does not make the window grow without bound; result views use the same editor. Display-change detection
+compares `MatrixPanel::colorize_key` with the previous frame, because edits happen in the sidebar.
 
-Setup builds the runstring the next launch runs; it adds no grammar of its own.
+## Envelope editor
 
-* **Layout.** A sticky launch bar (`renderLaunchBar()`: Launch, Validate, Start paused, a one-line
-  summary, the validation verdict and a bounded error list) sits above the tabs; the tab body scrolls in
-  its own child, except during a per-tab screenshot capture, which needs the window to grow. The
-  Configure tab is a stack of collapsible sections in workflow order: System & workspace, Grid, Initial
-  state & envelopes, Time & solver (`--tmax`, `--tstep` through their registry setters, then scheme,
-  execution, adaptive), Output & processing, Hardware (precision, backend, device, launch shape:
-  block, subgrids, tile, batch, stencil) and Runstring. Only System & workspace and Grid start open, so the
-  window stays a screen high; the other sections open on a click and remember their state. The runstring appears once, in
-  that last section; `refreshRunstring()` recomposes it each frame and `effective_runstring_` is what
-  Launch and Validate run. Selector cards share the row width (`cardRowLayout()`) and wrap their description over up to six
-  lines, so it is not clipped.
+The Envelope editor is the canvas only: Spatial / Temporal views, with View and Axis popovers in its toolbar. Target,
+components, apply and revisions are in the Properties Sources tab, which edits the same panel object the viewport
+shows (`EnvelopeEditorManager::findPanel()` / `panelForSlot()`); closing a viewport parks its panel in `slot_panels`,
+so staged edits and revisions survive. The header shows "Editing <slot>" (plus "(staged)") and the action "Edit in
+Properties", which makes the panel the Sources target and switches the rail to Sources. Clicking or focusing a viewport
+makes its panel the Sources target without changing the rail tab. The spatial canvas is letterboxed to the physical
+aspect ratio L_x : L_y, so a round pulse draws round; "Weight by time" and "Follow run" are kit switches. A
+mode-reference viewport has the header action "Save as reference". It carries `load <file>`, `time load <file>` and `cache_after`; Apply keeps loaded terms because
+`appendComponentToEnvelope()` writes them back and `loadEnvelopeFiles()` fills the host caches for the preview.
 
-* **Structural clauses are parsed by the CLI.** `--solver` and `--boundary` stay staged as text
-  (`SetupModel::staged`), but the Setup rows read them with `stagedClauseDraft()`, which feeds the
-  text to `SystemParameters::parseSolverClause()` / `parseBoundaryClause()`, and write them back with
-  `SystemParameters::toSolverClause()` / `formatBoundarySpec()`. A keyword the CLI knows (`hamilton`,
-  `batch`, `absorber <c>`, `dirichlet <v>`, `neumann [<g>]`) therefore survives an edit of any
-  other row. The choices are the parser's own tables (`DSL::hamiltonianStencilNames()`,
-  `boundaryKindName()`, `SolverFactory`).
-* **Grid rows.** Labels, units and tooltips of `--N` and `--L` come from their `ParameterDescriptor`;
-  `--L` keeps fractional values (the seed is the descriptor's `default_fn`). The precision selector
-  offers the descriptor's `choices`.
-* **Output card.** The phase table (`initial`, `interval`, `final`, history `matrices` with `batch`, and
-  `never`) edits `SystemParameters::output_plan` and the series cadence directly; toRunstring() writes
-  them as `--process output` clauses; "At times" edits `OutputPlan::at_times`
-  (`--process output at <t>...`, parsed by `cli::parseAtText()`).
-  Below it the processing-channel table (`include/gui/widgets/channel_table.hpp`, shared with
-  the Control window: Output, then GUI, Points, Cuts, Stats, History, Stability; columns every, unit,
-  at, exactly, never) edits `SystemParameters::output_schedule` through `applyChannelEdit()`; the History
-  row is the cadence of the history-matrices phase.
-* **Initial state card.** `--initRandom` (amplitude, seed through the `--seed` descriptor,
-  `cli::kInitNoiseTypes`, perlin correlation length).
-* **Load Config...** replaces the runstring with a config file and re-seeds the structural rows from
-  it; the text is then what Launch runs.
+## Overview, Runstring, Run Summary, Timeline, Δt Schedule
 
-## Parameters and Runstring
+* **Overview.** Tabs Run, Envelopes, Panels and Matrices. Run is the hub: quick actions (snapshot, an Open popover of
+  analysis and data windows), a per-matrix max and mean |z| table fed by the stats series, and the tracker inventory
+  with open/hide buttons. The run state and progress are in the top and status bars and the Properties Run tab, not
+  repeated here. Without a solver it shows an empty state.
+* **Runstring.** The read-only, wrapped, canonical view with Copy to Clipboard and Save as Config. A Running / Next
+  launch switch picks `SystemParameters::toRunstring()` or the staged composition, which carries the startup-only
+  settings; `RunstringWindow::openStaged()` opens it on the second view. Reals print as shortest round-trip text
+  (`useShortestReals()`), so `1e-07` is never written `9.9999999999999995e-08`.
+* **Run Summary.** An outcome card tinted by how the run ended (a divergence shows the solver message, which names a
+  smaller step), Clock, Memory and Configuration key-value tables and a matrix table that fills the window.
+* **Timeline.** A toolbar, the lane strip, a full-width event table and an edit card for the selected event, with an
+  empty state. **Δt Schedule:** a toolbar, the plot and a trigger table with an empty state. Screenshot names write
+  `Δ` as `d` (`dt_Schedule.png`).
 
-The Parameters window lists each value once as label | field | unit
-(a click on the unit opens a popup that accepts a value with its own unit), with a filter field and a
-Staged/Live switch; staged fields are tinted and a bar shows the count with Apply and Discard. The
-Runstring window is the read-only, wrapped, canonical view with Copy and Save as Config; it follows the
-configuration (the staged Setup composition in Setup mode; with a run, a Running / Next launch switch
-picks `SystemParameters::toRunstring()` or the staged composition, which carries the startup-only settings;
-`RunstringWindow::openStaged()` opens it on the second view). `toRunstring()` and `Envelope::toRunstring()` print reals as shortest round-trip text
-(`useShortestReals()` in `misc/shortest_real.hpp`), so `1e-07` is never written `9.9999999999999995e-08`.
+## The window table
 
-## Control, Run Summary, Timeline and Δt Schedule
+`buildWindowTable( ctx )` (`window_dispatch.hpp`) is rebuilt every frame and is the single registration point. A
+`WindowEntry` holds the exact ImGui id (with a stable `###` suffix, because dock layouts reference it), a menu label,
+the render call, the `open` flag (null for windows that cannot close) and a lazy tab-label provider. Properties is the
+first entry and exposes the rail tabs; matrix views and envelope editors are appended per panel; solver-backed
+windows (Benchmarking while it holds timings, Snapshot Preview) are dropped rather than shown empty; the FFT windows
+are listed only while their toggle is on. The contract:
 
-### Control
+* **Render.** Each entry is invoked exactly once per frame, on exactly one surface, because windows do work before
+  their `beginWindow()` (GPU applies, queued `SetNextWindow*` state).
+* **Pop-out.** `PopoutManager::pumpAll()` renders an entry on its own OS window (`PHOENIX | <title>`) instead of the
+  main surface, filling it; closing the OS window docks it back. A hosted window never gets a pop-out button, and a
+  popout whose entry disappears is docked back.
+* **Screenshot capture.** The Developer Capture button and `--screenshot` iterate the same table and its tab labels, so
+  a window or tab cannot exist in one list and not the others.
+  Files are `<window>.png` and `<window>_<tab>.png`; the rail tabs are tabs of Properties, so they come out as
+  `Properties_<Tab>.png` (for example `Properties_Grid.png`, `Properties_Time___solver.png`). The old window names are
+  aliases in `windows` and `open` (`bin/PHOENIX_GUI.exe --help gui`): `Setup` the System, Grid, Initial state, Time &
+  solver, Output and Hardware tabs, `Control` the Run tab, `Parameters` the System and Time & solver tabs,
+  `Snapshots` the Data tab, `Developer` and `Widgets` the Developer tab. `open "Workbench: <name>"` switches
+  workbench, `open "Editor Type Menu"` opens the type popup of the next editor header drawn. See
+  [GUI capture](/architecture/gui-capture.md).
 
-The Control window's processing table is the same `channelTableRow()` widget, one row per channel
-(Output, GUI, Points, Cuts, Stats, History, Series, Stability) with the columns every, unit, at, exactly
-and never. An inherited interval is dimmed, an own one outlined, a channel with only an `at` list
-shows `off` (a click adds an interval). The rows are registry rows (`--outputCadence*`, `--outputAt*`
-including Series and Stability, `--fftCadence*`, `--fftOnce`, `--fftEnabled`) committed through
-`ParametersWindow::commitParameter()`, so they apply live and are timeline-recorded; the table only
-reports a `ChannelRowEdit` and each caller applies it. Control is split into
-`control_window.cpp` (run state, progress, rates) and `control_processing.cpp` (table, FFT filter).
+## Coordinates
 
-### Run Summary
-
-The Run Summary window has an outcome card tinted by how the run ended (a divergence shows the solver message,
-which names a smaller step), Clock, Memory and Configuration key-value tables and a matrix table that fills the
-window. 
-### Timeline and Δt Schedule
-
-The Timeline window is a toolbar, the lane strip, a full-width event table (stretch columns) and
-an edit card for the selected event, with an empty state; the Δt Schedule window is a toolbar, the plot and
-a trigger table with an empty state. Screenshot file names write `Δ` as `d` (`dt_Schedule.png`). 
-
-The envelope editor carries `load <file>`, `time load <file>` and
-`cache_after`; Apply keeps loaded terms because `appendComponentToEnvelope()` writes them back and
-`loadEnvelopeFiles()` fills the host caches for the preview.
+All GUI positions use the solver's node-centred grid convention `x_i = -L/2 + i L/(N-1)` (`Analysis::GridAxis`):
+`nodeCoord()` is the node coordinate, `imageCoord()` / `imageFrac()` map between the displayed image (N pixels around
+the N nodes) and physical coordinates (`include/gui/render/grid_sampling.hpp`). Axis ticks, tooltips, tracked points,
+topology overlays, line cuts, the cut minimap and the 3D surface use them.
 
 # Why
 
-Setup adds no grammar of its own because a second configuration path would drift from the CLI:
-every row reads and writes the same `SystemParameters` fields and clause parsers the command line
-uses, so a runstring composed here replays headless. The processing table is one widget for the
-same reason: Setup stages the channels and Control edits them live through one registry commit path.
+One header and one sidebar mean a new editor needs only its data slot and its settings, and every editor behaves the
+same when docked, split or popped out. The single window table keeps rendering, the pop-out list and screenshots
+from drifting apart, and one coordinate convention keeps overlays aligned with what the solver and the analysis
+files report.
 
 # Related
 
-- [The GUI](/architecture/gui.md) - the shell these windows run in.
-- [Parameter registry](/architecture/parameter-registry.md) - the descriptors behind every row.
-- [Sessions and output](/architecture/session-and-output.md) - the channels and cadences the table edits.
-- [Command line](/usage/cli.md) - the grammar Setup composes.
+- [GUI shell and Properties](/architecture/gui-shell.md) - top bar, rail, workbenches and Properties.
+- [Widget kit](/architecture/gui-widget-kit.md) - the rows and sections of the sidebars.
+- [The GUI](/architecture/gui.md) - application structure and the window registry.
+- [GUI capture](/architecture/gui-capture.md) - screenshots.
+- [Analysis](/architecture/analysis.md) - `GridAxis` and the coordinate convention of the outputs.

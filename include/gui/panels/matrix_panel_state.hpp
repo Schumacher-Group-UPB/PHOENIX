@@ -20,9 +20,26 @@
 namespace PHOENIX::Gui {
 
 /**
+ * @brief Everything that feeds the transform and colormap pipeline.
+ * A result panel re-renders from its retained host buffer, a full pass over N² values, so that pass
+ * is repeated only when one of these changed since the previous frame (edits are made in the header and sidebar).
+ */
+struct MatrixColorizeKey {
+    int    mode = 0, cmap = 0, stride = 0; ///< Display mode, colormap index and subsample stride.
+    bool   log = false, manual = false, shift = false; ///< Log-scale, manual-range and fft-shift flags.
+    double mn = 0.0, mx = 0.0; ///< Manual range minimum and maximum.
+    /**
+     * @brief Member-wise equality over every field.
+     * @return [bool] true when every field matches.
+     */
+    bool operator==( const MatrixColorizeKey& ) const = default;
+};
+
+/**
  * @brief State of one independent matrix viewer window.
  */
 struct MatrixPanel {
+    MatrixColorizeKey colorize_key; ///< Display settings of the previous frame; a difference triggers a re-colorize.
     int     selected      = 0; ///< index into the matrix registry
     int     panel_id      = 0; ///< stable unique ID (never changes)
     ImGuiID saved_dock_id = 0; ///< last known dock node - restored on title change
@@ -204,7 +221,7 @@ struct MatrixPanel {
     bool point_tool = false; ///< Point picker: hover previews the crosshair, click starts tracking it.
 
     bool show_colorbar   = true;  ///< draw a thin colorbar on the right edge
-    bool show_axis_ticks = false; ///< draw physical coordinate tick marks
+    bool show_axis_ticks = true; ///< draw physical coordinate tick marks
 
     std::string save_status_msg; ///< Save-to-PNG status feedback (shown as tooltip on the Save button)
 

@@ -66,6 +66,7 @@ class Envelope {
     std::vector<PHOENIX::Type::real> freq, sigma, t0;     ///< Per-temporal-component parameters.
     std::vector<std::string> s_type, s_behavior, s_temp; ///< Raw keyword strings per component.
     std::vector<std::string> load_path, load_path_temporal; ///< Paths to load the spatial/temporal matrix from.
+    std::vector<std::string> expr; ///< Per-spatial-component formula in x and y [mum]; empty for a shape or file term. @note See EnvelopeExpression for the grammar. A formula term is evaluated on the host in absolute coordinates and has no shape, position or movement of its own.
 
     std::vector<int> group_identifier; ///< Layer each spatial component is summed into. @note A layer is one spatial buffer: `groupSize()` layers, and the kernel reads `NAME_amp[g] * NAME[i + g*stage_stride]`.
     std::vector<int> temporal_layer;   ///< Layer each temporal component is summed into.
@@ -230,6 +231,17 @@ class Envelope {
      */
     void addSpacial( const std::string& path, PHOENIX::Type::real amp, const std::string& s_behaviour );
     /**
+     * @brief Appends a spatial term whose profile is a formula in the grid coordinates and opens a new layer.
+     * The value is `amp * f(x, y)` with `x`, `y` the physical coordinates [mum] measured from the grid
+     * centre (`-L/2 + dx * index`, `dx = L / (N - 1)`), evaluated on the host every time the envelope is
+     * calculated. See EnvelopeExpression for the available variables and functions.
+     * @param[in] text [const std::string&] Formula; surrounding whitespace is dropped.
+     * @param[in] amp [PHOENIX::Type::real] Amplitude multiplying the formula.
+     * @param[in] s_behaviour [const std::string&] Combine operator and modifiers joined with `+`.
+     * @throws std::runtime_error When the formula does not parse or uses an unknown variable, or when a behaviour flag is unknown.
+     */
+    void addSpacialExpression( const std::string& text, PHOENIX::Type::real amp, const std::string& s_behaviour );
+    /**
      * @brief Appends a temporal component to the term opened by the last addSpacial().
      * Temporal components are not deduplicated by signature: several may attach to
      * one layer and are summed when updateTemporal() runs.
@@ -308,10 +320,16 @@ class Envelope {
      */
     bool isTemporalChain() const { return chain_ && !separable_; }
     /**
+     * @brief True when any spatial term is a formula term.
+     * @return [bool] true when at least one term was added with addSpacialExpression().
+     */
+    bool hasExpression() const;
+
+    /**
      * @brief True when a temporal chain cannot be inlined and is re-evaluated on the host every step.
-     * The device helper can express neither a file-loaded spatial term nor a `time load` temporal
-     * component, so such a chain stays a cached matrix that the solver refreshes each step.
-     * @return [bool] true for a temporal chain holding a file-loaded spatial or temporal component.
+     * The device helper can express neither a file-loaded or formula spatial term nor a `time load`
+     * temporal component, so such a chain stays a cached matrix that the solver refreshes each step.
+     * @return [bool] true for a temporal chain holding a file-loaded or formula spatial term or a loaded temporal component.
      */
     bool chainNeedsHost() const;
     /**
@@ -562,7 +580,9 @@ class Envelope {
      * term, because a file-loaded term cannot carry them. Temporal components are
      * emitted as explicit `time` clauses, constants included, so a term carrying both
      * a constant and a shaped component round-trips.
-     * @param[in] key [const std::string&] Slot name, without dashes.
+     * Paths and formulas are quoted so the text survives tokenizing. To write one envelope that
+     * applies to several slots, pass the slots joined with `+` as @p key.
+     * @param[in] key [const std::string&] Slot name, without dashes; `a+b` for a clause shared by two slots.
      * @param[in] envelope_grammar [bool] Selects the namespaced `--envelope <slot> ...` spelling
      * instead of the internal `--<slot> ...` form used where a runstring is fed straight back
      * into Envelope::fromCommandlineArguments.

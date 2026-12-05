@@ -137,12 +137,11 @@ void TimelineWindow::renderToolbar( GuiContext& ctx ) {
     windowToolbarBegin();
     {
         ScopedDisabled lock( !ctx.hasSolver() && !rec.recording );
-        if ( toolbarButton( rec.recording ? ICON_SQUARE : ICON_CIRCLE, rec.recording ? "Stop recording##rec" : "Record##rec",
-                            "Record parameter edits, envelope applies and snapshots into the change timeline.",
-                            ToolbarSide::Left, rec.recording ) )
+        if ( headerAction( "tl_record", rec.recording ? ICON_SQUARE : ICON_CIRCLE, rec.recording ? "Stop" : "Record",
+                           "Record parameter edits, envelope applies and snapshots into the change timeline.", rec.recording ) )
             rec.toggleRecording();
     }
-    if ( toolbarButton( ICON_DOWNLOAD, "Import...##tlimport", "Load a timeline file; its events replay during the run." ) ) {
+    if ( headerAction( "tl_import", ICON_DOWNLOAD, "", "Import: load a timeline file; its events replay during the run." ) ) {
         nfdchar_t*      out    = nullptr;
         nfdfilteritem_t filter = { "Timeline", "json" };
         if ( NFD_OpenDialog( &out, &filter, 1, nullptr ) == NFD_OKAY ) {
@@ -155,22 +154,21 @@ void TimelineWindow::renderToolbar( GuiContext& ctx ) {
             NFD_FreePath( out );
         }
     }
-    if ( toolbarButton( ICON_FLOPPY, "Export...##tlexport", "Write the timeline to a JSON file." ) ) {
+    if ( headerAction( "tl_export", ICON_FLOPPY, "", "Export: write the timeline to a JSON file." ) ) {
         if ( std::strlen( export_path_buf_ ) == 0 )
             std::strncpy( export_path_buf_, "timeline.json", sizeof( export_path_buf_ ) - 1 );
         ImGui::OpenPopup( "Export Timeline##exportpop" );
     }
 
-    if ( toolbarButton( ICON_ROTATE_LEFT, "Reset replay##tlreset",
-                        "Clear every event's applied flag and rewind the replay cursor, so events\n"
-                        "at or before the current time fire again.", ToolbarSide::Right ) ) {
+    if ( headerAction( "tl_reset", ICON_ROTATE_LEFT, "",
+                       "Reset replay: clear every event's applied flag and rewind the replay cursor, so events\n"
+                       "at or before the current time fire again." ) ) {
         ScopedSolverPause pause( ctx.solver_ctl );
         rec.timeline->resetReplay();
     }
-    if ( toolbarButton( ICON_EXPAND, "Reset view##tlfit", "Re-fit the strip axes (middle-double-click also fits).",
-                        ToolbarSide::Right ) )
+    if ( headerAction( "tl_fit", ICON_EXPAND, "", "Reset view: re-fit the strip axes (middle-double-click also fits)." ) )
         fit_next_ = true;
-    if ( toolbarButton( ICON_XMARK, "Clear##tlclear", "Delete every event.", ToolbarSide::Right ) ) {
+    if ( headerAction( "tl_clear", ICON_XMARK, "", "Clear: delete every event." ) ) {
         ScopedSolverPause pause( ctx.solver_ctl );
         rec.timeline->events.clear();
         selected_event_ = -1;

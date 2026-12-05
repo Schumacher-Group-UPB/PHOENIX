@@ -3,6 +3,8 @@
  * @brief Observables window: define and plot user-defined figures of merit.
  */
 
+#include "gui/windows/window_registry.hpp"
+#include "gui/widgets/kit.hpp"
 #include "gui/windows/observables_window.hpp"
 
 #ifdef SFML_RENDER
@@ -60,8 +62,9 @@ void ObservablesWindow::render( GuiContext& ctx ) {
     beginWindow( ctx, kObservablesWindowId, &open, 0, WindowSize::Medium );
 
     if ( !ctx.hasSolver() ) {
-        (void)emptyState( ICON_CHART_LINE, "No active run. Observables are scalar reductions of an expression over the grid "
-                                           "(for example `abs2(in(psi)) * gamma_c`); define one here once a run is going." );
+        if ( emptyState( ICON_CHART_LINE, "No active run. Observables are scalar reductions of an expression over the grid "
+                                          "(for example `abs2(in(psi)) * gamma_c`); define one here once a run is going.", "Launch" ) )
+            ctx.windows.setup.requestLaunch( ctx );
         endWindow();
         return;
     }
@@ -72,9 +75,9 @@ void ObservablesWindow::render( GuiContext& ctx ) {
         (void)emptyState( ICON_CHART_LINE, "No observables yet. Fill in the form below and press Add observable; "
                                            "the series appears here and is written to scalar.txt or its own CSV." );
 
-    if ( none ) ImGui::SetNextItemOpen( true, ImGuiCond_Once );
-    if ( ImGui::CollapsingHeader( "New observable##obs_form" ) )
+    if ( sectionBegin( "##obs_form", Icon::kObservables, "New observable", { none } ) )
         renderDefineForm( ctx );
+    sectionEnd();
 
     if ( !none ) renderSeries( ctx );
 
@@ -91,11 +94,11 @@ void ObservablesWindow::renderDefineForm( GuiContext& ctx ) {
                    "coord_x / coord_y, helpers cabs2/abs/real/imag/conj/... .\n"
                    "The reducer collapses the field to a scalar each sample." );
     (void)labeledRow( "Reduce by", Layout::fieldMd(), [&] {
-        return ImGui::Combo( "##obs_red", &reducer_, kReducers.data(), (int)kReducers.size() );
+        return choice( "##obs_red", kReducers.data(), (int)kReducers.size(), reducer_, Layout::fieldMd() );
     } );
     attachTooltip( "How the field is collapsed to one number per sample." );
     (void)labeledRow( "Output", Layout::fieldMd(), [&] {
-        return ImGui::Combo( "##obs_key", &key_, kKeys.data(), (int)kKeys.size() );
+        return choice( "##obs_key", kKeys.data(), (int)kKeys.size(), key_, Layout::fieldMd() );
     } );
     attachTooltip( "scalar: append a column to scalar.txt.\n"
                    "analysis: write the series as its own CSV at the end of the run." );
@@ -201,7 +204,7 @@ void ObservablesWindow::renderPlot( const std::vector<ObsData>& data ) {
         selected_ = std::clamp( selected_, 0, (int)data.size() - 1 );
         ImGui::SameLine();
         ImGui::SetNextItemWidth( Layout::fieldLg() );
-        if ( ImGui::BeginCombo( "##obs_sel", data[(std::size_t)selected_].name.c_str() ) ) {
+        if ( comboBegin( "##obs_sel", data[(std::size_t)selected_].name.c_str() ) ) {
             for ( int i = 0; i < (int)data.size(); ++i ) {
                 const bool sel = ( i == selected_ );
                 if ( ImGui::Selectable( data[(std::size_t)i].name.c_str(), sel ) ) selected_ = i;

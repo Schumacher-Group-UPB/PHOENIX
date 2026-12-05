@@ -11,6 +11,7 @@
 #include "core/types.hpp"
 #include "misc/print.hpp"
 #include "system/envelope.hpp"
+#include "system/envelope_expression.hpp"
 
 /**
  * @brief Looks a keyword up in @p eval, or throws naming the keyword and the valid ones.
@@ -74,6 +75,7 @@ void PHOENIX::Envelope::addSpacial( PHOENIX::Type::real amp, PHOENIX::Type::real
     else
         this->m.emplace_back( std::stoi( s_m ) );
     this->load_path.push_back( "" );
+    this->expr.emplace_back();
     this->ads_mode.push_back( p_ads_mode );
     this->ads_value.push_back( p_ads_value );
     this->move_kind.push_back( Move::None );
@@ -103,6 +105,7 @@ void PHOENIX::Envelope::addSpacial( const std::string& path, PHOENIX::Type::real
     this->behavior.push_back( behavior );
     m.emplace_back( 0 );
     load_path.push_back( path );
+    this->expr.emplace_back();
     this->ads_mode.push_back( AdsMode::None );
     this->ads_value.push_back( 0.0 );
     this->move_kind.push_back( Move::None );
@@ -114,6 +117,20 @@ void PHOENIX::Envelope::addSpacial( const std::string& path, PHOENIX::Type::real
     this->move_custom_path.emplace_back();
     this->group_identifier.push_back( this->layer_count_ );
     this->layer_count_++;
+}
+
+void PHOENIX::Envelope::addSpacialExpression( const std::string& text, PHOENIX::Type::real amp, const std::string& s_behaviour ) {
+    const auto first = text.find_first_not_of( " \t\r\n" );
+    const auto last = text.find_last_not_of( " \t\r\n" );
+    const std::string trimmed = first == std::string::npos ? std::string() : text.substr( first, last - first + 1 );
+    if ( trimmed.empty() )
+        throw std::runtime_error( "Envelope formula is empty." );
+    EnvelopeExpression compiled;
+    std::string error;
+    if ( !EnvelopeExpression::compile( trimmed, compiled, error ) )
+        throw std::runtime_error( "Envelope formula '" + trimmed + "': " + error + "." );
+    addSpacial( std::string(), amp, s_behaviour );
+    expr.back() = trimmed;
 }
 
 void PHOENIX::Envelope::addTemporal( PHOENIX::Type::real t0, PHOENIX::Type::real sigma, PHOENIX::Type::real freq, const std::string& s_temp ) {
@@ -185,8 +202,15 @@ bool PHOENIX::Envelope::hasMove() const {
     return false;
 }
 
+bool PHOENIX::Envelope::hasExpression() const {
+    for ( const std::string& e : expr )
+        if ( !e.empty() ) return true;
+    return false;
+}
+
 bool PHOENIX::Envelope::chainNeedsHost() const {
     if ( !isTemporalChain() ) return false;
+    if ( hasExpression() ) return true;
     for ( const std::string& p : load_path )
         if ( !p.empty() ) return true;
     for ( const Temporal k : temporal )
@@ -208,7 +232,7 @@ void PHOENIX::Envelope::normalizeComputeMode( const std::string& slot, bool warn
         compute_mode = ComputeMode::Cached;
         if ( warn )
             PHOENIX::print::warn( "Envelope " + label + ": an operator chain with time-dependent factors and a "
-                                  "file-loaded component cannot be computed on the device, so 'compute device' is "
+                                  "file-loaded or formula component cannot be computed on the device, so 'compute device' is "
                                   "overridden to 'cached' (re-evaluated on the host every step)." );
         return;
     }

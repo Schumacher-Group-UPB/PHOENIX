@@ -12,10 +12,12 @@
 #include <string>
 #include <vector>
 
+#include "gui/core/gui_fonts.hpp"
 #include "gui/core/theme_palette.hpp"
 #include "gui/core/icons.hpp"
 #include "gui/core/layout_tokens.hpp"
 #include "gui/widgets/gui_widgets.hpp"
+#include "gui/widgets/kit.hpp"
 #include "gui/widgets/plot_controls.hpp"
 
 namespace PHOENIX::Gui {
@@ -23,6 +25,7 @@ namespace PHOENIX::Gui {
 namespace {
 
 constexpr float kSegPadX  = 12.0f; ///< horizontal text padding inside a chip/segment
+constexpr float kSegRadius = 8.0f; ///< design-px corner radius of a segmented bar; its segments are two pixels tighter.
 
 /**
  * @brief Packed ImU32 colour for a themed colour.
@@ -95,39 +98,51 @@ std::vector<std::string> wrapText( const std::string& text, float max_w, int max
 }
 
 bool switchControl( const char* id, bool& v, const char* label, const char* tooltip ) {
-    const float  h = ImGui::GetFrameHeight();
-    const float  w = h * 1.7f;
-    const float  r = h * 0.5f;
-    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float h = Layout::px( 26.f );
+    const float w = Layout::px( 46.f );
+    const float r = h * 0.5f;
 
-    const bool clicked = ImGui::InvisibleButton( id, ImVec2( w, h ) );
+    if ( label && label[0] ) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted( label );
+        ImGui::SameLine();
+    }
+    const ImVec2 box = ImGui::GetCursorScreenPos();
+    const ImVec2 p( box.x, box.y + ( ImGui::GetFrameHeight() - h ) * 0.5f );
+    ImGui::SetCursorScreenPos( p );
+
+    const bool clicked = ImGui::InvisibleButton( id, ImVec2( std::max( 1.f, w ), std::max( 1.f, h ) ) );
     const bool hovered = ImGui::IsItemHovered();
     if ( clicked ) v = !v;
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float a  = Theme::alpha();
 
-    ImVec4 track = v ? Theme::accent() : Theme::trackOff();
+    ImVec4 track = v ? Theme::accent() : Theme::buttonFill();
     if ( hovered ) track = Theme::shade( track, 1.12f );
     track.w *= a;
     dl->AddRectFilled( p, ImVec2( p.x + w, p.y + h ), col( track ), r );
 
+    const float  kr = r - Layout::px( 3.f );
     const ImVec2 kc( v ? p.x + w - r : p.x + r, p.y + r );
-    dl->AddCircleFilled( kc, r - 1.5f, col( Theme::overlay( Theme::Overlay::Guide, a ) ) );
+    const ImVec4 knob = v ? Theme::overlay( Theme::Overlay::Guide, a ) : Theme::withAlpha( Theme::mix( Theme::text(), Theme::buttonFill(), 0.2f ), a );
+    dl->AddCircleFilled( kc, kr, col( knob ) );
 
     if ( tooltip && hovered ) showTooltipf( "%s", tooltip );
-
-    if ( label && label[0] ) {
-        ImGui::SameLine();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted( label );
-    }
+    ImGui::SetCursorScreenPos( ImVec2( box.x, box.y ) );
+    ImGui::Dummy( ImVec2( 0.f, ImGui::GetFrameHeight() ) );
     return clicked;
 }
 
 bool labeledSwitch( const char* label, bool& v, const char* id, const char* tooltip ) {
     const std::string wid = id ? std::string( id ) : ( std::string( "##sw_" ) + ( label ? label : "" ) );
     return switchControl( wid.c_str(), v, label, tooltip );
+}
+
+void sameLineOrWrap( const char* next_label ) {
+    const float w     = ImGui::CalcTextSize( stripImGuiId( next_label ? next_label : "" ).c_str() ).x + kSegPadX * 2.0f;
+    const float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+    if ( ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + w <= right ) ImGui::SameLine();
 }
 
 bool toggleChip( const char* label, bool& v, const ImVec4& active_color ) {
@@ -137,7 +152,7 @@ bool toggleChip( const char* label, bool& v, const ImVec4& active_color ) {
     const ImVec2      size( ts.x + kSegPadX * 2.0f, h );
     const ImVec2      p    = ImGui::GetCursorScreenPos();
 
-    const bool clicked = ImGui::InvisibleButton( label ? label : "##chip", size );
+    const bool clicked = ImGui::InvisibleButton( label ? label : "##chip", ImVec2( std::max( 1.f, size.x ), std::max( 1.f, size.y ) ) );
     const bool hovered = ImGui::IsItemHovered();
     if ( clicked ) v = !v;
 
@@ -180,15 +195,14 @@ bool segmentedMulti( const char* id, const SegmentItem* items, int count, unsign
 
     const float a = Theme::alpha();
     const ImVec2 end( start.x + total, start.y + h );
-    dl->AddRectFilled( start, end, col( Theme::withAlpha( Theme::chipOff(), a ) ), h * 0.5f );
-    dl->AddRect( start, end, col( Theme::withAlpha( Theme::border(), a ) ), h * 0.5f );
+    dl->AddRectFilled( start, end, col( Theme::withAlpha( Theme::surface(), a ) ), Layout::px( kSegRadius ) );
 
     bool changed = false;
     for ( int i = 0; i < count; ++i ) {
         if ( w[i] <= 0.f ) continue;
         ImGui::SetCursorScreenPos( ImVec2( start.x + xoff[i], start.y ) );
         ImGui::PushID( i );
-        const bool clicked = ImGui::InvisibleButton( "##seg", ImVec2( w[i], h ) );
+        const bool clicked = ImGui::InvisibleButton( "##seg", ImVec2( std::max( 1.f, w[i] ), std::max( 1.f, h ) ) );
         const bool hovered = ImGui::IsItemHovered();
         ImGui::PopID();
 
@@ -196,11 +210,11 @@ bool segmentedMulti( const char* id, const SegmentItem* items, int count, unsign
         const ImVec2 a0( start.x + xoff[i] + 1.f, start.y + 1.f );
         const ImVec2 b0( start.x + xoff[i] + w[i] - 1.f, start.y + h - 1.f );
         if ( on )
-            dl->AddRectFilled( a0, b0, col( Theme::withAlpha( items[i].color, a ) ), h * 0.5f - 1.f );
+            dl->AddRectFilled( a0, b0, col( Theme::withAlpha( items[i].color, a ) ), Layout::px( kSegRadius ) - 2.f );
         else if ( hovered )
-            dl->AddRectFilled( a0, b0, col( Theme::withAlpha( Theme::surfaceHi(), a ) ), h * 0.5f - 1.f );
+            dl->AddRectFilled( a0, b0, col( Theme::withAlpha( Theme::surfaceHi(), a ) ), Layout::px( kSegRadius ) - 2.f );
 
-        ImVec4 tc = on ? Theme::contrastOn( items[i].color ) : Theme::text();
+        ImVec4 tc = on ? Theme::contrastOn( items[i].color ) : Theme::textDim();
         tc.w *= a;
         centeredText( dl, start.x + xoff[i], w[i], start.y, h, tc, disp[i].c_str() );
 
@@ -214,7 +228,7 @@ bool segmentedMulti( const char* id, const SegmentItem* items, int count, unsign
     return changed;
 }
 
-bool segmentedSingle( const char* id, const SegmentItem* items, int count, int& idx ) {
+bool segmentedSingle( const char* id, const SegmentItem* items, int count, int& idx, float width ) {
     if ( count <= 0 ) return false;
     ImGui::PushID( id );
 
@@ -228,20 +242,28 @@ bool segmentedSingle( const char* id, const SegmentItem* items, int count, int& 
     for ( int i = 0; i < count; ++i ) {
         disp[i] = stripImGuiId( items[i].label ? items[i].label : "" );
         w[i]    = ImGui::CalcTextSize( disp[i].c_str() ).x + kSegPadX * 2.0f;
-        xoff[i] = total;
         total += w[i];
+    }
+    if ( width > total ) {
+        const float extra = ( width - total ) / (float)count;
+        for ( int i = 0; i < count; ++i ) w[i] += extra;
+        total = width;
+    }
+    float run = 0.f;
+    for ( int i = 0; i < count; ++i ) {
+        xoff[i] = run;
+        run += w[i];
     }
 
     const float a = Theme::alpha();
     const ImVec2 end( start.x + total, start.y + h );
-    dl->AddRectFilled( start, end, col( Theme::withAlpha( Theme::chipOff(), a ) ), h * 0.5f );
-    dl->AddRect( start, end, col( Theme::withAlpha( Theme::border(), a ) ), h * 0.5f );
+    dl->AddRectFilled( start, end, col( Theme::withAlpha( Theme::surface(), a ) ), Layout::px( kSegRadius ) );
 
     bool changed = false;
     for ( int i = 0; i < count; ++i ) {
         ImGui::SetCursorScreenPos( ImVec2( start.x + xoff[i], start.y ) );
         ImGui::PushID( i );
-        const bool clicked = ImGui::InvisibleButton( "##seg", ImVec2( w[i], h ) );
+        const bool clicked = ImGui::InvisibleButton( "##seg", ImVec2( std::max( 1.f, w[i] ), std::max( 1.f, h ) ) );
         const bool hovered = ImGui::IsItemHovered();
         ImGui::PopID();
 
@@ -249,11 +271,11 @@ bool segmentedSingle( const char* id, const SegmentItem* items, int count, int& 
         const ImVec2 a0( start.x + xoff[i] + 1.f, start.y + 1.f );
         const ImVec2 b0( start.x + xoff[i] + w[i] - 1.f, start.y + h - 1.f );
         if ( on )
-            dl->AddRectFilled( a0, b0, col( Theme::withAlpha( items[i].color, a ) ), h * 0.5f - 1.f );
+            dl->AddRectFilled( a0, b0, col( Theme::withAlpha( items[i].color, a ) ), Layout::px( kSegRadius ) - 2.f );
         else if ( hovered )
-            dl->AddRectFilled( a0, b0, col( Theme::withAlpha( Theme::surfaceHi(), a ) ), h * 0.5f - 1.f );
+            dl->AddRectFilled( a0, b0, col( Theme::withAlpha( Theme::surfaceHi(), a ) ), Layout::px( kSegRadius ) - 2.f );
 
-        ImVec4 tc = on ? Theme::contrastOn( items[i].color ) : Theme::text();
+        ImVec4 tc = on ? Theme::contrastOn( items[i].color ) : Theme::textDim();
         tc.w *= a;
         centeredText( dl, start.x + xoff[i], w[i], start.y, h, tc, disp[i].c_str() );
 
@@ -288,7 +310,7 @@ bool selectCard( const char* title, const char* description, bool selected, bool
     const ImVec2 p    = ImGui::GetCursorScreenPos();
     const ImVec2 size( width, height );
 
-    const bool clicked = ImGui::InvisibleButton( title ? title : "##selcard", size );
+    const bool clicked = ImGui::InvisibleButton( title ? title : "##selcard", ImVec2( std::max( 1.f, size.x ), std::max( 1.f, size.y ) ) );
     const bool hovered = ImGui::IsItemHovered();
     if ( tooltip && hovered ) showTooltipf( "%s", tooltip );
 
@@ -351,18 +373,13 @@ bool inlineInt( const char* label, const char* id, int* v, int min, int max, flo
 }
 
 bool ghostButton( const char* label, const ImVec2& size ) {
-    ImGui::PushStyleColor( ImGuiCol_Button, Theme::withAlpha( Theme::surface(), 0.65f ) );
-    ImGui::PushStyleColor( ImGuiCol_ButtonHovered, Theme::withAlpha( Theme::surfaceHi(), 0.90f ) );
-    ImGui::PushStyleColor( ImGuiCol_ButtonActive, Theme::withAlpha( Theme::surfaceActive(), 1.0f ) );
-    const bool clicked = ImGui::Button( label, size );
-    ImGui::PopStyleColor( 3 );
-    return clicked;
+    return buttonSecondary( label, size );
 }
 
 bool sectionCardBegin( const char* id, float pad_x, float pad_y, float height ) {
     ImGui::PushStyleColor( ImGuiCol_ChildBg, Theme::cardBg() );
     ImGui::PushStyleColor( ImGuiCol_Border, Theme::border() );
-    ImGui::PushStyleVar( ImGuiStyleVar_ChildRounding, Layout::px( 10.f ) );
+    ImGui::PushStyleVar( ImGuiStyleVar_ChildRounding, Layout::px( Layout::kRadius ) );
     ImGui::PushStyleVar( ImGuiStyleVar_ChildBorderSize, 1.f );
     ImGui::PushStyleVar( ImGuiStyleVar_WindowPadding, ImVec2( Layout::px( pad_x ), Layout::px( pad_y ) ) );
     ImGuiChildFlags flags = ImGuiChildFlags_Borders;
@@ -389,7 +406,7 @@ SectionHeaderResult collapsibleSection( const char* id, const char* label, bool 
     const ImGuiStyle& st    = ImGui::GetStyle();
     const ImVec2      p     = ImGui::GetCursorScreenPos();
     const float       avail = ImGui::GetContentRegionAvail().x;
-    const float       h     = ImGui::GetFrameHeight();
+    const float       h     = Layout::px( 46.f );
 
     const std::string action = action_label ? action_label : "";
     const float       action_w =
@@ -397,16 +414,16 @@ SectionHeaderResult collapsibleSection( const char* id, const char* label, bool 
     const float action_gap = action.empty() ? 0.f : st.ItemSpacing.x;
     const float hdr_w      = std::max( 1.f, avail - action_w - action_gap );
 
-    ImGui::InvisibleButton( "##sectionhdr", ImVec2( hdr_w, h ) );
+    ImGui::InvisibleButton( "##sectionhdr", ImVec2( std::max( 1.f, hdr_w ), std::max( 1.f, h ) ) );
     const bool hovered = ImGui::IsItemHovered();
     if ( ImGui::IsItemClicked() ) res.open = !open;
 
     ImDrawList* dl       = ImGui::GetWindowDrawList();
-    const ImU32 chev_col = ImGui::GetColorU32( hovered ? Theme::text() : Theme::textDim() );
+    const ImU32 chev_col = ImGui::GetColorU32( hovered ? Theme::text() : Theme::withAlpha( Theme::textDim(), 0.8f ) );
     const float cy       = p.y + h * 0.5f;
     const float cx       = p.x + Layout::px( 5.f );
     const float a        = Layout::px( 4.f );
-    const float b        = Layout::px( 2.f );
+    const float b        = Layout::px( 2.4f );
     if ( res.open ) {
         dl->AddLine( ImVec2( cx - a, cy - b ), ImVec2( cx, cy + b ), chev_col, 1.6f );
         dl->AddLine( ImVec2( cx, cy + b ), ImVec2( cx + a, cy - b ), chev_col, 1.6f );
@@ -415,19 +432,13 @@ SectionHeaderResult collapsibleSection( const char* id, const char* label, bool 
         dl->AddLine( ImVec2( cx + b, cy ), ImVec2( cx - b, cy + a ), chev_col, 1.6f );
     }
 
-    const char*  lab     = label ? label : "";
-    const ImVec2 ls      = ImGui::CalcTextSize( lab );
-    const float  lx      = p.x + Layout::px( 16.f );
-    const float  ly      = p.y + ( h - ls.y ) * 0.5f;
-    const ImU32  lab_col = ImGui::GetColorU32( Theme::text() );
-    dl->AddText( ImVec2( lx, ly ), lab_col, lab );
-    dl->AddText( ImVec2( lx + 0.6f, ly ), lab_col, lab );
-
-    const float rule_x0 = lx + ls.x + Layout::px( 10.f );
-    const float rule_x1 = p.x + hdr_w - 2.f;
-    if ( rule_x1 > rule_x0 )
-        dl->AddLine( ImVec2( rule_x0, cy ), ImVec2( rule_x1, cy ),
-                     ImGui::GetColorU32( Theme::withAlpha( Theme::border(), 0.9f ) ), 1.f );
+    const char*  lab = label ? label : "";
+    const float  lx  = p.x + Layout::px( 24.f );
+    {
+        ScopedUiFont f( UiFont::Bold );
+        const ImVec2 ls = ImGui::CalcTextSize( lab );
+        dl->AddText( ImVec2( lx, cy - ls.y * 0.5f ), ImGui::GetColorU32( Theme::text() ), lab );
+    }
 
     if ( !action.empty() ) {
         ImGui::SetCursorScreenPos( ImVec2( p.x + avail - action_w, p.y ) );

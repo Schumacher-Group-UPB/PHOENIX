@@ -3,6 +3,8 @@
  * @brief Topology window: vortex tracks and their charge, winding and orbit plots.
  */
 
+#include "gui/windows/window_registry.hpp"
+#include "gui/widgets/kit.hpp"
 #include "gui/windows/topology_window.hpp"
 
 #ifdef SFML_RENDER
@@ -79,8 +81,9 @@ void TopologyWindow::render( GuiContext& ctx ) {
 
     auto* eng = ctx.analysisEngine();
     if ( !ctx.hasSolver() || !eng ) {
-        (void)emptyState( ICON_NODES, "No active run. Topology tracks find vortices and their charge in a matrix; "
-                                      "start a run to add one." );
+        if ( emptyState( ICON_NODES, "No active run. Topology tracks find vortices and their charge in a matrix; "
+                                     "launch the configured run to add one.", "Launch" ) )
+            ctx.windows.setup.requestLaunch( ctx );
         endWindow();
         return;
     }
@@ -199,8 +202,8 @@ void TopologyWindow::renderToolbar( GuiContext& ctx, PHOENIX::Analysis::Analysis
     windowToolbarBegin();
     toolbarPopover( "track", ICON_SLIDERS, "Track settings", [&] { renderTrackForm( ctx, eng ); }, ToolbarSide::Left,
                     "Source matrix, scope, vortex definition and labels of new and selected tracks" );
-    if ( toolbarButton( ICON_CIRCLE_DOT, "Overlay", "Draw the detected vortices over the matrix views",
-                        ToolbarSide::Left, ctx.tracked_topologies.show_overlay ) )
+    if ( headerAction( "topo_overlay", ICON_CIRCLE_DOT, "", "Overlay: draw the detected vortices over the matrix views",
+                       ctx.tracked_topologies.show_overlay ) )
         ctx.tracked_topologies.show_overlay = !ctx.tracked_topologies.show_overlay;
     toolbarPopover( "view", ICON_EYE, "View", [&] { renderViewMenu(); } );
     toolbarPopover( "export", ICON_DOWNLOAD, "Export", [&] { renderExport( ctx, eng ); }, ToolbarSide::Right );
@@ -220,10 +223,27 @@ void TopologyWindow::renderTrackForm( GuiContext& ctx, PHOENIX::Analysis::Analys
     attachTooltip( "Whole matrix: detect vortices over the entire matrix (no region).\n"
                    "Circle region: track only inside a circle; total charge is the loop winding around it." );
     if ( scope_ == 1 ) {
-        (void)labeledRow( "Centre x, y (\xC2\xB5m)", Layout::fieldLg(), [&] { return ImGui::DragFloat2( "##topo_ctr", &center_x_, 0.1f ); } );
+        (void)labeledRow( "Centre x, y (\xC2\xB5m)", Layout::fieldLg(), [&] {
+            NumberOpts o;
+            o.speed          = 0.1f;
+            const float half = ( Layout::fieldLg() - ImGui::GetStyle().ItemSpacing.x ) * 0.5f;
+            double      x = center_x_, y = center_y_;
+            bool        changed = numberField( "##topo_ctr_x", x, half, o );
+            ImGui::SameLine();
+            changed = numberField( "##topo_ctr_y", y, half, o ) || changed;
+            center_x_ = (float)x;
+            center_y_ = (float)y;
+            return changed;
+        } );
         (void)labeledRow( "Radius (\xC2\xB5m)", Layout::fieldMd(), [&] {
-            const bool changed = ImGui::DragFloat( "##topo_rad", &radius_, 0.1f, 0.f, 0.f, "%.3f" );
-            radius_ = std::max( radius_, 0.f );
+            NumberOpts o;
+            o.min   = 0.0;
+            o.max   = 1e9;
+            o.speed = 0.1f;
+            o.fmt   = "%.3f";
+            double     r       = radius_;
+            const bool changed = numberField( "##topo_rad", r, Layout::fieldMd(), o );
+            radius_            = (float)r;
             return changed;
         } );
         ImGui::TextDisabled( "The matrix view's Track Topology button can place this circle by dragging." );
@@ -284,7 +304,7 @@ void TopologyWindow::renderVortexDefinition() {
     attachTooltip( "Accept a vortex only where the amplitude is a local minimum\n"
                    "(a real core). Rejects phase noise in flat, near-empty regions." );
     (void)labeledRow( "Processing", Layout::fieldMd(), [&] {
-        return ImGui::Combo( "##topo_proc", &comp_, kProcessing, IM_ARRAYSIZE( kProcessing ) );
+        return choice( "##topo_proc", kProcessing, IM_ARRAYSIZE( kProcessing ), comp_, Layout::fieldMd() );
     } );
     attachTooltip( "Component fed to the winding analysis.\n"
                    "'complex' and 'arg' preserve phase winding (vortices);\n"

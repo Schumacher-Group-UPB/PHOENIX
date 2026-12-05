@@ -37,10 +37,10 @@ namespace PHOENIX::Gui::setup_form {
 inline float formLeft() { return ImGui::GetCursorStartPos().x; }
 
 /**
- * @brief The x offset of the control column, at the current UI scale.
+ * @brief The x offset of the control column: the property rows' label column plus its gap, so legacy form rows line up with them.
  * @return [float] Window-local x at which row controls start.
  */
-inline float formControlColumn() { return Layout::px( 150.f ); }
+inline float formControlColumn() { return formLeft() + Layout::labelW() + Layout::px( 8.f ); }
 
 /**
  * @brief Column count and card width of a row of equally wide selector cards.

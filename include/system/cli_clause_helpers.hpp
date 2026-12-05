@@ -105,7 +105,8 @@ std::string closestMatch( const std::string& word, const std::vector<std::string
  * @brief Rejects every dash-prefixed top-level token that no parser consumes.
  * Valid names are the registry keys and aliases (with one or two leading dashes) plus the
  * internal flags. Values (including negative numbers), system parameters after `--system <name>`
- * and keyword-block contents are not dash-prefixed and so never reach the check.
+ * and keyword-block contents are not dash-prefixed and so never reach the check. The token after an
+ * envelope `expr` keyword is the formula, which may start with a minus sign, and is never checked.
  * @param[in] argc [int] Argument count.
  * @param[in] argv [char**] Argument vector.
  * @throws UsageError Naming the first unknown flag, with a "did you mean" suggestion when one is close.

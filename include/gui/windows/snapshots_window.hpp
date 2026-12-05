@@ -21,7 +21,6 @@ struct GuiContext;
  */
 class SnapshotsWindow {
    public:
-    bool open = false; ///< whether the window is open
 
     /**
      * @brief Draws the toolbar (take, restore, compare, preview, storage, more) above the stored list.
@@ -33,10 +32,10 @@ class SnapshotsWindow {
      * device storage, so the matrix and envelope registries are rebuilt afterwards
      * to drop their now-dangling pointers.
      * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
-     * @note The rename modal must be begun in this window's scope, so its popup id
-     * matches the one the Rename button opens.
+     * @note The rename modal must be begun in the scope of the host window, so its popup id
+     * matches the one the Rename button opens. The Properties window hosts this body in the Data tab.
      */
-    void render( GuiContext& ctx );
+    void renderBody( GuiContext& ctx );
 
    private:
     /**

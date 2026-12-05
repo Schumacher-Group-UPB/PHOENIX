@@ -17,6 +17,7 @@
 
 #include "imgui.h"
 
+#include "gui/widgets/kit.hpp"
 #include "gui/core/layout_tokens.hpp"
 
 namespace PHOENIX::Gui::analysis_form {
@@ -78,7 +79,7 @@ inline bool comboRow( const char* label, const char* id, float width, const std:
     }
     idx = std::clamp( idx, 0, (int)items.size() - 1 );
     bool changed = false;
-    if ( ImGui::BeginCombo( id, items[(std::size_t)idx].c_str() ) ) {
+    if ( comboBegin( id, items[(std::size_t)idx].c_str() ) ) {
         for ( int i = 0; i < (int)items.size(); ++i ) {
             const bool sel = ( i == idx );
             if ( ImGui::Selectable( items[(std::size_t)i].c_str(), sel ) ) { idx = i; changed = true; }

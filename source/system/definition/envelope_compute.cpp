@@ -61,7 +61,7 @@ bool envelopeComputeSpec( const Envelope& env, const std::string& slot,
                           DSL::PrecisionCeiling ceiling, DSL::EnvSlotSpec& out ) {
     if ( env.groupSize() <= 0 )
         return false;
-    if ( env.chainNeedsHost() )
+    if ( env.chainNeedsHost() || env.hasExpression() )
         return false;
     for ( const std::string& p : env.load_path )
         if ( !p.empty() ) return false;

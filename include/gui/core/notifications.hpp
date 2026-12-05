@@ -17,7 +17,7 @@ namespace PHOENIX::Gui {
 /**
  * @brief Severity of a notification.
  *
- * Info/Warning/Error render as toasts; Modal renders as a blocking message box.
+ * Warning/Error render as toasts, Info goes to the status bar only; Modal renders as a blocking message box.
  */
 enum class NotificationLevel { Info, Warning, Error, Modal };
 
@@ -35,8 +35,8 @@ struct GuiNotification {
  * @brief Thread-safe queue of user-facing notifications, safe to push from any
  * thread, e.g. a solver-thread signal.
  *
- * The GUI drains it once per frame and renders Info, Warning and Error as toasts and
- * Modal as a message box.
+ * The GUI drains it once per frame and renders Warning and Error as toasts, Info in the status
+ * bar and Modal as a message box.
  */
 class NotificationCenter {
    public:
@@ -53,6 +53,8 @@ class NotificationCenter {
      * @return [std::vector<GuiNotification>] The drained notifications, oldest first; the queue is left empty.
      */
     std::vector<GuiNotification> drain();
+
+    GuiNotification last; ///< The most recent notification of any level, set by renderNotifications() on the main thread; the status bar shows it.
 
    private:
     mutable std::mutex          mtx_;     ///< guards pending_.

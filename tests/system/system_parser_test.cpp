@@ -603,13 +603,15 @@ static void testObservables() {
         "max_dens : absmax cabs2(in(psi)) & unit 1/mum^2\n"
         "left     : sum cabs2(in(psi)) * step(0.0 - coord_x)\n"
         "         & key analysis & every 3\n"
+        "phase    : field arg(in(psi))\n"
+        "curv     : none lap(cabs2(in(psi))) & every 2\n"
         "-- Kernel --\n"
         "out(psi)[i] = in(psi)[i];\n";
 
     const SystemParseResult r = parseSystemSource( src, "obs.system" );
     if ( !r.ok() ) std::printf( "%s\n", formatDiagnostics( r.diagnostics, "obs.system" ).c_str() );
     CHECK( r.ok(), "observables file parses" );
-    CHECK( r.document.observables.size() == 3, "three observables" );
+    CHECK( r.document.observables.size() == 5, "five observables" );
 
     const SystemDocument& d = r.document;
     CHECK( d.findObservable( "norm" ) == 0, "observable index lookup" );
@@ -622,6 +624,11 @@ static void testObservables() {
 
     const ObservableDecl* lf = d.findObservable( "left" ) >= 0 ? &d.observables[2] : nullptr;
     CHECK( lf && lf->key == "analysis" && lf->every == 3, "analysis key + every" );
+
+    const ObservableDecl* ph = d.findObservable( "phase" ) >= 0 ? &d.observables[3] : nullptr;
+    const ObservableDecl* cv = d.findObservable( "curv" ) >= 0 ? &d.observables[4] : nullptr;
+    CHECK( ph && ph->reducer == "field" && ph->expression == "arg(in(psi))", "field reducer" );
+    CHECK( cv && cv->reducer == "field" && cv->expression == "lap(cabs2(in(psi)))" && cv->every == 2, "none is an alias of field" );
 
     expectError( "unknown reducer",
                  "-- Matrices --\nm : complex64 & state\n-- Observables --\no : median cabs2(in(m))\n-- Kernel --\nout(m)[i] = in(m)[i];\n",

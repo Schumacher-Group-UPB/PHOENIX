@@ -96,8 +96,9 @@ void renderNotifications( NotificationCenter& center ) {
 
     for ( auto& n : center.drain() ) {
         n.created = now;
+        center.last = n;
         if ( n.level == NotificationLevel::Modal ) modals.push_back( std::move( n ) );
-        else                                     toasts.push_back( std::move( n ) );
+        else if ( n.level != NotificationLevel::Info ) toasts.push_back( std::move( n ) );
     }
 
     toasts.erase( std::remove_if( toasts.begin(), toasts.end(),

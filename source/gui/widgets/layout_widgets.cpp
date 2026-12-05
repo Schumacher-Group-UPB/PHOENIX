@@ -15,6 +15,7 @@
 #include "gui/core/icons.hpp"
 #include "gui/core/layout_tokens.hpp"
 #include "gui/core/theme_palette.hpp"
+#include "gui/core/window_frame.hpp"
 #include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 
@@ -104,14 +105,30 @@ void sectionHeader( const char* label ) {
 
 bool emptyState( const char* icon, const char* message, const char* action_label, const char* action_tooltip ) {
     Layout::gap( Layout::Space::Md );
+    const float  avail = ImGui::GetContentRegionAvail().x;
+    const float  tile  = Layout::px( 72.f );
+    const float  wrap  = std::min( avail, Layout::px( 380.f ) );
+    const float  left  = ImGui::GetCursorPosX();
+    ImDrawList*  dl    = ImGui::GetWindowDrawList();
+    const ImVec2 t0( ImGui::GetCursorScreenPos().x + ( avail - tile ) * 0.5f, ImGui::GetCursorScreenPos().y );
+    dl->AddRectFilled( t0, ImVec2( t0.x + tile, t0.y + tile ), ImGui::GetColorU32( Theme::cardBg() ), Layout::px( 20.f ) );
+    const float  isz = Layout::px( 28.f );
+    const ImVec2 is  = ImGui::GetFont()->CalcTextSizeA( isz, FLT_MAX, 0.f, icon );
+    dl->AddText( ImGui::GetFont(), isz, ImVec2( t0.x + ( tile - is.x ) * 0.5f, t0.y + ( tile - is.y ) * 0.5f ),
+                 ImGui::GetColorU32( Theme::accent() ), icon );
+    ImGui::Dummy( ImVec2( avail, tile ) );
+
+    ImGui::SetCursorPosX( left + ( avail - wrap ) * 0.5f );
     ImGui::PushStyleColor( ImGuiCol_Text, Theme::textDim() );
-    ImGui::TextUnformatted( icon );
-    ImGui::SameLine();
-    ImGui::TextWrapped( "%s", message );
+    ImGui::PushTextWrapPos( ImGui::GetCursorPosX() + wrap );
+    ImGui::TextUnformatted( message );
+    ImGui::PopTextWrapPos();
     ImGui::PopStyleColor();
     bool clicked = false;
     if ( action_label ) {
-        Layout::gap( Layout::Space::Sm );
+        Layout::gap( Layout::Space::Md );
+        const float bw = ImGui::CalcTextSize( stripImGuiId( action_label ).c_str() ).x + 2.f * ImGui::GetStyle().FramePadding.x;
+        ImGui::SetCursorPosX( left + ( avail - bw ) * 0.5f );
         clicked = accentButton( action_label );
         if ( action_tooltip ) attachTooltip( "%s", action_tooltip );
     }
@@ -134,6 +151,10 @@ bool toolbarButton( const char* icon, const char* label, const char* tooltip, To
 
 void toolbarPopover( const char* name, const char* icon, const char* label, const std::function<void()>& body,
                      ToolbarSide side, const char* tooltip ) {
+    if ( editorSidebarActive() ) {
+        addSidebarSection( std::string( "##sb_" ) + name, icon, stripImGuiId( label ), body );
+        return;
+    }
     ImGui::PushID( name );
     const char*  popup_id = "##toolbar_popover";
     const bool   is_open  = ImGui::IsPopupOpen( popup_id );
@@ -160,6 +181,7 @@ void toolbarLabel( const char* text, ToolbarSide side ) {
 }
 
 void windowToolbarEnd() {
+    if ( editorSidebarActive() && !g_row.has_left && !g_row.has_right ) return;
     ImGui::SetCursorPos( ImVec2( g_row.left_x, g_row.row_y + ImGui::GetFrameHeight() ) );
     ImGui::Dummy( ImVec2( 0.f, 0.f ) );
     Layout::gap( Layout::Space::Sm );

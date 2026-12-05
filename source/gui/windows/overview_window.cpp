@@ -5,6 +5,7 @@
 
 #ifdef SFML_RENDER
 
+#include "gui/widgets/kit.hpp"
 #include "gui/windows/overview_window.hpp"
 
 #include <algorithm>
@@ -82,7 +83,7 @@ int windowSamples( int sel, int cap ) {
 bool windowCombo( const char* id, int& sel ) {
     bool changed = false;
     ImGui::SetNextItemWidth( Layout::fieldMd() );
-    if ( ImGui::BeginCombo( id, kWindowPresets[std::clamp( sel, 0, kWindowPresetCount - 1 )].label ) ) {
+    if ( comboBegin( id, kWindowPresets[std::clamp( sel, 0, kWindowPresetCount - 1 )].label ) ) {
         for ( int i = 0; i < kWindowPresetCount; ++i ) {
             const bool on = ( i == sel );
             if ( ImGui::Selectable( kWindowPresets[i].label, on ) ) {
@@ -622,7 +623,8 @@ void OverviewWindow::renderPanels( GuiContext& ctx ) {
 
 void OverviewWindow::renderMatrices( GuiContext& ctx ) {
     if ( ctx.matrix_stats.entries.empty() ) {
-        (void)emptyState( ICON_TABLE_CELLS, "No matrices yet. Launch a run from Setup to see per-matrix statistics." );
+        if ( emptyState( ICON_TABLE_CELLS, "No matrices yet. Launch the configured run to see per-matrix statistics.", "Launch" ) )
+            ctx.windows.setup.requestLaunch( ctx );
         return;
     }
 

@@ -5,6 +5,7 @@
 
 #ifdef SFML_RENDER
 
+#include "gui/widgets/kit.hpp"
 #include "gui/windows/developer_window.hpp"
 
 #include <algorithm>
@@ -86,19 +87,6 @@ std::string debugDumpDirFor( SystemParameters& sys ) {
 
 }
 
-void DeveloperWindow::render( GuiContext& ctx ) {
-    if ( !open ) return;
-
-    if ( !beginWindow( ctx, "Developer##dev", &open, 0, WindowSize::Large ) ) {
-        endWindow();
-        return;
-    }
-
-    tabBar( ctx, "##dev_tabs", tabs( ctx ) );
-
-    endWindow();
-}
-
 std::vector<TabPage> DeveloperWindow::tabs( GuiContext& ctx ) {
     (void)ctx;
     return {
@@ -108,6 +96,7 @@ std::vector<TabPage> DeveloperWindow::tabs( GuiContext& ctx ) {
         { "Structural", [this]( GuiContext& c ) { renderStructuralTab( c ); } },
         { "File I/O",   [this]( GuiContext& c ) { renderFileIoTab( c ); } },
         { "Screenshot", [this]( GuiContext& c ) { renderScreenshotTab( c ); } },
+        { "Widgets",    [this]( GuiContext& c ) { renderWidgetsTab( c ); } },
     };
 }
 
@@ -175,8 +164,10 @@ void DeveloperWindow::renderJitTab( GuiContext& ctx ) {
             (void)labeledSwitch( "prewarm", prewarm, "##jit_pw" );
 
             int workers = jit.workers;
-            ImGui::SetNextItemWidth( Layout::fieldMd() );
-            ImGui::InputInt( "workers##jit_w", &workers, 0, 0 );
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted( "workers" );
+            ImGui::SameLine();
+            (void)intField( "##jit_w", workers, Layout::fieldMd(), 0, 4096 );
 
             char cache_buf[512];
             std::strncpy( cache_buf, jit.cache_dir.c_str(), sizeof( cache_buf ) - 1 );

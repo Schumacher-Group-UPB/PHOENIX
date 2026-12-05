@@ -1,6 +1,6 @@
 /**
  * @file control_processing.cpp
- * @brief Control window: the processing-channel table and the FFT filter, committed live through the registry.
+ * @brief Run and Output tabs: the processing-channel table and the FFT filter, committed through the parameter editor.
  */
 
 #ifdef SFML_RENDER
@@ -13,10 +13,13 @@
 #include "system/output_schedule.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/parameter_registry.hpp"
+#include "gui/core/layout_tokens.hpp"
 #include "gui/core/solver_control.hpp"
 #include "gui/widgets/channel_table.hpp"
 #include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
+#include "gui/widgets/kit.hpp"
+#include "gui/windows/detail/property_rows.hpp"
 #include "gui/core/theme_palette.hpp"
 #include "gui/windows/window_registry.hpp"
 
@@ -58,14 +61,14 @@ const ChannelBinding kChannels[] = {
 };
 
 /**
- * @brief Commits one registry value through the Parameters window's apply path, so it is timeline-recorded.
+ * @brief Commits one registry value through the parameter editor, so a running edit is timeline-recorded and a setup edit is written to the staged configuration.
  * @param[in,out] ctx [GuiContext&] GUI context supplying the live parameters, solver and timeline.
  * @param[in] key [const char*] CLI key of the registry row.
  * @param[in] v [const ParamValue&] Value to commit.
  */
 void commitKey( GuiContext& ctx, const char* key, const ParamValue& v ) {
     if ( const ParameterDescriptor* d = ParameterRegistry::findParameter( key ) )
-        ctx.windows.parameters.commitParameter( ctx, *d, v );
+        ctx.windows.parameters.commit( ctx, *d, v );
 }
 
 /**
@@ -120,7 +123,7 @@ void renderOutputRow( GuiContext& ctx ) {
     spec.start   = sys.output_schedule.global;
     spec.dt_ps   = sys.p.dt;
 
-    const ChannelRowEdit e = channelTableRow( spec );
+    const ChannelRowEdit e = channelPropertyRow( spec );
     if ( e.cadence )
         commitCadenceParts( ctx, sys.output_schedule.global, *e.cadence, "--outputCadence", "--outputCadenceUnit",
                             "--outputExact" );
@@ -128,60 +131,56 @@ void renderOutputRow( GuiContext& ctx ) {
 
 }
 
-void ControlWindow::renderProcessing( GuiContext& ctx, bool save_clicked, bool open ) {
+void ControlWindow::renderChannels( GuiContext& ctx ) {
     auto& sys = ctx.system();
 
-    if ( save_clicked ) {
-        ScopedSolverPause pause( ctx.solver_ctl );
-        ctx.solver().outputMatrices( 0, sys.p.N_c, 0, sys.p.N_r, 1, 1, "_manual" );
-    }
-
-    if ( !open ) return;
-
     const auto& sched = sys.output_schedule;
-    if ( beginChannelTable( "##ctl_channels" ) ) {
-        renderOutputRow( ctx );
-        for ( const ChannelBinding& b : kChannels ) {
-            ChannelRowSpec spec;
-            spec.id         = b.id;
-            spec.label      = b.label;
-            spec.tooltip    = b.tooltip;
-            spec.cadence    = sched.effective( b.channel );
-            spec.start      = sched.global;
-            spec.overridden = sched.isOverridden( b.channel );
-            spec.at         = &sched.at[static_cast<std::size_t>( static_cast<int>( b.channel ) )];
-            spec.dt_ps      = sys.p.dt;
-            commitChannelEdit( ctx, b, channelTableRow( spec ) );
-        }
-        endChannelTable();
+    renderOutputRow( ctx );
+    for ( const ChannelBinding& b : kChannels ) {
+        ChannelRowSpec spec;
+        spec.id         = b.id;
+        spec.label      = b.label;
+        spec.tooltip    = b.tooltip;
+        spec.cadence    = sched.effective( b.channel );
+        spec.start      = sched.global;
+        spec.overridden = sched.isOverridden( b.channel );
+        spec.at         = &sched.at[static_cast<std::size_t>( static_cast<int>( b.channel ) )];
+        spec.dt_ps      = sys.p.dt;
+        commitChannelEdit( ctx, b, channelPropertyRow( spec ) );
     }
-
-    ImGui::Spacing();
-    renderFftFilter( ctx );
+    ImGui::PushStyleColor( ImGuiCol_Text, Theme::textDim() );
+    ImGui::TextWrapped( "Dimmed values inherit the Output interval; an outline marks a channel's own. Right-click a row for at times, exactly and never." );
+    ImGui::PopStyleColor();
+    ImGui::Dummy( ImVec2( 0.f, Layout::px( 6.f ) ) );
 }
 
 void ControlWindow::renderFftFilter( GuiContext& ctx ) {
     auto& sys = ctx.system();
 
     bool enabled = sys.fft_cadence.enabled;
-    if ( labeledSwitch( "FFT filter", enabled, "##fftenable" ) )
+    if ( propertyRow( "FFT filter", { nullptr, RowState::Normal, "FFT mask filter on/off (`--fft`). Off by default; enable to apply the filter at the interval below." },
+                      [&]( float ) { return switchControl( "##fftenable", enabled ); } ) )
         commitKey( ctx, "--fftEnabled", ParamValue{ enabled } );
-    attachTooltip( "FFT mask filter on/off (`--fft`). Off by default; enable to apply the filter at the interval below." );
 
-    ImGui::SameLine();
     bool once = sys.fft_cadence.once;
-    if ( toggleChip( "once##fftonce", once, Theme::accent() ) )
+    if ( propertyRow( "Once", { nullptr, RowState::Normal, "`--fft ... once`: apply the filter at the first due step, then switch it off." },
+                      [&]( float ) { return switchControl( "##fftonce", once ); } ) )
         commitKey( ctx, "--fftOnce", ParamValue{ once } );
-    attachTooltip( "`--fft ... once`: apply the filter at the first due step, then switch it off." );
 
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled( "every" );
-    ImGui::SameLine();
-    const CadenceEdit e = cadenceEditor( "fftcad", sys.fft_cadence, false, sys.p.dt, false );
-    if ( !e.changed ) return;
+    PHOENIX::Cadence next    = sys.fft_cadence;
+    bool             changed = false;
+    propertyRow( "Every", { nullptr, RowState::Normal, "Interval at which the filter is applied.", nullptr, true }, [&]( float w ) {
+        const float unit_w = ImGui::CalcTextSize( "walltime" ).x + 2.f * ImGui::GetStyle().FramePadding.x;
+        changed |= cadenceValueField( "##fftcad", next, false, sys.p.dt, std::max( 1.f, w - unit_w - ImGui::GetStyle().ItemSpacing.x ) );
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth( unit_w );
+        changed |= cadenceUnitCombo( "##fftcad", next, true );
+        return changed;
+    } );
+    if ( !changed ) return;
 
     const bool was_enabled = sys.fft_cadence.enabled;
-    commitCadenceParts( ctx, sys.fft_cadence, e.value, "--fftCadence", "--fftCadenceUnit", nullptr );
+    commitCadenceParts( ctx, sys.fft_cadence, next, "--fftCadence", "--fftCadenceUnit", nullptr );
     if ( !was_enabled ) commitKey( ctx, "--fftEnabled", ParamValue{ false } );
 }
 

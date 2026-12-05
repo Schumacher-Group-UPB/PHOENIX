@@ -100,6 +100,16 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
      * @return [double] Extent along y in the system's length unit (`L_y`).
      */
     double physLenY() const override { return (double)solver_.system.p.L_y; }
+    /**
+     * @brief Whether the x boundary is periodic.
+     * @return [bool] `periodic_boundary_x` of the running system.
+     */
+    bool periodicX() const override { return solver_.system.p.periodic_boundary_x; }
+    /**
+     * @brief Whether the y boundary is periodic.
+     * @return [bool] `periodic_boundary_y` of the running system.
+     */
+    bool periodicY() const override { return solver_.system.p.periodic_boundary_y; }
 
     /**
      * @brief Device-side min/max and mean of one matrix.
@@ -436,6 +446,7 @@ bool SimulationSession::initializeSolver() {
                                       + ( std::holds_alternative<Type::complex>( v ) ? "complex" : "a string" )
                                       + "; observable expressions read real scalars only" );
         } );
+        analysis_.setFieldOutputDir( system_.filehandler.outputPath + "analysis" );
         std::string obs_err;
         analysis_.setTrackers( system_.analysis_observables, system_.analysis_topology_tracks,
                                system_.analysis_mode_tracks, obs_err );
@@ -496,7 +507,10 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
 
     const auto channel_due = [&]( PHOENIX::OutputChannel ch, double now_active ) {
         if ( pending & PHOENIX::channelConsumer( ch ) ) return true;
-        const PHOENIX::Cadence& cad = system.output_schedule.effective( ch );
+        const bool headless_gui_default = ch == PHOENIX::OutputChannel::Gui && system.disableRender &&
+                                          !system.output_schedule.isOverridden( ch );
+        const PHOENIX::Cadence& cad = headless_gui_default ? system.output_schedule.global
+                                                           : system.output_schedule.effective( ch );
         if ( !cad.enabled ) return false;
         const std::size_t i = static_cast<std::size_t>( static_cast<int>( ch ) );
         switch ( cad.unit ) {
@@ -519,6 +533,8 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
     };
 
     const auto run_start    = std::chrono::steady_clock::now();
+    auto       throttle_next = run_start; ///< deadline of the next iteration under max_sim_ps_per_second
+    double     throttle_t    = system.p.t; ///< simulation time at the previous throttle call
     auto       steady_start = run_start; ///< steady-state wall origin
     double     steady_t_sim = 0.0;       ///< simulation time at that origin
     size_t     steady_iter0 = 0;         ///< iteration count at that origin
@@ -620,6 +636,8 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                 }
 
                 if ( !result ) break;
+                st.throttle( throttle_next, system.p.t - throttle_t );
+                throttle_t = system.p.t;
 
                 const double      hold_t    = st.hold_at_t.load();
                 const std::size_t hold_iter = st.hold_at_iteration.load();

@@ -5,6 +5,7 @@
 
 #ifdef SFML_RENDER
 
+#include "gui/widgets/kit.hpp"
 #include "gui/core/colormap_store.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 
@@ -109,7 +110,7 @@ bool ColormapStore::combo( const char* id, int& colormap_idx ) const {
     bool changed = false;
     const char* preview = ( colormap_idx < 0 || colormap_idx >= count() )
         ? "auto" : entries_[colormap_idx].name.c_str();
-    if ( ImGui::BeginCombo( id, preview ) ) {
+    if ( comboBegin( id, preview ) ) {
         if ( ImGui::Selectable( "auto", colormap_idx < 0 ) ) { colormap_idx = -1; changed = true; }
         if ( colormap_idx < 0 ) ImGui::SetItemDefaultFocus();
         for ( int i = 0; i < count(); i++ ) {

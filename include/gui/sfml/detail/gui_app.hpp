@@ -181,7 +181,6 @@ class GuiApp {
     GuiContext ctx_; ///< Aggregated references handed to every render()/sample() call; initialised after all the members it references.
 
     bool layout_autoloaded_ = false; ///< True once the default layout has been auto-loaded for this process.
-    bool hub_opened_        = false; ///< True once the Overview hub was opened for the first live run of this process; later runs respect the user closing it.
 
     bool cli_analysis_registered_ = false; ///< True once the CLI analysis specs have been turned into tracked entities.
 

@@ -61,15 +61,7 @@ const char* storageName( SnapshotStorage storage ) {
 
 }
 
-void SnapshotsWindow::render( GuiContext& ctx ) {
-    if ( !open ) return;
-
-    ImGui::SetNextWindowPos( ImVec2( 310, 40 ), ImGuiCond_FirstUseEver );
-    if ( !beginWindow( ctx, "Snapshots##snap", &open, 0, WindowSize::Small ) ) {
-        endWindow();
-        return;
-    }
-
+void SnapshotsWindow::renderBody( GuiContext& ctx ) {
     Actions actions = renderToolbar( ctx );
     if ( rename_requested_ ) {
         ImGui::OpenPopup( "Rename Snapshot##snpren" );
@@ -78,8 +70,6 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
     renderRenameModal( ctx );
     actions.take |= renderList( ctx );
     applyActions( ctx, actions );
-
-    endWindow();
 }
 
 SnapshotsWindow::Actions SnapshotsWindow::renderToolbar( GuiContext& ctx ) {

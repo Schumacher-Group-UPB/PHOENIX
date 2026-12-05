@@ -1,6 +1,6 @@
 /**
  * @file setup_window.cpp
- * @brief The Setup window frame, its tab bar and the Configure tab layout.
+ * @brief Staged-launch content of the Properties window: the dispatch of its custom rows.
  */
 
 #ifdef SFML_RENDER
@@ -10,14 +10,12 @@
 
 #include "imgui.h"
 
-#include "session/simulation_session.hpp"
-
 #include "gui/core/gui_context.hpp"
+#include "gui/core/icons.hpp"
 #include "gui/core/launch_runstring.hpp"
-#include "gui/core/theme_palette.hpp"
-#include "gui/core/window_frame.hpp"
 #include "gui/widgets/controls.hpp"
-#include "gui/widgets/gui_widgets.hpp"
+#include "session/simulation_session.hpp"
+#include "gui/windows/detail/property_rows.hpp"
 #include "gui/windows/window_registry.hpp"
 
 namespace PHOENIX::Gui {
@@ -31,73 +29,65 @@ void SetupWindow::setLaunchReport( bool ok, std::vector<std::string> errors, std
     have_report_     = true;
 }
 
-void SetupWindow::render( GuiContext& ctx ) {
-    ImGui::SetNextWindowPos( ImVec2( 10, 10 ), ImGuiCond_FirstUseEver );
-    beginWindow( ctx, "Setup##setup", nullptr, 0, WindowSize::Small );
-
-    auto& sys = ctx.system();
-    ctx.setup.ensureSeeded( sys );
-
-    const bool want_project    = ctx.goto_setup_project_tab;
-    ctx.goto_setup_project_tab = false;
-    int force_tab              = -1;
-    if ( want_project )                                          force_tab = 1;
-    else if ( !tabs_initialized_ && ctx.screenshot_force_tab < 0 ) force_tab = 0;
-    if ( ctx.screenshot_force_tab < 0 ) tabs_initialized_ = true;
-
-    if ( ctx.session && ctx.session->state() == SimulationSession::State::Finished ) {
-        ImGui::PushStyleColor( ImGuiCol_Text, Theme::success() );
-        ImGui::TextWrapped( "The previous run finished. Its panels, plots and tracked series are kept as "
-                            "results; launching again replaces them." );
-        ImGui::PopStyleColor();
-        ImGui::Separator();
-    }
-
+void SetupWindow::prepare( GuiContext& ctx ) {
+    if ( ctx.mode != AppMode::Setup ) return;
+    ctx.setup.ensureSeeded( ctx.system() );
     refreshRunstring( ctx );
-    renderLaunchBar( ctx );
-
-    if ( !ctx.capturing ) ImGui::BeginChild( "##setup_body", ImVec2( 0, 0 ), ImGuiChildFlags_None );
-    tabBar( ctx, "##setup_tabs", tabs( ctx ), force_tab );
-    if ( !ctx.capturing ) ImGui::EndChild();
-
-    endWindow();
 }
 
-std::vector<TabPage> SetupWindow::tabs( GuiContext& ctx ) {
-    (void)ctx;
-    return {
-        { "Configure", [this]( GuiContext& c ) { renderConfigureTab( c ); } },
-        { "Project", [this]( GuiContext& c ) { renderProjectTab( c ); } },
-    };
+void SetupWindow::requestLaunch( GuiContext& ctx ) {
+    prepare( ctx );
+    ctx.pending_launch = effective_runstring_;
+    have_report_       = false;
 }
 
-bool SetupWindow::beginSection( Section section, const char* id, const char* label ) {
-    bool& open = section_open_[static_cast<std::size_t>( section )];
-    open       = collapsibleSection( id, label, open ).open;
-    return open;
+void SetupWindow::renderCustom( GuiContext& ctx, CustomRow row, int arg ) {
+    switch ( row ) {
+        case CustomRow::SystemCards:   renderSystemCards( ctx ); break;
+        case CustomRow::Workspace:     renderWorkspace( ctx ); break;
+        case CustomRow::GridPoints:
+        case CustomRow::GridSpacing:
+        case CustomRow::GridSize:      renderGridRow( ctx, row ); break;
+        case CustomRow::Boundary:      renderBoundary( ctx ); break;
+        case CustomRow::InitRandom:    renderInitRandom( ctx, arg ); break;
+        case CustomRow::EnvelopeHint:
+            callout( CalloutKind::Info,
+                     "Envelopes (initial states, pumps, potentials) are `--envelope` clauses: edit them in the Runstring "
+                     "(Run tab), or open the envelope editor after launching with Start paused." );
+            break;
+        case CustomRow::SolverScheme:  stagedSolverSection( ctx ); break;
+        case CustomRow::LaunchShape:   stagedLaunchShapeSection( ctx ); break;
+        case CustomRow::OutputFiles:   renderOutputFiles( ctx ); break;
+        case CustomRow::Backend:       renderBackend( ctx ); break;
+        case CustomRow::Device:        renderDevice( ctx ); break;
+        case CustomRow::LaunchBar:     renderLaunchBar( ctx ); break;
+        case CustomRow::StartPaused:
+            propertyRow( "Start paused",
+                         { nullptr, launchOnlyState( ctx ),
+                           "Create the solver and stop before the first step, so pumps, envelopes and views can be set up "
+                           "against a real grid before time advances." },
+                         [&]( float ) { return switchControl( "##setup_startpaused", ctx.setup.start_paused ); } );
+            break;
+        case CustomRow::RunFinished:
+            if ( ctx.session && ctx.session->state() == SimulationSession::State::Finished )
+                callout( CalloutKind::Success, "The previous run finished. Its panels, plots and tracked series are kept as results; launching again replaces them." );
+            break;
+        case CustomRow::GridReset:
+            propertyRow( "Reset", { nullptr, launchOnlyState( ctx ), "Discard the staged grid edits and read the points, size and boundary back from the loaded configuration.", nullptr, true },
+                         [&]( float ) {
+                             if ( buttonSecondary( ( std::string( Icon::kDiscard ) + "  Reset grid fields" ).c_str() ) ) ctx.setup.seedFrom( ctx.system() );
+                             return false;
+                         } );
+            break;
+        case CustomRow::LaunchPreview: renderLaunchPreview(); break;
+        case CustomRow::Runstring:     renderRunstring( ctx ); break;
+        default: break;
+    }
 }
 
-void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
-    ImGui::Dummy( ImVec2( 0.f, ImGui::GetStyle().ItemSpacing.y ) );
-
-    if ( beginSection( Section::System, "setup_sec_system", "System & workspace" ) ) {
-        renderSystemSection( ctx );
-        renderWorkspaceSection( ctx );
-    }
-    if ( beginSection( Section::Grid, "setup_sec_grid", "Grid" ) ) renderGridSection( ctx );
-    if ( beginSection( Section::Initial, "setup_sec_initial", "Initial state & envelopes" ) )
-        renderInitialStateSection( ctx );
-    if ( beginSection( Section::Solver, "setup_sec_solver", "Time & solver" ) ) {
-        renderTimeRows( ctx );
-        stagedSolverSection( ctx );
-    }
-    if ( beginSection( Section::Output, "setup_sec_output", "Output & processing" ) ) renderOutputSection( ctx );
-    if ( beginSection( Section::Hardware, "setup_sec_hardware", "Hardware" ) ) {
-        renderDeviceSection( ctx );
-        stagedLaunchShapeSection( ctx );
-    }
-    if ( beginSection( Section::Runstring, "setup_sec_runstring", "Runstring" ) )
-        renderRunstringSection( ctx );
+void SetupWindow::renderProjectSection( GuiContext& ctx ) {
+    if ( sectionBegin( "##sec_project", Icon::kData, "Project import & export", { true } ) ) renderProjectTab( ctx );
+    sectionEnd();
 }
 
 }

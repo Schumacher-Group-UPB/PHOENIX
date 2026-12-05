@@ -18,6 +18,19 @@ namespace {
 
 const char* const kMoveNames[] = { "none", "linear", "orbit", "oscillate", "rotate", "custom" }; ///< Move keyword per `Envelope::Move` value.
 
+/**
+ * @brief Quotes a formula so it is one token that survives tokenizing and flag detection.
+ * The text is always quoted, and a leading `-` is shielded with a space so it is never read as a
+ * flag; the parser trims the formula again.
+ * @param[in] formula [const std::string&] Formula text.
+ * @return [std::string] The quoted token.
+ */
+std::string quoteFormula( const std::string& formula ) {
+    const std::string text = ( !formula.empty() && formula.front() == '-' ) ? " " + formula : formula;
+    const std::string quoted = PHOENIX::CLIO::quoteArg( text );
+    return quoted.front() == '"' ? quoted : "\"" + quoted + "\"";
+}
+
 }
 
 std::string PHOENIX::Envelope::toString() const {
@@ -51,7 +64,13 @@ std::string PHOENIX::Envelope::toString() const {
             if ( group_identifier[i] != g )
                 continue;
             const std::string unit = type[i] & PHOENIX::Envelope::EnvType::Local ? "%" : "mum";
-            if ( load_path[i] == "" ) {
+            if ( i < (int)expr.size() && !expr[i].empty() ) {
+                os << b << "  Spatial Envelope " << i << ":" << std::endl
+                   << "    " << b << "Generated from formula:" << std::endl
+                   << "    " << b << EscapeSequence::GRAY << PHOENIX::print::unifyLength( "Amplitude: ", std::to_string( amp[i] ), "", 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl
+                   << "    " << b << EscapeSequence::GRAY << PHOENIX::print::unifyLength( "Formula f(x, y): ", expr[i], "", 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl
+                   << "    " << b << EscapeSequence::GRAY << PHOENIX::print::unifyLength( "Behavior: ", s_behavior[i], "", 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl;
+            } else if ( load_path[i] == "" ) {
                 os << b << "  Spatial Envelope " << i << ":" << std::endl
                    << "    " << b << "Generated from Parameters:" << std::endl
                    << "    " << b << EscapeSequence::GRAY << PHOENIX::print::unifyLength( "Amplitude: ", std::to_string( amp[i] ), "", 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl
@@ -89,10 +108,31 @@ std::string PHOENIX::Envelope::toRunstring( const std::string& key, bool envelop
     const std::string flag = envelope_grammar ? "--envelope " + key : "--" + key;
     bool compute_emitted = false;
 
+    const auto emitSlotKeywords = [&]() {
+        if ( compute_emitted ) return;
+        if ( compute_mode != ComputeMode::Auto )
+            ss << " compute " << ( compute_mode == ComputeMode::Device ? "device" : "cached" );
+        if ( cache_after_steps != 10 )
+            ss << " cache_after " << cache_after_steps;
+        compute_emitted = true;
+    };
+    const auto emitTemporals = [&]( int term ) {
+        for ( int j = 0; j < (int)temporal.size(); j++ ) {
+            if ( ( j < (int)temporal_term.size() ? temporal_term[(std::size_t)j] : 0 ) != term )
+                continue;
+            if ( temporal[j] & PHOENIX::Envelope::Temporal::Loaded )
+                ss << " time load " << PHOENIX::CLIO::quoteArg( load_path_temporal[j] );
+            else
+                ss << " time " << s_temp[j] << " t0 " << t0[j] << " sigma " << sigma[j] << " freq " << freq[j];
+        }
+    };
+
     for ( int i = 0; i < size(); i++ ) {
         if ( load_path[i] != "" ) {
-            ss << flag << " load " << ( envelope_grammar ? PHOENIX::CLIO::quoteArg( load_path[i] ) : load_path[i] )
-               << " " << amp[i] << " " << s_behavior[i];
+            ss << flag << " load " << PHOENIX::CLIO::quoteArg( load_path[i] ) << " " << amp[i] << " " << s_behavior[i];
+        } else if ( i < (int)expr.size() && !expr[i].empty() ) {
+            ss << flag << " " << amp[i] << " " << s_behavior[i] << " expr " << quoteFormula( expr[i] );
+            emitSlotKeywords();
         } else {
             ss << flag << " " << amp[i] << " " << s_behavior[i];
             ss << " width " << width_x[i] << " " << width_y[i];
@@ -115,7 +155,7 @@ std::string PHOENIX::Envelope::toRunstring( const std::string& key, bool envelop
                 if ( move_kind[i] == Move::Custom ) {
                     const bool from_file = i < (int)move_custom_path.size() && !move_custom_path[i].empty();
                     if ( from_file ) {
-                        ss << " load " << ( envelope_grammar ? PHOENIX::CLIO::quoteArg( move_custom_path[i] ) : move_custom_path[i] );
+                        ss << " load " << PHOENIX::CLIO::quoteArg( move_custom_path[i] );
                     } else if ( i < (int)move_points.size() ) {
                         std::ostringstream pts;
                         PHOENIX::useShortestReals( pts );
@@ -123,7 +163,7 @@ std::string PHOENIX::Envelope::toRunstring( const std::string& key, bool envelop
                             if ( k ) pts << ",";
                             pts << move_points[i][k];
                         }
-                        ss << " " << ( envelope_grammar ? PHOENIX::CLIO::quoteArg( pts.str() ) : pts.str() );
+                        ss << " " << PHOENIX::CLIO::quoteArg( pts.str() );
                     }
                 } else {
                     const int arity = envelopeMoveArity( move_kind[i] );
@@ -132,23 +172,10 @@ std::string PHOENIX::Envelope::toRunstring( const std::string& key, bool envelop
                         ss << " " << pv[a];
                 }
             }
-            if ( !compute_emitted ) {
-                if ( compute_mode != ComputeMode::Auto )
-                    ss << " compute " << ( compute_mode == ComputeMode::Device ? "device" : "cached" );
-                if ( cache_after_steps != 10 )
-                    ss << " cache_after " << cache_after_steps;
-                compute_emitted = true;
-            }
+            emitSlotKeywords();
         }
 
-        for ( int j = 0; j < (int)temporal.size(); j++ ) {
-            if ( ( j < (int)temporal_term.size() ? temporal_term[(std::size_t)j] : 0 ) != i )
-                continue;
-            if ( temporal[j] & PHOENIX::Envelope::Temporal::Loaded )
-                ss << " time load " << ( envelope_grammar ? PHOENIX::CLIO::quoteArg( load_path_temporal[j] ) : load_path_temporal[j] );
-            else
-                ss << " time " << s_temp[j] << " t0 " << t0[j] << " sigma " << sigma[j] << " freq " << freq[j];
-        }
+        emitTemporals( i );
 
         ss << "\n";
     }

@@ -79,16 +79,16 @@ struct LetterboxLayout {
 /**
  * @brief Compute the letterbox placement for a W×H image in @p avail.
  * @param[in] avail [ImVec2] Available region in pixels.
- * @param[in] img_w [int] Image width in cells.
- * @param[in] img_h [int] Image height in cells.
- * @param[in] square_aspect [bool] True to preserve the cell aspect ratio; false stretches to @p avail.
+ * @param[in] img_w [float] Image width: cells, or a length in the unit of @p img_h to keep a physical aspect ratio.
+ * @param[in] img_h [float] Image height in the unit of @p img_w.
+ * @param[in] square_aspect [bool] True to preserve the aspect ratio img_w:img_h; false stretches to @p avail.
  * @return [LetterboxLayout] Cursor offset and on-screen size; @p avail with no offset when not letterboxed or a dimension is non-positive.
  */
-inline LetterboxLayout computeLetterboxLayout( ImVec2 avail, int img_w, int img_h, bool square_aspect ) {
+inline LetterboxLayout computeLetterboxLayout( ImVec2 avail, float img_w, float img_h, bool square_aspect ) {
     LetterboxLayout out{ { 0.f, 0.f }, avail };
     if ( !square_aspect || img_w <= 0 || img_h <= 0 ) return out;
-    const float scale = std::min( avail.x / (float)img_w, avail.y / (float)img_h );
-    out.img_size      = ImVec2( (float)img_w * scale, (float)img_h * scale );
+    const float scale = std::min( avail.x / img_w, avail.y / img_h );
+    out.img_size      = ImVec2( img_w * scale, img_h * scale );
     out.cursor_offset = ImVec2( ( avail.x - out.img_size.x ) * 0.5f, ( avail.y - out.img_size.y ) * 0.5f );
     return out;
 }

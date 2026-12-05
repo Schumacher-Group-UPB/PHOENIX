@@ -160,6 +160,7 @@ class SystemParameters {
     DSL::PrecisionCeiling precision = DSL::PrecisionCeiling::FP32; ///< Device precision ceiling: the maximum element precision this run's kernels and device matrices may use. @note The host side is always fp64 and converts at the matrix boundary. Each binding resolves to the highest declared type at or below the ceiling, so a declaration is a floor: an "always fp64" buffer stays fp64 under any ceiling. Requires a restart.
 
     bool randomly_initialize_system; ///< Randomly initialize the system.
+    static constexpr Type::real kDefaultInitRandomAmplitude = Type::real( 0.01 ); ///< Amplitude of `--initRandom` when none is given, and the amplitude a switched-on initial randomization starts from.
 
     std::string iterator;         ///< Selected time-stepping iterator.
     ExecutionMode execution_mode = ExecutionMode::Fused; ///< Execution strategy for the selected scheme. @note Defaults to `Fused`: for a fixed-step scheme the whole plan runs as one tiled kernel per subgrid, roughly four field passes per step instead of twenty-three. It degrades silently to the sequential path where it cannot apply (SSFM, adaptive stepping, no tile fitting shared memory).
@@ -193,7 +194,7 @@ class SystemParameters {
 
     Type::real noise_correlation_length = 1.0; ///< Correlation length of the perlin noise in physical units.
 
-    std::string init_noise_type = "uniform"; ///< Distribution for `--initRandom`, applied to the initial state only. @note "uniform" (default, bit-identical to the historical draw), "gauss" or "perlin". Independent of `noise_type`, which controls the per-step stochastic term.
+    std::string init_noise_type = "gauss"; ///< Distribution for `--initRandom`, applied to the initial state only. @note "gauss" (default), "uniform" (the historical draw) or "perlin". Independent of `noise_type`, which controls the per-step stochastic term.
     Type::real init_noise_correlation_length = 1.0; ///< Correlation length for `--initRandom ... perlin` (base length unit).
 
     Type::uint32 history_matrix_start_x = 0, history_matrix_start_y = 0, history_matrix_end_x = 0, history_matrix_end_y = 0; ///< Region of the history matrix written to disk, as a half-open column range [start_x, end_x) and row range [start_y, end_y); the GUI sets it to the full grid by default.

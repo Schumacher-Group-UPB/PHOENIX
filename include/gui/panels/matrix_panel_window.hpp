@@ -23,6 +23,14 @@ struct GuiContext;
  */
 void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p );
 
+constexpr const char* kMatrixPlaceholderWindowId = "Matrix###view_none"; ///< ImGui window id of the placeholder Matrix editor; the `###view_` prefix makes it an editor of type Matrix.
+
+/**
+ * @brief Draws the stand-in Matrix editor shown while no matrix view exists (no run yet): the editor frame with an empty state whose action launches the configured run.
+ * @param[in,out] ctx [GuiContext&] GUI context.
+ */
+void renderMatrixPlaceholderWindow( GuiContext& ctx );
+
 /**
  * @brief Toolbar and view-mode dispatch with no OS-window frame.
  *
@@ -49,7 +57,8 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p );
  * popups cannot collide.
  * @param[in,out] ctx [GuiContext&] GUI context supplying the solver control, tracked series and registries.
  * @param[in,out] p [MatrixPanel&] Panel whose matrix image is drawn.
- * @param[in] avail [ImVec2] Content region available to the image, in pixels.
+ * @param[in] avail [ImVec2] Content region available to the image, in pixels; the image fills it (top-aligned,
+ *        aspect kept with Square pixels) minus the margins of the axis labels and the colour bar with its labels.
  * @note A docked or restored window can report a zero-width content region for one frame;
  * ImGui asserts on a zero-size InvisibleButton, so the panel returns before drawing.
  */

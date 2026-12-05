@@ -16,6 +16,8 @@ add_executable(PHOENIX_envelope_registry_test
     "${PROJECT_SOURCE_DIR}/source/system/envelope_parse.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/envelope_print.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/envelope_evaluate.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/envelope_expression.cpp"
+    "${PROJECT_SOURCE_DIR}/source/analysis/observable_expr.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/units.cpp"
     "${PROJECT_SOURCE_DIR}/source/misc/commandline_io.cpp"
     "${PROJECT_SOURCE_DIR}/source/misc/print.cpp"

@@ -32,9 +32,13 @@ files that come out, and the window onto all of it.
 * [GUI](gui.md) - The SFML/ImGui shell: the frame loop, the window table and
   panel model, the solver-pause contract, launch and stop, and the SFML/ImGui
   boundary.
-* [GUI windows](gui-windows.md) - Menus and shortcuts, the Overview hub, Setup,
-  Parameters and Runstring, and the Control, Run Summary, Timeline and Δt
-  Schedule windows.
+* [GUI shell and Properties](gui-shell.md) - The top bar, rail, status bar,
+  workbenches, and the Properties column with its edit modes and tabs.
+* [GUI windows](gui-windows.md) - The editor frame and settings sidebar, the
+  matrix view, the Overview hub, Runstring, Run Summary, Timeline and Δt
+  Schedule, the window table and the overlay coordinate convention.
+* [GUI widget kit](gui-widget-kit.md) - Sections, property rows and their
+  states, fields, buttons, lists and callouts.
 * [GUI analysis and data windows](gui-analysis.md) - How the GUI mirrors the
   analysis engine, the tracker windows, the matrix view, snapshots, history, the
   envelope editor, Benchmarking and Developer.

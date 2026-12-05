@@ -22,6 +22,7 @@
 #include "implot.h"
 #include <limits>
 #include "solver/solver.hpp"
+#include "analysis/grid_coords.hpp"
 #include "analysis/kymograph.hpp"
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/gui_context.hpp"
@@ -43,6 +44,19 @@
 namespace PHOENIX::Gui {
 
 namespace {
+
+/**
+ * @brief Heatmap bounds along the cut axis for @p n_cols node-centred samples.
+ * Sample i sits at the grid node `-L/2 + i * L / (n - 1)` (Analysis::GridAxis), so its pixel is centred on the node and the
+ * bounds extend half a node step beyond the first and last node.
+ * @param[in] phys_len [double] Physical length L of the cut axis [mum].
+ * @param[in] n_cols [int] Number of samples along the cut.
+ * @return [std::pair<double, double>] Lower and upper bound of the heatmap along the cut axis.
+ */
+std::pair<double, double> cutAxisBounds( double phys_len, int n_cols ) {
+    const auto axis = PHOENIX::Analysis::GridAxis::of( phys_len, n_cols );
+    return { axis.at( -0.5 ), axis.at( (double)n_cols - 0.5 ) };
+}
 
 /**
  * @brief The recorded component deque a display selection reads.
@@ -336,9 +350,10 @@ void drawTemporalHeatmap( GuiContext& ctx, TrackedCut& tc, int cut_idx, const Cu
     const std::string xlab = axisLabel( tc.slice_axis == 0 ? "y" : "x", Unit::Kind::Length );
     char plot_id[64];
     std::snprintf( plot_id, sizeof( plot_id ), "##tfft_%d", cut_idx );
+    const auto x_bounds = cutAxisBounds( phys_len, tc.tfft_n_cols );
     renderHeatmap( plot_id, xlab.c_str(), axisLabel( "Frequency", Unit::Kind::Frequency ).c_str(),
                    hc.data.data(), tc.tfft_half_t, tc.tfft_n_cols, hc.vmin, hc.vmax,
-                   -0.5 * phys_len, 0.5 * phys_len, 0.0, tc.tfft_f_max,
+                   x_bounds.first, x_bounds.second, 0.0, tc.tfft_f_max,
                    cmap, fillHeight(), colorbarWidth(), tc.tfft_follow, tc.tfft_minimap );
 }
 
@@ -580,8 +595,9 @@ void TrackedCutsWindow::renderMainHeatmap( GuiContext& ctx, TrackedCut& tc, int 
     if ( v.n_frames < 1 ) return;
 
     const double phys_len = cutLength( ctx, tc );
-    const double x_min    = -0.5 * phys_len;
-    const double x_max    =  0.5 * phys_len;
+    const auto   x_bounds = cutAxisBounds( phys_len, v.n_cols );
+    const double x_min    = x_bounds.first;
+    const double x_max    = x_bounds.second;
     const double t_lo     = (double)tc.times[v.frame_offset];
     const double t_hi     = (double)tc.times[v.frame_offset + v.n_frames - 1];
     const double cur_t    = (double)ctx.system().p.t;

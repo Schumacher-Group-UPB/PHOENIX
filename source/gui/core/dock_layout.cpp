@@ -7,9 +7,12 @@
 
 #include "gui/core/dock_layout.hpp"
 
+#include <algorithm>
 #include <initializer_list>
 
 #include "imgui_internal.h"
+#include "gui/core/layout_tokens.hpp"
+#include "gui/core/workbench.hpp"
 #include "gui/windows/mode_window.hpp"
 #include "gui/windows/observables_window.hpp"
 #include "gui/windows/topology_window.hpp"
@@ -30,41 +33,66 @@ void dockAll( ImGuiID node, std::initializer_list<const char*> titles ) {
 }
 
 /**
- * @brief Rebuilds the dockspace node tree and returns the node matrix views dock into.
- * The left column (28 %) stacks Control (62 %, its processing table is tall) above a tabbed hub
- * (Overview, Snapshots, Parameters).
- * The right area gives 64 % to the centre node and 36 % to a tabbed analysis dock that every
- * analysis, data and tool window docks into. Setup is docked into the centre node: Control and
- * Setup are mode-exclusive, so the centre holds the launch form before a run and the matrix
- * views during it, and one tree serves both modes. The tree is destroyed first, so the caller
- * must discard any node id it held. Windows are docked by title, which also covers windows that
- * are closed now and opened later.
+ * @brief Index of the active workbench's built-in preset.
+ * @param[in] set [const WorkbenchSet&] Workbench set to read.
+ * @return [int] 0 Setup, 1 Run, 2 Analysis, anything else for user-made workbenches.
+ */
+int activePreset( const WorkbenchSet& set ) {
+    return set.items()[(size_t)set.active()].preset;
+}
+
+/**
+ * @brief Rebuilds the editor dockspace node tree and returns the node matrix views dock into.
+ * The area gives 58 % to the centre node and 42 % to a tabbed dock on its right that every analysis,
+ * data and tool window docks into. The Analysis preset (2) splits that dock in half: the Spectrum
+ * window on top, everything else below. The tree is destroyed first, so the caller must discard any
+ * node id it held. Windows are docked by title, which also covers windows that are closed now and
+ * opened later.
+ * @param[in] size [ImVec2] Size of the editor area in pixels.
+ * @param[in] preset [int] Preset of the workbench the tree is built for.
  * @return [ImGuiID] Id of the centre dock node that matrix views dock into.
  */
-ImGuiID createDefaultDockspace() {
-    ImGuiViewport* vp = ImGui::GetMainViewport();
-    ImGuiID dock_id   = ImGui::GetID( "PhoenixDock" );
+ImGuiID createDefaultDockspace( ImVec2 size, int preset ) {
+    ImGuiID dock_id = ImGui::GetID( "PhoenixDock" );
     ImGui::DockBuilderRemoveNode( dock_id );
     ImGui::DockBuilderAddNode( dock_id, ImGuiDockNodeFlags_DockSpace );
-    ImGui::DockBuilderSetNodeSize( dock_id, vp->Size );
+    ImGui::DockBuilderSetNodeSize( dock_id, size );
 
-    ImGuiID left_id, rest_id;
-    ImGui::DockBuilderSplitNode( dock_id, ImGuiDir_Left, 0.28f, &left_id, &rest_id );
-    ImGuiID control_id, hub_id;
-    ImGui::DockBuilderSplitNode( left_id, ImGuiDir_Up, 0.62f, &control_id, &hub_id );
     ImGuiID analysis_id, center_id;
-    ImGui::DockBuilderSplitNode( rest_id, ImGuiDir_Down, 0.36f, &analysis_id, &center_id );
+    ImGui::DockBuilderSplitNode( dock_id, ImGuiDir_Right, 0.42f, &analysis_id, &center_id );
+    ImGuiID spectrum_id = 0;
+    if ( preset == 2 )
+        ImGui::DockBuilderSplitNode( analysis_id, ImGuiDir_Up, 0.5f, &spectrum_id, &analysis_id );
 
-    dockAll( control_id, { "Control##ctrl" } );
-    dockAll( center_id, { "Setup##setup" } );
-    dockAll( hub_id, { "Overview##ovw", "Snapshots##snap", "Parameters###params" } );
     dockAll( analysis_id,
              { kTimeEvolutionWindowId, kTimeEvolutionFftWindowId, "Kymograph##kymo", kTopologyWindowId,
-               kObservablesWindowId, kModeWindowId, "Run Summary##runsum", "Timeline##timeline",
-               "History Matrix##histmat", "Snapshot Compare##snapcmp", "Snapshot Preview##snapprev",
-               "\xCE\x94t Schedule##dtsched", "Runstring##rswin", "Benchmarking##bench", "Developer##dev" } );
+               kObservablesWindowId, kModeWindowId, "Overview##ovw", "Parameters###params", "Run Summary##runsum",
+               "Timeline##timeline", "History Matrix##histmat", "Snapshot Compare##snapcmp", "Snapshot Preview##snapprev",
+               "Ît Schedule##dtsched", "Runstring##rswin", "Benchmarking##bench" } );
+    if ( spectrum_id != 0 )
+        dockAll( spectrum_id, { kTimeEvolutionFftWindowId } );
     ImGui::DockBuilderFinish( dock_id );
     return center_id;
+}
+
+/**
+ * @brief Creates the dockspace of the Properties column holding the Properties window, unless the restored ini already has it.
+ * An ini without this dockspace is a fresh start or a layout that predates the Properties column; the
+ * caller rebuilds the editor tree then, because the old tree docks windows into nodes that no longer exist.
+ * @param[in] size [ImVec2] Size of the column in pixels.
+ * @return [bool] true when the dockspace had to be created.
+ */
+bool ensurePropsDockspace( ImVec2 size ) {
+    const ImGuiID dock_id = ImGui::GetID( "PropsDock" );
+    ImGuiDockNode* node   = ImGui::DockBuilderGetNode( dock_id );
+    if ( node && !node->IsLeafNode() ) return false;
+    if ( node && !node->Windows.empty() ) return false;
+    ImGui::DockBuilderRemoveNode( dock_id );
+    ImGui::DockBuilderAddNode( dock_id, ImGuiDockNodeFlags_DockSpace | ImGuiDockNodeFlags_NoTabBar );
+    ImGui::DockBuilderSetNodeSize( dock_id, size );
+    ImGui::DockBuilderDockWindow( kPropertiesWindowId, dock_id );
+    ImGui::DockBuilderFinish( dock_id );
+    return true;
 }
 
 /**
@@ -92,25 +120,51 @@ void tileHelper( ImGuiID node, std::vector<std::string>& titles,
 
 bool DockLayout::renderDockspaceHost( const std::vector<std::string>& panel_titles ) {
     ImGuiViewport* vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos( vp->WorkPos );
-    ImGui::SetNextWindowSize( vp->WorkSize );
-    ImGui::SetNextWindowViewport( vp->ID );
-    ImGui::PushStyleVar( ImGuiStyleVar_WindowPadding,    ImVec2( 0, 0 ) );
-    ImGui::PushStyleVar( ImGuiStyleVar_WindowRounding,   0.0f );
+    constexpr ImGuiWindowFlags kHostFlags =
+        ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+        ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus | ImGuiWindowFlags_NoBackground |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar;
+
+    const float split_w = Layout::px( 6.f );
+    const float max_w   = std::max( Layout::px( 300.f ), vp->WorkSize.x * 0.6f );
+    const float props_w = std::clamp( Layout::px( props_width ), Layout::px( 300.f ), max_w );
+    const ImVec2 editor_pos( vp->WorkPos.x + props_w + split_w, vp->WorkPos.y );
+    const ImVec2 editor_size( std::max( 1.f, vp->WorkSize.x - props_w - split_w ), vp->WorkSize.y );
+
+    ImGui::PushStyleVar( ImGuiStyleVar_WindowPadding, ImVec2( 0, 0 ) );
+    ImGui::PushStyleVar( ImGuiStyleVar_WindowRounding, 0.0f );
     ImGui::PushStyleVar( ImGuiStyleVar_WindowBorderSize, 0.0f );
-    ImGui::Begin( "DockSpace##host", nullptr,
-        ImGuiWindowFlags_NoDocking             |
-        ImGuiWindowFlags_NoTitleBar            |
-        ImGuiWindowFlags_NoResize              |
-        ImGuiWindowFlags_NoMove                |
-        ImGuiWindowFlags_NoBringToFrontOnFocus |
-        ImGuiWindowFlags_NoNavFocus            |
-        ImGuiWindowFlags_NoBackground );
-    ImGui::PopStyleVar( 3 );
+
+    ImGui::SetNextWindowPos( vp->WorkPos );
+    ImGui::SetNextWindowSize( ImVec2( props_w, vp->WorkSize.y ) );
+    ImGui::SetNextWindowViewport( vp->ID );
+    ImGui::Begin( kPropsHostWindow, nullptr, kHostFlags );
+    const bool props_created = ensurePropsDockspace( ImVec2( props_w, vp->WorkSize.y ) );
+    ImGui::DockSpace( ImGui::GetID( "PropsDock" ), ImVec2( 0, 0 ), ImGuiDockNodeFlags_NoTabBar );
+    ImGui::End();
+
+    ImGui::SetNextWindowPos( ImVec2( vp->WorkPos.x + props_w, vp->WorkPos.y ) );
+    ImGui::SetNextWindowSize( ImVec2( std::max( 1.f, split_w ), std::max( 1.f, vp->WorkSize.y ) ) );
+    ImGui::SetNextWindowViewport( vp->ID );
+    ImGui::Begin( "PropsSplit##host", nullptr, kHostFlags );
+    ImGui::InvisibleButton( "##props_split", ImVec2( std::max( 1.f, split_w ), std::max( 1.f, vp->WorkSize.y ) ) );
+    if ( ImGui::IsItemHovered() || ImGui::IsItemActive() ) ImGui::SetMouseCursor( ImGuiMouseCursor_ResizeEW );
+    if ( ImGui::IsItemActive() ) {
+        const float w = std::clamp( props_w + ImGui::GetIO().MouseDelta.x, Layout::px( 300.f ), max_w );
+        props_width   = w / Layout::px( 1.f );
+    }
+    ImGui::End();
+
+    ImGui::SetNextWindowPos( editor_pos );
+    ImGui::SetNextWindowSize( editor_size );
+    ImGui::SetNextWindowViewport( vp->ID );
+    ImGui::PushStyleVar( ImGuiStyleVar_WindowPadding, ImVec2( Layout::px( 8.f ), Layout::px( 8.f ) ) );
+    ImGui::Begin( "DockSpace##host", nullptr, kHostFlags );
+    ImGui::PopStyleVar( 4 );
     ImGuiID dock_id = ImGui::GetID( "PhoenixDock" );
     ImGui::DockSpace( dock_id, ImVec2( 0, 0 ), ImGuiDockNodeFlags_PassthruCentralNode );
 
-    bool rebuild = reset_pending_;
+    bool rebuild = reset_pending_ || props_created;
     if ( !layout_initialized_ ) {
         layout_initialized_ = true;
         ImGuiDockNode* node = ImGui::DockBuilderGetNode( dock_id );
@@ -120,7 +174,7 @@ bool DockLayout::renderDockspaceHost( const std::vector<std::string>& panel_titl
 
     if ( rebuild ) {
         std::vector<std::string> titles = panel_titles;
-        default_dock_id = createDefaultDockspace();
+        default_dock_id = createDefaultDockspace( editor_size, activePreset( workbenches ) );
         if ( !titles.empty() )
             tileHelper( default_dock_id, titles, 0, (int)titles.size(), true );
     } else if ( const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode( dock_id ) ) {
@@ -142,7 +196,7 @@ void DockLayout::tileViews( const std::vector<std::string>& open_titles ) {
     if ( open_titles.empty() ) return;
     std::vector<std::string> titles = open_titles;
 
-    default_dock_id = createDefaultDockspace();
+    default_dock_id = createDefaultDockspace( ImGui::GetMainViewport()->WorkSize, activePreset( workbenches ) );
 
     tileHelper( default_dock_id, titles, 0, (int)titles.size(), true );
 }

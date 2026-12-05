@@ -30,7 +30,7 @@ struct GuiContext;
  */
 class TrackedPointsWindow {
    public:
-    bool open = false; ///< whether the window is open
+    bool open = true; ///< whether the window is open (the Time Evolution editor is part of every built-in workbench)
 
     bool ts_hovered = false; ///< True while the time-series plot is hovered; matrix panels read this to highlight their tracked-point markers.
 
@@ -77,6 +77,13 @@ class TrackedPointsWindow {
         hist_window_ = std::max( 10, w );
         markSpectralEdited( false );
     }
+
+    /**
+     * @brief Removes a tracked point from the analysis engine and from the list, re-indexing the engine indices behind it.
+     * @param[in,out] ctx [GuiContext&] Context owning the tracked points and the engine.
+     * @param[in] index [int] Index of the point in the list.
+     */
+    void removePoint( GuiContext& ctx, int index );
 
    private:
     PHOENIX::Analysis::SpectralConfig spectral_cfg_; ///< Spectral settings shared by every point, pushed to the analysis engine. The window-function fields are edited in the FFT popout's "Window" popover; they are also applied to the main-window time-series preview when smooth_preview_ is set.
@@ -209,12 +216,6 @@ class TrackedPointsWindow {
      * @param[in,out] tp [TrackedPoint&] Point being shown.
      */
     void renderPointDetails( GuiContext& ctx, TrackedPoint& tp );
-    /**
-     * @brief Removes a tracked point from the analysis engine and from the list, re-indexing the engine indices behind it.
-     * @param[in,out] ctx [GuiContext&] Context owning the tracked points and the engine.
-     * @param[in] index [int] Index of the point in the list.
-     */
-    void removePoint( GuiContext& ctx, int index );
     /**
      * @brief Body of the FFT popout's Window popover: window shape, its parameters, the apply switches and a preview of the weights.
      */

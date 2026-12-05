@@ -15,7 +15,10 @@
 #include "nlohmann/json.hpp"
 #include "imgui.h"
 #include "nfd.hpp"
+#include "gui/core/dock_layout.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/rail_tabs.hpp"
+#include "gui/core/workbench.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/panels/panel_manager.hpp"
 #include "gui/windows/window_registry.hpp"
@@ -27,14 +30,13 @@ namespace PHOENIX::Gui {
 namespace {
 
 constexpr std::pair<const char*, bool& (*)( WindowRegistry& )> kOpenWindows[] = {
-    { "parameters",       []( WindowRegistry& w ) -> bool& { return w.parameters.open; } },
-    { "snapshots",        []( WindowRegistry& w ) -> bool& { return w.snapshots.open; } },
     { "overview",         []( WindowRegistry& w ) -> bool& { return w.overview.open; } },
     { "run_summary",      []( WindowRegistry& w ) -> bool& { return w.run_summary.open; } },
     { "observables",      []( WindowRegistry& w ) -> bool& { return w.observables.open; } },
     { "topology",         []( WindowRegistry& w ) -> bool& { return w.topology.open; } },
     { "mode",             []( WindowRegistry& w ) -> bool& { return w.mode.open; } },
     { "tracked_points",   []( WindowRegistry& w ) -> bool& { return w.tracked_points.open; } },
+    { "tracked_points_fft", []( WindowRegistry& w ) -> bool& { return w.tracked_points.show_fft_; } },
     { "tracked_cuts",     []( WindowRegistry& w ) -> bool& { return w.tracked_cuts.open; } },
     { "benchmark",        []( WindowRegistry& w ) -> bool& { return w.benchmark.open; } },
     { "runstring",        []( WindowRegistry& w ) -> bool& { return w.runstring.open; } },
@@ -169,6 +171,68 @@ void from_json( const nlohmann::json& j, HistoryBufferState& h ) {
     h.envelope_windows  = j.value( "envelope_windows", h.envelope_windows );
 }
 
+/**
+ * @brief Writes one workbench.
+ * @param[in,out] j [nlohmann::json&] JSON object that receives the workbench.
+ * @param[in] w [const WorkbenchState&] Workbench to serialise.
+ */
+void to_json( nlohmann::json& j, const WorkbenchState& w ) {
+    j = nlohmann::json::object();
+    j["name"]               = w.name;
+    j["preset"]             = w.preset;
+    j["imgui_ini_snapshot"] = w.imgui_ini_snapshot;
+    j["panels"]             = w.panels;
+    j["windows_open"]       = w.windows_open;
+}
+
+/**
+ * @brief Reads one workbench; absent keys keep their defaults.
+ * @param[in] j [const nlohmann::json&] JSON object holding the workbench.
+ * @param[in,out] w [WorkbenchState&] Workbench updated in place.
+ */
+void from_json( const nlohmann::json& j, WorkbenchState& w ) {
+    w.name               = j.value( "name", w.name );
+    w.preset             = j.value( "preset", w.preset );
+    w.imgui_ini_snapshot = j.value( "imgui_ini_snapshot", w.imgui_ini_snapshot );
+    w.panels             = j.value( "panels", w.panels );
+    w.windows_open       = j.value( "windows_open", w.windows_open );
+}
+
+/**
+ * @brief Reads the workbenches and the sticky shell state of a layout JSON object into @p layout.
+ * @param[in] j [const nlohmann::json&] Layout or portable-layout JSON object.
+ * @param[in,out] layout [LayoutState&] Receives workbenches, active index, rail tab and Properties state.
+ */
+void readShellState( const nlohmann::json& j, LayoutState& layout ) {
+    layout.workbenches      = j.value( "workbenches", std::vector<WorkbenchState>() );
+    layout.active_workbench = j.value( "active_workbench", layout.active_workbench );
+    layout.rail_tab         = j.value( "rail_tab", layout.rail_tab );
+    layout.properties_open  = j.value( "properties_open", layout.properties_open );
+    layout.properties_width = j.value( "properties_width", layout.properties_width );
+}
+
+/**
+ * @brief Writes the workbenches and the sticky shell state of @p layout into a layout JSON object.
+ * @param[in,out] j [nlohmann::json&] Layout or portable-layout JSON object.
+ * @param[in] layout [const LayoutState&] Layout whose shell state is written.
+ */
+void writeShellState( nlohmann::json& j, const LayoutState& layout ) {
+    j["workbenches"]      = layout.workbenches;
+    j["active_workbench"] = layout.active_workbench;
+    j["rail_tab"]         = layout.rail_tab;
+    j["properties_open"]  = layout.properties_open;
+    j["properties_width"] = layout.properties_width;
+}
+
+const std::vector<std::string>& openWindowKeys() {
+    static const std::vector<std::string> keys = [] {
+        std::vector<std::string> k;
+        for ( const auto& entry : kOpenWindows ) k.push_back( entry.first );
+        return k;
+    }();
+    return keys;
+}
+
 PanelLayoutState panelLayoutStateFrom( const MatrixPanel& p, const std::string& matrix_label ) {
     PanelLayoutState s;
     s.panel_id          = p.panel_id;
@@ -253,6 +317,12 @@ LayoutState captureLayout( const GuiContext& ctx ) {
     for ( const auto& h : ctx.env_histories.histories )
         layout.history.envelope_windows[h.label] = h.hist_window;
 
+    layout.workbenches      = ctx.dock.workbenches.snapshot( layout );
+    layout.active_workbench = ctx.dock.workbenches.active();
+    layout.rail_tab         = static_cast<int>( ctx.windows.properties.tab );
+    layout.properties_open  = ctx.windows.properties.open;
+    layout.properties_width = ctx.dock.props_width;
+
     return layout;
 }
 
@@ -266,6 +336,7 @@ bool saveLayout( const std::string& path, const GuiContext& ctx ) {
     j["panels"]              = layout.panels;
     j["windows_open"]        = layout.windows_open;
     j["history_buffer"]      = layout.history;
+    writeShellState( j, layout );
 
     std::ofstream f( path );
     if ( !f.is_open() ) return false;
@@ -320,6 +391,11 @@ std::string applyLayoutState( GuiContext& ctx, const LayoutState& layout ) {
     }
     ctx.env_histories.trimTo( e_max );
 
+    ctx.dock.workbenches.adopt( layout.workbenches, layout.active_workbench );
+    ctx.windows.properties.tab  = static_cast<RailTab>( std::clamp( layout.rail_tab, 0, kRailTabCount - 1 ) );
+    ctx.windows.properties.open = layout.properties_open;
+    if ( layout.properties_width > 0.f ) ctx.dock.props_width = layout.properties_width;
+
     return warn.empty() ? std::string() : "Layout loaded with warnings:" + warn;
 }
 
@@ -328,6 +404,7 @@ std::string serializePortableLayout( const LayoutState& layout ) {
     j["panels"]         = layout.panels;
     j["windows_open"]   = layout.windows_open;
     j["history_buffer"] = layout.history;
+    writeShellState( j, layout );
     return j.dump( 2 );
 }
 
@@ -347,6 +424,7 @@ bool deserializePortableLayout( const std::string& json, LayoutState& layout, st
         layout.panels       = j.value( "panels", std::vector<PanelLayoutState>() );
         layout.windows_open = j.value( "windows_open", std::map<std::string, bool>() );
         layout.history      = j.value( "history_buffer", HistoryBufferState() );
+        readShellState( j, layout );
     } catch ( const std::exception& ex ) {
         err = std::string( "panels.json parse error: " ) + ex.what();
         return false;
@@ -375,6 +453,7 @@ std::string loadLayout( const std::string& path, GuiContext& ctx ) {
         layout.panels             = j.value( "panels", std::vector<PanelLayoutState>() );
         layout.windows_open       = j.value( "windows_open", std::map<std::string, bool>() );
         layout.history            = j.value( "history_buffer", HistoryBufferState() );
+        readShellState( j, layout );
     } catch ( const std::exception& e ) {
         return std::string( "ERROR: layout JSON parse error: " ) + e.what();
     }

@@ -236,14 +236,17 @@ inline bool editableIn( const ParameterDescriptor& d, ParamEditContext c ) {
 }
 ```
 
-`source/gui/windows/parameters_window.cpp` then iterates `all()`, keeps the rows
-`editableIn()` accepts, buckets them by `category` and titles each group with
-`categoryTitle()`, renders a widget per `type` (a combo for `choices`, a drag whose per-pixel
-sensitivity is `step`, a toggle for `use_toggle`), and writes edits back through the
-same `d.set(sys, v)`. The panel's "reset to defaults" replays the captured
-`d.get(sys)` values. Structural rows have no setter on purpose, so they are never
-written into a live `SystemParameters`: the Setup window stages them as run-string
-text and relaunches, and `launch_directive` rows are hidden entirely.
+The Properties window lays the registry out through the declarative spec in
+`include/gui/core/property_spec.hpp`: a row names a registry key (`paramRow()` in
+`source/gui/windows/properties_rows.cpp` takes the label, unit, range and tooltip from the descriptor and
+renders a widget per `type`: a segmented bar or dropdown for `choices`, a drag whose per-pixel
+sensitivity is `step`, a switch for a bool) or a custom widget. Edits go through
+`ParameterEditor` (`include/gui/core/parameter_editor.hpp`), which writes the same `d.set(sys, v)`: directly before a
+launch, live (timeline-recorded) or staged while running. The "Revert to default" action replays the captured
+`d.get(sys)` values. `tests/gui/property_spec_test.cpp` fails when a GUI-editable key (`isGuiEditable()`) is in no
+row, in two rows or not in `hiddenKeys()`. Structural rows have no setter on purpose, so they are never
+written into a live `SystemParameters`: the Properties rows stage them as run-string
+text and relaunch, and `launch_directive` rows are never offered.
 
 Because a relaunch serializes the configuration with
 `SystemParameters::toRunstring()` and re-parses it, the registry's `default_fn`

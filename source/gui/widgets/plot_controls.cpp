@@ -203,7 +203,11 @@ bool historyWindowRow( const char* id, HistoryWindowControl& h, float slider_wid
 
     const int old_max = h.max;
 
-    ImGui::SameLine();
+    const ImGuiStyle& st    = ImGui::GetStyle();
+    const float       cap_w = ImGui::CalcTextSize( "Max" ).x + Layout::fieldXs() +
+                              2.f * ( ImGui::CalcTextSize( "Ã" "2" ).x + 2.f * st.FramePadding.x ) + 4.f * st.ItemSpacing.x;
+    const float       right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+    if ( ImGui::GetItemRectMax().x + st.ItemSpacing.x + cap_w <= right ) ImGui::SameLine();
     changed |= bufferCapRow( h.max );
 
     if ( h.max != old_max ) {

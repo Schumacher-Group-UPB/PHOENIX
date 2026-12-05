@@ -36,6 +36,8 @@ add_executable(PHOENIX_dsl_parser_test
     "${PROJECT_SOURCE_DIR}/source/system/envelope.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/envelope_layers.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/envelope_evaluate.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/envelope_expression.cpp"
+    "${PROJECT_SOURCE_DIR}/source/analysis/observable_expr.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/definition/envelope_compute.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/definition/active_system.cpp"
     "${PROJECT_SOURCE_DIR}/tests/dsl/parser/test_device.cpp"

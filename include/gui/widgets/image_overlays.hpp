@@ -11,8 +11,10 @@
  */
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include "imgui.h"
+#include "gui/render/grid_sampling.hpp"
 #include "gui/widgets/value_format.hpp"
 #include "implot.h"
 #include "misc/colormap.hpp"
@@ -162,7 +164,7 @@ inline MinimapRect drawPlotMinimap( const ImVec2& plot_pos, const ImVec2& plot_s
 
 /**
  * @brief Thin vertical colorbar on the right edge of the image, annotated with
- * the current min/max values.
+ * the current min/max values beside the bar's top and bottom ends (clear of the x-axis tick labels).
  * @param[in,out] dl [ImDrawList*] Draw list the colorbar is added to.
  * @param[in,out] cp [ColorPalette&] Palette sampled for the bar.
  * @param[in] img_cursor [ImVec2] Screen position of the image's top-left corner.
@@ -198,15 +200,53 @@ inline void drawColorbar( ImDrawList* dl, ColorPalette& cp,
     }
     dl->AddRect( bar_p0, bar_p1, Theme::overlayU32( Theme::Overlay::Frame ) );
 
-    dl->AddText( ImVec2( bar_p0.x, bar_p0.y - ImGui::GetTextLineHeight() ),
+    const ImU32 tick_col = Theme::overlayU32( Theme::Overlay::TextDim );
+    for ( int ti = 1; ti < 4; ++ti ) {
+        const float y = bar_p0.y + bar_h * (float)ti / 4.f;
+        dl->AddLine( ImVec2( bar_p1.x, y ), ImVec2( bar_p1.x + 3.f, y ), tick_col );
+        if ( ti == 2 )
+            dl->AddText( ImVec2( bar_p1.x + 5.f, y - ImGui::GetTextLineHeight() * 0.5f ), tick_col,
+                         formatValue( 0.5 * ( vmin + vmax ), Unit::Kind::Amplitude, false ).c_str() );
+    }
+    dl->AddText( ImVec2( bar_p1.x + 5.f, bar_p0.y ),
                  ImGui::GetColorU32( ImGuiCol_Text ), formatValue( vmax, Unit::Kind::Amplitude, false ).c_str() );
-    dl->AddText( ImVec2( bar_p0.x, bar_p1.y + 2.f ),
+    dl->AddText( ImVec2( bar_p1.x + 5.f, bar_p1.y - ImGui::GetTextLineHeight() ),
                  ImGui::GetColorU32( ImGuiCol_Text ), formatValue( vmin, Unit::Kind::Amplitude, false ).c_str() );
+}
+
+/**
+ * @brief Time stamp chip in the top-left corner of the image ("t = 72.1 ps").
+ * @param[in,out] dl [ImDrawList*] Draw list the chip is added to.
+ * @param[in] img_cursor [ImVec2] Screen position of the image's top-left corner.
+ * @param[in] t_ps [double] Simulation time [ps].
+ */
+inline void drawTimeStamp( ImDrawList* dl, ImVec2 img_cursor, double t_ps ) {
+    char buf[48];
+    std::snprintf( buf, sizeof( buf ), "t = %.1f ps", t_ps );
+    const ImVec2 sz = ImGui::CalcTextSize( buf );
+    const ImVec2 a( img_cursor.x + 8.f, img_cursor.y + 8.f );
+    dl->AddRectFilled( a, ImVec2( a.x + sz.x + 14.f, a.y + sz.y + 8.f ), Theme::overlayU32( Theme::Overlay::Scrim ), 6.f );
+    dl->AddText( ImVec2( a.x + 7.f, a.y + 4.f ), ImGui::GetColorU32( ImGuiCol_Text ), buf );
+}
+
+/**
+ * @brief Round tick spacing (1, 2 or 5 times a power of ten) that puts roughly @p target ticks across @p range.
+ * @param[in] range [double] Extent to cover; non-positive yields 1.
+ * @param[in] target [int] Desired tick count.
+ * @return [double] The spacing.
+ */
+inline double niceTickStep( double range, int target ) {
+    if ( !( range > 0.0 ) || target < 1 ) return 1.0;
+    const double raw  = range / target;
+    const double mag  = std::pow( 10.0, std::floor( std::log10( raw ) ) );
+    const double norm = raw / mag;
+    return mag * ( norm < 1.5 ? 1.0 : norm < 3.5 ? 2.0 : norm < 7.5 ? 5.0 : 10.0 );
 }
 
 /**
  * @brief Physical coordinate tick marks drawn OUTSIDE the image: X ticks below
  * the bottom edge, Y ticks to the left of the left edge, labels beyond the ticks.
+ * Ticks sit at round coordinate values (multiples of 1, 2 or 5 times a power of ten) inside the visible region.
  * @param[in,out] dl [ImDrawList*] Draw list the ticks are added to.
  * @param[in] img_cursor [ImVec2] Screen position of the image's top-left corner.
  * @param[in] img_p1 [ImVec2] Screen position of the image's bottom-right corner.
@@ -216,41 +256,49 @@ inline void drawColorbar( ImDrawList* dl, ColorPalette& cp,
  * @param[in] pan_v [float] Top edge of the visible region in texture V.
  * @param[in] L_x [float] Physical width of the full image.
  * @param[in] L_y [float] Physical height of the full image.
+ * @param[in] n_c [int] Number of pixel columns (grid nodes along x).
+ * @param[in] n_r [int] Number of pixel rows (grid nodes along y).
  * @note Callers reserve the matching margins with computeLetterboxLayoutInset() so the
  * labels are not clipped.
  */
 inline void drawAxisTicksOutside( ImDrawList* dl,
                                   ImVec2 img_cursor, ImVec2 img_p1, ImVec2 img_size,
                                   float zoom_scale, float pan_u, float pan_v,
-                                  float L_x, float L_y ) {
+                                  float L_x, float L_y, int n_c, int n_r ) {
     const float tick_len = 5.f;
     const ImU32 tick_col = Theme::overlayU32( Theme::Overlay::TextDim );
-    const int   n_ticks  = 5;
     const float uv_sz    = 1.0f / zoom_scale;
 
-    for ( int ti = 0; ti <= n_ticks; ++ti ) {
-        const float frac = (float)ti / (float)n_ticks;
-        const float vis  = ( frac - pan_u ) / uv_sz;
-        if ( vis < 0.f || vis > 1.f ) continue;
-        const float pos  = img_cursor.x + vis * img_size.x;
-        const float phys = frac * L_x - L_x * 0.5f;
-        dl->AddLine( ImVec2( pos, img_p1.y ), ImVec2( pos, img_p1.y + tick_len ), tick_col, 1.f );
-        char lbl[20]; snprintf( lbl, sizeof( lbl ), "%.1f", phys );
-        const float tw = ImGui::CalcTextSize( lbl ).x;
-        dl->AddText( ImVec2( pos - tw * 0.5f, img_p1.y + tick_len + 1.f ), tick_col, lbl );
+    const auto label = [&]( double v, double step, char* out, size_t cap ) {
+        const int decimals = step >= 1.0 ? 0 : (int)std::ceil( -std::log10( step ) );
+        std::snprintf( out, cap, "%.*f", decimals, std::fabs( v ) < step * 1e-6 ? 0.0 : v );
+    };
+
+    {
+        const double c0   = imageCoord( pan_u, n_c, L_x );
+        const double c1   = imageCoord( pan_u + uv_sz, n_c, L_x );
+        const double step = niceTickStep( c1 - c0, std::max( 2, (int)( img_size.x / 90.f ) ) );
+        for ( double v = std::ceil( c0 / step ) * step; v <= c1 + step * 1e-6; v += step ) {
+            const float pos = img_cursor.x + (float)( ( imageFrac( v, n_c, L_x ) - pan_u ) / uv_sz ) * img_size.x;
+            dl->AddLine( ImVec2( pos, img_p1.y ), ImVec2( pos, img_p1.y + tick_len ), tick_col, 1.f );
+            char lbl[24]; label( v, step, lbl, sizeof( lbl ) );
+            const float tw = ImGui::CalcTextSize( lbl ).x;
+            dl->AddText( ImVec2( pos - tw * 0.5f, img_p1.y + tick_len + 1.f ), tick_col, lbl );
+        }
     }
 
-    for ( int ti = 0; ti <= n_ticks; ++ti ) {
-        const float frac = (float)ti / (float)n_ticks;
-        const float vis  = ( frac - pan_v ) / uv_sz;
-        if ( vis < 0.f || vis > 1.f ) continue;
-        const float pos  = img_cursor.y + vis * img_size.y;
-        const float phys = ( 1.0f - frac ) * L_y - L_y * 0.5f;
-        dl->AddLine( ImVec2( img_cursor.x - tick_len, pos ), ImVec2( img_cursor.x, pos ), tick_col, 1.f );
-        char lbl[20]; snprintf( lbl, sizeof( lbl ), "%.1f", phys );
-        const float tw = ImGui::CalcTextSize( lbl ).x;
-        dl->AddText( ImVec2( img_cursor.x - tick_len - 2.f - tw,
-                             pos - ImGui::GetTextLineHeight() * 0.5f ), tick_col, lbl );
+    {
+        const double c0   = imageCoord( 1.0 - pan_v, n_r, L_y );
+        const double c1   = imageCoord( 1.0 - pan_v - uv_sz, n_r, L_y );
+        const double step = niceTickStep( c0 - c1, std::max( 2, (int)( img_size.y / 70.f ) ) );
+        for ( double v = std::ceil( c1 / step ) * step; v <= c0 + step * 1e-6; v += step ) {
+            const float pos = img_cursor.y + (float)( ( 1.0 - imageFrac( v, n_r, L_y ) - pan_v ) / uv_sz ) * img_size.y;
+            dl->AddLine( ImVec2( img_cursor.x - tick_len, pos ), ImVec2( img_cursor.x, pos ), tick_col, 1.f );
+            char lbl[24]; label( v, step, lbl, sizeof( lbl ) );
+            const float tw = ImGui::CalcTextSize( lbl ).x;
+            dl->AddText( ImVec2( img_cursor.x - tick_len - 2.f - tw,
+                                 pos - ImGui::GetTextLineHeight() * 0.5f ), tick_col, lbl );
+        }
     }
 }
 

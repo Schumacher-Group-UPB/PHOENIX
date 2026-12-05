@@ -4,14 +4,19 @@
  */
 
 #include "analysis/analysis_engine.hpp"
+#include "analysis/grid_coords.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <string>
 #include <vector>
 
 #include "analysis/csv.hpp"
+#include "analysis/vocabulary.hpp"
+#include "misc/matrix_io.hpp"
+#include "misc/print.hpp"
 
 namespace PHOENIX::Analysis {
 
@@ -167,8 +172,8 @@ size_t AnalysisEngine::writeCut( const CutState& c, const std::string& dir ) con
         const auto* frames = cutComponent( s, c.comp, &do_abs2 );
         std::vector<std::string> header{ "time_ps" };
         const double phys = ( spec.slice_axis == 0 ) ? Ly_ : Lx_;
-        const double dx   = phys / (double)std::max( 1, s.slice_len );
-        for ( int k = 0; k < s.slice_len; ++k ) header.push_back( fmt( -0.5 * phys + ( (double)k + 0.5 ) * dx, "%.6g" ) );
+        const GridAxis axis = GridAxis::of( phys, s.slice_len );
+        for ( int k = 0; k < s.slice_len; ++k ) header.push_back( fmt( axis.at( k ), "%.6g" ) );
         std::vector<std::vector<std::string>> rows;
         rows.reserve( s.times.size() );
         const std::vector<float> empty_frame; ///< fallback if a component deque lags times
@@ -242,6 +247,21 @@ size_t AnalysisEngine::writeStats( const StatsState& s, const std::string& dir )
     }
     const std::string fname = uniqueExportPath( dir, fileStem( s.spec.matrix, s.spec.tag, s.spec.out_suffix, "stats" ) + "_stats.csv" );
     return writeCsvFile( fname, header, rows ) ? 1 : 0;
+}
+
+void AnalysisEngine::writeObservableField( const std::string& name, double t,
+                                           const AnalysisBatch::ObservableResult& r ) const {
+    if ( field_dir_.empty() ) return;
+    std::error_code ec;
+    std::filesystem::create_directories( field_dir_, ec );
+    PHOENIX::Output::MatrixData m;
+    m.rows = (std::size_t)r.n_r;
+    m.cols = (std::size_t)r.n_c;
+    m.rdata.assign( r.field.begin(), r.field.end() );
+    std::string err;
+    const std::string fname = uniqueExportPath( field_dir_, "observable_" + name + "_field_" + fmt( (double)(float)t, "%g" ) + "ps.txt" );
+    if ( !PHOENIX::Output::writeMatrixFile( fname, PHOENIX::Output::MatrixFormat::Txt, m, -1, "", err ) )
+        PHOENIX::print::warn( "observable '" + name + "': " + err );
 }
 
 size_t AnalysisEngine::writeObservables( const std::string& dir ) const {

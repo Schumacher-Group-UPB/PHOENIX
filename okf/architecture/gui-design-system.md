@@ -37,40 +37,44 @@ plot contexts. The index convention is uniform across the GUI: `-1` means auto
 
 Every window is built from the same tokens and widgets, so a change to one of them changes the whole GUI.
 
+* **Tokens.** The dark palette and the metrics are the tokens of the GUI restructure mockup: app background `#0d1017` (`Theme::appBg()`, the clear colour), editor `#10131b` (`WindowBg`), card `#141822` (`Theme::cardBg()`), field `#1d2130`, button `#2b3046`, accent `#7a6ff0`, text `#e4e7ee`, muted `#8b92a5`; radius 10 for cards and windows, 8 for fields; the light palette is derived from the same roles. `layout_tokens.hpp` adds the shell metrics (`kTopBarH` 52, `kStatusH` 32, `kRailW` 56, `kPropsW` 520, `kSidebarW` 320, `kRowH` 48, `kFieldH` 34, `kLabelW` 150, `kUnitW` 72, `kDecoW` 18, with `rowH()`, `fieldH()`, ...). Fonts (`gui_fonts.hpp`, `uiFont( UiFont )` / `ScopedUiFont`): Segoe UI regular 18 / 15 / 13 px and semi-bold 18 / 22 px (`seguisb.ttf`, falling back to bold, then to regular); FontAwesome 6 solid is merged into the regular and small faces. Icons: the `ICON_*` macros keep working; new code uses the semantic table `Icon::k*` in `icons.hpp` (one meaning per icon: rail tabs, section icons, editor types, actions).
+* **Widget kit.** Sections, property rows with their states, fields, buttons, lists and callouts are described in [the widget kit](/architecture/gui-widget-kit.md).
 * **Scale.** `--ui-scale` and `--theme` fill `GuiAppearance` (`phoenix_theme.hpp`) before the first surface exists; `applyGuiTheme()` sets `FontGlobalScale`, scales the style and picks the dark or light colour table, in the main window and in every popout. `Layout::px()` and `Theme::em()` convert design pixels to the current font size.
 * **Size tokens** (`include/gui/core/layout_tokens.hpp`). Widths are `Layout::fieldXs/Sm/Md/Lg/Xl/Xxl()` (72, 96, 120, 160, 224, 280 px at scale 1), buttons `Layout::buttonSm..Xxl()`, vertical gaps `Layout::Space::Xs..Lg` through `Layout::gap()`. A window must not write a pixel literal for a width, a button or a gap.
-* **Window classes.** `beginWindow( ctx, id, &open, flags, WindowSize )` takes `Small` (440x600, min 340x240: Parameters, Setup, Snapshots), `Medium` (720x520, min 480x320: Control, Overview, Keyboard Shortcuts, Run Summary, Timeline, Δt Schedule) or `Large` (900x700, min 640x420: Kymograph, Benchmarking, Developer, Envelope Editor, Snapshot Compare) and sets first-use size and minimum size, scaled. Windows no longer call `SetNextWindowSize`. A popout host ignores the class. Ids are unchanged; use `###` when a visible title changes.
-* **Colours** (`theme_palette.hpp`). Roles come from the style: `accent()`, `surface()`, `textDim()`, `border()`. `success()`, `warning()` and `danger()` have a dark and a light variant (`isLight()`). `seriesColor( i )` is the eight-colour plot palette. `Theme::Overlay` (`overlay()`, `overlayU32()`) names the marks drawn over image data (selection, probe, anchor, vortex charge, scrim, guide, frame). Windows contain no `IM_COL32` or `ImVec4` colour literals. Availability is never shown with `danger()`: the Setup backend cards are all accent cards.
+* **Window classes.** `beginWindow( ctx, id, &open, flags, WindowSize )` takes `Small` (440x600, min 340x240), `Medium` (720x520, min 480x320: matrix views, Time Evolution, Overview, Keyboard Shortcuts, Run Summary, Timeline, Δt Schedule, Runstring) or `Large` (900x700, min 640x420: Kymograph, Topology, Benchmarking, Envelope Editor) and sets first-use size and minimum size, scaled. Windows no longer call `SetNextWindowSize`. A popout host ignores the class. Ids are unchanged; use `###` when a visible title changes.
+* **Colours** (`theme_palette.hpp`). Roles come from the style: `accent()`, `surface()`, `textDim()`, `border()`. `success()`, `warning()` and `danger()` have a dark and a light variant (`isLight()`). `seriesColor( i )` is the eight-colour plot palette. `Theme::Overlay` (`overlay()`, `overlayU32()`) names the marks drawn over image data (selection, probe, anchor, vortex charge, scrim, guide, frame). Windows contain no `IM_COL32` or `ImVec4` colour literals. Availability is never shown with `danger()`: the backend cards in the Hardware tab are all accent cards.
 * **Units and numbers** (`widgets/value_format.hpp`). `Units::kPs`, `kPerPs`, `kUm`, `kPerUm`; `axisLabel( "Time", Units::Kind::Time )` gives `Time (ps)`; `formatValue( v, Kind )` prints four significant digits, scientific notation for extreme amplitudes, fs below 0.1 ps, percentages for fractions. Axis labels, table headers and hover readouts use them.
 * **Widgets** (`widgets/layout_widgets.hpp`): `sectionHeader()` (the only heading), `emptyState( icon, sentence, action )`, the compact toolbar (`windowToolbarBegin()`, `toolbarButton()`, `toolbarPopover()`, `windowToolbarEnd()`: primary actions left, `ToolbarSide::Right` for export and settings; a popover holds the settings group of what used to be a tile), `beginDataTable()` / `endDataTable()` (rows use the compact `Layout::tableCellPadY()`), and `statusBanner()`. Tooltips go through `attachTooltip()` / `showTooltipf()`, which wrap at 35 em. Icons are `ICON_*` macros only.
 * **Shared helpers.** `SolverControl::scopedDisplay()` (RAII display lock), `cellCentre()`, `fitGrid()` and `downsampleNearest()` (`render/grid_sampling.hpp`), `ExportStatus` (the export message line).
-* **Divergence banner.** While `SimulationSession::diverged()` holds, `statusBanner()` shows "Run stopped: the state became non-finite" with the solver message in a strip directly under the menu bar; its button opens the Run Summary. The strip is an ImGui viewport side bar, so it shrinks the dockspace instead of floating over docked windows (its height follows the wrapped message and takes effect on the next frame). It stays until the next launch and is the only place the divergence message is shown outside the Run Summary: no toast repeats it.
-* **Toasts** (`renderNotifications()`). Info, Warning and Error notifications are auto-sized windows (340 design px wrap width, no scrollbar, a Dismiss button) stacked upward from the bottom-right corner of the work area, so they never cover a window toolbar. They expire after six seconds.
+* **Divergence banner.** While `SimulationSession::diverged()` holds, `statusBanner()` shows "Run stopped: the state became non-finite" with the solver message in a strip directly under the top bar; its button opens the Run Summary. The strip is an ImGui viewport side bar, so it shrinks the dockspace instead of floating over docked windows (its height follows the wrapped message and takes effect on the next frame). It stays until the next launch and is the only place the divergence message is shown outside the Run Summary: no toast repeats it.
+* **Toasts** (`renderNotifications()`). Warning and Error notifications (Info goes to the status bar only) are auto-sized windows (340 design px wrap width, no scrollbar, a Dismiss button) stacked upward from the bottom-right corner of the work area, so they never cover a window toolbar. They expire after six seconds.
 * **Toolbar overflow.** A `ToolbarSide::Right` item that would overlap the last Left item (a narrow window or a large `--ui-scale`) starts a second row instead of being drawn over it.
 * **Capture flags.** `--ui-scale`, `--theme` and `--screenshot ... open <windows>` (see [CLI](/usage/cli.md)) make a window reproducible at any scale and theme; see [GUI capture](/architecture/gui-capture.md).
 
 ## Docking and layout I/O
 
-`DockLayout` owns the transparent fullscreen dockspace host and the default tree. Windows
+`DockLayout` owns the two transparent dockspace hosts, the default editor tree and the `WorkbenchSet`. Windows
 are docked by title (`DockBuilderDockWindow`), so one that is closed now lands in its slot
 when it is opened instead of floating. One tree serves both modes:
 
+The work area is two dockspaces side by side: the **Properties column** (`PropsDock`, default 520 design px,
+resized with a splitter, `DockLayout::props_width`) holds the Properties window and is sticky across workbenches;
+the **editor area** (`PhoenixDock`) holds everything else:
+
 | Node | Windows |
 | --- | --- |
-| Left column, top (28 % wide, 62 % high: the processing table is tall and the window scrolls) | Control |
-| Left column, bottom | tabbed hub: Overview, Snapshots, Parameters |
-| Centre (`default_dock_id`, 64 % of the right area) | matrix views; Setup before a run (Control and Setup are mode-exclusive) |
-| Bottom of the right area (36 %) | tabbed analysis dock: Time Evolution (+FFT), Kymograph, Topology, Observables, Mode, Run Summary, Timeline, History Matrix, Snapshot Compare and Preview, Δt Schedule, Runstring, Benchmarking, Developer |
+| Properties column | Properties |
+| Editor centre (`default_dock_id`, 58 % of the editor area) | matrix views (the placeholder Matrix editor before a run) |
+| Right of the editor area (42 %; Analysis preset: lower half, Spectrum above it) | tabbed analysis dock: Time Evolution (+FFT), Kymograph, Topology, Observables, Mode, Overview, Run Summary, Timeline, History Matrix, Snapshot Compare and Preview, Δt Schedule, Runstring, Benchmarking |
 
-`renderDockspaceHost( panel_titles )` builds the tree on the first frame when the restored
-`imgui.ini` has no node (a restored layout is left alone) and on `resetToDefault()` (View →
-Layout → Reset Layout); it returns true after a rebuild so `GuiApp` re-points the cached
+`renderDockspaceHost( panel_titles )` builds the editor tree on the first frame when the restored
+`imgui.ini` has no node (a restored layout is left alone) and on `resetToDefault()` (File →
+Layout → Reset Layout; the Properties column is created once and never rebuilt); it returns true after a rebuild so `GuiApp` re-points the cached
 `saved_dock_id` of panels and editors. Without a rebuild it re-reads `default_dock_id` every frame
 from the central node of the dockspace, so a layout restored from an `imgui.ini` written by another
 run (for example one that never had a matrix view) still sends new matrix views into the centre
 instead of leaving them floating. `tileViews()` re-tiles every open panel into a balanced
-split of the centre node. New panels auto-dock there. The first live launch opens the Overview
-(the hub) unless a `default.layout` says otherwise.
+split of the centre node. New panels auto-dock there.
 
 `LayoutState` (`include/gui/core/layout_io.hpp`) is everything a workspace has:
 
@@ -80,6 +84,8 @@ split of the centre node. New panels auto-dock there. The first live launch open
 | `panels` | one `PanelLayoutState` per panel: matrix label, view/display mode, colormap, log scale, manual range, slice axis/index, curve visibility, zoom/pan, aspect, FFT shift, freeze, linked zoom, colorbar, ticks, download cadence, 3D stride |
 | `windows_open` | singleton-window open flags |
 | `history` | `HistoryBufferState`: the retained-buffer caps and the per-plot display windows |
+| `workbenches`, `active_workbench` | the `WorkbenchState` list (name, preset, ini without the sticky Properties sections, panels, open flags); the fields above mirror the active one |
+| `rail_tab`, `properties_open`, `properties_width` | the sticky shell state |
 
 `captureLayout()` runs after `ImGui::Render()` so the geometry is the finished
 frame's; `applyLayoutState()` runs before the next `ImGui::NewFrame()`, because

@@ -116,7 +116,8 @@ struct HistoryWindowControl {
  * @brief Renders:  [====== Window: 512 ======]  [ Max: 1024 ]  [ ×2 ]  [ ÷2 ]
  * There is no absolute ceiling — capacity is bounded only by memory and the int range.
  * The ×2 button saturates at INT_MAX, and the Window slider's range is
- * [kMinHistoryWindow, max].
+ * [kMinHistoryWindow, max]. The capacity widget moves to a second line when it does not fit beside the
+ * slider (narrow sidebars).
  *
  * A reader who was at "All" stays at "All" when the capacity changes, which is the intuitive
  * behaviour when doubling.

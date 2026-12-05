@@ -33,6 +33,7 @@
 #include "gui/core/layout_tokens.hpp"
 #include "gui/widgets/value_format.hpp"
 #include "gui/widgets/layout_widgets.hpp"
+#include "gui/windows/window_registry.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -154,14 +155,22 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
 
     syncSpectral( ctx );
+    EditorChrome chrome;
+    chrome.actions.push_back( { "tev_spectrum", Icon::kSpectrum, "Spectrum", "Open the spectral analysis editor for the tracked points",
+                                show_fft_, [this] { show_fft_ = !show_fft_; } } );
+    setEditorChrome( std::move( chrome ) );
     beginWindow( ctx, kTimeEvolutionWindowId, &open, 0, WindowSize::Medium );
 
     auto& points = ctx.tracked_points.points;
     renderToolbar( ctx );
 
     if ( points.empty() ) {
-        (void)emptyState( ICON_LOCATION_DOT, "No points tracked yet. Right-click a 2D matrix view to track a point; "
-                                             "its time series is plotted here." );
+        if ( ctx.hasSolver() )
+            (void)emptyState( ICON_LOCATION_DOT, "No points tracked yet. Right-click a 2D matrix view to track a point; "
+                                                 "its time series is plotted here." );
+        else if ( emptyState( ICON_LOCATION_DOT, "No run yet. Launch the configured run, then right-click a 2D matrix view "
+                                                 "to track a point; its time series is plotted here.", "Launch" ) )
+            ctx.windows.setup.requestLaunch( ctx );
         endWindow();
         return;
     }
@@ -275,9 +284,6 @@ void TrackedPointsWindow::renderToolbar( GuiContext& ctx ) {
     };
 
     windowToolbarBegin();
-    if ( toolbarButton( ICON_CHART_LINE, "Spectrum", "Open the spectral analysis window for the tracked points",
-                        ToolbarSide::Left, show_fft_ ) )
-        show_fft_ = !show_fft_;
     toolbarPopover( "view", ICON_EYE, "View", body_view );
     toolbarPopover( "manage", ICON_NODES, "Points", body_manage, ToolbarSide::Left, "Clear, collapse or remove the tracked points" );
     toolbarPopover( "buffer", ICON_CROP, "Buffer", body_buffer, ToolbarSide::Left,

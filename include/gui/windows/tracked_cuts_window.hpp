@@ -81,6 +81,13 @@ class TrackedCutsWindow {
      */
     void setWindowDepth( int w ) { hist_window_ = std::max( 10, w ); }
 
+    /**
+     * @brief Removes a cut from the analysis engine and the window, renumbering the engine indices above it.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the engine and solver pause.
+     * @param[in] index [int] Index into the tracked cut list.
+     */
+    void removeCut( GuiContext& ctx, int index );
+
    private:
     int   hist_window_    = 256;  ///< how many frames to show and FFT
     float fft_interval_s_ = 0.5f; ///< "Default FFT rate": seeded into each cut's cadences on first sight
@@ -134,12 +141,6 @@ class TrackedCutsWindow {
      */
     void renderDisplayMenu( GuiContext& ctx, TrackedCut& tc );
 
-    /**
-     * @brief Removes a cut from the analysis engine and the window, renumbering the engine indices above it.
-     * @param[in,out] ctx [GuiContext&] GUI context supplying the engine and solver pause.
-     * @param[in] index [int] Index into the tracked cut list.
-     */
-    void removeCut( GuiContext& ctx, int index );
 
     /**
      * @brief Draws a cut's kymograph heatmap with its time line and max-position track, filling the card.

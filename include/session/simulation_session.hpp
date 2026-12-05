@@ -127,6 +127,20 @@ class SimulationSession {
     SolverThreadState& threadState() {
         return thread_state_;
     }
+    /**
+     * @brief Caps the simulated time advanced per wall-clock second. Thread-safe; takes effect on the next iteration.
+     * @param[in] ps_per_second [double] Cap [ps/s]; 0 or negative removes the cap.
+     */
+    void setMaxSimPsPerSecond( double ps_per_second ) {
+        thread_state_.max_sim_ps_per_second.store( ps_per_second > 0.0 ? ps_per_second : 0.0, std::memory_order_relaxed );
+    }
+    /**
+     * @brief The current speed cap. Thread-safe.
+     * @return [double] Cap [ps/s], or 0 when the run is unthrottled.
+     */
+    double maxSimPsPerSecond() const {
+        return thread_state_.max_sim_ps_per_second.load( std::memory_order_relaxed );
+    }
 
     /**
      * @brief Creates and initialises the solver, then wires the analysis pipeline.

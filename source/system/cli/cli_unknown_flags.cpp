@@ -67,6 +67,7 @@ void rejectUnknownFlags( int argc, char** argv ) {
 
     for ( int i = 1; i < argc; ++i ) {
         if ( !argv[i] || argv[i][0] != '-' || PHOENIX::CLIO::keywordBlockEnd( argc, argv, i ) != i ) continue;
+        if ( std::string( argv[i - 1] ? argv[i - 1] : "" ) == "expr" ) continue;
         const std::string bare = bareName( argv[i] );
         if ( known.count( bare ) ) continue;
 

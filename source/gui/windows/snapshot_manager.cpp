@@ -26,6 +26,7 @@
 #include "system/parameter_registry.hpp"
 #include "system/definition/active_system.hpp"
 #include "system/phoenix_project.hpp"
+#include "system/envelope_runstring.hpp"
 #include <nlohmann/json.hpp>
 
 namespace PHOENIX::Gui {
@@ -242,7 +243,7 @@ SnapshotManager::Snapshot SnapshotManager::capture( Solver& solver, SnapshotStor
 
     for ( const System::EnvelopeSlot& slot : sys.envelope_registry.slots() ) {
         if ( !slot.envelope || slot.envelope->size() == 0 ) continue;
-        s.envelopes[slot.name] = slot.envelope->toRunstring( slot.name );
+        s.envelopes[slot.name] = EnvelopeText::clause( *slot.envelope, { slot.name } );
     }
     s.params = sys.kernel_parameters;
     s.system_values = captureSystemValues( sys );

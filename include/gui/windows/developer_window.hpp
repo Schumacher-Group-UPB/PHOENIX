@@ -39,20 +39,10 @@ struct GuiContext;
  */
 class DeveloperWindow {
    public:
-    bool open = false; ///< whether the window is open
 
     /**
-     * @brief Draws the tab bar of the developer window.
-     * The ImGui id stays "Developer##dev" because users' imgui.ini dock layouts
-     * reference it.
-     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
-     */
-    void render( GuiContext& ctx );
-
-    /**
-     * @brief The window's tabs (label + body), in display order. The single source of
-     * truth: render() draws them via tabBar(), and buildWindowTable() reads the labels
-     * from the same call, so every tab is automatically a screenshot candidate.
+     * @brief The developer tabs (label + body), in display order. The Properties window's Developer tab draws
+     * them via tabBar(); there is no separate Developer window any more.
      * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      * @return [std::vector<TabPage>] Tab pages in display order.
      */
@@ -120,6 +110,12 @@ class DeveloperWindow {
      * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      */
     void renderScreenshotTab( GuiContext& ctx );
+
+    /**
+     * @brief Widgets tab: the gallery of every kit element in all its states, the visual reference of the widget kit.
+     * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
+     */
+    void renderWidgetsTab( GuiContext& ctx );
 
     char debug_filter_[128] = {};   ///< Debug tab edit buffers, seeded once from the live config. @note These are the GUI's own copies; the commit into sys.jit.debug.* happens only while the compile queue is idle (see the class comment).
     char debug_path_[512]   = {};   ///< debug output path edit buffer

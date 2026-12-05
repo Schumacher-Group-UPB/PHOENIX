@@ -21,6 +21,7 @@
 #include "misc/print.hpp"
 #include "misc/escape_sequences.hpp"
 #include "system/envelope.hpp"
+#include "system/envelope_runstring.hpp"
 #include "system/cli_clause_helpers.hpp"
 #include "system/cli_clause_helpers.hpp"
 #include "omp.h"
@@ -56,7 +57,7 @@ PHOENIX::SystemParameters::SystemParameters() {
     output_disabled = false;
 
     randomly_initialize_system = false;
-    random_system_amplitude = 1.0;
+    random_system_amplitude = kDefaultInitRandomAmplitude;
 }
 
 bool PHOENIX::SystemParameters::scalarOutputSelected() const {
@@ -264,7 +265,7 @@ PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemPar
 
     for ( const System::EnvelopeSlot& s : envelope_registry.slots() ) {
         if ( !s.envelope || s.envelope->size() == 0 ) continue;
-        initial_envelopes_[s.name] = s.envelope->toRunstring( s.name );
+        initial_envelopes_[s.name] = EnvelopeText::clause( *s.envelope, { s.name } );
     }
 }
 
@@ -275,23 +276,24 @@ void PHOENIX::SystemParameters::rebuildEnvelope( const std::string& key, const s
     if ( runstring.empty() ) { *target = Envelope{}; return; }
 
     std::istringstream stream( runstring );
-    std::vector<std::string> tokens;
-    std::string tok;
-    while ( stream >> tok ) tokens.push_back( tok );
-    if ( tokens.empty() ) { *target = Envelope{}; return; }
-
-    std::vector<const char*> argv;    argv.push_back( "phoenix" );
-    std::string translated;
-    if ( tokens.size() >= 2 && tokens[0] == "--envelope" ) {
-        translated = "--" + tokens[1];
-        argv.push_back( translated.c_str() );
-        for ( std::size_t i = 2; i < tokens.size(); ++i ) argv.push_back( tokens[i].c_str() );
-    } else {
-        for ( auto& t : tokens ) argv.push_back( t.c_str() );
+    std::string text;
+    std::string line;
+    while ( std::getline( stream, line ) ) {
+        const std::size_t first = line.find_first_not_of( " \t\r" );
+        if ( first != std::string::npos && line.compare( first, 2, "--" ) == 0 && line.compare( first, 11, "--envelope " ) != 0 )
+            line = "--envelope " + line.substr( first + 2 );
+        text += line + "\n";
     }
+
     Envelope::setUnitSystem( unitsReady() ? &units() : nullptr );
-    *target = PHOENIX::Envelope::fromCommandlineArguments(
-        (int)argv.size(), const_cast<char**>( argv.data() ), key, true );
+    std::vector<std::string> slots;
+    Envelope parsed;
+    std::string error;
+    if ( !EnvelopeText::parseClause( text, slots, parsed, error ) ) {
+        if ( slots.empty() && error.rfind( "the text holds no", 0 ) == 0 ) { *target = Envelope{}; return; }
+        throw std::runtime_error( "Envelope '" + key + "': " + error + "." );
+    }
+    *target = std::move( parsed );
 }
 
 void PHOENIX::SystemParameters::resetSimulationState( int flags ) {

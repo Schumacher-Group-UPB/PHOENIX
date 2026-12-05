@@ -23,6 +23,7 @@
 #include "gui/core/theme_palette.hpp"
 #include "gui/widgets/plot_controls.hpp"
 #include "gui/widgets/controls.hpp"
+#include "gui/widgets/kit.hpp"
 #include "gui/core/layout_tokens.hpp"
 
 namespace PHOENIX::Gui {
@@ -169,7 +170,7 @@ bool radioRow( const char* const* names, int count, int& idx, unsigned disabled_
 bool trackComponentCombo( const char* id, std::string& comp, int count ) {
     bool changed = false;
     ImGui::SetNextItemWidth( Layout::fieldSm() );
-    if ( ImGui::BeginCombo( id, comp.c_str() ) ) {
+    if ( comboBegin( id, comp.c_str() ) ) {
         for ( int i = 0; i < count && i < (int)std::size( PHOENIX::cli::kTrackComponents ); ++i )
             if ( ImGui::Selectable( PHOENIX::cli::kTrackComponents[i], comp == PHOENIX::cli::kTrackComponents[i] ) ) {
                 comp    = PHOENIX::cli::kTrackComponents[i];
@@ -279,34 +280,12 @@ bool toggleButton( const char* label_off, const char* label_on, bool& state, ImV
     return clicked;
 }
 
-namespace {
-
-/**
- * @brief Shared tinted-button body for accentButton() and dangerButton().
- * The label colour follows the luminance of the fill the label sits on (Theme::contrastOn), so it
- * stays readable on a light accent in either theme.
- * @param[in] label [const char*] Button label, including any `##id` suffix.
- * @param[in] size [const ImVec2&] Button size in pixels; zero components auto-size.
- * @param[in] base [ImVec4] Base colour; the hovered and active states scale its RGB.
- * @return [bool] true when the button was clicked this frame.
- */
-bool tintedButton( const char* label, const ImVec2& size, ImVec4 base ) {
-    ImGui::PushStyleColor( ImGuiCol_Button,        Theme::withAlpha( base, 0.85f ) );
-    ImGui::PushStyleColor( ImGuiCol_ButtonHovered, Theme::withAlpha( Theme::shade( base, 1.20f ), 0.95f ) );
-    ImGui::PushStyleColor( ImGuiCol_ButtonActive,  Theme::shade( base, 0.80f ) );
-    ImGui::PushStyleColor( ImGuiCol_Text,          Theme::contrastOn( Theme::mix( Theme::windowBg(), base, 0.85f ) ) );
-    const bool clicked = ImGui::Button( label, size );
-    ImGui::PopStyleColor( 4 );
-    return clicked;
-}
-}
-
 bool accentButton( const char* label, const ImVec2& size ) {
-    return tintedButton( label, size, Theme::accent() );
+    return buttonPrimary( label, size );
 }
 
 bool dangerButton( const char* label, const ImVec2& size ) {
-    return tintedButton( label, size, Theme::danger() );
+    return buttonDanger( label, size );
 }
 
 bool toggleSwitch( const char* id, bool& v ) {
@@ -316,7 +295,7 @@ bool toggleSwitch( const char* id, bool& v ) {
 bool displayModeCombo( const char* id, int& mode_int ) {
     static const char* s_mode_names[] = { "|.|^2", "|.|", "Re", "Im", "arg" };
     bool changed = false;
-    if ( ImGui::BeginCombo( id, s_mode_names[std::clamp( mode_int, 0, 4 )] ) ) {
+    if ( comboBegin( id, s_mode_names[std::clamp( mode_int, 0, 4 )] ) ) {
         for ( int m = 0; m < 5; m++ ) {
             bool sel = ( mode_int == m );
             if ( ImGui::Selectable( s_mode_names[m], sel ) ) { mode_int = m; changed = true; }

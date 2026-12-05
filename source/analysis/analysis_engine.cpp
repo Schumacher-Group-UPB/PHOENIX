@@ -15,6 +15,7 @@
 #include <set>
 #include <utility>
 
+#include "analysis/vocabulary.hpp"
 #include "misc/matrix_io.hpp"
 #include "misc/print.hpp"
 #include "system/definition/active_system.hpp"
@@ -79,6 +80,8 @@ bool AnalysisEngine::configure( std::vector<PointTrackSpec> points,
     if ( !src ) return false;
     Lx_ = src->physLenX();
     Ly_ = src->physLenY();
+    periodic_x_ = src->periodicX();
+    periodic_y_ = src->periodicY();
 
     for ( auto& spec : points ) points_.push_back( makePointState( spec ) );
     for ( auto& spec : cuts )   cuts_.push_back( makeCutState( spec ) );
@@ -345,7 +348,7 @@ void AnalysisEngine::collectDueObservables( AnalysisBatch& batch ) {
     for ( int i = 0; i < (int)observables_.size(); ++i ) {
         ObservableState& o = observables_[(std::size_t)i];
         if ( !o.expr.valid() ) continue;
-        if ( o.spec.key != "scalar" ) {
+        if ( o.spec.key != "scalar" || isFieldReducer( o.spec.reducer ) ) {
             if ( ++o.counter < std::max( 1, o.spec.every ) ) continue;
         }
         batch.observables_due.push_back( i );
@@ -587,6 +590,21 @@ bool AnalysisEngine::observableAt( int index, ObservableSeriesView& out ) const 
     out.key     = o.spec.key;
     out.times   = &o.times;
     out.values  = &o.values;
+    return true;
+}
+
+bool AnalysisEngine::observableField( int index, ObservableField& out ) const {
+    std::lock_guard<std::mutex> lk( field_mutex_ );
+    if ( index < 0 || index >= (int)observables_.size() ) return false;
+    const ObservableState& o = observables_[(std::size_t)index];
+    if ( o.field.empty() ) return false;
+    if ( out.version != o.version ) {
+        out.data    = o.field;
+        out.n_c     = o.field_cols;
+        out.n_r     = o.field_rows;
+        out.time    = o.field_time;
+        out.version = o.version;
+    }
     return true;
 }
 

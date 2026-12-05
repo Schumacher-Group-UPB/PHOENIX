@@ -86,6 +86,7 @@ Spatial and temporal profiles are configured per declared envelope slot:
                   [momenta <k0x> <k0y>] [ads <mode>] [move <kind> <p...>]
                   [compute <auto|cached|device>] [cache_after <n>]
                   [time [<kind>] [t0 <t>] [sigma <t>] [freq <f>]]
+--envelope <slot> <amp> <behaviour> expr "<formula in x, y>" [compute ...] [time ...]
 ```
 
 `amp` and `behaviour` are positional and required; everything else is a named
@@ -98,10 +99,39 @@ components and carries modifiers: `add`, `subtract`, `multiply`, `divide`,
 profile is `--envelope <slot> load <path> <amp> <behaviour>`; a loaded temporal
 profile is `time load <path>` and must be three columns `t real imag`.
 
-A slot may be given more than once; the components stack in order. Declared
+A slot may be given more than once; the components stack in order. Slots joined with
+`+` (`--envelope pump_plus+pump_minus 100 add width 8 8`) receive the same components, each
+slot keeping its own copy. The runstring writer merges slots that hold identical envelopes
+back into one `a+b` clause, so a shared TE/TM drive round-trips as one clause.
+Presets use the same text, see [Envelope text and presets](#envelope-text-and-presets). Declared
 slots for `gpscalar` are `initial_state`, `initial_reservoir`, `pump`, `pulse`,
 `potential` and `fft_mask`; `gptetm` adds the `_plus` / `_minus` variants. An
 undeclared slot name is an error.
+
+### Formula components
+
+`expr "<formula>"` replaces the shape keywords by a formula in the grid coordinates, written
+in the observable-expression grammar (`+ - * / ^`, `exp`, `sin`, `cos`, `sqrt`, `tanh`,
+`abs`, `step`, `atan2`, `arg`, `min`, `max`, ...):
+
+```
+--envelope pump 100 add expr "exp(-(x^2+y^2)/100)" time constant
+--envelope pump 3 multiply expr "step(30-r)*cos(4*phi)"
+```
+
+The variables are `x` and `y` (aliases `coord_x`, `coord_y`), `r = sqrt(x^2+y^2)` and
+`phi = atan2(y, x)` (unary minus binds looser than `^`, so `-r^2` is `-(r^2)`), all in mum from the grid centre on the solver's node-centred grid
+(`x = -L/2 + dx*col`, `dx = L/(N-1)`), plus `pi` and `e`. The value is `amp * f(x, y)`; the
+formula may be complex valued, and every behaviour, modifier and `time` clause applies as for
+any other component. Matrices, parameters and derivatives are not available. `width`, `pos`,
+`exponent`, `charge`, `type`, `momenta`, `ads` and `move` describe a built-in shape and are
+rejected next to `expr`; put them in the formula (shift with `x - x0`). The formula is
+evaluated on the host each time the envelope is built, including GUI and timeline rebuilds, so
+the term is always a cached matrix: it is never inlined into the kernel, and a time-dependent
+operator chain containing one is refreshed on the host every step like a `load` term. Quote
+the formula; a leading `-` is shielded with a space by the writer, and a formula that starts with `-` can be
+typed directly (`expr "-x^2"`): the token after `expr` is never read as a flag. A formula that evaluates to inf or
+nan anywhere on the grid is an error naming the formula.
 
 ### Operator chains
 
@@ -126,13 +156,28 @@ temporal factor is the product of its `time` components. The chain is then class
   such a layer is evaluated at each Runge-Kutta stage's own time `t_n + c_i dt` (the step
   start plus the stage node; SSFM samples the step start, like its temporal amplitudes),
   and it disables step batching.
-- A temporal chain holding a file-loaded profile (`load`) or a `time load` component
+- A temporal chain holding a file-loaded profile (`load`), a formula (`expr`) or a `time load` component
   cannot be inlined. It stays a cached matrix that is re-evaluated on the host every step;
   the run warns about it, and batching is disabled.
 
 Initial conditions (`& init envelope`) and FFT masks never apply temporal profiles: a
 separable chain yields `S`, a temporal chain is evaluated with every temporal factor set
 to 1, the same as an `add` envelope ignores its `time` components there.
+
+### Envelope text and presets
+
+One module writes and reads the `--envelope` clauses: `EnvelopeText::clause()` writes one
+envelope for one or more slots, `EnvelopeText::clauses()` writes every slot of a registry
+(merging identical slots into `a+b`), `parseSlots()` reads the clauses of a command line and
+`parseClause()` reads clause text into an envelope without touching a run, reporting problems
+as messages. `SystemParameters::toRunstring()`, snapshots, timeline events and presets all use
+it, so every envelope the writer produces parses back to the same envelope, including paths and
+formulas with spaces (they are quoted).
+
+A preset is the clause text in `<workspace>/presets/envelopes/<name>.env` (`#` comment lines
+allowed), managed by `EnvelopePresets::save/load/list/remove`; names use letters, digits, `_`,
+`-`, `.` and spaces. Noise layers of the GUI envelope editor are not part of an envelope and are
+not serialized; the run-level equivalent is `--initRandom`.
 
 ## Grid and boundaries
 
@@ -224,7 +269,7 @@ merges with the initial or final dump when it selects the same matrices. A time 
 An explicit clause on a channel replaces that channel's default (the global cadence,
 or for `stability` its default list); `every` and `at` on one channel combine, and
 `never` clears the channel. The global cadence (`--process output ... every <X>`,
-default `0.5walltime`) stays the default of every channel except `stability` and `snapshot`.
+default `0.5walltime`) stays the default of every channel except `stability`, `snapshot` and `gui`. The `gui` channel (display refresh) defaults to `every 0.033walltime` (about 30 frames per second, `OutputSchedule::gui_default`) in the GUI; a headless run downloads nothing and keeps the global cadence for it. `--process gui every <X>` overrides it.
 Observables, topology and mode trackers are sampled on the `stats` channel, so their sample
 times follow its cadence: with the default walltime cadence they differ from run to run and
 between a GUI and a headless run; give the channel `ps` times (`--process stats every 1ps`)
@@ -315,20 +360,21 @@ GUI Snapshot Compare window uses.
 | --- | --- |
 | `--config <file>` | Read arguments from a file; repeatable, later files win. Works inside `--runs` and `--harness` spec lines. |
 | `--runs <spec> [path <dir>] [continue-on-error] [name <prefix>] [skip <n...>]` | Run one full run string per spec line, sequentially, in one process, sharing the JIT cache. |
-| `--validate` | Parse the run string, run the launch checks of the GUI Setup Validate button (`checkLaunch()`: grid and subgrid divisibility, end time, step, cadences, solver, backend, precision, device), print the canonical run string, warnings and errors, and exit 0, or 2 on any failure. |
+| `--validate` | Parse the run string, run the launch checks of the GUI Validate button (Run tab) (`checkLaunch()`: grid and subgrid divisibility, end time, step, cadences, solver, backend, precision, device), print the canonical run string, warnings and errors, and exit 0, or 2 on any failure. |
 | `--compare <A> <B> [delta diff\|abs\|phase\|abs2] [normalize] [out <name>]` | Compare two matrix files and exit; see [analysis trackers](#analysis-trackers). |
 | `--harness <spec> [warmup <n>] [reps <n>] [path <dir>] [detail]` | Time every spec line. See [the harness](/benchmarks/harness.md). |
 | `--benchmark [...]`, `--benchmark kernels` | Sample per-kernel timings inside a run, or time each kernel in isolation. |
 | `--jit [...]` | JIT recompile policy, PTX cache directory, and `--jit debug kernels` dumps. |
 | `-bake` | Bake every scalar except `t`/`dt`/`t_max` into the JIT kernels; a baked-parameter edit then recompiles. |
 | `--seed <n>` | Seed of the noise RNG. |
+| `--initRandom <amp> [<seed>\|random] [gauss\|uniform\|perlin] [corr <len>]` | Noise added to the initial state. Off unless given. The distribution defaults to `gauss` (std-dev `amp`); `uniform` draws each channel from `[-amp, +amp]`. Without an amplitude, 0.01 is used. |
 | `--noise <gauss\|random\|perlin> [corr <len>] [engine <philox\|curand>]` | Noise distribution, correlation length and RNG engine (`curand` is CUDA-only). |
 | `--fft [every <X[unit]>] [once]` | Apply the `& fft mask` filter at that cadence (`it` by default, `ps` or `walltime`); `once` applies it a single time. |
 | `--autotune [off\|on\|force] [blocks <b> ...] [warmup <n>] [reps <n>] [path <dir>]` | Sweep block size and subgrid layout once per device and cache the winner. |
 | `--cli [...]` | Verbosity, progress style, colour, cadence and log file. |
 | `--filehandler [threads <n>] [lru <size>]` | Matrix read pool and history-frame cache budget. |
-| `--screenshot [dir <path>] [windows <a,b,...>] [open <a,b,...>] [after <T> ps\|steps <N>\|end] [full] [hidden] [exit]` | Scripted GUI capture: one PNG per window and tab plus `screenshots.json` (and `workspace.png` with `full`). Needs the GUI, so no `-headless`; add `-start` to populate the analysis windows, otherwise only Setup is captured. `after <T> ps` / `after steps <N>` park the solver at that point, capture, then resume (or quit with `exit`); `after end` captures the stopped session. The `windows` list is comma-separated only: a name keeps its spaces (`windows Time Evolution,Setup`), is trimmed and matches case-insensitively, also in the file-name form (`Time_Evolution`). A `windows` name that matches nothing is warned about and listed as `unmatched`. `open <a,b,...>` opens windows before the capture (same naming rules as `windows`), including the on-demand ones: `Envelope Editor` (`Envelope Editor:<label>`, for example `Envelope Editor:pulse`, opens it on that target), `Mode Reference` and `Time Evolution FFT`. `hidden` hides the main window, `exit` quits afterwards (exit code 1 when nothing was written, a file failed or a name was unmatched). Unknown keywords are errors. |
-| `--ui-scale <factor>` | GUI only. Scales the font and every layout size (0.5 to 3, default 1) in the main window and every popout; applies to Setup and to `-start` runs. Use it with `--screenshot` to check a layout at 1.5. |
+| `--screenshot [dir <path>] [windows <a,b,...>] [open <a,b,...>] [after <T> ps\|steps <N>\|end] [full] [hidden] [exit]` | Scripted GUI capture: one PNG per window and tab plus `screenshots.json` (and `workspace.png` with `full`). Needs the GUI, so no `-headless`; add `-start` to populate the analysis windows, otherwise only Setup is captured. `after <T> ps` / `after steps <N>` park the solver at that point, capture, then resume (or quit with `exit`); `after end` captures the stopped session. The `windows` list is comma-separated only: a name keeps its spaces (`windows Time Evolution,Setup`), is trimmed and matches case-insensitively, also in the file-name form (`Time_Evolution`). A `windows` name that matches nothing is warned about and listed as `unmatched`. `open <a,b,...>` opens windows before the capture (same naming rules as `windows`), including the on-demand ones: `Envelope Editor` (`Envelope Editor:<label>`, for example `Envelope Editor:pulse`, opens it on that target), `Mode Reference` and `Time Evolution FFT`; `Workbench:<name>` switches workbench and `Editor Type Menu` opens the first editor's type-switcher popup for the `workspace.png` capture. `hidden` hides the main window, `exit` quits afterwards (exit code 1 when nothing was written, a file failed or a name was unmatched). Unknown keywords are errors. |
+| `--ui-scale <factor>` | GUI only. Scales the font and every layout size (0.5 to 3, default 1) in the main window and every popout; applies to the idle GUI and to `-start` runs. Use it with `--screenshot` to check a layout at 1.5. |
 | `--theme dark\|light` | GUI only. Colour theme of every GUI window (default `dark`). `light` swaps window, text and status colours and keeps the accent. |
 | `--project import\|export\|none` | Resume from, or write, a `.phoenix` archive; `none` suppresses the end-of-run save. |
 | `-headless`, `-nosfml`/`-norender`, `-start` | No window; no live graphics; skip the launcher screen. These live in the `gui` help topic. |

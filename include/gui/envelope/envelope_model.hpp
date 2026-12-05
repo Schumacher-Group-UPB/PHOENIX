@@ -54,6 +54,16 @@ const std::vector<const char*>& computeModeNames();
 int moveArity( int move_idx );
 
 /**
+ * @brief Centre offset a component's movement produces at time @p t.
+ * Mirrors Envelope::evaluateEnvelopeMove() and evaluateCustomMove(), so a trajectory plot matches the solver without needing one.
+ * @param[in] c [const SpatialComponentEdit&] Component whose move type and parameters are evaluated.
+ * @param[in] t [Type::real] Time at which the movement is evaluated.
+ * @param[out] ox [Type::real&] Receives the x offset of the component centre.
+ * @param[out] oy [Type::real&] Receives the y offset of the component centre.
+ */
+void moveOffsetAt( const SpatialComponentEdit& c, Type::real t, Type::real& ox, Type::real& oy );
+
+/**
  * @brief Composes the "+"-joined type string from a component's shape and flags.
  * @param[in] c [const SpatialComponentEdit&] Component whose shape index and modifier flags are combined.
  * @return [std::string] Type string such as "gauss+ring".

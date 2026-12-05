@@ -4,9 +4,9 @@
 
 /**
  * @file channel_table.hpp
- * @brief Compact table of the `--process` channels: one row per channel with its interval, unit, `at` times, `exactly` and `never`.
+ * @brief The `--process` channels as property rows: one row per channel with its interval and unit, plus `at` times, `exactly` and `never`.
  *
- * The table only edits a value model. Each row reports what the user changed as a ChannelRowEdit and the
+ * The rows only edit a value model. Each row reports what the user changed as a ChannelRowEdit and the
  * caller applies it: Setup writes the staged schedule, Control commits through the parameter registry so the
  * change is applied live and recorded on the timeline.
  */
@@ -46,27 +46,16 @@ struct ChannelRowEdit {
 };
 
 /**
- * @brief Begins the channel table and declares its columns: channel, every, unit, at, exactly, never.
- * @param[in] id [const char*] ImGui id of the table.
- * @return [bool] True when the table is visible; endChannelTable() is required only then.
- */
-[[nodiscard]] bool beginChannelTable( const char* id );
-
-/**
- * @brief Draws one channel row.
+ * @brief Draws one channel as kit property rows: label, interval value and unit, then an expandable `at` / `exactly` / `never` sub-block.
  * An inherited channel shows the global cadence dimmed; an own interval is outlined; a channel without an
- * interval shows an "off" button that adds one. The `at` field takes the `--process` grammar (`5ps 12.3ps 50% exactly`)
- * and turns red while the text does not parse; an unparsable edit is discarded on focus loss.
- * `exactly` applies to the interval (only in ps) and to every `at` time.
+ * interval shows an "off" button that adds one. Right-clicking the row opens a menu to inherit, set `never`,
+ * toggle `exactly` or expand the sub-block; the sub-block is also open while the channel has `at` times. The
+ * `at` field takes the `--process` grammar (`5ps 12.3ps 50% exactly`) and turns red while the text does not
+ * parse; an unparsable edit is discarded on focus loss. `exactly` applies to the interval (only in ps) and to every `at` time.
  * @param[in] spec [const ChannelRowSpec&] Row model.
  * @return [ChannelRowEdit] The change made this frame.
  */
-[[nodiscard]] ChannelRowEdit channelTableRow( const ChannelRowSpec& spec );
-
-/**
- * @brief Ends the table and draws the one-line legend under it.
- */
-void endChannelTable();
+[[nodiscard]] ChannelRowEdit channelPropertyRow( const ChannelRowSpec& spec );
 
 }
 

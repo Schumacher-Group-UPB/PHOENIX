@@ -1,6 +1,6 @@
 /**
  * @file setup_configure_sections.cpp
- * @brief Setup window Configure tab sections: system picker, workspace, grid, device and launch.
+ * @brief Setup window custom rows: system picker, workspace, grid pairs, boundary, backend and device.
  */
 
 #ifdef SFML_RENDER
@@ -9,6 +9,7 @@
 #include "gui/windows/detail/setup_form.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -35,6 +36,8 @@
 #include "gui/core/parameter_registry.hpp"
 #include "gui/core/theme_palette.hpp"
 #include "gui/core/window_frame.hpp"
+#include "gui/widgets/kit.hpp"
+#include "gui/windows/detail/property_rows.hpp"
 #include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/plot_controls.hpp"
@@ -50,18 +53,6 @@ using namespace PHOENIX::Gui::setup_form;
 namespace {
 
 /**
- * @brief Writes a registry parameter in Setup edit context.
- * No solver exists yet, so there is nothing to pause and nothing to mark dirty:
- * the value is simply what the next launch is built from.
- * @param[in,out] sys [SystemParameters&] Parameter set the next launch is built from.
- * @param[in] d [const ParameterDescriptor&] Descriptor whose setter is invoked, when it has one.
- * @param[in] v [const ParamValue&] Value to write.
- */
-void setInSetup( SystemParameters& sys, const ParameterDescriptor& d, const ParamValue& v ) {
-    if ( d.set ) d.set( sys, v );
-}
-
-/**
  * @brief Splits a staged "a b" value into its two halves.
  * @param[in] v [const std::string&] Staged value holding two whitespace-separated tokens.
  * @param[in,out] a [std::string&] Receives the first token, empty when absent.
@@ -73,173 +64,111 @@ void splitPair( const std::string& v, std::string& a, std::string& b ) {
 }
 
 /**
- * @brief Draws two numeric inputs backing one two-value staged flag.
- * Label, unit and tooltip come from the flag's registry descriptor.
- * @param[in] key [const char*] CLI key of the staged flag, also the ImGui id suffix.
- * @param[in,out] staged [std::map<std::string, std::string>&] Staged flag values; the entry for @p key is edited.
- * @param[in,out] link [bool&] When true, editing one axis mirrors the value onto the other.
- * @param[in] integer [bool] True for whole-number fields; false keeps the full precision of a real value.
- * @return [bool] true when either input changed.
+ * @brief Reads a staged two-value flag as numbers.
+ * @param[in] value [const std::string&] Staged text, e.g. "256 256".
+ * @param[out] out [double (&)[2]] Receives both values; 0 for a missing token.
  */
-bool stagedNum2Row( const char* key, std::map<std::string, std::string>& staged, bool& link, bool integer ) {
-    const ParameterDescriptor* d = ParameterRegistry::findParameter( key );
-    const char* label = ( d && d->display_name ) ? d->display_name : key;
-    const char* unit  = d ? d->unit : nullptr;
-    const char* hint  = d ? d->tooltip : nullptr;
-
-    std::string& value = staged[key];
-    std::string a_s, b_s;
-    splitPair( value, a_s, b_s );
-    double a = std::strtod( a_s.c_str(), nullptr );
-    double b = std::strtod( b_s.c_str(), nullptr );
-
-    ImGui::AlignTextToFramePadding();
-    if ( unit && unit[0] ) ImGui::Text( "%s (%s)", label, PHOENIX::Units::displayUnit( unit ).c_str() );
-    else                   ImGui::TextUnformatted( label );
-    ImGui::SameLine( formControlColumn() );
-
-    const std::string base = std::string( "##setup_" ) + key;
-    const auto        field = [&]( const char* axis, double& v ) {
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted( axis );
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth( Layout::fieldSm() );
-        const std::string id = base + ( axis[0] == 'X' ? "_x" : "_y" );
-        if ( integer ) {
-            int iv = (int)v;
-            if ( !dragOrEditInt( id.c_str(), &iv, 1.f, 1, 1000000 ) ) return false;
-            v = iv;
-            return true;
-        }
-        return dragOrEditDouble( id.c_str(), &v, 0.1f, 1e-9, 1e9, "%.6g" );
-    };
-
-    const bool a_changed = field( "X", a );
-    ImGui::SameLine();
-    const bool b_changed = field( "Y", b );
-    if ( hint ) attachTooltip( "%s", hint );
-
-    const bool changed = a_changed || b_changed;
-    if ( changed ) {
-        if ( link && a_changed && !b_changed )      b = a;
-        else if ( link && b_changed && !a_changed ) a = b;
-        value = integer ? std::to_string( (long long)a ) + " " + std::to_string( (long long)b )
-                        : formatRealShort( a ) + " " + formatRealShort( b );
-    }
-
-    ImGui::SameLine();
-    if ( toggleChip( ( std::string( ICON_LINK ) + base + "_link" ).c_str(), link,
-                     Theme::accent() ) ) {}
-    attachTooltip( "Link X and Y: editing one mirrors the other." );
-    return changed;
+void readPair( const std::string& value, double ( &out )[2] ) {
+    std::string a, b;
+    splitPair( value, a, b );
+    out[0] = std::strtod( a.c_str(), nullptr );
+    out[1] = std::strtod( b.c_str(), nullptr );
 }
 
 /**
- * @brief Draws one axis of `--boundary`: the condition kind and, where the kind has one, its value.
- * @param[in] axis [const char*] Axis name, "X" or "Y"; used in the label and the ImGui ids.
+ * @brief Draws one axis of `--boundary` as a row: the condition kind and, where the kind has one, its value.
+ * @param[in] axis [const char*] Axis name, "X" or "Y"; used in the label.
  * @param[in,out] spec [BoundarySpec&] Condition of the axis; edited in place.
+ * @param[in] state [RowState] Row state.
  * @param[in] tooltip [const char*] Tooltip of the row, or null for none.
  * @return [bool] true when the kind or the value changed.
  */
-bool boundaryAxisRow( const char* axis, BoundarySpec& spec, const char* tooltip ) {
+bool boundaryAxisRow( const char* axis, BoundarySpec& spec, RowState state, const char* tooltip ) {
     static const BoundaryKind kKinds[] = { BoundaryKind::Zero, BoundaryKind::Periodic, BoundaryKind::Absorber,
                                            BoundaryKind::Dirichlet, BoundaryKind::Neumann };
-    const std::string label = std::string( "Boundary " ) + axis;
-    const std::string id    = std::string( "##setup_boundary_" ) + axis;
+    static const char* const  kNames[] = { "zero", "periodic", "absorber", "dirichlet", "neumann" };
+    const std::string         label    = std::string( "Boundary " ) + axis;
 
-    formLabel( label.c_str() );
     int cur = 0;
     for ( int i = 0; i < 5; ++i )
         if ( kKinds[i] == spec.kind ) cur = i;
+    const bool has_value = spec.kind == BoundaryKind::Absorber || spec.kind == BoundaryKind::Dirichlet ||
+                           spec.kind == BoundaryKind::Neumann;
 
+    RowOpts o;
+    o.state = state;
+    o.desc  = tooltip;
+    o.span  = true;
     bool changed = false;
-    ImGui::SetNextItemWidth( Layout::fieldMd() );
-    if ( ImGui::BeginCombo( ( id + "_kind" ).c_str(), boundaryKindName( kKinds[cur] ) ) ) {
-        for ( int i = 0; i < 5; ++i )
-            if ( ImGui::Selectable( boundaryKindName( kKinds[i] ), i == cur ) && i != cur ) {
-                spec.kind = kKinds[i];
-                changed   = true;
+    propertyRow( label.c_str(), o, [&]( float w ) {
+        const float gap  = Layout::px( 8.f );
+        const float kind_w = has_value ? ( w - gap ) * 0.55f : w;
+        int         idx  = cur;
+        if ( choice( "##kind", kNames, 5, idx, kind_w ) && idx != cur ) {
+            spec.kind = kKinds[idx];
+            changed   = true;
+        }
+        if ( !has_value ) return changed;
+        ImGui::SameLine( 0.f, gap );
+        NumberOpts n;
+        if ( spec.kind == BoundaryKind::Absorber ) {
+            double c = (double)spec.absorber;
+            n.min = 0.0;
+            n.max = 1.0;
+            n.speed = 0.005f;
+            n.fmt = "%.3f";
+            if ( numberField( "##value", c, w - kind_w - gap, n ) ) {
+                spec.absorber = (Type::real)c;
+                changed       = true;
             }
-        ImGui::EndCombo();
-    }
-    if ( tooltip ) attachTooltip( "%s", tooltip );
-
-    if ( spec.kind == BoundaryKind::Absorber ) {
-        double c = (double)spec.absorber;
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth( Layout::fieldSm() );
-        if ( dragOrEditDouble( ( id + "_c" ).c_str(), &c, 0.005f, 0.0, 1.0, "%.3f" ) ) {
-            spec.absorber = (Type::real)c;
-            changed       = true;
+        } else {
+            double v = (double)spec.value;
+            n.min = -1e9;
+            n.max = 1e9;
+            n.speed = 0.01f;
+            n.fmt = "%.4g";
+            if ( numberField( "##value", v, w - kind_w - gap, n ) ) {
+                spec.value = (Type::real)v;
+                changed    = true;
+            }
         }
-        attachTooltip( "Absorber coefficient in [0, 1]: 0 is the zero wall, 1 a lossless mirror, about 0.25 absorbs most." );
-    } else if ( spec.kind == BoundaryKind::Dirichlet || spec.kind == BoundaryKind::Neumann ) {
-        double v = (double)spec.value;
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth( Layout::fieldSm() );
-        if ( dragOrEditDouble( ( id + "_v" ).c_str(), &v, 0.01f, -1e9, 1e9, "%.4g" ) ) {
-            spec.value = (Type::real)v;
-            changed    = true;
-        }
-        attachTooltip( spec.kind == BoundaryKind::Dirichlet ? "Wall value held by every ghost cell."
-                                                            : "Outward normal derivative; 0 is a zero-flux wall." );
-    }
-    return changed;
-}
-
-/**
- * @brief Draws the per-axis `--boundary` rows and writes the staged text back through the CLI serialiser.
- * @param[in,out] staged [std::map<std::string, std::string>&] Staged flag values; the `--boundary` entry is edited.
- * @return [bool] true when either axis changed.
- */
-bool stagedBoundaryRows( std::map<std::string, std::string>& staged ) {
-    static ClauseDraft draft;
-
-    const ParameterDescriptor* d = ParameterRegistry::findParameter( "--boundary" );
-    std::string&               value = staged["--boundary"];
-    SystemParameters&          s = stagedClauseDraft( draft, "--boundary", value, &SystemParameters::parseBoundaryClause );
-
-    bool changed = boundaryAxisRow( "X", s.p.boundary_x, d ? d->tooltip : nullptr );
-    if ( boundaryAxisRow( "Y", s.p.boundary_y, d ? d->tooltip : nullptr ) ) changed = true;
-
-    if ( changed ) {
-        value = s.p.boundary_x == s.p.boundary_y
-                    ? formatBoundarySpec( s.p.boundary_x )
-                    : formatBoundarySpec( s.p.boundary_x ) + " " + formatBoundarySpec( s.p.boundary_y );
-        draft.text = value;
-    }
+        return changed;
+    } );
     return changed;
 }
 
 }
 
-void SetupWindow::renderSystemSection( GuiContext& ctx ) {
+void SetupWindow::renderSystemCards( GuiContext& ctx ) {
     System::SystemCatalog& cat    = ctx.catalog;
     const std::string      active = ctx.system().system_name;
-
-    int         columns = 1;
-    const float card_w  = cardRowLayout( 230.f, columns );
-
-    const auto& entries = cat.entries();
-    for ( std::size_t ei = 0; ei < entries.size(); ++ei ) {
-        const auto& e = entries[ei];
-        if ( ei % (std::size_t)columns != 0 ) ImGui::SameLine();
-
-        const bool is_active   = ( e.selection == active );
-        const bool is_selected = ( e.selection == ctx.setup.selected_system ) && !is_active;
-        const std::string title = e.label + ( e.builtin ? "" : " *" );
-        const std::string id    = title + "##setup_sys_" + std::to_string( ei );
-        const std::string tip   = ( e.builtin ? std::string( "Built-in system" ) : ( "Loaded file: " + e.path ) ) +
-                                  "\nClick to select for the next launch.";
-        if ( selectCard( id.c_str(), e.description.c_str(), is_selected, is_active, Theme::accent(),
-                         tip.c_str(), card_w ) ) {
-            ctx.setup.selected_system = is_active ? active : e.selection;
-            ctx.setup.system_error.clear();
-        }
-    }
+    const bool             locked = ctx.mode == AppMode::Running;
 
     {
-        if ( ghostButton( "Load file...##setup_system_load" ) ) {
+        ScopedDisabled lock( locked );
+        int         columns = 1;
+        const float card_w  = cardRowLayout( 210.f, columns );
+
+        const auto& entries = cat.entries();
+        for ( std::size_t ei = 0; ei < entries.size(); ++ei ) {
+            const auto& e = entries[ei];
+            if ( ei % (std::size_t)columns != 0 ) ImGui::SameLine();
+
+            const bool is_active   = ( e.selection == active );
+            const bool is_selected = ( e.selection == ctx.setup.selected_system ) && !is_active;
+            const std::string title = e.label + ( e.builtin ? "" : " *" );
+            const std::string id    = title + "##setup_sys_" + std::to_string( ei );
+            const std::string tip   = ( e.builtin ? std::string( "Built-in system" ) : ( "Loaded file: " + e.path ) ) +
+                                      "\nClick to select for the next launch.";
+            if ( selectCard( id.c_str(), e.description.c_str(), is_selected, is_active, Theme::accent(),
+                             tip.c_str(), card_w ) ) {
+                ctx.setup.selected_system = is_active ? active : e.selection;
+                ctx.setup.system_error.clear();
+            }
+        }
+
+        ImGui::Dummy( ImVec2( 0.f, Layout::px( 4.f ) ) );
+        if ( buttonSecondary( ( std::string( Icon::kOpen ) + "  Load file...##setup_system_load" ).c_str() ) ) {
             const std::string picked = pickSystemOpenPath( ctx.system().filehandler.workspacePath );
             if ( !picked.empty() ) {
                 std::string err;
@@ -253,27 +182,23 @@ void SetupWindow::renderSystemSection( GuiContext& ctx ) {
             }
         }
     }
-    attachTooltip( "Load a .system file and add it to the list." );
+    if ( locked && ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) )
+        tooltipRich( "System", nullptr, "Applies at next launch. Stop the run to change it." );
 
     const std::string staged     = ctx.setup.selected_system;
     const int         staged_idx = cat.indexOf( staged );
 
-    if ( staged_idx >= 0 && !cat.entries()[(std::size_t)staged_idx].valid ) {
-        ImGui::PushStyleColor( ImGuiCol_Text, Theme::danger() );
-        ImGui::TextWrapped( "%s", cat.entries()[(std::size_t)staged_idx].error.c_str() );
-        ImGui::PopStyleColor();
-    }
-    if ( !ctx.setup.system_error.empty() ) {
-        ImGui::PushStyleColor( ImGuiCol_Text, Theme::danger() );
-        ImGui::TextWrapped( "%s", ctx.setup.system_error.c_str() );
-        ImGui::PopStyleColor();
-    }
+    if ( staged_idx >= 0 && !cat.entries()[(std::size_t)staged_idx].valid )
+        callout( CalloutKind::Warning, cat.entries()[(std::size_t)staged_idx].error.c_str() );
+    if ( !ctx.setup.system_error.empty() ) callout( CalloutKind::Warning, ctx.setup.system_error.c_str() );
 
-    if ( staged_idx >= 0 && !staged.empty() && staged != active )
-        ImGui::TextDisabled( "Selected: %s - press Launch to switch.", staged.c_str() );
+    if ( staged_idx >= 0 && !staged.empty() && staged != active ) {
+        const std::string note = "Selected: " + staged + ". Launch to switch the system.";
+        callout( CalloutKind::Info, note.c_str() );
+    }
 }
 
-void SetupWindow::renderWorkspaceSection( GuiContext& ctx ) {
+void SetupWindow::renderWorkspace( GuiContext& ctx ) {
     auto& sys = ctx.system();
 
     if ( !workspace_synced_ ) {
@@ -292,149 +217,175 @@ void SetupWindow::renderWorkspaceSection( GuiContext& ctx ) {
         workspace_buf_[sizeof( workspace_buf_ ) - 1] = '\0';
     };
 
-    ImGui::Dummy( ImVec2( 0.f, ImGui::GetStyle().ItemSpacing.y ) );
-    ImGui::TextDisabled( "Workspace folder" );
-    ImGui::SetNextItemWidth( -Layout::fieldMd() );
-    if ( ImGui::InputText( "##setup_workspace", workspace_buf_, sizeof( workspace_buf_ ),
-                           ImGuiInputTextFlags_EnterReturnsTrue ) )
-        commit();
-    attachTooltip( "Everything this session writes lives under this folder (--path).\n"
-                   "Each launch gets its own run_NNN/ subfolder; saved layouts and\n"
-                   "configs stay at the workspace root." );
-
-    ImGui::SameLine();
-    if ( ghostButton( "Browse...##setup_ws", Layout::buttonMd() ) ) {
-        const std::string picked = pickDirectoryPath( sys.filehandler.workspacePath );
-        if ( !picked.empty() ) {
-            std::strncpy( workspace_buf_, picked.c_str(), sizeof( workspace_buf_ ) - 1 );
-            workspace_buf_[sizeof( workspace_buf_ ) - 1] = '\0';
+    const std::string desc = "Everything this session writes lives under this folder (--path). Each launch gets its own " +
+                             sys.filehandler.workspacePath + "run_NNN/ subfolder; saved layouts and configs stay at the workspace root.";
+    RowOpts o;
+    o.state = launchOnlyState( ctx );
+    o.desc  = desc.c_str();
+    o.span  = true;
+    propertyRow( "Workspace", o, [&]( float w ) {
+        const float browse = Layout::fieldH();
+        ImGui::SetNextItemWidth( std::max( 1.f, w - browse - Layout::px( 8.f ) ) );
+        if ( ImGui::InputText( "##setup_workspace", workspace_buf_, sizeof( workspace_buf_ ), ImGuiInputTextFlags_EnterReturnsTrue ) )
             commit();
+        ImGui::SameLine( 0.f, Layout::px( 8.f ) );
+        if ( buttonIcon( "##setup_ws_browse", Icon::kOpen, "Browse for a folder" ) ) {
+            const std::string picked = pickDirectoryPath( sys.filehandler.workspacePath );
+            if ( !picked.empty() ) {
+                std::strncpy( workspace_buf_, picked.c_str(), sizeof( workspace_buf_ ) - 1 );
+                workspace_buf_[sizeof( workspace_buf_ ) - 1] = '\0';
+                commit();
+            }
         }
-    }
-
-    ImGui::TextDisabled( "Run output: %srun_NNN/", sys.filehandler.workspacePath.c_str() );
+        return false;
+    } );
 }
 
-void SetupWindow::renderGridSection( GuiContext& ctx ) {
-    auto& sys    = ctx.system();
-    auto& staged = ctx.setup.staged;
+void SetupWindow::renderGridRow( GuiContext& ctx, CustomRow row ) {
+    auto&           staged = ctx.setup.staged;
+    const RowState  state  = launchOnlyState( ctx );
+    double          n[2], l[2];
+    readPair( staged["--N"], n );
+    readPair( staged["--L"], l );
 
-    stagedNum2Row( "--N", staged, grid_link_, true );
-    stagedNum2Row( "--L", staged, system_link_, false );
-    stagedBoundaryRows( staged );
-
-    Layout::gap( Layout::Space::Sm );
-    if ( ghostButton( ICON_ROTATE_LEFT "  Reset grid fields##setup_reseed" ) )
-        ctx.setup.seedFrom( sys );
-    attachTooltip( "Reset: discard the staged edits and read these fields back from the loaded configuration." );
-}
-
-void SetupWindow::renderTimeRows( GuiContext& ctx ) {
-    struct TimeRow {
-        const char* key;   ///< Registry key of the parameter.
-        const char* label; ///< Row quantity name; the unit is appended.
-        float       speed; ///< Drag speed of the field.
+    const auto tooltipOf = []( const char* key ) {
+        const ParameterDescriptor* d = ParameterRegistry::findParameter( key );
+        return d ? d->tooltip : nullptr;
     };
-    static const TimeRow kRows[] = { { "--tmax", "Duration", 1.f }, { "--tstep", "\xCE\x94t", 1e-3f } };
+    const auto writeN = [&]() {
+        staged["--N"] = std::to_string( std::llround( n[0] ) ) + " " + std::to_string( std::llround( n[1] ) );
+    };
+    const auto writeL = [&]() { staged["--L"] = formatRealShort( l[0] ) + " " + formatRealShort( l[1] ); };
 
-    auto& sys = ctx.system();
-    for ( const TimeRow& row : kRows ) {
-        const ParameterDescriptor* d = ParameterRegistry::findParameter( row.key );
-        if ( !d || !d->get || !d->set ) continue;
-        double value = (double)std::get<Type::real>( d->get( sys ) );
+    RowOpts o;
+    o.state = state;
+    o.unit  = Unit::kUm;
 
-        formLabel( axisLabel( row.label, Unit::Kind::Time ).c_str() );
-        ImGui::SetNextItemWidth( Layout::fieldMd() );
-        if ( dragOrEditDouble( ( std::string( "##setup_time_" ) + row.key ).c_str(), &value, row.speed, 1e-9, 1e9,
-                               "%.6g" ) )
-            setInSetup( sys, *d, ParamValue{ (Type::real)value } );
-        if ( d->tooltip ) attachTooltip( "%s", d->tooltip );
-        formRowEnd();
+    if ( row == CustomRow::GridPoints ) {
+        o.unit = nullptr;
+        o.desc = tooltipOf( "--N" );
+        propertyRow( "Points", o, [&]( float w ) {
+            NumberOpts opts;
+            opts.min   = 2.0;
+            opts.max   = 1e7;
+            opts.speed = 1.f;
+            opts.fmt   = "%.0f";
+            const bool changed = pairField( "##points", n[0], n[1], grid_link_, w, opts );
+            if ( changed ) writeN();
+            return changed;
+        } );
+    } else if ( row == CustomRow::GridSpacing ) {
+        o.desc = "Distance between neighbouring points: L / (N - 1). Editing it rewrites the size and keeps the number of points.";
+        double d[2] = { n[0] > 1 ? l[0] / ( n[0] - 1 ) : l[0], n[1] > 1 ? l[1] / ( n[1] - 1 ) : l[1] };
+        propertyRow( "Spacing", o, [&]( float w ) {
+            NumberOpts opts;
+            opts.min = 1e-9;
+            opts.max = 1e9;
+            opts.fmt = "%.6g";
+            const bool changed = pairField( "##spacing", d[0], d[1], spacing_link_, w, opts );
+            if ( changed ) {
+                l[0] = std::max( 1.0, n[0] - 1 ) * d[0];
+                l[1] = std::max( 1.0, n[1] - 1 ) * d[1];
+                writeL();
+            }
+            return changed;
+        } );
+    } else {
+        o.desc = tooltipOf( "--L" );
+        propertyRow( "Size", o, [&]( float w ) {
+            NumberOpts opts;
+            opts.min = 1e-9;
+            opts.max = 1e9;
+            opts.fmt = "%.6g";
+            const bool changed = pairField( "##size", l[0], l[1], system_link_, w, opts );
+            if ( changed ) writeL();
+            return changed;
+        } );
     }
 }
 
-void SetupWindow::renderDeviceSection( GuiContext& ctx ) {
-    auto& sys = ctx.system();
+void SetupWindow::renderBoundary( GuiContext& ctx ) {
+    static ClauseDraft draft;
 
-    {
-        const ParameterDescriptor* d = ParameterRegistry::findParameter( "--precision" );
-        std::vector<std::string> precisions;
-        if ( d && d->choices ) {
-            std::istringstream names( d->choices );
-            for ( std::string n; names >> n; ) precisions.push_back( n );
-        }
-        const char*              ptip = ( d && d->tooltip ) ? d->tooltip : nullptr;
-        std::vector<SegmentItem> items;
-        for ( const auto& n : precisions ) items.push_back( SegmentItem{ n.c_str(), Theme::accent(), ptip } );
-        const std::string cur = DSL::precisionCeilingName( sys.precision );
-        int               sel = 0;
-        for ( int i = 0; i < (int)precisions.size(); ++i )
-            if ( cur == precisions[(std::size_t)i] ) { sel = i; break; }
+    const ParameterDescriptor* d     = ParameterRegistry::findParameter( "--boundary" );
+    std::string&               value = ctx.setup.staged["--boundary"];
+    SystemParameters&          s     = stagedClauseDraft( draft, "--boundary", value, &SystemParameters::parseBoundaryClause );
+    const RowState             state = launchOnlyState( ctx );
 
-        formLabel( "Precision" );
-        if ( !items.empty() && segmentedSingle( "##setup_precision", items.data(), (int)items.size(), sel ) && d )
-            setInSetup( sys, *d, ParamValue{ precisions[(std::size_t)sel] } );
-        formRowEnd();
+    bool changed = boundaryAxisRow( "X", s.p.boundary_x, state, d ? d->tooltip : nullptr );
+    if ( boundaryAxisRow( "Y", s.p.boundary_y, state, d ? d->tooltip : nullptr ) ) changed = true;
+
+    if ( changed ) {
+        value = s.p.boundary_x == s.p.boundary_y
+                    ? formatBoundarySpec( s.p.boundary_x )
+                    : formatBoundarySpec( s.p.boundary_x ) + " " + formatBoundarySpec( s.p.boundary_y );
+        draft.text = value;
     }
+}
 
-    {
-        const ParameterDescriptor* d = ParameterRegistry::findParameter( "--backend" );
+void SetupWindow::renderBackend( GuiContext& ctx ) {
+    auto&                      sys = ctx.system();
+    const ParameterDescriptor* d   = ParameterRegistry::findParameter( "--backend" );
+    if ( !d ) return;
 
-        ImGui::SetCursorPosX( formLeft() );
-        ImGui::TextDisabled( "Backend" );
-        int         columns = 1;
-        const float card_w  = cardRowLayout( 175.f, columns );
-        int         index   = 0;
-        for ( const auto& b : BackendRegistry::all() ) {
-            const std::string name( b.name );
-            const ImVec4      color = Theme::accent();
-
-            std::string subtitle;
-            if ( Compute::Device::count( name ) <= 0 ) {
-                subtitle = "no device";
-            } else {
-                const auto info = Compute::Device::info( name, 0 );
-                for ( const auto& dd : info.details )
-                    if ( dd.first == "Driver Version" ) { subtitle = "Driver " + dd.second; break; }
-                if ( subtitle.empty() ) subtitle = BackendRegistry::precisionString( b );
-            }
-
-            if ( index++ % columns != 0 ) ImGui::SameLine();
-
-            const bool sel = ( sys.backend == name );
-            if ( selectCard( ( name + "##setup_backend_" + name ).c_str(), subtitle.c_str(), sel, sel,
-                             color, BackendRegistry::precisionString( b ).c_str(), card_w ) ) {
-                if ( d && !sel ) setInSetup( sys, *d, ParamValue{ name } );
-            }
+    std::vector<std::string> names;
+    std::string              desc;
+    for ( const auto& b : BackendRegistry::all() ) {
+        names.emplace_back( b.name );
+        std::string detail = names.back() + ": ";
+        if ( Compute::Device::count( names.back() ) <= 0 ) {
+            detail += "no device";
+        } else {
+            const auto info = Compute::Device::info( names.back(), 0 );
+            std::string driver;
+            for ( const auto& dd : info.details )
+                if ( dd.first == "Driver Version" ) { driver = "driver " + dd.second; break; }
+            detail += driver.empty() ? BackendRegistry::precisionString( b ) : driver;
         }
+        desc += ( desc.empty() ? "" : "\n" ) + detail;
     }
+    std::vector<const char*> items;
+    for ( const auto& n : names ) items.push_back( n.c_str() );
+    int sel = 0;
+    for ( int i = 0; i < (int)names.size(); ++i )
+        if ( names[(std::size_t)i] == sys.backend ) sel = i;
 
-    {
-        const ParameterDescriptor* d = ParameterRegistry::findParameter( "--gpu" );
-        const int                  n = Compute::Device::count( sys.backend );
-        formLabel( "Device" );
-        if ( n <= 0 ) {
-            ImGui::TextColored( Theme::warning(), "No %s devices visible", sys.backend.c_str() );
-        } else if ( d ) {
-            std::vector<std::string> labels;
-            std::vector<std::string> descs;
-            std::vector<SegmentItem> items;
-            labels.reserve( (std::size_t)n );
-            descs.reserve( (std::size_t)n );
-            items.reserve( (std::size_t)n );
-            for ( int i = 0; i < n; ++i ) {
-                const auto info = Compute::Device::info( sys.backend, i );
-                labels.push_back( std::to_string( i ) + " - " + info.name );
-                descs.push_back( info.description.empty() ? info.name : info.description );
-                items.push_back( SegmentItem{ labels.back().c_str(), Theme::accent(),
-                                              descs.back().c_str() } );
-            }
-            int sel = ( sys.cuda_device >= 0 && sys.cuda_device < n ) ? sys.cuda_device : 0;
-            if ( segmentedSingle( "##setup_gpu", items.data(), n, sel ) && sel != sys.cuda_device )
-                setInSetup( sys, *d, ParamValue{ sel } );
-            formRowEnd();
-        }
+    RowOpts o;
+    o.state = launchOnlyState( ctx );
+    o.desc  = desc.c_str();
+    propertyRow( "Backend", o, [&]( float w ) {
+        if ( items.empty() || !choice( "##setup_backend", items.data(), (int)items.size(), sel, w ) || names[(std::size_t)sel] == sys.backend ) return false;
+        ctx.windows.parameters.propose( ctx, *d, ParamValue{ names[(std::size_t)sel] } );
+        return true;
+    } );
+}
+
+void SetupWindow::renderDevice( GuiContext& ctx ) {
+    auto&                      sys = ctx.system();
+    const ParameterDescriptor* d   = ParameterRegistry::findParameter( "--gpu" );
+    const int                  n   = Compute::Device::count( sys.backend );
+    if ( !d ) return;
+
+    if ( n <= 0 ) {
+        placeholderRow( "Device", "", ( "No " + sys.backend + " devices visible." ).c_str() );
+        return;
     }
+    std::vector<std::string> labels;
+    for ( int i = 0; i < n; ++i ) labels.push_back( std::to_string( i ) + " - " + Compute::Device::info( sys.backend, i ).name );
+    std::vector<const char*> items;
+    for ( const auto& l : labels ) items.push_back( l.c_str() );
+
+    int sel = ( sys.cuda_device >= 0 && sys.cuda_device < n ) ? sys.cuda_device : 0;
+    const std::string desc = Compute::Device::info( sys.backend, sel ).description;
+
+    RowOpts o;
+    o.state = launchOnlyState( ctx );
+    o.desc  = desc.c_str();
+    propertyRow( "Device", o, [&]( float w ) {
+        if ( !choice( "##setup_gpu", items.data(), n, sel, w ) || sel == sys.cuda_device ) return false;
+        ctx.windows.parameters.propose( ctx, *d, ParamValue{ sel } );
+        return true;
+    } );
 }
 
 }

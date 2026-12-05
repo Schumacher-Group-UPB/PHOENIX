@@ -5,6 +5,7 @@
 
 #ifdef SFML_RENDER
 
+#include "gui/widgets/kit.hpp"
 #include "gui/windows/history_viewer_window.hpp"
 
 #include <algorithm>
@@ -154,7 +155,10 @@ void HistoryViewerWindow::renderSourcePopover( const std::vector<std::string>& k
     std::vector<const char*> kn;
     for ( auto& k : keys ) kn.push_back( k.c_str() );
     ImGui::SetNextItemWidth( Layout::fieldXl() );
-    if ( ImGui::Combo( "Key##hview", &ki, kn.data(), (int)kn.size() ) ) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted( "Key" );
+    ImGui::SameLine();
+    if ( choice( "##hview_key", kn.data(), (int)kn.size(), ki, Layout::fieldXl() ) ) {
         key_ = keys[ki];
         frame_idx_ = 0;
         resetFrame( false );

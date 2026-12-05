@@ -26,7 +26,8 @@ The run itself, its thread and its files are [sessions and output](/architecture
 the pause handshake's solver side is [the solver](/architecture/solver.md); the
 parameter table the windows edit is
 [the parameter registry](/architecture/parameter-registry.md). This concept is the shell;
-the rest of the GUI is split by concern: [windows](/architecture/gui-windows.md) (Setup, Control, hub),
+the rest of the GUI is split by concern: [shell and Properties](/architecture/gui-shell.md), [windows](/architecture/gui-windows.md) (editors, hub),
+[widget kit](/architecture/gui-widget-kit.md),
 [analysis and data windows](/architecture/gui-analysis.md), the
 [design system and layout](/architecture/gui-design-system.md), [state](/architecture/gui-state.md)
 (matrices, projects, snapshots) and [capture](/architecture/gui-capture.md).
@@ -41,7 +42,8 @@ at ~16 ms so the UI still repaints while the solver blocks on `pause_cv`.
 
 1. poll SFML events; feed them to `ImGui::SFML::ProcessEvent`; route key presses
    through `handleShortcut()` unless `ImGui::GetIO().WantTextInput`;
-2. apply a pending layout load **before** `ImGui::SFML::Update`, because
+2. apply a pending layout load and the pending workbench operations
+   (`DockLayout::workbenches.process()`) **before** `ImGui::SFML::Update`, because
    `imgui.ini` is consumed there;
 3. run the shortcuts the event loops queued (`PendingShortcuts`: snapshot, tile,
    new panel, envelope editor) — they need a live ImGui frame and/or a pause;
@@ -52,9 +54,11 @@ at ~16 ms so the UI still repaints while the solver blocks on `pause_cv`.
    `tracked_points_/cuts_/topologies_`, `matrix_stats_.sample()` — but only when
    not paused and a solver exists; otherwise `panels_.updateDirty()` so a
    colorize change at a standstill still shows;
-7. drop closed panels and editors, render the dockspace host, update the title;
-8. render the menu bar and every entry of `buildWindowTable()` that is not
-   popped out, then the project dialogs and the notification toasts;
+7. drop closed panels and editors, update the title;
+8. build the window table, render the shell bars (top bar, status bar, rail: viewport side
+   bars, submitted first so the work area is already reduced), then the dockspace hosts, then
+   every entry of `buildWindowTable()` that is not popped out, then the project dialogs and
+   the warning/error toasts;
 9. service `structural_reconcile_requested` under a pause (see below);
 10. `ImGui::SFML::Render()`, then grab the main window if a workspace or
     `saveWindowPng()` capture is pending (the only point where the back buffer
@@ -74,13 +78,15 @@ reference into — which may only happen with no ImGui frame open on any surface
 Two disjoint sets of things are drawn:
 
 - **Singleton windows**, one instance each, aggregated in `WindowRegistry`
-  (`include/gui/windows/window_registry.hpp`): `menu_bar`, `control`, `setup`, `shortcuts`,
-  `snapshots`, `parameters`, `dt_schedule`, `overview`, `run_summary`,
-  `observables`, `topology`, `mode`, `tracked_points`, `tracked_cuts`,
-  `benchmark`, `developer`, `runstring`, `projects`, `timeline`,
-  `snapshot_preview`, `snapshot_compare`, `history_matrix`. `Control` and `Setup`
-  are mode-exclusive: exactly one is submitted per frame, selected by
-  `GuiContext::mode` (`AppMode::Setup` / `Running`).
+  (`include/gui/windows/window_registry.hpp`): `shell` (top bar, rail, status bar), `properties`,
+  `shortcuts`, `parameters`, `dt_schedule`, `overview`, `run_summary`, `observables`,
+  `topology`, `mode`, `tracked_points`, `tracked_cuts`, `benchmark`, `runstring`,
+  `projects`, `timeline`, `snapshot_preview`, `snapshot_compare`, `history_matrix`.
+  `control`, `setup`, `snapshots` and `developer` are not windows any more, and the
+  Parameters window is gone: they are content providers whose rows the Properties window
+  hosts in its rail tabs (`GuiContext::mode` selects whether a row writes the staged
+  configuration, commits live or is Locked). `parameters` (a `ParameterEditor`) is the
+  apply path of every registry edit, not a window.
 - **Dynamic panels**, owned by models: `PanelManager::panels` (matrix viewers,
   each a `MatrixPanel`) and the envelope-editor manager. They are created and
   destroyed at run time and saved/restored as part of the layout.
@@ -98,7 +104,9 @@ sampling, queued `SetNextWindow*` state).
 Windows never call `ImGui::Begin` directly. `beginWindow()` / `endWindow()`
 (`include/gui/core/window_frame.hpp`) are the shared frame: they add the
 pop-out affordance on the main surface, or expand the window to fill its own OS
-window and offer "dock back". `tabBar()` draws a window's `TabPage` list, and the
+window and offer "dock back". Editor windows (everything but Properties and the
+dialogs; `editorTypeOf()`) additionally get the uniform editor header and the settings sidebar,
+see [windows](/architecture/gui-windows.md#editor-frame-and-settings-sidebar). `tabBar()` draws a window's `TabPage` list, and the
 same `tabs()` method supplies the labels to `buildWindowTable()`. The only
 exceptions are the dockspace host and the notification toasts, which are not
 dockable subwindows.
@@ -154,14 +162,14 @@ solver thread; the shared flags live in `SolverThreadState`
 `startLaunch()` kicks a worker that builds a `SimulationSession` and calls
 `initializeSolver()` (device init, JIT warm-up, initial matrix dump) — formerly an
 inline freeze of the whole window. `GuiContext::launch_busy` / `launch_stage`
-let the Setup window paint a progress state and disable its button. `pollLaunchJob()`
+let the Run tab paint a progress state and disable its button. `pollLaunchJob()`
 adopts the finished session at the frame boundary, then `finishLaunch()` swaps,
 rebuilds the registries and attaches the solver to `SolverControl`. A natural
 end-of-run (`threadFinished()`) funnels into the same `pending_stop` request an
 explicit Stop raises, so both leave the GUI in the same state: results retained,
 window open. The frame joins the finished thread first, so a run stopped by the
 non-finite guard (`SimulationSession::diverged()`) is already `Failed`: the divergence banner under
-the menu bar carries the message (there is no toast), its button opens the Run Summary window with
+an error banner carries the message (there is no toast), its button opens the Run Summary window with
 its "Run failed" card and the same text, and both stay until the next launch.
 
 ## The SFML / ImGui boundary
@@ -216,7 +224,9 @@ into it, so those transitions are queued and executed where nothing is rendering
 
 # Related
 
-- [GUI windows](/architecture/gui-windows.md) - Setup, Control, the hub, Parameters and Runstring.
+- [GUI shell and Properties](/architecture/gui-shell.md) - top bar, rail, workbenches, Properties.
+- [GUI windows](/architecture/gui-windows.md) - the editors, the hub and Runstring.
+- [GUI widget kit](/architecture/gui-widget-kit.md) - sections, rows and buttons.
 - [GUI analysis and data windows](/architecture/gui-analysis.md) - the tracker, snapshot, history and tool windows.
 - [GUI design system and layout](/architecture/gui-design-system.md) - tokens, widgets, docking and layout files.
 - [GUI state](/architecture/gui-state.md) - matrices and panels, projects, snapshots, the timeline recorder.

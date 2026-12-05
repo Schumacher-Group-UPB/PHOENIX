@@ -133,9 +133,35 @@ order the formulas and guards use: built-in scalars first (`dx`, `dV`, `pi`,
 lookup and turns a complex or string result into a hard error rather than a
 truncated value.
 
-The reducers are `sum`, `mean`, `max`, `min` and `absmax`. `key scalar` appends a
+The reducers are `sum`, `mean`, `max`, `min`, `absmax` and `field`. `key scalar` appends a
 column to `scalar.txt`; `key analysis` accumulates its own series and is written as
-`observable_<name>.csv`. A tracker that fails to parse or whose mode reference
+`observable_<name>.csv`.
+
+The expression grammar also has `arg`, `atan2` and the spatial derivatives `ddx`,
+`ddy` and `lap`. A derivative call does not evaluate its argument once: the
+evaluator re-evaluates the argument sub-tree at the two neighbours per axis (and
+the centre for `lap`) with the coordinates shifted by one step, so nothing is
+buffered and derivatives nest at a cost that multiplies per level (`lap` of an
+expression is five evaluations of it). `ObservableGrid` carries the shape, the
+solver spacing `L / (N - 1)` (the same grid-point convention as `coord_x`) and the
+per-axis periodicity, which `MatrixSource::periodicX()` / `periodicY()` supply from
+the system's boundary. A periodic axis wraps the neighbour index; any other axis
+clamps it, giving a one-sided first difference and a zero-gradient second difference
+at the edge cells. Without a grid, a derivative evaluates to zero.
+
+The `field` reducer (alias `none`) runs `evaluateField()` instead of
+`reduceExpression()` and keeps the real part of the expression for every cell. It
+ignores `key` and `every` still applies. `coord_x` / `coord_y` and the derivative
+step share one spacing, the solver's `L / (N - 1)` (`makeSweep()` in
+`expression_reduce.cpp` is the single source). `commit()` stores only the latest field in
+the observable's state (no series), under `field_mutex_`, and bumps the observable's
+version. `AnalysisEngine::observableField()` copies it out from any thread into an
+`ObservableField` (row-major data, shape, time, version) and skips the copy while the
+caller's version is current, so a display polls it every frame and re-uploads only on
+a change. `compute()` also writes every field sample to
+`<output>/analysis/observable_<name>_field_<t>ps.txt` through
+`Output::writeMatrixFile()` (`writeObservableField()`, directory from
+`setFieldOutputDir()`, set by the session), on the worker thread outside the display lock. A tracker that fails to parse or whose mode reference
 cannot be read is reported through `setTrackers(..., error)` and skipped, and the
 session prints the collected warnings rather than failing the run.
 
@@ -184,6 +210,10 @@ frame-major buffer for the chosen `CutComp` (`Abs`, `Abs2`, `Re`, `Im`, `Arg`),
 sample spacing. Both caches remember the frame window they cover, so a repeated
 draw is free. `finish()` computes them once for the final window instead of per
 sample.
+
+Every position the analysis reports uses one convention, `GridAxis` (`include/analysis/grid_coords.hpp`):
+node `i` sits at `-L/2 + i * L/(N - 1)`, the solver's grid and `Envelope::calculate()`. Observable
+coordinates (`makeSweep()`), vortex cores, cut headers and kymograph argmax tracks all take it from there.
 
 Topology operates on `TopologyField`, a row-major complex view with its own origin
 and spacing, which lets the engine analyse a region of the grid rather than the
@@ -237,7 +267,7 @@ carry the window function (`win`, `sigma`, `power`), `autotrack`, `band` and
 `band` accumulates `bandStats()` and `cursorReadout()` per spectrum update into
 `_band.csv`, `spacing` runs `trackSpacing()` over every track pair into
 `_spacing.csv`, and a cut with `track` writes `_argmax.csv` from `argmaxTrack()`.
-The `_kymograph.csv` header is the physical cell-centre positions of the cut.
+The `_kymograph.csv` header is the physical node positions of the cut, `-L/2 + k * L/(N - 1)`.
 
 A mode track's reference is a file, the initial matrix state captured when the
 engine is set up (`initial`) or an envelope slot evaluated by the session's

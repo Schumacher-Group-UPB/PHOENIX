@@ -48,12 +48,10 @@ void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p ) {
     const size_t n3d = (size_t)rows_3d * cols_3d;
     std::vector<double> xs( n3d ), ys( n3d );
 
-    const double dx_phys = L_x / W;
-    const double dy_phys = L_y / H;
     for ( int ri = 0; ri < rows_3d; ri++ ) {
         for ( int ci = 0; ci < cols_3d; ci++ ) {
-            xs[ri * cols_3d + ci] = cellCentre( ci * stride, dx_phys, L_x );
-            ys[ri * cols_3d + ci] = cellCentre( ri * stride, dy_phys, L_y );
+            xs[ri * cols_3d + ci] = nodeCoord( ci * stride, W, L_x );
+            ys[ri * cols_3d + ci] = nodeCoord( ri * stride, H, L_y );
         }
     }
 

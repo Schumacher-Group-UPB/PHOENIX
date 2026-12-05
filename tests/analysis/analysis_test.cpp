@@ -1,10 +1,11 @@
 /**
  * @file analysis_test.cpp
- * @brief Pins the analysis engine's point spectrum, peak tracker and writers that the GUI consumes, the shared matrix writer used for snapshots, and the delta-field normalisation.
+ * @brief Pins the observable expression functions and field reduction, the analysis engine's point spectrum, peak tracker and writers that the GUI consumes, the shared matrix writer used for snapshots, and the delta-field normalisation.
  */
 
 #include <cmath>
 #include <complex>
+#include <deque>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -14,7 +15,11 @@
 #include <vector>
 
 #include "analysis/analysis_engine.hpp"
+#include "analysis/expression_reduce.hpp"
+#include "analysis/grid_coords.hpp"
+#include "analysis/kymograph.hpp"
 #include "analysis/snapshot_compare.hpp"
+#include "analysis/vocabulary.hpp"
 #include "misc/matrix_io.hpp"
 #include "system/definition/active_system.hpp"
 #include "system/definition/system_document.hpp"
@@ -407,11 +412,11 @@ void testSpectralKeywordsAndCutFiles() {
     const std::string out = scratch( "keywords_finish" );
     eng.finish( out );
     const std::string kymo = slurp( out + "/analysis/psi_cut_kymograph.csv" );
-    CHECK( firstLine( kymo ) == "time_ps,-3.5,-2.5,-1.5,-0.5,0.5,1.5,2.5,3.5",
-           "kymograph header lists the physical cell centres in um" );
+    CHECK( firstLine( kymo ) == "time_ps,-4,-2.85714,-1.71429,-0.571429,0.571429,1.71429,2.85714,4",
+           "kymograph header lists the grid-point coordinates in um" );
     const std::string argmax = slurp( out + "/analysis/psi_cut_argmax.csv" );
     CHECK( firstLine( argmax ) == "time_ps,position_um", "_argmax.csv header" );
-    CHECK( argmax.find( ",2.5" ) != std::string::npos, "argmax lands on the physical position of cell 6" );
+    CHECK( argmax.find( ",2.85714" ) != std::string::npos, "argmax lands on the physical position of node 6" );
 
     std::vector<PointTrackSpec> pts;
     std::vector<CutTrackSpec> cuts;
@@ -523,6 +528,180 @@ void testDeltaNormalize() {
            "normalised delta divides by the largest amplitude of either field" );
 }
 
+/**
+ * @brief Evaluates an expression over a single-matrix grid and returns the field.
+ * @param[in] text [const std::string&] Expression over the matrix `psi`.
+ * @param[in] slice [const MatrixSlice&] The `psi` snapshot.
+ * @param[in] L [double] Physical extent along both axes.
+ * @param[in] periodic [bool] Whether derivatives wrap along both axes.
+ * @param[out] field [std::vector<double>&] Receives the field.
+ * @return [bool] True when the expression parsed and evaluated.
+ */
+bool fieldOf( const std::string& text, const MatrixSlice& slice, double L, bool periodic, std::vector<double>& field ) {
+    ObservableExpr expr;
+    std::string    err;
+    if ( !ObservableExpr::parse( text, expr, err ) ) return false;
+    int nc = 0, nr = 0;
+    return evaluateField( expr, { { "psi", slice } }, {}, L, L, periodic, periodic, field, nc, nr );
+}
+
+/**
+ * @brief `arg`, `atan2` and the spatial derivatives against analytic fields, plus parse-time arity checks.
+ */
+void testExpressionFunctions() {
+    const int    N  = 65;
+    const double L  = 10.0;
+    const double dx = L / ( N - 1 );
+    auto xc = [&]( int j ) { return -L / 2.0 + j * dx; };
+
+    std::vector<std::complex<double>> wave( (std::size_t)N * N );
+    std::vector<double>               gauss( (std::size_t)N * N ), ramp( (std::size_t)N * N );
+    const double kx = 1.3, ky = -0.7, sigma = 1.5;
+    for ( int r = 0; r < N; ++r )
+        for ( int c = 0; c < N; ++c ) {
+            const std::size_t i = (std::size_t)r * N + c;
+            wave[i]  = std::polar( 1.0, kx * xc( c ) + ky * xc( r ) );
+            gauss[i] = std::exp( -( xc( c ) * xc( c ) + xc( r ) * xc( r ) ) / ( 2.0 * sigma * sigma ) );
+            ramp[i]  = xc( c );
+        }
+    MatrixSlice wslice;
+    wslice.cdata = wave.data();
+    wslice.is_complex = true;
+    wslice.n = wave.size();
+    wslice.n_c = wslice.n_r = N;
+    MatrixSlice gslice;
+    gslice.rdata = gauss.data();
+    gslice.n = gauss.size();
+    gslice.n_c = gslice.n_r = N;
+    MatrixSlice rslice = gslice;
+    rslice.rdata = ramp.data();
+
+    std::vector<double> f;
+    const std::size_t   mid = (std::size_t)( N / 2 ) * N + N / 2;
+
+    CHECK( fieldOf( "arg(in(psi))", wslice, L, false, f ), "arg evaluates" );
+    double worst = 0.0;
+    for ( std::size_t i = 0; i < f.size(); ++i ) worst = std::max( worst, std::fabs( f[i] - std::arg( wave[i] ) ) );
+    CHECK( worst < 1e-12, "arg returns the phase of a plane wave" );
+
+    CHECK( fieldOf( "imag(ddx(in(psi)) / in(psi))", wslice, L, false, f ), "ddx of a plane wave evaluates" );
+    CHECK( std::fabs( f[mid] - std::sin( kx * dx ) / dx ) < 1e-12, "ddx is the central difference sin(k dx)/dx" );
+    CHECK( std::fabs( f[mid] - kx ) < 0.02 * kx, "ddx recovers the wave number kx" );
+    CHECK( fieldOf( "imag(ddy(in(psi)) / in(psi))", wslice, L, false, f ) && std::fabs( f[mid] - ky ) < 0.02 * std::fabs( ky ),
+           "ddy recovers the wave number ky" );
+
+    CHECK( fieldOf( "real(lap(in(psi)) / in(psi))", wslice, L, false, f ) &&
+               std::fabs( f[mid] + ( kx * kx + ky * ky ) ) < 0.02 * ( kx * kx + ky * ky ),
+           "lap of a plane wave is -|k|^2" );
+
+    CHECK( fieldOf( "lap(in(psi))", gslice, L, false, f ), "lap of a Gaussian evaluates" );
+    CHECK( std::fabs( f[mid] + 2.0 / ( sigma * sigma ) ) < 0.01 * 2.0 / ( sigma * sigma ), "Gaussian Laplacian at the centre is -2/sigma^2" );
+    double lap_err = 0.0;
+    for ( int r = 1; r < N - 1; ++r )
+        for ( int c = 1; c < N - 1; ++c ) {
+            const double x = xc( c ), y = xc( r );
+            const double exact = gauss[(std::size_t)r * N + c] * ( ( x * x + y * y ) / std::pow( sigma, 4 ) - 2.0 / ( sigma * sigma ) );
+            lap_err = std::max( lap_err, std::fabs( f[(std::size_t)r * N + c] - exact ) );
+        }
+    CHECK( lap_err < 5e-3, "Gaussian Laplacian matches the analytic field over the interior" );
+    CHECK( fieldOf( "lap(ddx(in(psi)))", gslice, L, false, f ), "derivatives nest" );
+
+    CHECK( fieldOf( "ddx(in(psi))", rslice, L, false, f ), "ddx of a ramp evaluates" );
+    CHECK( std::fabs( f[(std::size_t)5 * N] - 1.0 ) < 1e-12 && std::fabs( f[(std::size_t)5 * N + N - 1] - 1.0 ) < 1e-12 &&
+               std::fabs( f[mid] - 1.0 ) < 1e-12,
+           "clamped edges use one-sided differences, exact for a ramp" );
+    CHECK( fieldOf( "ddx(in(psi))", rslice, L, true, f ) &&
+               std::fabs( f[(std::size_t)5 * N] - ( ramp[(std::size_t)5 * N + 1] - ramp[(std::size_t)5 * N + N - 1] ) / ( 2.0 * dx ) ) < 1e-12,
+           "periodic edges wrap to the opposite cell" );
+    CHECK( fieldOf( "coord_x", rslice, L, false, f ) && f[0] == -L / 2.0 && std::fabs( f[N - 1] - L / 2.0 ) < 1e-12 &&
+               std::fabs( f[40] - xc( 40 ) ) < 1e-12,
+           "coord_x runs over the grid points -L/2 .. L/2 (spacing L/(N-1))" );
+    CHECK( fieldOf( "coord_y", rslice, L, false, f ) && f[0] == -L / 2.0 && std::fabs( f[(std::size_t)( N - 1 ) * N] - L / 2.0 ) < 1e-12,
+           "coord_y runs over the grid points" );
+    CHECK( fieldOf( "ddx(coord_x * coord_x)", rslice, L, false, f ) &&
+               std::fabs( f[(std::size_t)10 * N + 40] - 2.0 * xc( 40 ) ) < 1e-9,
+           "neighbours see shifted coordinates" );
+
+    const double pi = std::numbers::pi;
+    struct Quadrant { const char* text; double expect; };
+    const Quadrant quads[] = { { "atan2(1, 1)", pi / 4 }, { "atan2(1, -1)", 3 * pi / 4 }, { "atan2(-1, -1)", -3 * pi / 4 },
+                               { "atan2(-1, 1)", -pi / 4 }, { "atan2(0, -1)", pi }, { "atan2(1, 0)", pi / 2 } };
+    for ( const Quadrant& q : quads )
+        CHECK( fieldOf( q.text, gslice, L, false, f ) && std::fabs( f[mid] - q.expect ) < 1e-12, q.text );
+
+    ObservableExpr bad;
+    std::string    err;
+    CHECK( !ObservableExpr::parse( "ddx(1, 2)", bad, err ), "a derivative takes one argument" );
+    CHECK( !ObservableExpr::parse( "atan2(1)", bad, err ), "atan2 takes two arguments" );
+    CHECK( !ObservableExpr::parse( "arg()", bad, err ), "arg takes one argument" );
+}
+
+/**
+ * @brief The `field` reduction keeps the grid, and `none` is an alias.
+ */
+void testFieldReduction() {
+    std::vector<double> data( 12 );
+    for ( std::size_t i = 0; i < data.size(); ++i ) data[i] = (double)i;
+    MatrixSlice s;
+    s.rdata = data.data();
+    s.n     = data.size();
+    s.n_c   = 4;
+    s.n_r   = 3;
+
+    ObservableExpr expr;
+    std::string    err;
+    CHECK( ObservableExpr::parse( "2 * in(psi)", expr, err ), "field expression parses" );
+    std::vector<double> out;
+    int                 nc = 0, nr = 0;
+    CHECK( evaluateField( expr, { { "psi", s } }, {}, 0.0, 0.0, false, false, out, nc, nr ), "field evaluates" );
+    CHECK( nc == 4 && nr == 3 && out.size() == 12, "field keeps the grid shape" );
+    CHECK( out[(std::size_t)2 * 4 + 1] == 18.0, "field is row-major and pointwise" );
+    CHECK( !evaluateField( expr, {}, {}, 0.0, 0.0, false, false, out, nc, nr ), "no slice yields no field" );
+
+    CHECK( isFieldReducer( "field" ) && isFieldReducer( "none" ) && !isFieldReducer( "sum" ), "field reducer names" );
+    CHECK( reduceExpression( expr, { { "psi", s } }, {}, "sum", 0.0, 0.0 ) == 132.0, "scalar reducers are unchanged" );
+}
+
+}
+
+/**
+ * @brief Pins the single grid-point coordinate convention: the first node sits at -L/2, the last at +L/2.
+ */
+void testGridCoordinates() {
+    std::printf( "-- unit: grid-point coordinates --\n" );
+    const GridAxis a = GridAxis::of( 100.0, 101 );
+    CHECK( a.at( 0 ) == -50.0 && std::fabs( a.at( 100 ) - 50.0 ) < 1e-12 && std::fabs( a.step - 1.0 ) < 1e-12,
+           "nodes span -L/2 .. +L/2 with spacing L/(N-1)" );
+    const GridAxis unknown = GridAxis::of( 0.0, 11 );
+    CHECK( unknown.at( 0 ) == -5.5 && std::fabs( unknown.at( 10 ) - 5.5 ) < 1e-12 && std::fabs( unknown.step - 1.1 ) < 1e-12,
+           "an unknown extent falls back to L = N (nodes span -N/2 .. +N/2)" );
+    CHECK( GridAxis::of( 10.0, 1 ).step == 1.0, "a single node gets unit spacing" );
+
+    const int          n = 11;
+    std::vector<float> flat( (std::size_t)n, 0.0f );
+    std::deque<float>  times{ 0.0f };
+    ArgmaxTrack        track;
+    flat[0] = 1.0f;
+    argmaxTrack( flat, 1, n, times, 0, 20.0, track );
+    CHECK( track.x.size() == 1 && track.x[0] == -10.0f, "a peak in the first cut column is at -L/2" );
+    flat[0] = 0.0f;
+    flat[(std::size_t)n - 1] = 1.0f;
+    argmaxTrack( flat, 1, n, times, 0, 20.0, track );
+    CHECK( track.x.size() == 1 && track.x[0] == 10.0f, "a peak in the last cut column is at +L/2" );
+    flat[(std::size_t)n - 1] = 0.0f;
+    flat[3] = 1.0f;
+    argmaxTrack( flat, 1, n, times, 0, 20.0, track );
+    CHECK( track.x.size() == 1 && std::fabs( track.x[0] - ( -10.0f + 3 * 2.0f ) ) < 1e-5f, "interior columns sit at -L/2 + i L/(N-1)" );
+
+    std::vector<double> ramp( (std::size_t)n * n, 0.0 );
+    MatrixSlice         slice;
+    slice.rdata = ramp.data();
+    slice.n     = ramp.size();
+    slice.n_c   = n;
+    slice.n_r   = n;
+    std::vector<double> f;
+    CHECK( fieldOf( "coord_x", slice, 0.0, false, f ) && f[0] == -5.5 && std::fabs( f[n - 1] - 5.5 ) < 1e-12,
+           "an unknown extent (L = 0) keeps coord_x on the same node axis" );
 }
 
 /**
@@ -530,6 +709,9 @@ void testDeltaNormalize() {
  * @return [int] 0 when every check passed, 1 otherwise.
  */
 int main() {
+    testExpressionFunctions();
+    testGridCoordinates();
+    testFieldReduction();
     testSpectrumAndPeaks();
     testSettingsAndParity();
     testTrackSummary();

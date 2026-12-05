@@ -62,7 +62,7 @@ std::string spatialSignature( const Env& e, int i ) {
     std::ostringstream o;
     o << std::setprecision( prec ) << e.amp[i] << '|' << e.width_x[i] << '|' << e.width_y[i] << '|' << e.x[i] << '|' << e.y[i]
       << '|' << e.exponent[i] << '|' << e.k0_x[i] << '|' << e.k0_y[i] << '|' << e.m[i] << '|' << e.s_type[i] << '|'
-      << e.s_behavior[i] << '|' << e.load_path[i] << '|' << (int)e.ads_mode[i] << '|' << e.ads_value[i]
+      << e.s_behavior[i] << '|' << e.load_path[i] << '|' << e.expr[i] << '|' << (int)e.ads_mode[i] << '|' << e.ads_value[i]
       << '|' << (int)e.move_kind[i] << '|' << e.move_p1[i] << '|' << e.move_p2[i] << '|' << e.move_p3[i] << '|' << e.move_p4[i];
     if ( i < (int)e.move_points.size() ) {
         o << "|mp";
@@ -356,6 +356,7 @@ void compactTerms( Env& e, const std::vector<int>& kept, const std::vector<int>&
     keepIndices( e.s_type, kept );
     keepIndices( e.s_behavior, kept );
     keepIndices( e.load_path, kept );
+    keepIndices( e.expr, kept );
     keepIndices( e.ads_mode, kept );
     keepIndices( e.ads_value, kept );
     keepIndices( e.move_kind, kept );

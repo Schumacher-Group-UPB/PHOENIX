@@ -5,6 +5,7 @@
 
 #ifdef SFML_RENDER
 
+#include "gui/widgets/kit.hpp"
 #include "gui/windows/snapshot_compare_window.hpp"
 
 #include <algorithm>
@@ -196,8 +197,8 @@ void SnapshotCompareWindow::rebuild( GuiContext& ctx ) {
         }
 
         auto&     sys = ctx.system();
-        const double dx = sys.p.L_x / (double)a_N_;
-        const double dy = sys.p.L_y / (double)a_Nr_;
+        const double dx = PHOENIX::Analysis::GridAxis::of( sys.p.L_x, a_N_ ).step;
+        const double dy = PHOENIX::Analysis::GridAxis::of( sys.p.L_y, a_Nr_ ).step;
         const System::SystemDocument& doc = System::activeDocument();
         const bool has_energy = doc.findParameter( "h_bar_s" ) >= 0
                              && doc.findParameter( "m_eff" )   >= 0
@@ -245,7 +246,7 @@ bool SnapshotCompareWindow::renderSourceCombo( GuiContext& ctx, const char* id, 
 
     bool changed = false;
     ImGui::SetNextItemWidth( Layout::fieldXl() );
-    if ( ImGui::BeginCombo( id, names[cur].c_str() ) ) {
+    if ( comboBegin( id, names[cur].c_str() ) ) {
         for ( int i = 0; i < (int)names.size(); ++i ) {
             const bool sel = ( i == cur );
             if ( ImGui::Selectable( names[i].c_str(), sel ) ) {
@@ -307,7 +308,7 @@ void SnapshotCompareWindow::renderFieldCanvas( GuiContext& ctx, PixelImage& img,
     }
     if ( show_axis_ticks_ && img.width > 0 && img.height > 0 )
         drawAxisTicksOutside( dl, img_cursor, img_p1, layout.img_size, zoom_, pan_u_, pan_v_,
-                              (float)ctx.system().p.L_x, (float)ctx.system().p.L_y );
+                              (float)ctx.system().p.L_x, (float)ctx.system().p.L_y, img.width, img.height );
     if ( zoom_ > 1.01f )
         drawMinimap( dl, img.imguiTextureId(), img_cursor, img_p1, layout.img_size,
                      zoom_, pan_u_, pan_v_ );
@@ -321,8 +322,8 @@ void SnapshotCompareWindow::renderFieldCanvas( GuiContext& ctx, PixelImage& img,
         if ( !data.empty() ) {
             const size_t idx = (size_t)ri * img.width + ci;
             const double val = complexComponent( data[idx], mode );
-            const double x_phys = cellCentre( ci, (double)ctx.system().p.L_x / img.width, (double)ctx.system().p.L_x );
-            const double y_phys = cellCentre( ri, (double)ctx.system().p.L_y / img.height, (double)ctx.system().p.L_y );
+            const double x_phys = nodeCoord( ci, img.width, (double)ctx.system().p.L_x );
+            const double y_phys = nodeCoord( ri, img.height, (double)ctx.system().p.L_y );
             showTooltipf( "x = %s\ny = %s\nval = %s", formatValue( x_phys, Unit::Kind::Length ).c_str(),
                           formatValue( y_phys, Unit::Kind::Length ).c_str(), formatValue( val, Unit::Kind::Amplitude, false ).c_str() );
         }
@@ -351,7 +352,7 @@ bool SnapshotCompareWindow::renderSourceRow( GuiContext& ctx ) {
     ImGui::TextUnformatted( "Field" );
     ImGui::SameLine();
     ImGui::SetNextItemWidth( Layout::fieldLg() );
-    if ( !fields.empty() && ImGui::BeginCombo( "##cmp_field", fields[cur].label.c_str() ) ) {
+    if ( !fields.empty() && comboBegin( "##cmp_field", fields[cur].label.c_str() ) ) {
         for ( int i = 0; i < (int)fields.size(); ++i ) {
             const bool sel = ( i == cur );
             if ( ImGui::Selectable( fields[i].label.c_str(), sel ) ) {
@@ -401,14 +402,14 @@ bool SnapshotCompareWindow::renderDifferenceBody() {
     ImGui::TextUnformatted( "Difference" );
     ImGui::SameLine();
     ImGui::SetNextItemWidth( Layout::fieldLg() );
-    if ( ImGui::Combo( "##cmp_deltakind", &delta_kind_, delta_names, 4 ) ) changed = true;
+    if ( choice( "##cmp_deltakind", delta_names, 4, delta_kind_, Layout::fieldLg() ) ) changed = true;
     if ( ( (Analysis::DeltaKind)delta_kind_ ) == Analysis::DeltaKind::Complex ) {
         static const char* delta_disp[] = { "|.|", "|.|^2", "Re" };
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted( "Show" );
         ImGui::SameLine();
         ImGui::SetNextItemWidth( Layout::fieldMd() );
-        if ( ImGui::Combo( "##cmp_deltadisp", &delta_display_, delta_disp, 3 ) ) changed = true;
+        if ( choice( "##cmp_deltadisp", delta_disp, 3, delta_display_, Layout::fieldMd() ) ) changed = true;
     }
     if ( toggleChip( "Normalize", normalize_, Theme::accent() ) ) changed = true;
     attachTooltip( "Normalize scales the difference by the larger amplitude so it reads as a\n"
@@ -484,7 +485,11 @@ void SnapshotCompareWindow::renderCanvases( GuiContext& ctx, ImVec2 plot_region 
 
 void SnapshotCompareWindow::renderMetrics() const {
     if ( !metrics_valid_ ) return;
-    if ( !ImGui::CollapsingHeader( "Metrics", ImGuiTreeNodeFlags_DefaultOpen ) ) return;
+    const bool open = subSectionBegin( "##cmp_metrics_sec", nullptr, "Metrics" );
+    if ( !open ) {
+        subSectionEnd();
+        return;
+    }
 
     if ( beginDataTable( "##cmp_metrics", { { "Metric" }, { "Value" } } ) ) {
         const auto row = [&]( const char* name, const std::string& value ) {
@@ -505,6 +510,7 @@ void SnapshotCompareWindow::renderMetrics() const {
     }
     ImGui::TextDisabled( metrics_.has_energy ? "Identical fields give overlap 1 and distance 0. Energy uses a documented GP approximation."
                                              : "Identical fields give overlap 1 and distance 0. This system declares no energy functional." );
+    subSectionEnd();
 }
 
 void SnapshotCompareWindow::render( GuiContext& ctx ) {

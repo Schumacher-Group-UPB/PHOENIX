@@ -30,36 +30,22 @@
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/plot_controls.hpp"
 #include "gui/core/layout_tokens.hpp"
+#include "gui/widgets/kit.hpp"
 #include "gui/widgets/layout_widgets.hpp"
 #include "gui/widgets/value_format.hpp"
+#include "gui/windows/window_registry.hpp"
 
 namespace PHOENIX::Gui {
 
 namespace {
 
 /**
- * @brief Everything that feeds the transform and colormap pipeline.
- * A result panel re-renders from its retained host buffer, a full pass over N² values, so that pass
- * is repeated only when one of these actually changed during this frame's toolbar.
- */
-struct ColorizeKey {
-    int    mode = 0, cmap = 0, stride = 0; ///< Display mode, colormap index and subsample stride.
-    bool   log = false, manual = false, shift = false; ///< Log-scale, manual-range and fft-shift flags.
-    double mn = 0.0, mx = 0.0; ///< Manual range minimum and maximum.
-    /**
-     * @brief Member-wise equality over every field.
-     * @return [bool] true when every field matches.
-     */
-    bool operator==( const ColorizeKey& ) const = default;
-};
-
-/**
  * @brief Snapshot of the settings a regenerate of the texture depends on.
  * @param[in] p [const MatrixPanel&] Panel whose display settings are captured.
- * @return [ColorizeKey] Key holding the panel's current display settings.
+ * @return [MatrixColorizeKey] Key holding the panel's current display settings.
  */
-ColorizeKey colorizeKey( const MatrixPanel& p ) {
-    return ColorizeKey{ (int)p.display_mode, p.colormap_idx, p.subsample_3d,
+MatrixColorizeKey colorizeKey( const MatrixPanel& p ) {
+    return MatrixColorizeKey{ (int)p.display_mode, p.colormap_idx, p.subsample_3d,
                         p.log_scale, p.use_manual_range, p.fft_shift,
                         p.manual_min, p.manual_max };
 }
@@ -125,137 +111,149 @@ SourceInfo inspectSource( GuiContext& ctx, const MatrixPanel& p ) {
 }
 
 /**
- * @brief Source popover: which matrix, which component of it, and the view kind (image, line cut, 3D).
+ * @brief Drops down the registered matrices and selects one for the panel.
+ * Unavailable matrices are listed greyed with the reason; a frozen result panel cannot change its source.
+ * @param[in,out] ctx [GuiContext&] GUI context supplying the matrix registry.
+ * @param[in,out] p [MatrixPanel&] Panel edited.
+ * @param[in] id [const char*] ImGui id of the combo.
+ * @param[in] width [float] Combo width in pixels; 0 sizes to the preview.
+ */
+void matrixPicker( GuiContext& ctx, MatrixPanel& p, const char* id, float width ) {
+    const char* preview = ctx.matrices.validIndex( p.selected ) ? ctx.matrices[p.selected].label.c_str() : "---";
+    ScopedDisabled lock( p.is_result );
+    if ( width > 0.f ) ImGui::SetNextItemWidth( width );
+    if ( !comboBegin( id, preview, width, true ) ) return;
+    for ( int i = 0; i < ctx.matrices.count(); i++ ) {
+        const auto& d        = ctx.matrices[i];
+        const bool  disabled = !d.available;
+        if ( disabled ) ImGui::BeginDisabled();
+        const bool sel = ( p.selected == i );
+        if ( ImGui::Selectable( d.label.c_str(), sel ) ) {
+            p.selected     = i;
+            p.needs_redraw = true;
+            p.title        = d.label + "###view_" + std::to_string( p.panel_id );
+        }
+        if ( disabled ) {
+            ImGui::EndDisabled();
+            if ( ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) )
+                showTooltipf( "Not active in this simulation (enable with matching CLI flag)" );
+        }
+        if ( sel ) ImGui::SetItemDefaultFocus();
+    }
+    ImGui::EndCombo();
+}
+
+/**
+ * @brief Source section of the settings sidebar: which matrix and which component of it.
  * @param[in,out] ctx [GuiContext&] GUI context supplying the matrix registry.
  * @param[in,out] p [MatrixPanel&] Panel edited.
  * @param[in] info [const SourceInfo&] Facts about the current source.
  */
-void sourceBody( GuiContext& ctx, MatrixPanel& p, const SourceInfo& info ) {
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted( "Matrix" );
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth( Layout::fieldXl() );
-    const char* preview = ctx.matrices.validIndex( p.selected ) ? ctx.matrices[p.selected].label.c_str() : "---";
-    {
-        ScopedDisabled lock( p.is_result );
-        if ( ImGui::BeginCombo( "##matsel", preview ) ) {
-            for ( int i = 0; i < ctx.matrices.count(); i++ ) {
-                const auto& d        = ctx.matrices[i];
-                const bool  disabled = !d.available;
-                if ( disabled ) ImGui::BeginDisabled();
-                const bool sel = ( p.selected == i );
-                if ( ImGui::Selectable( d.label.c_str(), sel ) ) {
-                    p.selected     = i;
-                    p.needs_redraw = true;
-                    p.title        = d.label + "###view_" + std::to_string( p.panel_id );
-                }
-                if ( disabled ) {
-                    ImGui::EndDisabled();
-                    if ( ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) )
-                        showTooltipf( "Not active in this simulation (enable with matching CLI flag)" );
-                }
-                if ( sel ) ImGui::SetItemDefaultFocus();
-            }
-            ImGui::EndCombo();
+void sourceSection( GuiContext& ctx, MatrixPanel& p, const SourceInfo& info ) {
+    if ( sectionBegin( "##mp_src", Icon::kSource, "Source" ) ) {
+        RowOpts matrix_opts;
+        if ( p.is_result ) {
+            matrix_opts.state = RowState::Locked;
+            matrix_opts.why   = "A frozen result panel keeps the matrix it was taken from.";
+        }
+        propertyRow( "Matrix", matrix_opts, [&]( float w ) {
+            matrixPicker( ctx, p, "##matsel", w );
+            return false;
+        } );
+        if ( info.complex ) {
+            propertyRow( "Show", {}, [&]( float w ) {
+                int mode_int = static_cast<int>( p.display_mode );
+                ImGui::SetNextItemWidth( w );
+                const bool changed = displayModeCombo( "##dmode", mode_int );
+                if ( changed ) p.display_mode = static_cast<DisplayMode>( mode_int );
+                return changed;
+            } );
         }
     }
-
-    if ( info.complex ) {
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted( "Show" );
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth( Layout::fieldSm() );
-        int mode_int = static_cast<int>( p.display_mode );
-        if ( displayModeCombo( "##dmode", mode_int ) ) p.display_mode = static_cast<DisplayMode>( mode_int );
-        attachTooltip( "Which part of the complex value is drawn" );
-    }
-
-    static const char* view_labels[] = { "Image", "Line cut", "3D" };
-    int vm = std::clamp( static_cast<int>( p.view_mode ), 0, (int)std::size( view_labels ) - 1 );
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted( "View as" );
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth( Layout::fieldMd() );
-    if ( ImGui::BeginCombo( "##viewmode", view_labels[vm] ) ) {
-        for ( int i = 0; i < (int)std::size( view_labels ); i++ ) {
-            const bool item_disabled = p.is_result && !info.has_result_data && ( i != (int)MatrixPanel::ViewMode::Image2D );
-            if ( item_disabled ) ImGui::BeginDisabled();
-            const bool sel = ( vm == i );
-            if ( ImGui::Selectable( view_labels[i], sel ) ) p.view_mode = static_cast<MatrixPanel::ViewMode>( i );
-            if ( sel ) ImGui::SetItemDefaultFocus();
-            if ( item_disabled ) ImGui::EndDisabled();
-        }
-        ImGui::EndCombo();
-    }
+    sectionEnd();
 }
 
 /**
- * @brief Scale popover: log scale, auto or fixed range, colormap.
+ * @brief Image / Line cut / 3D segmented switch of the header; disabled for a result panel that only holds its image.
+ * @param[in,out] p [MatrixPanel&] Panel whose view mode is edited.
+ * @param[in] info [const SourceInfo&] Facts about the current source.
+ */
+void viewModeSwitch( MatrixPanel& p, const SourceInfo& info ) {
+    const SegmentItem items[] = { { "Image", Theme::accent() }, { "Line cut", Theme::accent() }, { "3D", Theme::accent() } };
+    int               vm      = std::clamp( static_cast<int>( p.view_mode ), 0, 2 );
+    ScopedDisabled    lock( p.is_result && !info.has_result_data );
+    if ( segmentedSingle( "##hdr_viewmode", items, 3, vm ) ) p.view_mode = static_cast<MatrixPanel::ViewMode>( vm );
+    if ( ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) && p.is_result && !info.has_result_data )
+        tooltipRich( "View", nullptr, "This result panel only holds the image." );
+}
+
+void rangeRow( GuiContext& ctx, const MatrixPanel& p );
+
+/**
+ * @brief Scale section of the settings sidebar: log scale, auto or fixed range, colormap.
  * @param[in,out] ctx [GuiContext&] GUI context supplying the colormap store.
  * @param[in,out] p [MatrixPanel&] Panel edited.
  */
-void scaleBody( GuiContext& ctx, MatrixPanel& p ) {
-    (void)toggleChip( "Log##log", p.log_scale, Theme::accent() );
-    attachTooltip( "Display values on a log10 scale" );
-
-    ImGui::SameLine();
-    static const char* k_range_modes[] = { "Auto range", "Fixed range" };
-    int range_mode = p.use_manual_range ? 1 : 0;
-    ImGui::SetNextItemWidth( Layout::fieldLg() );
-    if ( ImGui::Combo( "##scale_mode", &range_mode, k_range_modes, 2 ) ) p.use_manual_range = ( range_mode == 1 );
-    attachTooltip( "Auto fits the colormap to the data; Fixed locks it to the range below" );
-
-    if ( p.use_manual_range ) {
-        float vmin = (float)p.manual_min;
-        float vmax = (float)p.manual_max;
-        bool  range_changed = inlineFloat( "min", "##mp_vmin", &vmin, Layout::fieldMd(), "%.3e" );
-        ImGui::SameLine();
-        range_changed |= inlineFloat( "max", "##mp_vmax", &vmax, Layout::fieldMd(), "%.3e" );
-        if ( range_changed ) {
-            p.manual_min = (double)vmin;
-            p.manual_max = (double)vmax;
+void scaleSection( GuiContext& ctx, MatrixPanel& p ) {
+    if ( sectionBegin( "##mp_scale", Icon::kScale, "Scale & colormap" ) ) {
+        propertyRow( "Log scale", { nullptr, RowState::Normal, "Display values on a log10 scale" },
+                     [&]( float ) { return switchControl( "##log", p.log_scale ); } );
+        propertyRow( "Range", { nullptr, RowState::Normal, "Auto fits the colormap to the data; Fixed locks it to the range below" },
+                     [&]( float w ) {
+                         static const char* kModes[] = { "Auto", "Fixed" };
+                         int mode = p.use_manual_range ? 1 : 0;
+                         const bool changed = choice( "##scale_mode", kModes, 2, mode, w );
+                         if ( changed ) p.use_manual_range = mode == 1;
+                         return changed;
+                     } );
+        if ( p.use_manual_range ) {
+            NumberOpts o;
+            o.fmt = "%.3e";
+            propertyRow( "Min", {}, [&]( float w ) { return numberField( "##vmin", p.manual_min, w, o ); } );
+            propertyRow( "Max", {}, [&]( float w ) { return numberField( "##vmax", p.manual_max, w, o ); } );
         }
+        propertyRow( "Colormap", {}, [&]( float w ) {
+            ImGui::SetNextItemWidth( w );
+            return ctx.colormaps.combo( "##cmap", p.colormap_idx );
+        } );
+        rangeRow( ctx, p );
     }
-
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted( "Colormap" );
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth( Layout::fieldLg() );
-    ctx.colormaps.combo( "##cmap", p.colormap_idx );
+    sectionEnd();
 }
 
 /**
- * @brief View popover: aspect, FFT shift, colorbar, axes, the max-history overlay and the reset action.
+ * @brief View section of the settings sidebar: aspect, FFT shift, colorbar, axes, the max-history overlay and the reset action.
  * @param[in,out] p [MatrixPanel&] Panel edited.
  */
-void viewBody( MatrixPanel& p ) {
-    const ImVec4 accent = Theme::accent();
-    (void)toggleChip( "Square##sq", p.square_aspect, accent );
-    attachTooltip( "Force square pixels (letterbox to N_c:N_r aspect ratio)" );
-    ImGui::SameLine();
-    (void)toggleChip( "FFT shift##fftsh", p.fft_shift, accent );
-    attachTooltip( "Remap indices so DC (k=0) is at the centre instead of the corners" );
-    if ( p.view_mode == MatrixPanel::ViewMode::Image2D ) {
-        ImGui::SameLine();
-        (void)toggleChip( "Colorbar##cb", p.show_colorbar, accent );
-        attachTooltip( "Show a colorbar legend on the right edge of the image" );
-        ImGui::SameLine();
-        (void)toggleChip( "Axes##at", p.show_axis_ticks, accent );
-        attachTooltip( "Draw physical coordinate tick marks outside the image edges" );
-        ImGui::SameLine();
-        (void)toggleChip( "Max history##mh", p.show_max_history, accent );
-        attachTooltip( "Overlay a mini plot of the running maximum in the image corner" );
+void viewSection( MatrixPanel& p ) {
+    if ( sectionBegin( "##mp_view", Icon::kView, "View" ) ) {
+        propertyRow( "Square pixels", { nullptr, RowState::Normal, "Force square pixels (letterbox to N_c:N_r aspect ratio)" },
+                     [&]( float ) { return switchControl( "##sq", p.square_aspect ); } );
+        propertyRow( "FFT shift", { nullptr, RowState::Normal, "Remap indices so DC (k=0) is at the centre instead of the corners" },
+                     [&]( float ) { return switchControl( "##fftsh", p.fft_shift ); } );
+        if ( p.view_mode == MatrixPanel::ViewMode::Image2D ) {
+            propertyRow( "Colorbar", { nullptr, RowState::Normal, "Show a colorbar legend on the right edge of the image" },
+                         [&]( float ) { return switchControl( "##cb", p.show_colorbar ); } );
+            propertyRow( "Axes", { nullptr, RowState::Normal, "Draw physical coordinate tick marks outside the image edges" },
+                         [&]( float ) { return switchControl( "##at", p.show_axis_ticks ); } );
+            propertyRow( "Max history", { nullptr, RowState::Normal, "Overlay a mini plot of the running maximum in the image corner" },
+                         [&]( float ) { return switchControl( "##mh", p.show_max_history ); } );
+        }
+        ImGui::Dummy( ImVec2( 0.f, Layout::px( 8.f ) ) );
+        if ( buttonSecondary( ICON_ROTATE_LEFT "  Reset view##rvbtn" ) ) {
+            p.zoom_scale = 1.0f;
+            p.pan_u = p.pan_v = 0.0f;
+            p.request_3d_reset = true;
+        }
+        if ( ImGui::IsItemHovered() )
+            tooltipRich( "Reset view", "Reset zoom, pan and (in 3D) the camera. Double-clicking the plot does the same." );
+        ImGui::Dummy( ImVec2( 0.f, Layout::px( 6.f ) ) );
     }
-    if ( ghostButton( ICON_ROTATE_LEFT "  Reset view##rvbtn" ) ) {
-        p.zoom_scale = 1.0f;
-        p.pan_u = p.pan_v = 0.0f;
-        p.request_3d_reset = true;
-    }
-    attachTooltip( "Reset zoom, pan and (in 3D) the camera. Double-clicking the plot does the same." );
+    sectionEnd();
 }
 
 /**
- * @brief Track popover: arms exactly one of the topology, line and point tools.
+ * @brief Tools section body: arms exactly one of the topology, line and point tools.
  * @param[in,out] ctx [GuiContext&] GUI context supplying the matrix registry.
  * @param[in,out] p [MatrixPanel&] Panel edited.
  */
@@ -281,7 +279,7 @@ void trackBody( GuiContext& ctx, MatrixPanel& p ) {
     attachTooltip( "Drag on the image: press at the centre, drag out to the radius.\n"
                    "A click without dragging tracks the whole matrix.\n"
                    "(Needs a complex matrix, no FFT-shift.)" );
-    ImGui::SameLine();
+    sameLineOrWrap( ICON_CHART_LINE "  Line" );
     {
         ScopedDisabled lock( !live );
         if ( toggleChip( ICON_CHART_LINE "  Line##trk_line", p.line_tool, accent ) ) armOnly( p.line_tool );
@@ -289,12 +287,12 @@ void trackBody( GuiContext& ctx, MatrixPanel& p ) {
     attachTooltip( "Hover the image to preview a cut (line + data inset);\n"
                    "click to start tracking it. Pick the direction with X / Y." );
     if ( p.line_tool ) {
-        ImGui::SameLine();
+        sameLineOrWrap( "XY" );
         const SegmentItem axis_items[] = { { "X", accent }, { "Y", accent } };
         (void)segmentedSingle( "##trkaxis", axis_items, 2, p.line_axis );
         attachTooltip( "Line-cut direction: X cuts a column (plot along y),\nY cuts a row (plot along x)." );
     }
-    ImGui::SameLine();
+    sameLineOrWrap( ICON_CROSSHAIRS "  Point" );
     {
         ScopedDisabled lock( !live );
         if ( toggleChip( ICON_CROSSHAIRS "  Point##trk_point", p.point_tool, accent ) ) armOnly( p.point_tool );
@@ -304,19 +302,7 @@ void trackBody( GuiContext& ctx, MatrixPanel& p ) {
 }
 
 /**
- * @brief Label of the Track popover: names the armed tool so the toolbar shows the pending click action.
- * @param[in] p [const MatrixPanel&] Panel whose tools are inspected.
- * @return [const char*] "Track" or "Track: <tool>".
- */
-const char* trackLabel( const MatrixPanel& p ) {
-    if ( p.topology_tool ) return "Track: topology";
-    if ( p.line_tool ) return "Track: line";
-    if ( p.point_tool ) return "Track: point";
-    return "Track";
-}
-
-/**
- * @brief More popover: link, freeze, redraw rate, stride, line-cut options and the history region.
+ * @brief Advanced section body: link, freeze, redraw rate, stride, line-cut options and the history region.
  * @param[in,out] p [MatrixPanel&] Panel edited.
  */
 void moreBody( MatrixPanel& p ) {
@@ -326,7 +312,7 @@ void moreBody( MatrixPanel& p ) {
     attachTooltip( p.linked_zoom
                    ? "Linked: zoom/pan changes propagate to all other linked panels. Click to unlink."
                    : "Link zoom/pan with other panels that also have this enabled" );
-    ImGui::SameLine();
+    sameLineOrWrap( "Unfreeze" );
     {
         ScopedDisabled lock( p.is_result );
         (void)toggleChip( p.frozen ? "Unfreeze##frz" : "Freeze##frz", p.frozen, accent );
@@ -348,7 +334,7 @@ void moreBody( MatrixPanel& p ) {
     } else {
         (void)toggleChip( "Minimap##lcmini", p.linecut_minimap, accent );
         attachTooltip( "Corner minimap on the line cut showing the picked cut" );
-        ImGui::SameLine();
+        sameLineOrWrap( "Auto X  Auto Y" );
         const SegmentItem auto_items[] = { { "Auto X", accent }, { "Auto Y", accent } };
         unsigned          follow = ( p.linecut_follow.x ? 1u : 0u ) | ( p.linecut_follow.y ? 2u : 0u );
         if ( segmentedMulti( "##lc_auto", auto_items, 2, follow ) ) {
@@ -373,7 +359,7 @@ void moreBody( MatrixPanel& p ) {
 }
 
 /**
- * @brief Envelope popover: opt-in host evaluation of a device-computed envelope.
+ * @brief Envelope section body: opt-in host evaluation of a device-computed envelope.
  * @param[in] ctx [GuiContext&] GUI context supplying the system (end time, current time).
  * @param[in,out] p [MatrixPanel&] Panel edited.
  */
@@ -466,50 +452,26 @@ std::string rangeText( const MatrixPanel& p ) {
 }
 
 /**
- * @brief Draws the compact toolbar row: popovers on the left, save and the value range on the right.
- * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
- * @param[in,out] p [MatrixPanel&] Panel edited.
- * @param[in] info [const SourceInfo&] Facts about the current source.
+ * @brief Read-only range row of the Scale section: value range of the image and, for a result panel, its retained host memory.
+ * @param[in] ctx [GuiContext&] GUI context supplying the total retained result memory.
+ * @param[in] p [const MatrixPanel&] Panel whose range is shown.
  */
-void renderPanelToolbar( GuiContext& ctx, MatrixPanel& p, const SourceInfo& info ) {
-    windowToolbarBegin();
-    const std::string source_label =
-        ctx.matrices.validIndex( p.selected ) ? ctx.matrices[p.selected].label : std::string( "Source" );
-    toolbarPopover( "src", ICON_LAYER_GROUP, source_label.c_str(), [&] { sourceBody( ctx, p, info ); },
-                    ToolbarSide::Left, "Matrix, component and view kind" );
-    if ( info.device_envelope )
-        toolbarPopover( "env", ICON_LOCATION_DOT, "Envelope", [&] { envelopeBody( ctx, p ); }, ToolbarSide::Left,
-                        "Preview a device-computed envelope" );
-    toolbarPopover( "scale", ICON_CHART_SIMPLE, "Scale", [&] { scaleBody( ctx, p ); }, ToolbarSide::Left,
-                    "Log scale, value range, colormap" );
-    toolbarPopover( "view", ICON_EYE, "View", [&] { viewBody( p ); }, ToolbarSide::Left,
-                    "Aspect, FFT shift, colorbar, axes" );
-    if ( p.view_mode == MatrixPanel::ViewMode::Image2D )
-        toolbarPopover( "track", ICON_NODES, trackLabel( p ), [&] { trackBody( ctx, p ); }, ToolbarSide::Left,
-                        "Track a point, line cut or vortex region by clicking on the image" );
-    toolbarPopover( "more", ICON_SLIDERS, "More", [&] { moreBody( p ); }, ToolbarSide::Left,
-                    "Linking, freezing, redraw rate, history region" );
-
-    const float left_end  = ImGui::GetItemRectMax().x;
-    const float right_end = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
-    if ( toolbarButton( ICON_FLOPPY, "Save##mpsave", nullptr, ToolbarSide::Right ) ) saveView( ctx, p );
-    if ( ImGui::IsItemHovered() )
-        showTooltipf( "%s", p.save_status_msg.empty() ? "Save current view to PNG (_image / _lines / _volume)"
-                                                      : p.save_status_msg.c_str() );
+void rangeRow( GuiContext& ctx, const MatrixPanel& p ) {
     const std::string range = rangeText( p );
-    if ( !range.empty() && left_end + ImGui::CalcTextSize( range.c_str() ).x + Layout::px( 120.f ) < right_end ) {
-        toolbarLabel( range.c_str(), ToolbarSide::Right );
-        if ( p.is_result && p.retainedBytes() > 0 ) {
-            const double mb_self  = (double)p.retainedBytes() / ( 1024.0 * 1024.0 );
-            const double mb_total = (double)ctx.panels.retainedResultBytes() / ( 1024.0 * 1024.0 );
-            attachTooltip( "Value range of the image.\nRetained in host memory: %d\xc3\x97%d %s, %.1f MB "
-                           "(all result panels: %.1f MB). Close this panel to release it.",
-                           p.result_N_c, p.result_N_r, p.result_is_complex ? "complex" : "real", mb_self, mb_total );
-        } else {
-            attachTooltip( "Value range of the image" );
-        }
+    if ( range.empty() ) return;
+    propertyRow( "Data range", { nullptr, RowState::Normal, nullptr }, [&]( float ) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted( range.c_str() );
+        return false;
+    } );
+    if ( ImGui::IsItemHovered() && p.is_result && p.retainedBytes() > 0 ) {
+        const double mb_self  = (double)p.retainedBytes() / ( 1024.0 * 1024.0 );
+        const double mb_total = (double)ctx.panels.retainedResultBytes() / ( 1024.0 * 1024.0 );
+        tooltipRich( "Value range of the image",
+                     ( std::to_string( p.result_N_c ) + "x" + std::to_string( p.result_N_r ) + ( p.result_is_complex ? " complex" : " real" ) +
+                       ", retained " + std::to_string( (int)mb_self ) + " MB (all result panels " + std::to_string( (int)mb_total ) +
+                       " MB). Close this panel to release it." ).c_str() );
     }
-    windowToolbarEnd();
 }
 
 /**
@@ -546,6 +508,24 @@ void lineCutComponents( MatrixPanel& p ) {
     attachTooltip( "Which components of the complex line cut are drawn (colours match the legend)" );
 }
 
+/**
+ * @brief Tools section of the settings sidebar: the click tools for tracking (image view) and the line-cut components.
+ * @param[in,out] ctx [GuiContext&] GUI context supplying the matrix registry.
+ * @param[in,out] p [MatrixPanel&] Panel edited.
+ * @param[in] info [const SourceInfo&] Facts about the current source.
+ */
+void toolsSection( GuiContext& ctx, MatrixPanel& p, const SourceInfo& info ) {
+    const bool image = p.view_mode == MatrixPanel::ViewMode::Image2D;
+    const bool cut   = p.view_mode == MatrixPanel::ViewMode::LineCut && info.complex;
+    if ( !image && !cut ) return;
+    if ( sectionBegin( "##mp_tools", Icon::kTools, "Tools", { image } ) ) {
+        if ( image ) trackBody( ctx, p );
+        if ( cut ) lineCutComponents( p );
+        ImGui::Dummy( ImVec2( 0.f, Layout::px( 6.f ) ) );
+    }
+    sectionEnd();
+}
+
 }
 
 void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
@@ -553,6 +533,28 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
 
     if ( const ImGuiID target = ctx.dock.targetFor( p.saved_dock_id, p.title.c_str() ) )
         ImGui::SetNextWindowDockID( target, ImGuiCond_Appearing );
+    const SourceInfo info = inspectSource( ctx, p );
+    EditorChrome     chrome;
+    chrome.data = [&] {
+        matrixPicker( ctx, p, "##hdr_matsel", 0.f );
+        ImGui::SameLine();
+        viewModeSwitch( p, info );
+    };
+    chrome.actions.push_back( { "mp_save", Icon::kSave, "", p.save_status_msg.empty() ? "Save current view to PNG (_image / _lines / _volume)" : p.save_status_msg,
+                                false, [&] { saveView( ctx, p ); } } );
+    chrome.sidebar = [&] {
+        CompactRows compact;
+        sourceSection( ctx, p, info );
+        scaleSection( ctx, p );
+        viewSection( p );
+        toolsSection( ctx, p, info );
+        if ( info.device_envelope && sectionBegin( "##mp_env", Icon::kSource, "Envelope preview" ) ) envelopeBody( ctx, p );
+        if ( info.device_envelope ) sectionEnd();
+        if ( sectionBegin( "##mp_adv", Icon::kSettings, "Advanced", { false } ) ) moreBody( p );
+        sectionEnd();
+    };
+    chrome.sidebar_default_open = true;
+    setEditorChrome( std::move( chrome ) );
     p.visible = beginWindow( ctx, p.title.c_str(), &p.open, 0, WindowSize::Medium );
     if ( const ImGuiID dock_id = ImGui::GetWindowDockID() )
         p.saved_dock_id = dock_id;
@@ -562,24 +564,32 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
     endWindow();
 }
 
-void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
-    const ColorizeKey key_before = colorizeKey( p );
-    const SourceInfo  info       = inspectSource( ctx, p );
+void renderMatrixPlaceholderWindow( GuiContext& ctx ) {
+    if ( const ImGuiID target = ctx.dock.targetFor( 0, kMatrixPlaceholderWindowId ) )
+        ImGui::SetNextWindowDockID( target, ImGuiCond_Appearing );
+    if ( beginWindow( ctx, kMatrixPlaceholderWindowId, nullptr, 0, WindowSize::Medium ) &&
+         emptyState( Icon::kMatrix, "No run yet. Launch the configured run to see its matrices here.", "Launch" ) )
+        ctx.windows.setup.requestLaunch( ctx );
+    endWindow();
+}
 
-    renderPanelToolbar( ctx, p, info );
+void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
+    const SourceInfo  info       = inspectSource( ctx, p );
 
     if ( info.device_envelope && p.env_enabled ) refreshDeviceEnvelope( ctx, p );
 
-    if ( p.view_mode == MatrixPanel::ViewMode::LineCut && info.complex ) lineCutComponents( p );
-
+    const MatrixColorizeKey key_now = colorizeKey( p );
+    const bool              changed = !( key_now == p.colorize_key );
+    p.colorize_key                  = key_now;
     if ( p.is_result ) {
-        if ( !( colorizeKey( p ) == key_before ) ) p.result_dirty = true;
+        if ( changed ) p.result_dirty = true;
         ctx.panels.refreshResultIfDirty( ctx, p );
-    } else if ( !( colorizeKey( p ) == key_before ) ) {
+    } else if ( changed ) {
         p.needs_redraw = true;
     }
 
-    const ImVec2 avail = ImGui::GetContentRegionAvail();
+    ImVec2 avail = ImGui::GetContentRegionAvail();
+    if ( ctx.capturing ) avail.y = std::min( avail.y, avail.x );
     if ( p.view_mode == MatrixPanel::ViewMode::Image2D )
         renderMatrixPanelImage2D( ctx, p, avail );
     else if ( p.view_mode == MatrixPanel::ViewMode::LineCut )

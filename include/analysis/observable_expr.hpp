@@ -13,6 +13,21 @@
 namespace PHOENIX::Analysis {
 
 /**
+ * @brief Grid geometry the spatial-derivative functions `ddx`, `ddy` and `lap` evaluate against.
+ * Derivatives are central differences over the neighbouring cells with the solver's spacing
+ * `L / (N - 1)`. A periodic axis wraps around; any other axis clamps the neighbour index at the
+ * edge, so the edge cell uses a one-sided first difference and a zero-gradient (Neumann mirror) second difference.
+ */
+struct ObservableGrid {
+    int    n_c = 0;            ///< Number of columns (x axis).
+    int    n_r = 0;            ///< Number of rows (y axis).
+    double dx = 1.0;           ///< Spacing between neighbouring columns.
+    double dy = 1.0;           ///< Spacing between neighbouring rows.
+    bool   periodic_x = false; ///< True when the column index wraps around.
+    bool   periodic_y = false; ///< True when the row index wraps around.
+};
+
+/**
  * @brief Host-side resolution context an observable expression evaluates against.
  */
 class ObservableContext {
@@ -85,7 +100,10 @@ class ObservableExpr {
      * @param[out] error [std::string&] Receives the syntax-error message on failure.
      * @return [bool] false with @p error filled on a syntax error; @p out is then invalid.
      * @note Accepts `in(<matrix>)` and bare matrix or parameter names, `coord_x` /
-     *       `coord_y`, `pi` / `e`, the prelude helpers, and `+ - * / ^` (right-associative).
+     *       `coord_y`, `pi` / `e`, the prelude helpers, `arg(z)`, `atan2(y, x)`, the spatial
+     *       derivatives `ddx(f)`, `ddy(f)`, `lap(f)` (see ObservableGrid), and `+ - * / ^`
+     *       (right-associative). A derivative or `arg` call needs exactly one argument and `atan2`
+     *       exactly two; any other count is a syntax error.
      */
     static bool parse( const std::string& text, ObservableExpr& out, std::string& error );
 
@@ -108,10 +126,15 @@ class ObservableExpr {
      * @param[in] row [int] Row index of the element.
      * @param[in] coord_x [double] Physical x coordinate bound to `coord_x`.
      * @param[in] coord_y [double] Physical y coordinate bound to `coord_y`.
+     * @param[in] grid [const ObservableGrid*] Grid the derivative functions step over; nullptr makes every derivative evaluate to zero.
      * @return [std::complex<double>] Zero for an invalid expression.
+     * @note A derivative evaluates its argument at the neighbouring cells, so its cost is a small multiple of the
+     *       argument's; nested derivatives multiply. Neighbour coordinates are `coord_x` / `coord_y` shifted by
+     *       the grid spacing, so analytic functions of the coordinates differentiate exactly. The caller supplies
+     *       grid-point coordinates `-L / 2 + index * L / (N - 1)`.
      */
     std::complex<double> eval( const ObservableContext& ctx, int col, int row,
-                               double coord_x, double coord_y ) const;
+                               double coord_x, double coord_y, const ObservableGrid* grid = nullptr ) const;
 
    private:
     struct Impl; ///< Opaque parse tree and identifier list.

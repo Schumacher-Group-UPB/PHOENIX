@@ -6,6 +6,7 @@
 #include "analysis/observable_expr.hpp"
 
 #include <cctype>
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <stdexcept>
@@ -170,7 +171,7 @@ class ExprParser {
      * @return [Node] Subtree for the product.
      */
     Node parseMul() {
-        Node n = parsePow();
+        Node n = parseUnary();
         while ( isOp( '*' ) || isOp( '/' ) ) {
             const char op = tok_.op;
             advance();
@@ -178,32 +179,32 @@ class ExprParser {
             r.kind = Node::Kind::Binary;
             r.op   = op;
             r.kids.push_back( std::move( n ) );
-            r.kids.push_back( parsePow() );
+            r.kids.push_back( parseUnary() );
             n = std::move( r );
         }
         return n;
     }
 
     /**
-     * @brief Parses right-associative `^` over unary operands.
+     * @brief Parses right-associative `^` over primaries, so `-a^b` is `-(a^b)` and `a^-b` is `a^(-b)`.
      * @return [Node] Subtree for the power.
      */
     Node parsePow() {
-        Node base = parseUnary();
+        Node base = parsePrimary();
         if ( isOp( '^' ) ) {
             advance();
             Node r;
             r.kind = Node::Kind::Binary;
             r.op   = '^';
             r.kids.push_back( std::move( base ) );
-            r.kids.push_back( parsePow() );
+            r.kids.push_back( parseUnary() );
             return r;
         }
         return base;
     }
 
     /**
-     * @brief Parses unary minus; unary plus is dropped.
+     * @brief Parses unary minus (binding looser than `^`); unary plus is dropped.
      * @return [Node] Subtree for the unary expression.
      */
     Node parseUnary() {
@@ -216,7 +217,18 @@ class ExprParser {
             return r;
         }
         if ( isOp( '+' ) ) { advance(); return parseUnary(); }
-        return parsePrimary();
+        return parsePow();
+    }
+
+    /**
+     * @brief Argument count the phase and spatial-derivative functions require.
+     * @param[in] name [const std::string&] Call name.
+     * @return [std::size_t] 1 for `arg`, `ddx`, `ddy`, `lap`; 2 for `atan2`; 0 for any other name (not checked).
+     */
+    static std::size_t requiredArity( const std::string& name ) {
+        if ( name == "arg" || name == "ddx" || name == "ddy" || name == "lap" ) return 1;
+        if ( name == "atan2" ) return 2;
+        return 0;
     }
 
     /**
@@ -249,6 +261,9 @@ class ExprParser {
                 }
                 if ( !isOp( ')' ) ) throw std::runtime_error( "expected ')' after arguments to '" + name + "'" );
                 advance();
+                const std::size_t want = requiredArity( name );
+                if ( want != 0 && call.kids.size() != want )
+                    throw std::runtime_error( "'" + name + "' takes " + std::to_string( want ) + " argument(s)" );
                 return call;
             }
             Node n;
@@ -274,14 +289,78 @@ struct EvalState {
     const ObservableContext& ctx; ///< Resolver for matrix and scalar names.
     int                      col, row; ///< Column and row of the evaluated element.
     double                   cx, cy; ///< Physical coordinates bound to coord_x and coord_y.
+    const ObservableGrid*    grid; ///< Grid the derivative functions step over; null disables them.
 };
+
+C evalNode( const Node& n, const EvalState& st );
+
+/**
+ * @brief Resolves one neighbour along an axis.
+ * @param[in] i [int] Index of the centre cell.
+ * @param[in] d [int] Offset, -1 or +1.
+ * @param[in] n [int] Number of cells along the axis.
+ * @param[in] periodic [bool] True to wrap around, false to clamp at the edge.
+ * @param[out] step [int&] Receives the coordinate offset in cells: @p d, or 0 for a clamped neighbour.
+ * @return [int] Index of the neighbour cell.
+ */
+int neighbourIndex( int i, int d, int n, bool periodic, int& step ) {
+    if ( periodic ) {
+        step = d;
+        const int j = ( i + d ) % n;
+        return j < 0 ? j + n : j;
+    }
+    const int j = std::clamp( i + d, 0, n - 1 );
+    step = j - i;
+    return j;
+}
+
+/**
+ * @brief Evaluates a derivative call (`ddx`, `ddy`, `lap`) by central differences of its argument.
+ * @param[in] f [const std::string&] Derivative name.
+ * @param[in] arg [const Node&] Argument expression, evaluated at the centre cell and its neighbours.
+ * @param[in] st [const EvalState&] Centre cell, coordinates and grid.
+ * @return [C] The derivative; zero without a grid or along an axis of fewer than two cells.
+ */
+C evalDerivative( const std::string& f, const Node& arg, const EvalState& st ) {
+    const ObservableGrid* g = st.grid;
+    if ( !g || g->n_c <= 0 || g->n_r <= 0 ) return C( 0.0, 0.0 );
+    auto at = [&]( int col, int row, double cx, double cy ) {
+        return evalNode( arg, EvalState{ st.ctx, col, row, cx, cy, g } );
+    };
+    const bool is_x = f == "ddx" || f == "lap";
+    const bool is_y = f == "ddy" || f == "lap";
+    const bool first = f != "lap";
+    C result( 0.0, 0.0 );
+    C centre( 0.0, 0.0 );
+    bool have_centre = false;
+    for ( int axis = 0; axis < 2; ++axis ) {
+        if ( axis == 0 ? !is_x : !is_y ) continue;
+        const int    n        = axis == 0 ? g->n_c : g->n_r;
+        const int    i        = axis == 0 ? st.col : st.row;
+        const bool   periodic = axis == 0 ? g->periodic_x : g->periodic_y;
+        const double h        = axis == 0 ? g->dx : g->dy;
+        int sp = 0, sm = 0;
+        const int ip = neighbourIndex( i, +1, n, periodic, sp );
+        const int im = neighbourIndex( i, -1, n, periodic, sm );
+        const C fp = axis == 0 ? at( ip, st.row, st.cx + sp * h, st.cy ) : at( st.col, ip, st.cx, st.cy + sp * h );
+        const C fm = axis == 0 ? at( im, st.row, st.cx + sm * h, st.cy ) : at( st.col, im, st.cx, st.cy + sm * h );
+        if ( first ) {
+            if ( sp == sm ) continue;
+            result += ( fp - fm ) / ( ( sp - sm ) * h );
+        } else {
+            if ( !have_centre ) { centre = at( st.col, st.row, st.cx, st.cy ); have_centre = true; }
+            result += ( fp + fm - 2.0 * centre ) / ( h * h );
+        }
+    }
+    return result;
+}
 
 /**
  * @brief Evaluates one node, resolving identifiers against the context.
  * Unknown identifiers fall back to the scalar lookup, unknown calls and division
  * by zero both yield zero rather than throwing.
  * @param[in] n [const Node&] Node to evaluate.
- * @param[in] st [const EvalState&] Element position, coordinates and resolver.
+ * @param[in] st [const EvalState&] Element position, coordinates, grid and resolver.
  * @return [C] Complex value of the node at the element; real-valued nodes have a zero imaginary part.
  */
 C evalNode( const Node& n, const EvalState& st ) {
@@ -318,15 +397,19 @@ C evalNode( const Node& n, const EvalState& st ) {
                     return st.ctx.matrixValue( n.kids[0].name, st.col, st.row );
                 return C( 0.0, 0.0 );
             }
-            std::vector<C> a;
-            a.reserve( n.kids.size() );
-            for ( const Node& k : n.kids ) a.push_back( evalNode( k, st ) );
-            if ( a.size() == 1 ) {
+            if ( ( f == "ddx" || f == "ddy" || f == "lap" ) && n.kids.size() == 1 )
+                return evalDerivative( f, n.kids[0], st );
+            if ( n.kids.size() > 2 ) return C( 0.0, 0.0 );
+            C a[2];
+            const std::size_t argc = n.kids.size();
+            for ( std::size_t k = 0; k < argc; ++k ) a[k] = evalNode( n.kids[k], st );
+            if ( argc == 1 ) {
                 const C x = a[0];
                 if ( f == "cabs2" || f == "norm" || f == "abs2" || f == "abs_sq" ) return C( std::norm( x ), 0.0 );
                 if ( f == "cabs" || f == "abs" || f == "magnitude" ) return C( std::abs( x ), 0.0 );
                 if ( f == "real" || f == "re" || f == "reval" ) return C( x.real(), 0.0 );
                 if ( f == "imag" || f == "im" || f == "imval" ) return C( x.imag(), 0.0 );
+                if ( f == "arg" ) return C( std::arg( x ), 0.0 );
                 if ( f == "conj" || f == "cmi_conjugate" ) return std::conj( x );
                 if ( f == "sqrt" ) return std::sqrt( x );
                 if ( f == "exp" ) return std::exp( x );
@@ -337,8 +420,9 @@ C evalNode( const Node& n, const EvalState& st ) {
                 if ( f == "sign" ) return C( x.real() > 0.0 ? 1.0 : ( x.real() < 0.0 ? -1.0 : 0.0 ), 0.0 );
                 if ( f == "neg" ) return -x;
             }
-            if ( a.size() == 2 ) {
+            if ( argc == 2 ) {
                 const C x = a[0], y = a[1];
+                if ( f == "atan2" ) return C( std::atan2( x.real(), y.real() ), 0.0 );
                 if ( f == "cmul" ) return x * y;
                 if ( f == "cadd" ) return x + y;
                 if ( f == "csub" ) return x - y;
@@ -408,9 +492,9 @@ const std::vector<std::string>& ObservableExpr::identifiers() const {
 }
 
 std::complex<double> ObservableExpr::eval( const ObservableContext& ctx, int col, int row,
-                                          double coord_x, double coord_y ) const {
+                                          double coord_x, double coord_y, const ObservableGrid* grid ) const {
     if ( !valid() ) return std::complex<double>( 0.0, 0.0 );
-    EvalState st{ ctx, col, row, coord_x, coord_y };
+    EvalState st{ ctx, col, row, coord_x, coord_y, grid };
     return evalNode( impl_->root, st );
 }
 

@@ -74,7 +74,7 @@ same header through `probeMatrixFile()` (`MatrixProbe::has_geometry`, `Lx`, `Ly`
 The Snapshots window lists a snapshot that still carries its default time label as "Snapshot N" and shows the time only in its Time column; a renamed one keeps its name.
 
 Snapshots are taken, restored and reset under a `ScopedSolverPause`; the `S`
-shortcut, the Control window and `snapshot_compare` all go through the same
+shortcut, the Data tab and `snapshot_compare` all go through the same
 calls. `toPhoenixSnapshot` / `fromPhoenixSnapshot` convert to and from the
 project representation, whose snapshots carry a generic matrix list instead.
 

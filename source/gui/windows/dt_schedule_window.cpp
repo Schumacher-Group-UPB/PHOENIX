@@ -118,8 +118,8 @@ void DtScheduleWindow::renderToolbar( GuiContext& ctx, bool& changed ) {
     auto& sys = ctx.system();
 
     windowToolbarBegin();
-    if ( toolbarButton( ICON_LOCATION_DOT, "Add point##dtadd",
-                        "Add a trigger at the current simulation time, inheriting the \xCE\x94t in force there." ) ) {
+    if ( headerAction( "dt_add", ICON_LOCATION_DOT, "",
+                       "Add point: add a trigger at the current simulation time, inheriting the \xCE\x94t in force there." ) ) {
         const Type::real t_new  = (Type::real)sys.p.t;
         Type::real       dt_new = (Type::real)baseDt( sys );
         for ( const auto& e : edit_ )
@@ -128,14 +128,13 @@ void DtScheduleWindow::renderToolbar( GuiContext& ctx, bool& changed ) {
         selected_ = (int)edit_.size() - 1;
         changed   = true;
     }
-    if ( toolbarButton( ICON_ROTATE_LEFT, "Load current##dtload", "Discard the editor buffer and re-read the applied schedule." ) )
+    if ( headerAction( "dt_load", ICON_ROTATE_LEFT, "", "Load current: discard the editor buffer and re-read the applied schedule." ) )
         loadFromSystem( sys );
-    if ( toolbarButton( ICON_EXPAND, "Reset view##dtfit",
-                        "Re-fit the plot axes (left-double-click adds a point, middle-double-click also fits).",
-                        ToolbarSide::Right ) )
+    if ( headerAction( "dt_fit", ICON_EXPAND, "",
+                       "Reset view: re-fit the plot axes (left-double-click adds a point, middle-double-click also fits)." ) )
         fit_next_ = true;
-    if ( toolbarButton( ICON_XMARK, "Clear##dtclear",
-                        "Remove every trigger (the solver then keeps its un-scheduled \xCE\x94t).", ToolbarSide::Right ) ) {
+    if ( headerAction( "dt_clear", ICON_XMARK, "",
+                       "Clear: remove every trigger (the solver then keeps its un-scheduled \xCE\x94t)." ) ) {
         edit_.clear();
         selected_ = -1;
         changed   = true;

@@ -7,6 +7,7 @@
 
 #include "gui/widgets/value_format.hpp"
 
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 
@@ -79,6 +80,33 @@ std::string axisLabel( const char* quantity, const char* unit ) {
 
 std::string axisLabel( const char* quantity, Unit::Kind kind ) {
     return axisLabel( quantity, unitOf( kind ) );
+}
+
+std::string typesetUnit( const std::string& unit ) {
+    static const char* const kDigits[] = { "\xE2\x81\xB0", "\xC2\xB9", "\xC2\xB2", "\xC2\xB3", "\xE2\x81\xB4",
+                                           "\xE2\x81\xB5", "\xE2\x81\xB6", "\xE2\x81\xB7", "\xE2\x81\xB8", "\xE2\x81\xB9" };
+    std::string out;
+    for ( std::size_t i = 0; i < unit.size(); ++i ) {
+        const char c = unit[i];
+        if ( unit.compare( i, 3, "mum" ) == 0 && ( i == 0 || !std::isalpha( (unsigned char)unit[i - 1] ) ) &&
+             ( i + 3 >= unit.size() || !std::isalpha( (unsigned char)unit[i + 3] ) ) ) {
+            out += "\xC2\xB5\x6D";
+            i += 2;
+        } else if ( c == '*' ) {
+            out += "\xC2\xB7";
+        } else if ( c == '^' ) {
+            std::size_t j = i + 1;
+            if ( j < unit.size() && unit[j] == '-' ) {
+                out += "\xE2\x81\xBB";
+                ++j;
+            }
+            for ( ; j < unit.size() && std::isdigit( (unsigned char)unit[j] ); ++j ) out += kDigits[unit[j] - '0'];
+            i = j - 1;
+        } else {
+            out += c;
+        }
+    }
+    return out;
 }
 
 }

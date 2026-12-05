@@ -79,7 +79,7 @@ the file path). The sections are:
 | `-- Parameters --` | Scalars with types, defaults, ranges, units, descriptions and an edit class (`& live`, `& restart`, `& structural`), plus derived `FORMULA(...)` parameters. |
 | `-- Matrices --` | Grid matrices with a role (`& state`, `& input`, `& auxiliary`), flags, attributes and init layers. An `& envelope` matrix *is* an envelope slot. |
 | `-- Guards --` | Boolean expressions over parameters, matrix presence and envelope emptiness; they become `#define`s. |
-| `-- Observables --` | Named reduced time series (`sum`, `mean`, `max`, `min`, `absmax`) written to `scalar.txt` or an analysis CSV. |
+| `-- Observables --` | Named reduced time series (`sum`, `mean`, `max`, `min`, `absmax`) written to `scalar.txt` or an analysis CSV, or a whole-grid `field` written per sample. |
 | `-- Kernel --` | The right-hand side the integrator steps. |
 | `-- Kernel SSFM Linear --` / `Nonlinear` / `Independent` | Optional operator-split steps; all three or none. |
 | `-- Summation Hook --` | Optional fragment injected into the summation kernel. |

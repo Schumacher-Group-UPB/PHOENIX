@@ -56,9 +56,9 @@ struct AnalysisBatch {
     std::vector<int> modes_due;          ///< mode indices due this tick
 
     /**
-     * @brief One computed observable value.
+     * @brief One computed observable value, or the field of a `field` observable.
      */
-    struct ObservableResult { int index = -1; double value = 0.0; };
+    struct ObservableResult { int index = -1; double value = 0.0; std::vector<double> field; int n_c = 0, n_r = 0; };
     /**
      * @brief One computed topology sample: kept vortices + loop winding + association tolerance.
      */
@@ -398,6 +398,20 @@ class AnalysisEngine {
      */
     bool observableAt( int index, ObservableSeriesView& out ) const;
     /**
+     * @brief Copies the latest field of a `field` observable; safe from any thread.
+     * The copy is skipped when @p out already holds the current sample, so a display can poll
+     * every frame and re-upload only when `out.version` changed.
+     * @param[in] index [int] Zero-based observable index.
+     * @param[in,out] out [ObservableField&] Receives the field; its buffer is reused.
+     * @return [bool] True when @p index is a `field` observable that has produced at least one field and @p out is current.
+     */
+    bool observableField( int index, ObservableField& out ) const;
+    /**
+     * @brief Sets the directory every `field` observable sample is written to; empty disables the files.
+     * @param[in] dir [const std::string&] Output directory, created on the first write.
+     */
+    void setFieldOutputDir( const std::string& dir ) { field_dir_ = dir; }
+    /**
      * @brief Number of registered topology tracks.
      * @return [int] Number of topology tracks.
      */
@@ -651,6 +665,10 @@ class AnalysisEngine {
         int                  counter = 0; ///< cadence counter (analysis key)
         std::vector<double>  times;   ///< analysis-key time series
         std::vector<double>  values;  ///< analysis-key value series
+        std::vector<double>  field;   ///< latest field of a `field` observable; guarded by `field_mutex_`
+        int                  field_cols = 0; ///< columns of `field`
+        int                  field_rows = 0; ///< rows of `field`
+        double               field_time = 0.0; ///< simulation time of `field`
         std::uint64_t        version = 0; ///< bumped on every append
     };
     /**
@@ -688,6 +706,9 @@ class AnalysisEngine {
 
     MatrixSource* src_ = nullptr; ///< transport used to resolve matrix snapshots
     double Lx_ = 0.0, Ly_ = 0.0;  ///< physical grid extent along columns / rows
+    bool periodic_x_ = false, periodic_y_ = false; ///< whether observable derivatives wrap along columns / rows
+    std::string field_dir_; ///< directory of the per-sample `field` observable files; empty disables them
+    mutable std::mutex field_mutex_; ///< guards the `field*` members of every ObservableState
 
     std::vector<PointState> points_; ///< registered point tracks
     std::vector<CutState>   cuts_;   ///< registered line cuts
@@ -780,6 +801,14 @@ class AnalysisEngine {
      * @pre The caller holds `spec_mutex_`.
      */
     void computeObservables( AnalysisBatch& batch ) const;
+    /**
+     * @brief Writes one `field` observable sample to `<field_dir_>/observable_<name>_field_<t>ps.txt`.
+     * Does nothing without a field directory; a failed write is reported as a warning.
+     * @param[in] name [const std::string&] Observable name.
+     * @param[in] t [double] Simulation time of the sample (ps), quantised to float like the series times.
+     * @param[in] r [const AnalysisBatch::ObservableResult&] Computed field and its shape.
+     */
+    void writeObservableField( const std::string& name, double t, const AnalysisBatch::ObservableResult& r ) const;
     /**
      * @brief Finds the vortices of every due topology track and their loop winding.
      * @param[in,out] batch [AnalysisBatch&] Batch whose `topologies` result list is appended to.

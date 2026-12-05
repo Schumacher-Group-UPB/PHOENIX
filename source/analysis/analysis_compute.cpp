@@ -5,7 +5,9 @@
  */
 
 #include "analysis/analysis_engine.hpp"
+#include "analysis/grid_coords.hpp"
 #include "analysis/expression_reduce.hpp"
+#include "analysis/vocabulary.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -46,9 +48,18 @@ void AnalysisEngine::computeObservables( AnalysisBatch& batch ) const {
         }
         if ( !ok || slices.empty() ) continue;
 
-        const double value = reduceExpression( o.expr, slices, batch.snapshot.scalars, o.spec.reducer, Lx_, Ly_ );
-
-        batch.observables.push_back( { i, value } );
+        AnalysisBatch::ObservableResult r;
+        r.index = i;
+        if ( isFieldReducer( o.spec.reducer ) ) {
+            if ( !evaluateField( o.expr, slices, batch.snapshot.scalars, Lx_, Ly_, periodic_x_, periodic_y_,
+                                 r.field, r.n_c, r.n_r ) )
+                continue;
+            writeObservableField( o.spec.name, batch.t, r );
+        } else {
+            r.value = reduceExpression( o.expr, slices, batch.snapshot.scalars, o.spec.reducer, Lx_, Ly_, 1,
+                                        periodic_x_, periodic_y_ );
+        }
+        batch.observables.push_back( std::move( r ) );
     }
 }
 
@@ -62,9 +73,11 @@ void AnalysisEngine::computeTopologies( AnalysisBatch& batch ) const {
         const int N_c = (int)m.cols, N_r = (int)m.rows;
         if ( N_c <= 1 || N_r <= 1 ) continue;
 
+        const GridAxis ax = GridAxis::of( Lx_, N_c );
+        const GridAxis ay = GridAxis::of( Ly_, N_r );
+        const double dx = ax.step, dy = ay.step;
         const double Lx = Lx_ > 0.0 ? Lx_ : (double)N_c;
         const double Ly = Ly_ > 0.0 ? Ly_ : (double)N_r;
-        const double dx = Lx / N_c, dy = Ly / N_r;
 
         const std::string comp = s.spec.comp.empty() ? std::string( "complex" ) : s.spec.comp;
         std::vector<Type::complex> transformed;
@@ -97,8 +110,8 @@ void AnalysisEngine::computeTopologies( AnalysisBatch& batch ) const {
         f.data = data;
         f.n_c  = N_c;
         f.n_r  = N_r;
-        f.x0   = -Lx / 2.0 + 0.5 * dx;
-        f.y0   = -Ly / 2.0 + 0.5 * dy;
+        f.x0   = ax.origin;
+        f.y0   = ay.origin;
         f.dx   = dx;
         f.dy   = dy;
 
@@ -197,6 +210,15 @@ bool AnalysisEngine::commit( const AnalysisBatch& batch,
     for ( const auto& r : batch.observables ) {
         if ( r.index < 0 || r.index >= (int)observables_.size() ) continue;
         ObservableState& o = observables_[(std::size_t)r.index];
+        if ( isFieldReducer( o.spec.reducer ) ) {
+            std::lock_guard<std::mutex> lk( field_mutex_ );
+            o.field      = r.field;
+            o.field_cols = r.n_c;
+            o.field_rows = r.n_r;
+            o.field_time = (double)(float)batch.t;
+            ++o.version;
+            continue;
+        }
         o.times.push_back( (double)(float)batch.t );
         o.values.push_back( r.value );
         ++o.version;

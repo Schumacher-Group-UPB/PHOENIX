@@ -11,6 +11,8 @@ include( "${PROJECT_SOURCE_DIR}/cmake/embed_resource.cmake" )
 if( SFML )
     phoenix_embed_resource( "${PROJECT_SOURCE_DIR}/resources/logo.png"
                             "resources/logo_png.hpp" "logo_png" )
+    phoenix_embed_resource( "${PROJECT_SOURCE_DIR}/resources/banner_new.png"
+                            "resources/banner_png.hpp" "banner_png" )
     # FontAwesome 6 solid icon font (see include/gui/core/icons.hpp) merged into
     # the UI font for the toolbar/button icon glyphs. Downloaded at configure
     # time and embedded, so the repository ships no TTF.
