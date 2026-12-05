@@ -312,6 +312,15 @@ class GuiApp {
     void applyCliOpenWindows();
 
     /**
+     * @brief Handles the capture-only open names that drive the editor shell: `Replace Editor: <type>` replaces the
+     * first matrix view by an editor of that type in place, `Move Editor: <workbench>` (or `new`) moves it into that
+     * workbench. Both go through the same requests as the header and the drag-and-drop.
+     * @param[in] name [const std::string&] One entry of the `open` list.
+     * @return [bool] true when the name was one of these actions.
+     */
+    bool applyCliEditorAction( const std::string& name );
+
+    /**
      * @brief Whether the `--screenshot` trigger condition currently holds.
      * For `after <T> ps` and `after steps <N>` the solver thread parks itself at that point (see
      * SolverThreadState::hold, armed in init()), so the capture shows exactly that state and the

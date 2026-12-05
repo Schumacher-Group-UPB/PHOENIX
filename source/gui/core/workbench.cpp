@@ -17,6 +17,7 @@
 #include "gui/core/gui_context.hpp"
 #include "gui/panels/panel_manager.hpp"
 #include "gui/core/matrix_registry.hpp"
+#include "gui/core/window_dispatch.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -73,11 +74,12 @@ WorkbenchSet::WorkbenchSet() {
     items_.push_back( defaultState( 2, "Analysis" ) );
 }
 
-void WorkbenchSet::requestSwitch( int index ) { pending_.push_back( { Op::Switch, index } ); }
-void WorkbenchSet::requestAdd( bool copy_current ) { pending_.push_back( { copy_current ? Op::AddCopy : Op::AddEmpty, -1 } ); }
-void WorkbenchSet::requestDuplicate( int index ) { pending_.push_back( { Op::Duplicate, index } ); }
-void WorkbenchSet::requestDelete( int index ) { pending_.push_back( { Op::Delete, index } ); }
-void WorkbenchSet::requestReset( int index ) { pending_.push_back( { Op::Reset, index } ); }
+void WorkbenchSet::requestSwitch( int index ) { pending_.push_back( { Op::Switch, index, {} } ); }
+void WorkbenchSet::requestAdd( bool copy_current ) { pending_.push_back( { copy_current ? Op::AddCopy : Op::AddEmpty, -1, {} } ); }
+void WorkbenchSet::requestDuplicate( int index ) { pending_.push_back( { Op::Duplicate, index, {} } ); }
+void WorkbenchSet::requestDelete( int index ) { pending_.push_back( { Op::Delete, index, {} } ); }
+void WorkbenchSet::requestReset( int index ) { pending_.push_back( { Op::Reset, index, {} } ); }
+void WorkbenchSet::requestMoveEditor( const std::string& window_id, int target ) { pending_.push_back( { Op::MoveEditor, target, window_id } ); }
 
 std::string WorkbenchSet::uniqueName( std::string name, int skip ) const {
     const std::string base = name;
@@ -119,6 +121,42 @@ void WorkbenchSet::apply( GuiContext& ctx, int index, const LayoutState& live ) 
         if ( ctx.panels.panels.empty() && ctx.hasSolver() && ctx.matrices.count() > 0 )
             ctx.panels.add( ctx, 0 );
     }
+}
+
+void WorkbenchSet::moveEditor( GuiContext& ctx, const Request& r, const LayoutState& live ) {
+    const int from = active_;
+    if ( r.index == from || r.index >= (int)items_.size() ) return;
+
+    int to = r.index;
+    if ( to < 0 ) {
+        items_.push_back( defaultState( kBlankPreset, uniqueName( "Workbench", -1 ) ) );
+        to = (int)items_.size() - 1;
+    }
+    WorkbenchState& src = items_[(size_t)from];
+    WorkbenchState& dst = items_[(size_t)to];
+
+    const auto& views = ctx.panels.panels;
+    const auto  view  = std::find_if( views.begin(), views.end(), [&]( const MatrixPanel& p ) { return p.title == r.window_id; } );
+    if ( view != views.end() ) {
+        PanelLayoutState state = live.panels[(size_t)( view - views.begin() )];
+        src.panels.erase( std::remove_if( src.panels.begin(), src.panels.end(),
+                                          [&]( const PanelLayoutState& s ) { return s.panel_id == state.panel_id; } ),
+                          src.panels.end() );
+        int next_id = state.panel_id;
+        for ( const WorkbenchState& wb : items_ )
+            for ( const PanelLayoutState& s : wb.panels ) next_id = std::max( next_id, s.panel_id );
+        state.panel_id = next_id + 1;
+        dst.panels.push_back( std::move( state ) );
+    } else {
+        const WindowTable table = buildWindowTable( ctx );
+        const WindowEntry* e    = findWindow( table, r.window_id );
+        for ( const std::string& key : openWindowKeysOf( ctx.windows, e ? e->open : nullptr ) ) {
+            src.windows_open[key] = false;
+            dst.windows_open[key] = true;
+        }
+        ctx.dock.dockWhenReady( r.window_id );
+    }
+    apply( ctx, to, live );
 }
 
 void WorkbenchSet::process( GuiContext& ctx ) {
@@ -170,6 +208,9 @@ void WorkbenchSet::process( GuiContext& ctx ) {
                 }
                 break;
             }
+            case Op::MoveEditor:
+                moveEditor( ctx, r, live );
+                break;
             case Op::Reset: {
                 if ( r.index < 0 || r.index >= (int)items_.size() ) break;
                 const WorkbenchState& old = items_[(size_t)r.index];

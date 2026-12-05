@@ -34,6 +34,8 @@
 #include "gui/windows/detail/fft_window_util.hpp"
 #include "gui/windows/tracked_points.hpp"
 #include "gui/widgets/value_format.hpp"
+#include "gui/widgets/layout_widgets.hpp"
+#include "gui/core/layout_tokens.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -77,28 +79,82 @@ void plotFitLine( const std::string& label, const PointPeakTrack& tr,
 
 }
 
-void TrackedPointsWindow::renderFftSubplots( GuiContext& ctx, int n_rows, float sub_h ) {
-    const auto& points = ctx.tracked_points.points;
-    if ( ImPlot::BeginSubplots( "##tevfft_sub", n_rows, 1, ImVec2( -1.f, sub_h ) ) ) {
-        plotFftSpectrum( points );
-        if ( fft_ui_.show_peak_track )
-            plotFftPeakTrack( points );
-        if ( fft_ui_.show_peak_track_fft )
-            plotFftPeakFft( points );
-        if ( fft_ui_.show_fwhm )
-            plotFftTrackSeries( points, "##fft_fwhm", axisLabel( "Time", Unit::Kind::Time ).c_str(), axisLabel( "FWHM", Unit::Kind::Frequency ).c_str(), fft_ui_.fwhm_follow,
-                                &PointPeakTrack::fwhm );
-        if ( fft_ui_.show_relpow )
-            plotFftTrackSeries( points, "##fft_relpow", axisLabel( "Time", Unit::Kind::Time ).c_str(), "rel. power", fft_ui_.relpow_follow,
-                                &PointPeakTrack::rel_power );
-        if ( fft_ui_.show_spacing )
-            plotFftSpacing( points );
-        ImPlot::EndSubplots();
+bool TrackedPointsWindow::fftPlotEnabled( FftPlot plot ) const {
+    switch ( plot ) {
+        case FftPlot::PeakTrack: return fft_ui_.show_peak_track;
+        case FftPlot::PeakFft:   return fft_ui_.show_peak_track_fft;
+        case FftPlot::Fwhm:      return fft_ui_.show_fwhm;
+        case FftPlot::RelPower:  return fft_ui_.show_relpow;
+        case FftPlot::Spacing:   return fft_ui_.show_spacing;
+        default:                 return true;
     }
 }
 
-void TrackedPointsWindow::plotFftSpectrum( const std::vector<TrackedPoint>& points ) {
-    if ( ImPlot::BeginPlot( "##fft_spec", ImVec2( -1.f, 0 ) ) ) {
+void TrackedPointsWindow::drawFftPlot( FftPlot plot, const std::vector<TrackedPoint>& points, const ImVec2& size ) {
+    switch ( plot ) {
+        case FftPlot::Spectrum:  plotFftSpectrum( points, size ); break;
+        case FftPlot::PeakTrack: plotFftPeakTrack( points, size ); break;
+        case FftPlot::PeakFft:   plotFftPeakFft( points, size ); break;
+        case FftPlot::Fwhm:
+            plotFftTrackSeries( points, size, "##fft_fwhm", axisLabel( "Time", Unit::Kind::Time ).c_str(),
+                                axisLabel( "FWHM", Unit::Kind::Frequency ).c_str(), fft_ui_.fwhm_follow, &PointPeakTrack::fwhm );
+            break;
+        case FftPlot::RelPower:
+            plotFftTrackSeries( points, size, "##fft_relpow", axisLabel( "Time", Unit::Kind::Time ).c_str(), "rel. power",
+                                fft_ui_.relpow_follow, &PointPeakTrack::rel_power );
+            break;
+        case FftPlot::Spacing:   plotFftSpacing( points, size ); break;
+        default: break;
+    }
+}
+
+void TrackedPointsWindow::renderFftPlots( GuiContext& ctx, float height ) {
+    static const char* const kTabTitles[(int)FftPlot::Count] = { "Spectrum", "Peak track", "Peak FFT", "FWHM", "Rel. power", "Mode spacing" };
+    const auto& points  = ctx.tracked_points.points;
+    FftPlot     current = FftPlot::Spectrum;
+
+    if ( !ImGui::BeginTabBar( "##tevfft_plot_tabs", ImGuiTabBarFlags_Reorderable | ImGuiTabBarFlags_FittingPolicyScroll ) ) return;
+    for ( int i = 0; i < (int)FftPlot::Count; ++i ) {
+        const FftPlot plot = (FftPlot)i;
+        if ( !fftPlotEnabled( plot ) || fft_ui_.plot_floating[i] ) continue;
+        const bool selected = ImGui::BeginTabItem( kTabTitles[i] );
+        if ( ImGui::BeginPopupContextItem() ) {
+            if ( ImGui::MenuItem( "Pop out into a window" ) ) fft_ui_.plot_floating[i] = true;
+            ImGui::EndPopup();
+        }
+        if ( !selected ) continue;
+        current = plot;
+        drawFftPlot( plot, points, ImVec2( -1.f, std::max( Layout::px( 80.f ), height - ImGui::GetFrameHeightWithSpacing() ) ) );
+        ImGui::EndTabItem();
+    }
+    if ( ImGui::TabItemButton( Icon::kPopOut, ImGuiTabItemFlags_Trailing | ImGuiTabItemFlags_NoTooltip ) )
+        fft_ui_.plot_floating[(int)current] = true;
+    attachTooltip( "Pop the selected plot out into its own window. Close that window to put it back." );
+    ImGui::EndTabBar();
+}
+
+void TrackedPointsWindow::renderFloatingFftPlots( GuiContext& ctx ) {
+    static const char* const kWindowTitles[(int)FftPlot::Count] = {
+        "Spectrum plot###tevfft_float_spec", "Peak track plot###tevfft_float_track", "Peak FFT plot###tevfft_float_pfft",
+        "FWHM plot###tevfft_float_fwhm", "Relative power plot###tevfft_float_rel", "Mode spacing plot###tevfft_float_sp" };
+    const auto& points = ctx.tracked_points.points;
+    for ( int i = 0; i < (int)FftPlot::Count; ++i ) {
+        if ( !fft_ui_.plot_floating[i] || !fftPlotEnabled( (FftPlot)i ) ) continue;
+        bool open = true;
+        ImGui::SetNextWindowSize( ImVec2( Layout::px( 560.f ), Layout::px( 340.f ) ), ImGuiCond_FirstUseEver );
+        if ( ImGui::Begin( kWindowTitles[i], &open ) ) {
+            if ( points.empty() )
+                (void)emptyState( Icon::kSpectrum, "No points tracked yet. Right-click a 2D matrix view to track a point." );
+            else
+                drawFftPlot( (FftPlot)i, points, ImVec2( -1.f, -1.f ) );
+        }
+        ImGui::End();
+        if ( !open ) fft_ui_.plot_floating[i] = false;
+    }
+}
+
+void TrackedPointsWindow::plotFftSpectrum( const std::vector<TrackedPoint>& points, const ImVec2& size ) {
+    if ( ImPlot::BeginPlot( "##fft_spec", size ) ) {
         ImPlotAxisFlags xf = 0, yf = 0;
         applyAxisFollow( fft_ui_.fft_follow, xf, yf );
         ImPlot::SetupAxis( ImAxis_X1, axisLabel( "Frequency", Unit::Kind::Frequency ).c_str(), xf );
@@ -157,8 +213,8 @@ void TrackedPointsWindow::plotFftSpectrum( const std::vector<TrackedPoint>& poin
     }
 }
 
-void TrackedPointsWindow::plotFftPeakTrack( const std::vector<TrackedPoint>& points ) {
-    if ( ImPlot::BeginPlot( "##fft_ptrack", ImVec2( -1.f, 0 ) ) ) {
+void TrackedPointsWindow::plotFftPeakTrack( const std::vector<TrackedPoint>& points, const ImVec2& size ) {
+    if ( ImPlot::BeginPlot( "##fft_ptrack", size ) ) {
         ImPlotAxisFlags xf = 0, yf = 0;
         applyAxisFollow( fft_ui_.peak_follow, xf, yf );
         ImPlot::SetupAxis( ImAxis_X1, axisLabel( "Time", Unit::Kind::Time ).c_str(), xf );
@@ -257,8 +313,8 @@ void TrackedPointsWindow::plotFftPeakTrack( const std::vector<TrackedPoint>& poi
     }
 }
 
-void TrackedPointsWindow::plotFftPeakFft( const std::vector<TrackedPoint>& points ) {
-    if ( ImPlot::BeginPlot( "##fft_pfft", ImVec2( -1.f, 0 ) ) ) {
+void TrackedPointsWindow::plotFftPeakFft( const std::vector<TrackedPoint>& points, const ImVec2& size ) {
+    if ( ImPlot::BeginPlot( "##fft_pfft", size ) ) {
         ImPlotAxisFlags xf = 0, yf = 0;
         applyAxisFollow( fft_ui_.peakfft_follow, xf, yf );
         ImPlot::SetupAxis( ImAxis_X1, axisLabel( "Freq of peak drift", Unit::Kind::Frequency ).c_str(), xf );
@@ -292,10 +348,10 @@ void TrackedPointsWindow::plotFftPeakFft( const std::vector<TrackedPoint>& point
     }
 }
 
-void TrackedPointsWindow::plotFftTrackSeries( const std::vector<TrackedPoint>& points, const char* pid,
-                                              const char* xlab, const char* ylab, AxisFollow& follow,
+void TrackedPointsWindow::plotFftTrackSeries( const std::vector<TrackedPoint>& points, const ImVec2& size,
+                                              const char* pid, const char* xlab, const char* ylab, AxisFollow& follow,
                                               std::deque<float> PointPeakTrack::* mem ) {
-    if ( ImPlot::BeginPlot( pid, ImVec2( -1.f, 0 ) ) ) {
+    if ( ImPlot::BeginPlot( pid, size ) ) {
         ImPlotAxisFlags xf = 0, yf = 0;
         applyAxisFollow( follow, xf, yf );
         ImPlot::SetupAxis( ImAxis_X1, xlab, xf );
@@ -321,8 +377,8 @@ void TrackedPointsWindow::plotFftTrackSeries( const std::vector<TrackedPoint>& p
     }
 }
 
-void TrackedPointsWindow::plotFftSpacing( const std::vector<TrackedPoint>& points ) {
-    if ( ImPlot::BeginPlot( "##fft_spacing", ImVec2( -1.f, 0 ) ) ) {
+void TrackedPointsWindow::plotFftSpacing( const std::vector<TrackedPoint>& points, const ImVec2& size ) {
+    if ( ImPlot::BeginPlot( "##fft_spacing", size ) ) {
         ImPlotAxisFlags xf = 0, yf = 0;
         applyAxisFollow( fft_ui_.spacing_follow, xf, yf );
         ImPlot::SetupAxis( ImAxis_X1, axisLabel( "Time", Unit::Kind::Time ).c_str(), xf );

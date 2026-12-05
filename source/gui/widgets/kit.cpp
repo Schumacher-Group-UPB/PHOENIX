@@ -492,8 +492,7 @@ void callout( CalloutKind kind, const char* text ) {
 
 void tooltipRich( const char* title, const char* desc, const char* why ) {
     const bool plain = !desc && !why;
-    if ( plain ) ImGui::PushStyleVar( ImGuiStyleVar_WindowPadding, ImVec2( Layout::px( 12.f ), Layout::px( 6.f ) ) );
-    ImGui::BeginTooltip();
+    beginTooltipFrame();
     ImGui::PushTextWrapPos( Layout::px( 340.f ) );
     {
         ScopedUiFont f( plain ? UiFont::Small : UiFont::Bold );
@@ -514,8 +513,7 @@ void tooltipRich( const char* title, const char* desc, const char* why ) {
         }
     }
     ImGui::PopTextWrapPos();
-    ImGui::EndTooltip();
-    if ( plain ) ImGui::PopStyleVar();
+    endTooltipFrame();
 }
 
 void listBegin( const char* id ) {

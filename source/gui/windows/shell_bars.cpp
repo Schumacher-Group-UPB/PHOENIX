@@ -8,6 +8,7 @@
 #include "gui/windows/shell_bars.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <string>
 
@@ -21,6 +22,7 @@
 #include "solver/solver.hpp"
 
 #include "gui/core/dock_layout.hpp"
+#include "gui/core/editor_types.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/gui_fonts.hpp"
 #include "gui/core/icons.hpp"
@@ -31,6 +33,7 @@
 #include "gui/core/rail_tabs.hpp"
 #include "gui/core/shortcuts.hpp"
 #include "gui/core/solver_control.hpp"
+#include "gui/core/window_frame.hpp"
 #include "gui/core/theme_palette.hpp"
 #include "gui/core/workbench.hpp"
 #include "gui/envelope/envelope_editor_window.hpp"
@@ -67,6 +70,29 @@ float buttonWidth( const char* label ) {
  */
 bool shortcutItem( const char* label, ShortcutAction action, bool enabled = true ) {
     return ImGui::MenuItem( label, shortcutLabel( action ), false, enabled );
+}
+
+/**
+ * @brief Whether an editor is being dragged by its header type chip.
+ * @return [bool] true while a kEditorDragPayload drag is in progress.
+ */
+bool editorDragActive() {
+    const ImGuiPayload* payload = ImGui::GetDragDropPayload();
+    return payload && payload->IsDataType( kEditorDragPayload );
+}
+
+/**
+ * @brief Accepts a dragged editor dropped on the previous item.
+ * @return [std::string] ImGui id of the dropped editor window, or empty when nothing was dropped on the item this frame.
+ */
+std::string acceptEditorDrop() {
+    std::string id;
+    if ( ImGui::BeginDragDropTarget() ) {
+        if ( const ImGuiPayload* payload = ImGui::AcceptDragDropPayload( kEditorDragPayload ) )
+            id = static_cast<const char*>( payload->Data );
+        ImGui::EndDragDropTarget();
+    }
+    return id;
 }
 
 /**
@@ -118,8 +144,8 @@ void windowMenu( GuiContext& ctx, const WindowTable& table ) {
     if ( shortcutItem( "Take Snapshot", ShortcutAction::Snapshot, live ) ) ctx.shortcuts.snapshot = true;
     ImGui::Separator();
 
-    if ( shortcutItem( "New View", ShortcutAction::NewView ) ) ctx.panels.add( ctx, 0 );
-    if ( shortcutItem( "New Envelope Editor", ShortcutAction::EnvelopeEditor ) ) ctx.env_editors.add( ctx );
+    if ( shortcutItem( "New View", ShortcutAction::NewView ) ) requestEditor( ctx, EditorKind::Matrix );
+    if ( shortcutItem( "New Envelope Editor", ShortcutAction::EnvelopeEditor ) ) requestEditor( ctx, EditorKind::Envelope );
     if ( shortcutItem( "Tile Views", ShortcutAction::TileViews ) ) ctx.dock.tileViews( ctx.panels.openTitles() );
     if ( !ctx.panels.panels.empty() && ImGui::BeginMenu( "Views" ) ) {
         for ( auto& p : ctx.panels.panels ) {
@@ -291,6 +317,8 @@ void ShellBars::workbenchTabs( GuiContext& ctx, float bar_w ) {
         const bool dbl     = hovered && ImGui::IsMouseDoubleClicked( ImGuiMouseButton_Left );
         const bool active  = i == set.active();
         if ( clicked && !active ) set.requestSwitch( i );
+        const std::string dropped = acceptEditorDrop();
+        if ( !dropped.empty() ) set.requestMoveEditor( dropped, i );
         if ( dbl ) {
             rename_index_ = i;
             std::snprintf( rename_buf_, sizeof( rename_buf_ ), "%s", items[(size_t)i].name.c_str() );
@@ -298,8 +326,11 @@ void ShellBars::workbenchTabs( GuiContext& ctx, float bar_w ) {
         }
         if ( hovered && ImGui::IsMouseClicked( ImGuiMouseButton_Right ) ) ImGui::OpenPopup( "##wb_menu" );
         const ImVec2 a( x, start.y + 2.f ), b( x + w[(size_t)i], start.y + h - 2.f );
+        const bool drop_hot = editorDragActive() && !active && ImGui::IsMouseHoveringRect( a, b );
         if ( active ) dl->AddRectFilled( a, b, ImGui::GetColorU32( Theme::accent() ), Layout::px( 6.f ) );
+        else if ( drop_hot ) dl->AddRectFilled( a, b, ImGui::GetColorU32( Theme::accentSoft() ), Layout::px( 6.f ) );
         else if ( hovered ) dl->AddRectFilled( a, b, ImGui::GetColorU32( Theme::surfaceHi() ), Layout::px( 6.f ) );
+        if ( drop_hot ) dl->AddRect( a, b, ImGui::GetColorU32( Theme::accent() ), Layout::px( 6.f ), 0, 1.5f );
         const ImVec2 ts = ImGui::CalcTextSize( items[(size_t)i].name.c_str() );
         dl->AddText( ImVec2( a.x + ( b.x - a.x - ts.x ) * 0.5f, a.y + ( b.y - a.y - ts.y ) * 0.5f ),
                      ImGui::GetColorU32( active ? Theme::contrastOn( Theme::accent() ) : Theme::textDim() ), items[(size_t)i].name.c_str() );
@@ -329,7 +360,13 @@ void ShellBars::workbenchTabs( GuiContext& ctx, float bar_w ) {
     }
 
     ImGui::SetCursorScreenPos( ImVec2( start.x + total + Layout::px( 8.f ), start.y ) );
-    if ( buttonIcon( "##wb_add", Icon::kAdd, "New workbench", false, true ) ) ImGui::OpenPopup( "##wb_add_menu" );
+    const bool add_drag = editorDragActive();
+    if ( buttonIcon( "##wb_add", Icon::kAdd, "New workbench", add_drag, true ) ) ImGui::OpenPopup( "##wb_add_menu" );
+    const std::string dropped_new = acceptEditorDrop();
+    if ( !dropped_new.empty() ) set.requestMoveEditor( dropped_new, -1 );
+    if ( add_drag && ImGui::IsMouseHoveringRect( ImGui::GetItemRectMin(), ImGui::GetItemRectMax() ) )
+        ImGui::GetWindowDrawList()->AddRect( ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), ImGui::GetColorU32( Theme::accent() ),
+                                             Layout::px( Layout::kRadiusSm ), 0, 1.5f );
     ImGui::SetNextWindowPos( ImVec2( ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y + Layout::px( 4.f ) ) );
     if ( ImGui::BeginPopup( "##wb_add_menu" ) ) {
         if ( ImGui::MenuItem( "Copy of current arrangement" ) ) set.requestAdd( true );
@@ -460,10 +497,12 @@ void ShellBars::statusBar( GuiContext& ctx ) {
             ctx.windows.control.sample( ctx );
             dl->AddText( ImVec2( win.x + x, win.y + y ), mut, "t" );
             x += ImGui::CalcTextSize( "t " ).x;
-            const std::string cur = formatValue( ctx.frame.simulation_time, Unit::Kind::Time, false );
+            const double     t_max = ctx.system().t_max;
+            const TimeScale  scale = timeScaleFor( std::max( std::fabs( ctx.frame.simulation_time ), std::fabs( t_max ) ) );
+            const std::string cur  = formatTimeIn( ctx.frame.simulation_time, scale, false );
             dl->AddText( ImVec2( win.x + x, win.y + y ), txt, cur.c_str() );
             x += ImGui::CalcTextSize( cur.c_str() ).x;
-            put( " / " + formatValue( ctx.system().t_max, Unit::Kind::Time ), mut );
+            put( " / " + formatTimeIn( t_max, scale ), mut );
             const double ms = ctx.windows.control.msPerIteration();
             if ( ms >= 0.0 ) {
                 char b[32];

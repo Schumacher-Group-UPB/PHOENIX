@@ -28,6 +28,7 @@
 #include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/image_overlays.hpp"
+#include "gui/widgets/kit.hpp"
 #include "gui/widgets/plot_controls.hpp"
 #include "gui/windows/tracked_points.hpp"
 #include "gui/core/layout_tokens.hpp"
@@ -436,13 +437,16 @@ void TrackedPointsWindow::renderPointRow( GuiContext& ctx, int i, float row_h, i
     attachTooltip( "Show this point's series. Alt-click: solo this point\n"
                    "(alt-click again to restore all)" );
     ImGui::SameLine();
-    if ( !tp.expanded ) {
-        pointColorEdit( "##tpc", tp );
-        ImGui::SameLine();
-    }
+    pointColorEdit( "##tpc", tp );
+    ImGui::SameLine();
 
+    const float spacing    = ImGui::GetStyle().ItemSpacing.x;
+    const float btn_w      = ImGui::GetFrameHeight();
+    const float chips_w    = componentToggleRowWidth( kTsMaskAll );
     const float pre_label  = ImGui::GetCursorPos().x;
-    const float trailing_w = tp.expanded ? 40.f : 235.f;
+    const float actions_w  = 2.f * btn_w + 2.f * spacing;
+    const bool  show_chips = !tp.expanded && card_w - pre_label - actions_w - chips_w - spacing >= Layout::px( 90.f );
+    const float trailing_w = actions_w + ( show_chips ? chips_w + spacing : 0.f );
     const float label_w    = std::max( 20.f, card_w - pre_label - trailing_w );
     ImGui::TextUnformatted( ellipsize( tp.label, label_w ).c_str() );
     attachTooltip( "%s\n\nx=%.3f  y=%.3f  col=%d  row=%d\n%s\n\nRight-click for options",
@@ -451,11 +455,15 @@ void TrackedPointsWindow::renderPointRow( GuiContext& ctx, int i, float row_h, i
     renderPointContextMenu( ctx, i, to_delete );
 
     ImGui::SameLine( pre_label + label_w );
-    if ( !tp.expanded ) {
-        (void)componentToggleRowCompact( "##tc", tp.ts_mask, kTsMaskAll );
+    if ( show_chips ) {
+        (void)componentToggleRow( "##tc", tp.ts_mask, kTsMaskAll );
         ImGui::SameLine();
     }
-    if ( dangerButton( ICON_XMARK "##tev_del" ) ) to_delete = i;
+    if ( buttonIcon( "##tev_show", ICON_LOCATION_DOT, "Show on matrix: focus the Matrix View panel showing this point and centre on the pixel", false, true ) )
+        centrePanelOnPoint( ctx, tp, true );
+    ImGui::SameLine();
+    if ( dangerButton( ICON_XMARK "##tev_del", ImVec2( btn_w, 0.f ) ) ) to_delete = i;
+    attachTooltip( "Remove this point" );
 }
 
 void TrackedPointsWindow::renderPointContextMenu( GuiContext& ctx, int i, int& to_delete ) {
@@ -495,26 +503,19 @@ void TrackedPointsWindow::renderPointContextMenu( GuiContext& ctx, int i, int& t
 void TrackedPointsWindow::renderPointDetails( GuiContext& ctx, TrackedPoint& tp ) {
     ImGui::Indent( 22.f );
     const auto compLabel = []( const char* text ) {
-        ImGui::SetWindowFontScale( 1.12f );
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted( text );
-        ImGui::SetWindowFontScale( 1.0f );
+        ImGui::TextDisabled( "%s", text );
         ImGui::SameLine();
     };
-    compLabel( "Series:" );
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    compLabel( "Series" );
     (void)componentToggleRow( "##tc_full", tp.ts_mask, kTsMaskAll );
-    ImGui::SameLine();
-    compLabel( "FFT:" );
     const unsigned allowed = tp.is_complex
         ? (unsigned)( CompAbs | CompAbs2 | CompRe | CompIm | CompArg | CompZ )
         : kTsMaskAll;
+    sameLineOrWrapWidth( ImGui::CalcTextSize( "FFT" ).x + spacing + componentToggleRowWidth( allowed ) );
+    compLabel( "FFT" );
     (void)componentToggleRow( "##fft_full", tp.fft_mask, allowed );
-    ImGui::SameLine();
-    pointColorEdit( "##tpcfull", tp );
-    ImGui::SameLine();
-    if ( ghostButton( ICON_LOCATION_DOT "  Show on matrix##tev_show" ) )
-        centrePanelOnPoint( ctx, tp, true );
-    attachTooltip( "Focus the Matrix View panel showing this point and centre on the pixel" );
     if ( !tp.times.empty() )
         ImGui::TextDisabled( "%d samples, t = %.1f \xe2\x80\xa6 %.1f ps",
                              (int)tp.times.size(), (double)tp.times.front(), (double)tp.times.back() );

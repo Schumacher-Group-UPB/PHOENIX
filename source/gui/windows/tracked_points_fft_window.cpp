@@ -44,50 +44,49 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
     if ( !show_fft_ ) return;
     auto& points = ctx.tracked_points.points;
 
-    if ( !beginWindow( ctx, kTimeEvolutionFftWindowId, &show_fft_, 0, WindowSize::Medium ) ) {
-        endWindow();
-        return;
-    }
-    if ( points.empty() ) {
+    const bool visible = beginWindow( ctx, kTimeEvolutionFftWindowId, &show_fft_, 0, WindowSize::Medium );
+    if ( visible && points.empty() )
         (void)emptyState( Icon::kSpectrum, "No points tracked yet. Right-click a 2D matrix view to track a point; "
                                            "its spectrum is plotted here." );
+    if ( !visible || points.empty() ) {
+        if ( !points.empty() ) updateFftCache( ctx );
         endWindow();
+        renderFloatingFftPlots( ctx );
         return;
-    }
-
-    if ( !fft_ui_.cadence_seeded ) {
-        fft_ui_.cadence.interval_s = 0.5f;
-        fft_ui_.cadence_seeded     = true;
     }
 
     renderFftToolbar( ctx );
+    updateFftCache( ctx );
 
-    syncSpectral( ctx );
-    const bool inputs_changed = fft_ui_.cache.empty() || fft_ui_.dirty ||
-                                (int)points.size() != fft_ui_.n_points_seen;
-    if ( fftCadenceDue( fft_ui_.cadence, fft_ui_.last_time, inputs_changed ) )
-        refreshFftCache( ctx );
-
-    if ( fft_ui_.band_lo >= fft_ui_.band_hi )
-        std::swap( fft_ui_.band_lo, fft_ui_.band_hi );
-
-    const int   n_rows = 1 + ( fft_ui_.show_peak_track ? 1 : 0 )
-                           + ( fft_ui_.show_peak_track_fft ? 1 : 0 )
-                           + ( fft_ui_.show_fwhm    ? 1 : 0 )
-                           + ( fft_ui_.show_relpow  ? 1 : 0 )
-                           + ( fft_ui_.show_spacing ? 1 : 0 );
     const float avail_h = ImGui::GetContentRegionAvail().y;
     const float max_sub = std::max( 120.f, avail_h * 0.92f );
     fft_ui_.subplot_h   = std::clamp( fft_ui_.subplot_h, 100.f, max_sub );
     const float sub_h   = fft_ui_.subplot_h;
 
-    renderFftSubplots( ctx, n_rows, sub_h );
+    renderFftPlots( ctx, sub_h );
 
     (void)draggableSplitterV( "##tevfft_split", fft_ui_.subplot_h, 100.f, max_sub );
 
     tabBar( ctx, "##tevfft_tabs", fftTabs( ctx ) );
 
     endWindow();
+    renderFloatingFftPlots( ctx );
+}
+
+void TrackedPointsWindow::updateFftCache( GuiContext& ctx ) {
+    if ( !fft_ui_.cadence_seeded ) {
+        fft_ui_.cadence.interval_s = 0.5f;
+        fft_ui_.cadence_seeded     = true;
+    }
+
+    syncSpectral( ctx );
+    const bool inputs_changed = fft_ui_.cache.empty() || fft_ui_.dirty ||
+                                (int)ctx.tracked_points.points.size() != fft_ui_.n_points_seen;
+    if ( fftCadenceDue( fft_ui_.cadence, fft_ui_.last_time, inputs_changed ) )
+        refreshFftCache( ctx );
+
+    if ( fft_ui_.band_lo >= fft_ui_.band_hi )
+        std::swap( fft_ui_.band_lo, fft_ui_.band_hi );
 }
 
 void TrackedPointsWindow::renderFftToolbar( GuiContext& ctx ) {

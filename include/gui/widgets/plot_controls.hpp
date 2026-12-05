@@ -223,7 +223,7 @@ enum CompBits : unsigned {
 std::span<const CompInfo> standardComponents();
 
 /**
- * @brief Component row with an optional leading label such as "FFT:".
+ * @brief Component row with an optional leading label such as "FFT:", drawn with tight segment padding.
  * @param[in] id [const char*] ImGui id prefix of the row's widgets.
  * @param[in,out] mask [unsigned&] Bit mask of the active components (CompBits); updated on click.
  * @param[in] allowed_mask [unsigned] hides bits that do not apply (e.g. CompZ for a real matrix).
@@ -235,15 +235,11 @@ std::span<const CompInfo> standardComponents();
                                        const char* prefix   = nullptr );
 
 /**
- * @brief Single-letter toggles (a, ², R, I, φ, z) with the same colours and full-word
- * tooltips, for the collapsed point cards.
- * @param[in] id [const char*] ImGui id prefix of the row's widgets.
- * @param[in,out] mask [unsigned&] Bit mask of the active components (CompBits); updated on click.
- * @param[in] allowed_mask [unsigned] Bit mask of the selectable components; cleared bits hide the toggle.
- * @return [bool] True when the mask changed.
+ * @brief Width in pixels of componentToggleRow() without a prefix, so a caller can decide to wrap before drawing it.
+ * @param[in] allowed_mask [unsigned] Bit mask of the offered components, as passed to componentToggleRow().
+ * @return [float] Width of the segmented bar.
  */
-[[nodiscard]] bool componentToggleRowCompact( const char* id, unsigned& mask,
-                                              unsigned allowed_mask = 0xFFFFFFFFu );
+[[nodiscard]] float componentToggleRowWidth( unsigned allowed_mask = 0xFFFFFFFFu );
 
 /**
  * @brief Begins a labelled toolbar group: a small dimmed caption (ImGui::TextDisabled

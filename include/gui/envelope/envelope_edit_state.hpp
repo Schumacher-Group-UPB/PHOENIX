@@ -144,6 +144,7 @@ struct EnvelopeEditorPanel {
     float preview_time         = 0.f;   ///< time mode: fixed preview time when not following
 
     bool temporal_show_superpos = true; ///< Temporal preview: curves per component plus the superposition.
+    bool temporal_show_components = false; ///< Temporal preview: draw per-component curves even when a single component makes them identical to the superposition. With several components they are always drawn.
     bool  temporal_auto_range = true;   ///< auto-fit the time range.
     float temporal_t_lo = 0.f;          ///< manual time range lower bound.
     float temporal_t_hi = 10.f;         ///< manual time range upper bound.

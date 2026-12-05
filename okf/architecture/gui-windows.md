@@ -24,12 +24,21 @@ settings sidebar and a rounded card body. They are rows of `buildWindowTable()` 
 Observables, Mode, Overview, Run Summary, Timeline, History, Snapshot Compare/Preview, Benchmarking, Runstring,
 Envelope editors, Δt Schedule, Shortcuts) get the uniform header; Properties and the dialogs do not.
 
-* **Header.** The type chip (its popup, the **Editor Type Menu**, lists `editorTypes()` and calls `openEditorType()`),
+* **Header.** The type chip (its popup, the **Editor Type Menu**, lists `editorTypes()`),
   the data-selector slot, the editor's header actions (`HeaderAction`: icon, optional label, tooltip, toggled state,
   click callback), the settings gear, a split button, pop-out (dock back when hosted) and close. The split button
   opens a new editor of the type: matrix views and envelope editors get a new instance, singleton editors are
-  focused. A docked editor is a rounded card without an ImGui tab bar (the bar appears only while several editors
-  share a dock node); its free header area drags and undocks it.
+  focused. Choosing another type in the switcher **replaces** the editor in place: the new editor docks into the
+  node of the old one and the old one closes, but only when the new editor was actually opened (an envelope editor
+  that already exists is just focused and the source stays). Both only queue an `EditorRequest` (`requestEditor()`); the frame runs
+  `processEditorRequests()` after it has begun and before `buildWindowTable()`, because opening an editor grows the
+  panel vectors that a matrix or envelope window holds a reference into while it renders (a push inside the render
+  reallocated the vector and left the window on a dangling panel). The same holds for the Run Summary **View** button
+  (`PanelManager::queueResult()` reserves the id and keeps the data, `flushResults()` creates the panel in
+  `processEditorRequests()`) and the Mode window's **Build matrix...** (queues an Envelope request). A docked editor is a rounded card without an ImGui
+  tab bar (the bar appears only while several editors share a dock node); its free header area drags and undocks it,
+  and dragging the type chip carries the editor to a workbench (see
+  [GUI shell](/architecture/gui-shell.md), Workbenches).
 * **Chrome.** A window fills the slot, actions and sidebar through `setEditorChrome( EditorChrome )` just before
   `beginWindow()`: `data`, `actions`, `sidebar` and `sidebar_default_open`. The callbacks run inside `beginWindow()`
   (data) and `endWindow()` (sidebar), so they may capture locals by reference.
@@ -67,15 +76,31 @@ compares `MatrixPanel::colorize_key` with the previous frame, because edits happ
 
 ## Envelope editor
 
-The Envelope editor is the canvas only: Spatial / Temporal views, with View and Axis popovers in its toolbar. Target,
+The Envelope editor is the canvas only: the header carries a Spatial / Temporal switch (no toolbar strip above the canvas)
+and the view options sit in the gear sidebar (`previewSidebar()`: Spatial view with component, colormap, log scale, range,
+"Weight by time" with time and "Follow run", and Reset view; Temporal view with auto range, from / to, curves, "Per component" and samples). Target,
 components, apply and revisions are in the Properties Sources tab, which edits the same panel object the viewport
 shows (`EnvelopeEditorManager::findPanel()` / `panelForSlot()`); closing a viewport parks its panel in `slot_panels`,
-so staged edits and revisions survive. The header shows "Editing <slot>" (plus "(staged)") and the action "Edit in
-Properties", which makes the panel the Sources target and switches the rail to Sources. Clicking or focusing a viewport
+so staged edits and revisions survive. The header shows "Editing <slot>" (plus "(staged)"), the Spatial / Temporal switch (which plot this editor draws),
+the action "Open Envelope view" (image icon: the separate window showing both plots) and the action "Edit components"
+(wave icon, the Sources rail icon), which makes the panel the Sources target and switches the rail to Sources. Clicking or focusing a viewport
 makes its panel the Sources target without changing the rail tab. The spatial canvas is letterboxed to the physical
-aspect ratio L_x : L_y, so a round pulse draws round; "Weight by time" and "Follow run" are kit switches. A
+aspect ratio L_x : L_y, so a round pulse draws round. A
 mode-reference viewport has the header action "Save as reference". It carries `load <file>`, `time load <file>` and `cache_after`; Apply keeps loaded terms because
 `appendComponentToEnvelope()` writes them back and `loadEnvelopeFiles()` fills the host caches for the preview.
+
+## Envelope view
+
+The header action "Envelope view" of an envelope editor (and the editor type of the same name, `kEnvelopeViewWindowId`)
+opens the read-only Envelope View window: the spatial image above the temporal plot of the envelope the Sources tab has
+selected (`sources_target_id`), so it follows the selection and redraws live while the envelope is edited. It draws
+the panel's CPU preview through the same `renderSpatialCanvas()` / `renderTemporalPlot()` as the editor with
+`interactive` false (no handles, drags or add-component click) and rebuilds the preview itself when dirty, so it works for
+a slot that has no editor viewport. Zoom, pan, colormap and temporal axis options are the panel's, shared with its editor;
+the gear sidebar holds both view sections. The temporal plot picks its time unit with `timeScaleFor()` from the visible
+range (axis label `t (ns)`, curves, drag handles and the now marker are drawn in that unit; stored values stay in ps). Per-component curves
+are drawn only with several components, or when "Per component" is on, or when the sum is hidden; with one component
+they would duplicate the sum curves. The Envelope view header carries the same "Edit components" action. Without a selectable envelope it shows an empty state.
 
 ## Overview, Runstring, Run Summary, Timeline, Δt Schedule
 

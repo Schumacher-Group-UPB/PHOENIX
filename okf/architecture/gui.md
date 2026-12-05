@@ -106,7 +106,7 @@ Windows never call `ImGui::Begin` directly. `beginWindow()` / `endWindow()`
 pop-out affordance on the main surface, or expand the window to fill its own OS
 window and offer "dock back". Editor windows (everything but Properties and the
 dialogs; `editorTypeOf()`) additionally get the uniform editor header and the settings sidebar,
-see [windows](/architecture/gui-windows.md#editor-frame-and-settings-sidebar). `tabBar()` draws a window's `TabPage` list, and the
+see [windows](/architecture/gui-windows.md#editor-frame-and-settings-sidebar). `tabBar()` draws a window's `TabPage` list as a user-reorderable tab bar (capture addresses pages by index, so order is irrelevant), and the
 same `tabs()` method supplies the labels to `buildWindowTable()`. The only
 exceptions are the dockspace host and the notification toasts, which are not
 dockable subwindows.

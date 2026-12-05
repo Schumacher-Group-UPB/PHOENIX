@@ -94,6 +94,8 @@ class TrackedCutsWindow {
 
     ExportStatus last_export_; ///< Message from the last export, shown for about 5 s.
 
+    std::vector<int> header_lines_; ///< Rows each card header occupied last frame, so a collapsed card can reserve their height; one entry per cut.
+
     /**
      * @brief Draws the toolbar: history, FFT rate, clear and export popovers.
      * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
@@ -126,12 +128,14 @@ class TrackedCutsWindow {
     void renderCards( GuiContext& ctx );
 
     /**
-     * @brief Draws a card's header row: visibility switch, name, component bar, Display popover, FFT switches and remove button.
+     * @brief Draws a card's header: visibility switch, name, component bar, Display popover, FFT switches and remove button.
+     * Each switch is one unit with its label, and units that no longer fit the card width wrap to the next row.
      * @param[in,out] ctx [GuiContext&] GUI context shared by all windows.
      * @param[in,out] tc [TrackedCut&] Cut the card belongs to.
+     * @param[out] rows [int&] Number of rows the header occupied.
      * @return [bool] True when the remove button was pressed.
      */
-    bool renderCardHeader( GuiContext& ctx, TrackedCut& tc );
+    bool renderCardHeader( GuiContext& ctx, TrackedCut& tc, int& rows );
 
     /**
      * @brief Body of a card's Display popover: colour range, colormap, follow, minimap, time line and max track.

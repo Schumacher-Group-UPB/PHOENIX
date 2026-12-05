@@ -43,14 +43,33 @@ void PanelManager::add( GuiContext& ctx, int initial_selected ) {
     panels.push_back( std::move( p ) );
 }
 
-int PanelManager::addResult( GuiContext& ctx, const std::string& label,
+int PanelManager::queueResult( const std::string& label, std::vector<Type::complex>& complex_data,
+                               std::vector<Type::real>& real_data, bool is_complex,
+                               int N_c, int N_r, double L_x, double L_y, double t ) {
+    if ( N_c <= 0 || N_r <= 0 ) return 0;
+    if ( complex_data.empty() && real_data.empty() ) return 0;
+    const int id = next_panel_id_++;
+    pending_results_.push_back( { id, label, std::move( complex_data ), std::move( real_data ), is_complex, N_c, N_r, L_x, L_y, t } );
+    return id;
+}
+
+void PanelManager::flushResults( GuiContext& ctx ) {
+    if ( pending_results_.empty() ) return;
+    std::vector<ResultPanelRequest> queued = std::move( pending_results_ );
+    pending_results_.clear();
+    for ( ResultPanelRequest& r : queued )
+        (void)addResult( ctx, r.panel_id, r.label, std::move( r.complex_data ), std::move( r.real_data ),
+                         r.is_complex, r.N_c, r.N_r, r.L_x, r.L_y, r.t );
+}
+
+int PanelManager::addResult( GuiContext& ctx, int panel_id, const std::string& label,
                              std::vector<Type::complex>&& complex_data,
                              std::vector<Type::real>&& real_data, bool is_complex,
                              int N_c, int N_r, double L_x, double L_y, double t ) {
     if ( N_c <= 0 || N_r <= 0 ) return 0;
     if ( complex_data.empty() && real_data.empty() ) return 0;
 
-    const int id = next_panel_id_++;
+    const int id = panel_id;
 
     MatrixPanel p;
     p.selected      = -1;

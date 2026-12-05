@@ -33,6 +33,7 @@
 #include "gui/core/matrix_registry.hpp"
 #include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
+#include "gui/widgets/kit.hpp"
 #include "gui/widgets/plot_controls.hpp"
 #include "gui/render/panel_export.hpp"
 #include "gui/windows/detail/fft_window_util.hpp"
@@ -50,17 +51,41 @@ void TrackedPointsWindow::renderAnalysisTab( GuiContext& ctx ) {
     auto& points = ctx.tracked_points.points;
 
     sectionHeader( "Extra plots and overlays" );
-    (void)labeledSwitch( "Chirp fit on tracks", fft_ui_.overlay_chirp, "##an_chirp",
-                         "Overlay the linear df/dt fit on each track (Peak track plot)." );
-    (void)labeledSwitch( "Growth fit on amplitude", fft_ui_.overlay_growth, "##an_grow",
-                         "Overlay the exponential growth/decay envelope on the amplitude axis." );
-    (void)labeledSwitch( "Linewidth (FWHM) plot", fft_ui_.show_fwhm, "##an_fwhm",
-                         "Extra plot: linewidth (FWHM) vs time, to see line narrowing." );
-    (void)labeledSwitch( "Relative power plot", fft_ui_.show_relpow, "##an_rel",
-                         "Extra plot: relative power share of each track vs time." );
-    (void)labeledSwitch( "Mode spacing plot", fft_ui_.show_spacing, "##an_sp",
-                         "Extra plot: |f_a - f_b| between two activated tracks of one point." );
+    struct ToggleCell {
+        const char* label;   ///< Text drawn before the switch.
+        bool*       value;   ///< State the switch edits.
+        const char* id;      ///< ImGui id of the switch.
+        const char* tooltip; ///< Hover text.
+    };
+    const ToggleCell cells[] = {
+        { "Chirp fit on tracks", &fft_ui_.overlay_chirp, "##an_chirp",
+          "Overlay the linear df/dt fit on each track (Peak track plot)." },
+        { "Growth fit on amplitude", &fft_ui_.overlay_growth, "##an_grow",
+          "Overlay the exponential growth/decay envelope on the amplitude axis." },
+        { "Linewidth (FWHM) plot", &fft_ui_.show_fwhm, "##an_fwhm",
+          "Extra plot: linewidth (FWHM) vs time, to see line narrowing." },
+        { "Relative power plot", &fft_ui_.show_relpow, "##an_rel",
+          "Extra plot: relative power share of each track vs time." },
+        { "Mode spacing plot", &fft_ui_.show_spacing, "##an_sp",
+          "Extra plot: |f_a - f_b| between two activated tracks of one point." },
+    };
+    const float gap    = ImGui::GetStyle().ItemSpacing.x;
+    float       cell_w = 0.f;
+    for ( const auto& c : cells ) cell_w = std::max( cell_w, ImGui::CalcTextSize( c.label ).x );
+    cell_w += gap + Layout::px( 46.f ) + 3.f * gap;
+    const int   cols   = std::max( 1, (int)( ( ImGui::GetContentRegionAvail().x + gap ) / cell_w ) );
+    const float x0     = ImGui::GetCursorPosX();
+    int         cell   = 0;
+    const auto  place  = [&]() {
+        if ( cell % cols ) ImGui::SameLine( x0 + (float)( cell % cols ) * cell_w );
+        ++cell;
+    };
+    for ( const auto& c : cells ) {
+        place();
+        (void)labeledSwitch( c.label, *c.value, c.id, c.tooltip );
+    }
 
+    place();
     float onset_frac = spectral_cfg_.onset_frac;
     (void)inlineFloat( "Onset fraction", "##an_onset", &onset_frac, Layout::fieldMd(), "%.2f" );
     onset_frac = std::clamp( onset_frac, 0.f, 1.f );
@@ -93,10 +118,10 @@ void TrackedPointsWindow::renderAnalysisTab( GuiContext& ctx ) {
         int sel = 0;
         for ( int k = 0; k < (int)pts_with_tracks.size(); ++k )
             if ( pts_with_tracks[k] == fft_ui_.space_point ) { sel = k; break; }
+        ImGui::AlignTextToFramePadding();
         ImGui::TextDisabled( "Spacing:" );
         ImGui::SameLine();
-        ImGui::SetNextItemWidth( Layout::fieldLg() );
-        if ( ImGui::Combo( "##an_sp_pt", &sel, pname_ptrs.data(), (int)pname_ptrs.size() ) )
+        if ( choice( "##an_sp_pt", pname_ptrs.data(), (int)pname_ptrs.size(), sel, Layout::fieldLg() ) )
             fft_ui_.space_point = pts_with_tracks[sel];
 
         std::vector<int> tids;
@@ -111,8 +136,7 @@ void TrackedPointsWindow::renderAnalysisTab( GuiContext& ctx ) {
             int s2 = 0;
             for ( int k = 0; k < (int)tids.size(); ++k ) if ( tids[k] == cur ) { s2 = k; break; }
             ImGui::SameLine();
-            ImGui::SetNextItemWidth( Layout::fieldXs() );
-            if ( ImGui::Combo( id.c_str(), &s2, tptrs.data(), (int)tptrs.size() ) ) cur = tids[s2];
+            if ( choice( id.c_str(), tptrs.data(), (int)tptrs.size(), s2, Layout::fieldXs() ) ) cur = tids[s2];
         };
         trackCombo( "##an_sp_a", fft_ui_.space_a );
         trackCombo( "##an_sp_b", fft_ui_.space_b );

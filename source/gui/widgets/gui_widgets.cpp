@@ -127,12 +127,22 @@ const std::vector<const char*>& choicesList( const char* choices ) {
 }
 }
 
-void showTooltip( const char* text ) {
+void beginTooltipFrame() {
+    ImGui::PushStyleVar( ImGuiStyleVar_WindowPadding, ImVec2( Layout::px( Layout::kTooltipPad ), Layout::px( Layout::kTooltipPad ) ) );
     ImGui::BeginTooltip();
+}
+
+void endTooltipFrame() {
+    ImGui::EndTooltip();
+    ImGui::PopStyleVar();
+}
+
+void showTooltip( const char* text ) {
+    beginTooltipFrame();
     ImGui::PushTextWrapPos( ImGui::GetFontSize() * 35.0f );
     ImGui::TextUnformatted( text );
     ImGui::PopTextWrapPos();
-    ImGui::EndTooltip();
+    endTooltipFrame();
 }
 
 void showTooltipf( const char* fmt, ... ) {
@@ -359,7 +369,7 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
 
             if ( was_invalid ) ImGui::PopStyleColor();
             if ( was_invalid && ImGui::IsItemHovered() )
-                ImGui::SetTooltip( "Valid range: %s", rangeString( d ).c_str() );
+                showTooltipf( "Valid range: %s", rangeString( d ).c_str() );
 
             if ( edited ) {
                 const Type::real nv = (Type::real)v;
@@ -408,7 +418,7 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
 
             if ( was_invalid ) ImGui::PopStyleColor();
             if ( was_invalid && ImGui::IsItemHovered() )
-                ImGui::SetTooltip( "Valid range: %s", rangeString( d ).c_str() );
+                showTooltipf( "Valid range: %s", rangeString( d ).c_str() );
 
             if ( edited ) {
                 if ( !inRealRange( d, (Type::real)v ) ) {

@@ -15,6 +15,7 @@
 namespace PHOENIX::Gui {
 
 struct GuiContext;
+struct WindowRegistry;
 
 /**
  * @brief Persisted view state of one matrix panel.
@@ -110,6 +111,15 @@ struct LayoutState {
 const std::vector<std::string>& openWindowKeys();
 
 /**
+ * @brief The persisted keys of the singleton window that owns an open flag.
+ * More than one key addresses the same flag for the merged history window.
+ * @param[in] windows [WindowRegistry&] The window registry whose flags are compared.
+ * @param[in] flag [const bool*] Open flag taken from a window-table entry; may be null.
+ * @return [std::vector<std::string>] The keys of `openWindowKeys()` addressing that flag; empty when no persisted key does.
+ */
+std::vector<std::string> openWindowKeysOf( WindowRegistry& windows, const bool* flag );
+
+/**
  * @brief Field copy between a live panel and its persisted state, the single source
  * of truth for what a layout captures.
  *
@@ -154,6 +164,7 @@ LayoutState captureLayout( const GuiContext& ctx );
  * dropped, one generic panel is added so the workspace is never empty; that
  * fallback needs a solver, since a panel built against the pre-launch grid would
  * carry the wrong dimensions.
+ * Also re-enables the "Matrix" placeholder (GuiContext::show_matrix_placeholder).
  * @param[in,out] ctx [GuiContext&] GUI context whose panels and window flags are rebuilt.
  * @param[in] layout [const LayoutState&] Layout to apply.
  * @return [std::string] An empty string on success, otherwise a message naming what was lost.

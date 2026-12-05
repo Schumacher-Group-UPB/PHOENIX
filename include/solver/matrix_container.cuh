@@ -406,6 +406,23 @@ struct MatrixContainer {
         return allocated;
     }
 
+    /**
+     * @brief Allocate the FFT spectrum scratch and filter-mask buffers of every active slot.
+     * Used when the FFT is scheduled after start-up (the run began without `--fft`): the gate of those slots
+     * did not change, so reconcileAllocation() leaves them unallocated. Slots that already own storage are
+     * untouched, and a mask without an envelope group stays unallocated, exactly as at start-up.
+     * @return [bool] true when any new storage was allocated.
+     */
+    bool ensureFft() {
+        bool allocated = false;
+        for ( const PHOENIX::System::MatrixSlot& slot : registry_.slots() ) {
+            if ( !slot.active || !( slot.fft_scratch || slot.is_fft_mask ) ) continue;
+            if ( ensureSlot( slot, slot.group_count ) ) allocated = true;
+        }
+        if ( allocated ) attachFftToComponents();
+        return allocated;
+    }
+
     Dispatcher* dispatcher_ = nullptr; ///< The active backend's dispatcher, cached for on-demand allocation.
     DSL::PrecisionCeiling precision_ = DSL::PrecisionCeiling::FP32; ///< The runtime device-precision ceiling, cached for on-demand allocation.
     bool render_active_ = false; ///< True while the GUI renders (display persistence), cached.

@@ -28,6 +28,7 @@ constexpr float kTopBarH  = 52.f;  ///< Shell top bar height, design px.
 constexpr float kStatusH  = 32.f;  ///< Status bar height, design px.
 constexpr float kRailW    = 56.f;  ///< Left icon rail width, design px.
 constexpr float kPropsW   = 520.f; ///< Default width of the Properties column, design px.
+constexpr float kTooltipPad = 12.f; ///< Padding on all four sides of every tooltip, design px.
 constexpr float kSidebarW = 320.f; ///< Default width of an editor settings sidebar, design px.
 constexpr float kRowH     = 48.f;  ///< Property row height, design px.
 constexpr float kFieldH   = 34.f;  ///< Height of fields, buttons and segmented bars, design px.

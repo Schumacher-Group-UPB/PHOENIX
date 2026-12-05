@@ -32,6 +32,7 @@
 #include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/layout_widgets.hpp"
+#include "gui/widgets/value_format.hpp"
 #include "gui/core/layout_tokens.hpp"
 #include "misc/timeit.hpp"
 #include "session/simulation_session.hpp"
@@ -56,21 +57,20 @@ std::string fmtSci( double v ) {
 /**
  * @brief A simulation time in ps, auto-scaled to fs/ps/ns/us/ms/s.
  * @param[in] ps [double] Time in picoseconds.
- * @return [std::string] The value in the largest unit giving a magnitude of at least 1, with four significant digits; fs below 1 ps.
+ * @return [std::string] The value with its unit, from formatValue().
  */
-std::string fmtSimTime( double ps ) {
-    const double a = std::fabs( ps );
-    double       scale = 1.0;
-    const char*  unit  = "ps";
-    if ( a >= 1e12 )      { scale = 1e-12; unit = "s"; }
-    else if ( a >= 1e9 )  { scale = 1e-9;  unit = "ms"; }
-    else if ( a >= 1e6 )  { scale = 1e-6;  unit = "us"; }
-    else if ( a >= 1e3 )  { scale = 1e-3;  unit = "ns"; }
-    else if ( a < 1.0 )   { scale = 1e3;   unit = "fs"; }
+std::string fmtSimTime( double ps ) { return formatValue( ps, Unit::Kind::Time ); }
 
-    char buf[64];
-    std::snprintf( buf, sizeof( buf ), "%.4g %s", ps * scale, unit );
-    return buf;
+/**
+ * @brief A simulation time for the plain-text report: fmtSimTime() with the micro sign written as "u".
+ * @param[in] ps [double] Time in picoseconds.
+ * @return [std::string] The value with its unit in plain ASCII.
+ */
+std::string fmtSimTimeAscii( double ps ) {
+    std::string text = fmtSimTime( ps );
+    for ( std::size_t pos = text.find( "Âµ" ); pos != std::string::npos; pos = text.find( "Âµ", pos ) )
+        text.replace( pos, 2, "u" );
+    return text;
 }
 
 /**
@@ -378,9 +378,8 @@ void RunSummaryWindow::renderMatrixView( GuiContext& ctx, RunSummaryMatrixRow& r
         attachTooltip( "Focus the result panel showing this matrix" );
     } else if ( !row.complex_data.empty() || !row.real_data.empty() ) {
         if ( accentButton( "View" ) ) {
-            const int id = ctx.panels.addResult( ctx, row.label, std::move( row.complex_data ),
-                                                 std::move( row.real_data ), row.is_complex, data_.N_c, data_.N_r,
-                                                 data_.L_x, data_.L_y, data_.t_reached );
+            const int id = ctx.panels.queueResult( row.label, row.complex_data, row.real_data, row.is_complex,
+                                                   data_.N_c, data_.N_r, data_.L_x, data_.L_y, data_.t_reached );
             if ( id != 0 ) {
                 row.panel_id = id;
                 data_.related_panels.push_back( id );
@@ -400,8 +399,8 @@ std::string RunSummaryWindow::toText() const {
     s += "PHOENIX run summary\n";
     s += "State: " + std::string( data_.diverged ? "diverged" : data_.failed ? "failed" : data_.completed ? "completed" : "stopped early" ) + "\n";
     if ( !data_.error.empty() ) s += "Error: " + data_.error + "\n";
-    s += "t: " + fmtSimTime( data_.t_reached ) + " / " + fmtSimTime( data_.t_max ) + "\n";
-    s += "dt: " + fmtSimTime( data_.dt ) + "\n";
+    s += "t: " + fmtSimTimeAscii( data_.t_reached ) + " / " + fmtSimTimeAscii( data_.t_max ) + "\n";
+    s += "dt: " + fmtSimTimeAscii( data_.dt ) + "\n";
     s += "iterations: " + std::to_string( data_.iterations ) + "\n";
     s += "preparation: " + fmtWall( data_.preparation_s ) + "\n";
     s += "steady runtime: " + fmtWall( data_.wall_s ) + "\n";

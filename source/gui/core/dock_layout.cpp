@@ -68,7 +68,7 @@ ImGuiID createDefaultDockspace( ImVec2 size, int preset ) {
              { kTimeEvolutionWindowId, kTimeEvolutionFftWindowId, "Kymograph##kymo", kTopologyWindowId,
                kObservablesWindowId, kModeWindowId, "Overview##ovw", "Parameters###params", "Run Summary##runsum",
                "Timeline##timeline", "History Matrix##histmat", "Snapshot Compare##snapcmp", "Snapshot Preview##snapprev",
-               "Ît Schedule##dtsched", "Runstring##rswin", "Benchmarking##bench" } );
+               "Δt Schedule##dtsched", "Runstring##rswin", "Benchmarking##bench" } );
     if ( spectrum_id != 0 )
         dockAll( spectrum_id, { kTimeEvolutionFftWindowId } );
     ImGui::DockBuilderFinish( dock_id );
@@ -180,6 +180,9 @@ bool DockLayout::renderDockspaceHost( const std::vector<std::string>& panel_titl
     } else if ( const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode( dock_id ) ) {
         default_dock_id = central->ID;
     }
+    if ( default_dock_id != 0 )
+        for ( const std::string& title : dock_when_ready_ ) ImGui::DockBuilderDockWindow( title.c_str(), default_dock_id );
+    dock_when_ready_.clear();
     ImGui::End();
     return rebuild;
 }
@@ -191,6 +194,8 @@ ImGuiID DockLayout::targetFor( ImGuiID saved_dock_id, const char* title ) const 
 }
 
 void DockLayout::resetToDefault() { reset_pending_ = true; }
+
+void DockLayout::dockWhenReady( std::string title ) { dock_when_ready_.push_back( std::move( title ) ); }
 
 void DockLayout::tileViews( const std::vector<std::string>& open_titles ) {
     if ( open_titles.empty() ) return;

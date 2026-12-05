@@ -218,6 +218,7 @@ inline constexpr const char* kSnapshotCompare = "\xEE\x84\xBA"; ///< fa code-com
 inline constexpr const char* kSnapshots = "\xEF\x8C\xB2"; ///< fa camera
 inline constexpr const char* kBenchmark = "\xEF\x98\xA4"; ///< fa gauge
 inline constexpr const char* kRunstring = "\xEF\x84\xA0"; ///< fa terminal
+inline constexpr const char* kEnvelopeView = "\xEF\x80\xBE"; ///< fa image
 inline constexpr const char* kEnvelopeViewport = "\xEF\x95\x9B"; ///< fa bezier-curve
 inline constexpr const char* kParameters = "\xEF\x87\x9E"; ///< fa sliders
 inline constexpr const char* kDtSchedule = "\xEF\x8B\xB2"; ///< fa stopwatch

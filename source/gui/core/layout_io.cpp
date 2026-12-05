@@ -233,6 +233,14 @@ const std::vector<std::string>& openWindowKeys() {
     return keys;
 }
 
+std::vector<std::string> openWindowKeysOf( WindowRegistry& windows, const bool* flag ) {
+    std::vector<std::string> keys;
+    if ( !flag ) return keys;
+    for ( const auto& [name, get] : kOpenWindows )
+        if ( &get( windows ) == flag ) keys.push_back( name );
+    return keys;
+}
+
 PanelLayoutState panelLayoutStateFrom( const MatrixPanel& p, const std::string& matrix_label ) {
     PanelLayoutState s;
     s.panel_id          = p.panel_id;
@@ -353,6 +361,7 @@ std::string applyLayoutState( GuiContext& ctx, const LayoutState& layout ) {
                                           (size_t)layout.imgui_ini_snapshot.size() );
 
     ctx.panels.clear();
+    ctx.show_matrix_placeholder = true;
     int               added = 0;
     std::vector<std::string> removed;
     for ( const auto& s : layout.panels ) {

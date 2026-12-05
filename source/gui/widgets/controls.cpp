@@ -130,7 +130,7 @@ bool switchControl( const char* id, bool& v, const char* label, const char* tool
 
     if ( tooltip && hovered ) showTooltipf( "%s", tooltip );
     ImGui::SetCursorScreenPos( ImVec2( box.x, box.y ) );
-    ImGui::Dummy( ImVec2( 0.f, ImGui::GetFrameHeight() ) );
+    ImGui::Dummy( ImVec2( std::max( 1.f, w ), ImGui::GetFrameHeight() ) );
     return clicked;
 }
 
@@ -143,6 +143,13 @@ void sameLineOrWrap( const char* next_label ) {
     const float w     = ImGui::CalcTextSize( stripImGuiId( next_label ? next_label : "" ).c_str() ).x + kSegPadX * 2.0f;
     const float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
     if ( ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + w <= right ) ImGui::SameLine();
+}
+
+bool sameLineOrWrapWidth( float next_w ) {
+    const float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+    const bool  fits  = ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + next_w <= right;
+    if ( fits ) ImGui::SameLine();
+    return fits;
 }
 
 bool toggleChip( const char* label, bool& v, const ImVec4& active_color ) {
@@ -173,9 +180,10 @@ bool toggleChip( const char* label, bool& v, const ImVec4& active_color ) {
 }
 
 bool segmentedMulti( const char* id, const SegmentItem* items, int count, unsigned& mask,
-                     unsigned allowed_mask ) {
+                     unsigned allowed_mask, float pad_x ) {
     if ( count <= 0 ) return false;
     ImGui::PushID( id );
+    const float pad = pad_x > 0.f ? pad_x : kSegPadX;
 
     ImDrawList* dl    = ImGui::GetWindowDrawList();
     const float h     = ImGui::GetFrameHeight();
@@ -187,7 +195,7 @@ bool segmentedMulti( const char* id, const SegmentItem* items, int count, unsign
     for ( int i = 0; i < count; ++i ) {
         disp[i] = stripImGuiId( items[i].label ? items[i].label : "" );
         const bool allow = ( allowed_mask & ( 1u << i ) ) != 0;
-        w[i]    = allow ? ImGui::CalcTextSize( disp[i].c_str() ).x + kSegPadX * 2.0f : 0.f;
+        w[i]    = allow ? ImGui::CalcTextSize( disp[i].c_str() ).x + pad * 2.0f : 0.f;
         xoff[i] = total;
         total += w[i];
     }

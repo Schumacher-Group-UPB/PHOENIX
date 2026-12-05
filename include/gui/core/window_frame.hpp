@@ -22,6 +22,8 @@ namespace PHOENIX::Gui {
 
 struct GuiContext;
 
+constexpr const char* kEditorDragPayload = "PHX_EDITOR"; ///< ImGui drag-and-drop payload type of an editor dragged by its header type chip; the data is the NUL-terminated ImGui id of the editor window. Accepted by the workbench tabs and the "+" button of the top bar.
+
 /**
  * @brief One tab page of a window: its ImGui label and the call that renders its body.
  *
@@ -46,6 +48,8 @@ struct TabPage {
  *        or -1 for none. During an offscreen screenshot capture
  *        ctx.screenshot_force_tab overrides it so each tab is captured in
  *        isolation.
+ * @note The tabs are user-reorderable (ImGuiTabBarFlags_Reorderable); `force` and the screenshot override address
+ *       pages by their index in @p pages, not by their displayed position.
  */
 void tabBar( GuiContext& ctx, const char* id, const std::vector<TabPage>& pages, int force = -1 );
 

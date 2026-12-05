@@ -761,12 +761,12 @@ void drawTrackedPoints( const Canvas& cv, int hovered_pt ) {
         }
         val = displayValue( val, p.log_scale, isPhase( p.display_mode ) );
 
-        ImGui::BeginTooltip();
+        beginTooltipFrame();
         ImGui::TextUnformatted( tp.label.c_str() );
         ImGui::Text( "grid (%d, %d)   x = %.3f \xc2\xb5m, y = %.3f \xc2\xb5m",
                      tp.col, tp.row, px, py );
         ImGui::Text( "value = %.4e   samples = %d", val, (int)tp.times.size() );
-        ImGui::EndTooltip();
+        endTooltipFrame();
 
         if ( ImGui::IsMouseReleased( ImGuiMouseButton_Right ) ) {
             menu_pt = hovered_pt;

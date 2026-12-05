@@ -66,8 +66,10 @@ void ControlWindow::renderState( GuiContext& ctx ) {
     ImGui::Dummy( ImVec2( w, Layout::px( 36.f ) ) );
 
     const char* state = !ctx.hasSolver() ? "Idle" : ctx.solver_ctl.paused() ? "Paused" : "Running";
-    valueRow( "t / t_max", formatNumber( (double)sys.p.t, "%.1f" ) + " / " + formatNumber( (double)sys.t_max, "%.6g" ), Unit::kPs,
-              "Simulation time reached and the end time of the run." );
+    const TimeScale progress_scale = timeScaleFor( std::max( std::fabs( (double)sys.p.t ), std::fabs( (double)sys.t_max ) ) );
+    valueRow( "t / t_max",
+              formatTimeIn( (double)sys.p.t, progress_scale, false ) + " / " + formatTimeIn( (double)sys.t_max, progress_scale, false ),
+              progress_scale.unit, "Simulation time reached and the end time of the run." );
     valueRow( "\xCE\x94t", formatNumber( (double)sys.p.dt, "%.4g" ), Unit::kPs, "Current timestep." );
     valueRow( "State", state );
     sample( ctx );

@@ -41,6 +41,7 @@ class DockLayout {
      * leaf, and on a reset request. A rebuild invalidates the previous node ids, so default_dock_id
      * is refreshed first and the panels are tiled into the new centre node. Without a rebuild,
      * default_dock_id follows the central node of the restored tree.
+     * Windows queued by dockWhenReady() are docked into the centre node afterwards, also after a rebuild.
      * @param[in] panel_titles [const std::vector<std::string>&] Titles of the open matrix panels, re-docked after a rebuild.
      * @return [bool] true when the tree was rebuilt this frame, so callers must refresh node ids they cached.
      */
@@ -69,9 +70,18 @@ class DockLayout {
      */
     void resetToDefault();
 
+    /**
+     * @brief Queues a window to be docked into the centre node by the next renderDockspaceHost().
+     * Used for an editor moved into a workbench, whose stored arrangement has no place for it. A rebuild of the
+     * default tree docks it into the analysis dock, so the entry is applied after a rebuild too and the window ends in the centre node.
+     * @param[in] title [std::string] ImGui id of the window.
+     */
+    void dockWhenReady( std::string title );
+
    private:
     bool layout_initialized_ = false; ///< whether the first-frame layout decision was made.
     bool reset_pending_      = false; ///< a reset to the default layout was requested.
+    std::vector<std::string> dock_when_ready_; ///< Windows to dock into the centre node at the next renderDockspaceHost().
 };
 
 }

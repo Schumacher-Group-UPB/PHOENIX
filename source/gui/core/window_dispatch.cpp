@@ -87,7 +87,7 @@ WindowTable buildWindowTable( GuiContext& ctx ) {
                        []( GuiContext& c ) { c.windows.dt_schedule.render( c ); },
                        &w.dt_schedule.open } );
 
-    if ( ctx.panels.panels.empty() )
+    if ( ctx.panels.panels.empty() && ctx.show_matrix_placeholder )
         table.push_back( { kMatrixPlaceholderWindowId, "Matrix", []( GuiContext& c ) { renderMatrixPlaceholderWindow( c ); } } );
     appendPanels( table, ctx.panels.panels, []( GuiContext& c, size_t i ) {
         renderMatrixPanelWindow( c, c.panels.panels[i] );
@@ -95,6 +95,9 @@ WindowTable buildWindowTable( GuiContext& ctx ) {
     appendPanels( table, ctx.env_editors.panels, []( GuiContext& c, size_t i ) {
         c.env_editors.renderPanel( c, c.env_editors.panels[i] );
     } );
+
+    table.push_back( { kEnvelopeViewWindowId, "Envelope View", []( GuiContext& c ) { c.env_editors.renderView( c ); },
+                       &ctx.env_editors.view_open } );
 
     table.push_back( { "Overview##ovw", "Overview", []( GuiContext& c ) { c.windows.overview.render( c ); },
                        &w.overview.open, lazyTabs( w.overview, ctx ) } );

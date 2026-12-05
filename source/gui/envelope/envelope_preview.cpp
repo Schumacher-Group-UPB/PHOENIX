@@ -1,6 +1,6 @@
 /**
  * @file envelope_preview.cpp
- * @brief The editor's right column: preview toolbar, temporal plot and spatial drag canvas.
+ * @brief The envelope preview: the header view switch and sidebar sections, the temporal plot, the spatial canvas and the Envelope View window.
  */
 
 #ifdef SFML_RENDER
@@ -18,12 +18,18 @@
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/icons.hpp"
+#include "gui/core/dock_layout.hpp"
+#include "gui/core/window_frame.hpp"
+#include "gui/core/rail_tabs.hpp"
+#include "gui/windows/properties_window.hpp"
+#include "gui/windows/window_registry.hpp"
 #include "gui/core/theme_palette.hpp"
 #include "gui/envelope/envelope_editor_window.hpp"
 #include "gui/envelope/envelope_registry.hpp"
 #include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/image_overlays.hpp"
+#include "gui/widgets/kit.hpp"
 #include "gui/widgets/zoom_pan.hpp"
 #include "gui/core/layout_tokens.hpp"
 #include "gui/widgets/layout_widgets.hpp"
@@ -34,128 +40,205 @@ namespace PHOENIX::Gui {
 namespace {
 
 /**
- * @brief View popover of the spatial preview: component, colormap, scale and zoom reset.
- * @param[in,out] ctx [GuiContext&] GUI context supplying the colormaps.
+ * @brief Content of the spatial View section: component, colormap, scale, range, evaluation time and the zoom reset.
+ * Every change marks the panel's preview dirty so the image is rebuilt once on the next frame.
+ * @param[in,out] ctx [GuiContext&] GUI context supplying the colormaps and the simulation time.
  * @param[in,out] p [EnvelopeEditorPanel&] Panel whose preview options are edited.
  * @param[in] is_complex_target [bool] The target matrix is complex, so the component selector is shown.
  */
-void spatialViewBody( GuiContext& ctx, EnvelopeEditorPanel& p, bool is_complex_target ) {
+void spatialViewRows( GuiContext& ctx, EnvelopeEditorPanel& p, bool is_complex_target ) {
     if ( is_complex_target ) {
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted( "Show" );
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth( Layout::fieldSm() );
-        int mode_int = (int)p.preview_mode;
-        if ( displayModeCombo( "##previewmode", mode_int ) ) {
+        propertyRow( "Show", {}, [&]( float w ) {
+            int mode_int = (int)p.preview_mode;
+            ImGui::SetNextItemWidth( w );
+            if ( !displayModeCombo( "##previewmode", mode_int ) ) return false;
             p.preview_mode  = (DisplayMode)mode_int;
             p.preview_dirty = true;
-        }
+            return true;
+        } );
     }
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted( "Colormap" );
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth( Layout::fieldLg() );
-    if ( ctx.colormaps.combo( "##envpcmap", p.colormap_idx ) ) p.preview_dirty = true;
-
-    if ( toggleChip( "Log##envplog", p.log_scale, Theme::accent() ) ) p.preview_dirty = true;
-    ImGui::SameLine();
-    if ( toggleChip( "Fixed range##envpfr", p.use_manual_range, Theme::accent() ) ) p.preview_dirty = true;
+    propertyRow( "Colormap", {}, [&]( float w ) {
+        ImGui::SetNextItemWidth( w );
+        const bool changed = ctx.colormaps.combo( "##envpcmap", p.colormap_idx );
+        if ( changed ) p.preview_dirty = true;
+        return changed;
+    } );
+    if ( propertyRow( "Log scale", { nullptr, RowState::Normal, "Display values on a log10 scale" },
+                      [&]( float ) { return switchControl( "##envplog", p.log_scale ); } ) )
+        p.preview_dirty = true;
+    propertyRow( "Range", { nullptr, RowState::Normal, "Auto fits the colormap to the data; Fixed locks it to the range below" },
+                 [&]( float w ) {
+                     static const char* kModes[] = { "Auto", "Fixed" };
+                     int                mode     = p.use_manual_range ? 1 : 0;
+                     const bool         changed  = choice( "##envpfr", kModes, 2, mode, w );
+                     if ( changed ) {
+                         p.use_manual_range = mode == 1;
+                         p.preview_dirty    = true;
+                     }
+                     return changed;
+                 } );
     if ( p.use_manual_range ) {
-        if ( inlineDouble( "min", "##envpmin", &p.manual_min, Layout::fieldSm(), "%.2e" ) ) p.preview_dirty = true;
-        ImGui::SameLine();
-        if ( inlineDouble( "max", "##envpmax", &p.manual_max, Layout::fieldSm(), "%.2e" ) ) p.preview_dirty = true;
+        NumberOpts o;
+        o.fmt = "%.3e";
+        if ( propertyRow( "Min", {}, [&]( float w ) { return numberField( "##envpmin", p.manual_min, w, o ); } ) ) p.preview_dirty = true;
+        if ( propertyRow( "Max", {}, [&]( float w ) { return numberField( "##envpmax", p.manual_max, w, o ); } ) ) p.preview_dirty = true;
     }
-    if ( ghostButton( ICON_ROTATE_LEFT "  Reset zoom##envrv" ) ) {
+
+    if ( propertyRow( "Weight by time",
+                      { nullptr, RowState::Normal,
+                        "Preview the superposition the simulation sees: each temporal group is weighted by its temporal envelope at a chosen time. Off = static sum of the raw spatial parts (all groups weight 1)." },
+                      [&]( float ) { return switchControl( "##envptime", p.preview_time_mode ); } ) )
+        p.preview_dirty = true;
+    if ( p.preview_time_mode ) {
+        auto&       sys  = ctx.system();
+        const float tmax = (float)( sys.t_max > 0.0 ? sys.t_max : 1.0 );
+        if ( p.preview_follow_sim ) p.preview_time = (float)sys.p.t;
+        p.preview_time = std::clamp( p.preview_time, 0.f, tmax );
+        RowOpts to;
+        to.unit = Unit::kPs;
+        to.span = true;
+        to.desc = "Preview time from 0 to t_max. With a movement this is the envelope's position at that time.";
+        if ( propertyRow( "Time", to, [&]( float w ) {
+                 ImGui::SetNextItemWidth( w );
+                 return ImGui::SliderFloat( "##envpt", &p.preview_time, 0.f, tmax, "%.4g" );
+             } ) ) {
+            p.preview_follow_sim = false;
+            p.preview_dirty      = true;
+        }
+        if ( propertyRow( "Follow run", { nullptr, RowState::Normal, "Track the live simulation time." },
+                          [&]( float ) { return switchControl( "##envptfollow", p.preview_follow_sim ); } ) )
+            p.preview_dirty = true;
+    }
+
+    ImGui::Dummy( ImVec2( 0.f, Layout::px( 8.f ) ) );
+    if ( buttonSecondary( ICON_ROTATE_LEFT "  Reset view##envrv" ) ) {
         p.zoom_scale = 1.f;
         p.pan_u = p.pan_v = 0.f;
     }
-    attachTooltip( "Reset zoom and pan (double-clicking the preview also works)" );
+    if ( ImGui::IsItemHovered() ) tooltipRich( "Reset view", "Reset zoom and pan. Double-clicking the image does the same." );
+    ImGui::Dummy( ImVec2( 0.f, Layout::px( 6.f ) ) );
 }
 
 /**
- * @brief Row under the toolbar that weights the spatial preview by the temporal envelopes at a chosen time.
- * @param[in] sys [const SystemParameters&] System supplying the simulation time and the end time.
- * @param[in,out] p [EnvelopeEditorPanel&] Panel whose preview time options are edited.
- */
-void previewTimeRow( const SystemParameters& sys, EnvelopeEditorPanel& p ) {
-    if ( labeledSwitch( "Weight by time", p.preview_time_mode, "##envptime",
-                        "Preview the superposition the simulation sees: each temporal group is weighted by\n"
-                        "its temporal envelope at a chosen time. Off = static sum of the raw spatial parts\n"
-                        "(all groups weight 1)." ) )
-        p.preview_dirty = true;
-    if ( !p.preview_time_mode ) return;
-    const float tmax = (float)( sys.t_max > 0.0 ? sys.t_max : 1.0 );
-    if ( p.preview_follow_sim ) p.preview_time = (float)sys.p.t;
-    p.preview_time = std::clamp( p.preview_time, 0.f, tmax );
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth( Layout::fieldXl() );
-    if ( ImGui::SliderFloat( "##envpt", &p.preview_time, 0.f, tmax, p.preview_follow_sim ? "t = %.4g ps (live)" : "t = %.4g ps" ) ) {
-        p.preview_follow_sim = false;
-        p.preview_dirty      = true;
-    }
-    attachTooltip( "Preview time from 0 to t_max. With a movement this is the envelope's position at that time." );
-    ImGui::SameLine();
-    if ( labeledSwitch( "Follow run", p.preview_follow_sim, "##envptfollow", "Track the live simulation time." ) ) p.preview_dirty = true;
-}
-
-/**
- * @brief Axis popover of the temporal preview: time range, visible curves and sample count.
+ * @brief Content of the temporal Axis section: time range, visible curves, per-component curves and sample count.
  * @param[in] sys [const SystemParameters&] System supplying dt and the end time for the sample cap.
  * @param[in,out] p [EnvelopeEditorPanel&] Panel whose temporal options are edited.
  */
-void temporalViewBody( const SystemParameters& sys, EnvelopeEditorPanel& p ) {
-    (void)labeledSwitch( "Fit time range automatically", p.temporal_auto_range, "##tpauto" );
-    attachTooltip( "Auto-fit time axis to component extents" );
+void temporalAxisRows( const SystemParameters& sys, EnvelopeEditorPanel& p ) {
+    (void)propertyRow( "Auto range", { nullptr, RowState::Normal, "Fit the time axis to the extent of the components." },
+                       [&]( float ) { return switchControl( "##tpauto", p.temporal_auto_range ); } );
     if ( !p.temporal_auto_range ) {
-        (void)inlineFloat( axisLabel( "From", Unit::Kind::Time ).c_str(), "##tplo", &p.temporal_t_lo, Layout::fieldSm(), "%.2f" );
-        ImGui::SameLine();
-        (void)inlineFloat( "to", "##tphi", &p.temporal_t_hi, Layout::fieldSm(), "%.2f" );
+        double lo = p.temporal_t_lo, hi = p.temporal_t_hi;
+        RowOpts o;
+        o.unit = Unit::kPs;
+        if ( propertyRow( "From", o, [&]( float w ) { return numberField( "##tplo", lo, w ); } ) ) p.temporal_t_lo = (float)lo;
+        if ( propertyRow( "To", o, [&]( float w ) { return numberField( "##tphi", hi, w ); } ) ) p.temporal_t_hi = (float)hi;
     }
-    ImGui::TextDisabled( "Curves" );
-    (void)toggleChip( "|A|##tpabs", p.temporal_show_abs, Theme::accent() );
-    ImGui::SameLine();
-    (void)toggleChip( "Re##tpre", p.temporal_show_re, Theme::accent() );
-    ImGui::SameLine();
-    (void)toggleChip( "Im##tpim", p.temporal_show_im, Theme::accent() );
-    ImGui::SameLine();
-    (void)toggleChip( "Sum##tpsum", p.temporal_show_superpos, Theme::accent() );
-    attachTooltip( "Sum overlays the superposition: the complex sum of all components' temporal envelopes" );
+    propertyRow( "Curves", { nullptr, RowState::Normal, "Which parts are drawn. Sum overlays the complex sum of all components' temporal envelopes." },
+                 [&]( float ) {
+                     const SegmentItem items[] = { { "|A|", Theme::accent() }, { "Re", Theme::accent() }, { "Im", Theme::accent() }, { "Sum", Theme::accent() } };
+                     unsigned          mask    = ( p.temporal_show_abs ? 1u : 0u ) | ( p.temporal_show_re ? 2u : 0u ) |
+                                        ( p.temporal_show_im ? 4u : 0u ) | ( p.temporal_show_superpos ? 8u : 0u );
+                     const bool        changed = segmentedMulti( "##tpcurves", items, 4, mask );
+                     if ( changed ) {
+                         p.temporal_show_abs      = ( mask & 1u ) != 0;
+                         p.temporal_show_re       = ( mask & 2u ) != 0;
+                         p.temporal_show_im       = ( mask & 4u ) != 0;
+                         p.temporal_show_superpos = ( mask & 8u ) != 0;
+                     }
+                     return changed;
+                 } );
+    (void)propertyRow( "Per component", { nullptr, RowState::Normal, "Draw each component's own curves. With several components they are always drawn; with one they repeat the sum." },
+                       [&]( float ) { return switchControl( "##tpcomps", p.temporal_show_components ); } );
     const int n_steps_max = ( sys.p.dt > 0.0 ) ? std::max( 200, (int)( ( sys.t_max - sys.p.t ) / sys.p.dt ) ) : 2000;
-    ImGui::SetNextItemWidth( Layout::fieldLg() );
-    if ( ImGui::SliderInt( "Samples per curve##tmpsteps", &p.temporal_n_steps, 10, n_steps_max ) )
-        p.temporal_n_steps = std::clamp( p.temporal_n_steps, 10, n_steps_max );
+    propertyRow( "Samples", { nullptr, RowState::Normal, "Sample points per curve." }, [&]( float w ) {
+        const bool changed = intField( "##tmpsteps", p.temporal_n_steps, w, 10, n_steps_max );
+        if ( changed ) p.temporal_n_steps = std::clamp( p.temporal_n_steps, 10, n_steps_max );
+        return changed;
+    } );
 }
 
+}
+
+void EnvelopeEditorManager::previewTabSwitch( EnvelopeEditorPanel& p ) {
+    const SegmentItem items[] = { { "Spatial", Theme::accent(), "Where the envelope is, as an image" },
+                                  { "Temporal", Theme::accent(), "How the components vary in time" } };
+    int               idx     = p.active_preview_tab == EnvelopeEditorPanel::PreviewTab::Spatial ? 0 : 1;
+    if ( segmentedSingle( "##env_tab", items, 2, idx ) )
+        p.active_preview_tab = idx == 0 ? EnvelopeEditorPanel::PreviewTab::Spatial : EnvelopeEditorPanel::PreviewTab::Temporal;
+}
+
+void EnvelopeEditorManager::previewSidebar( GuiContext& ctx, EnvelopeEditorPanel& p, bool spatial, bool temporal ) {
+    const bool is_complex_target = ctx.envelopes.validIndex( p.selected_target ) ? ctx.envelopes[p.selected_target].is_complex : false;
+    if ( spatial ) {
+        if ( sectionBegin( "##env_view", Icon::kView, "Spatial view" ) ) spatialViewRows( ctx, p, is_complex_target );
+        sectionEnd();
+    }
+    if ( temporal ) {
+        if ( sectionBegin( "##env_axis", Icon::kTemporal, "Temporal view" ) ) temporalAxisRows( ctx.system(), p );
+        sectionEnd();
+    }
 }
 
 void EnvelopeEditorManager::renderPreviewColumn( GuiContext& ctx, EnvelopeEditorPanel& p ) {
-    ImGui::BeginChild( "##enved_right", ImVec2( 0, 0 ), false );
-
-    auto&      sys                = ctx.system();
-    const bool is_complex_target = ctx.envelopes.validIndex( p.selected_target ) ? ctx.envelopes[p.selected_target].is_complex : false;
-    const bool spatial           = p.active_preview_tab == EnvelopeEditorPanel::PreviewTab::Spatial;
-
-    windowToolbarBegin();
-    if ( toolbarButton( ICON_IMAGE, "Spatial##envtab_s", "Where the envelope is, as an image", ToolbarSide::Left, spatial ) )
-        p.active_preview_tab = EnvelopeEditorPanel::PreviewTab::Spatial;
-    if ( toolbarButton( ICON_CHART_LINE, "Temporal##envtab_t", "How the components vary in time", ToolbarSide::Left, !spatial ) )
-        p.active_preview_tab = EnvelopeEditorPanel::PreviewTab::Temporal;
-    if ( spatial )
-        toolbarPopover( "view", ICON_EYE, "View", [&] { spatialViewBody( ctx, p, is_complex_target ); }, ToolbarSide::Right,
-                        "Component, colormap, scale, zoom" );
+    if ( p.active_preview_tab == EnvelopeEditorPanel::PreviewTab::Spatial )
+        renderSpatialCanvas( ctx, p, true );
     else
-        toolbarPopover( "axis", ICON_SLIDERS, "Axis", [&] { temporalViewBody( sys, p ); }, ToolbarSide::Right,
-                        "Time range, curves, samples" );
-    windowToolbarEnd();
+        renderTemporalPlot( ctx, p, true );
+}
 
-    if ( spatial ) {
-        previewTimeRow( sys, p );
-        renderSpatialCanvas( ctx, p );
-    } else {
-        renderTemporalPlot( ctx, p );
+void EnvelopeEditorManager::renderView( GuiContext& ctx ) {
+    if ( !view_open ) return;
+    EnvelopeEditorPanel* target = ctx.envelopes.count() > 0 ? sourcesPanel( ctx ) : nullptr;
+
+    EditorChrome chrome;
+    chrome.data = [&] {
+        ImGui::AlignTextToFramePadding();
+        const std::string text = target ? ( target->reference_mode ? "Reference" : ctx.envelopes[target->selected_target].label ) : std::string( "no envelope" );
+        ImGui::PushStyleColor( ImGuiCol_Text, Theme::textDim() );
+        ImGui::TextUnformatted( text.c_str() );
+        ImGui::PopStyleColor();
+    };
+    chrome.actions.push_back( { "envview_toprops", Icon::kSources, "", "Edit components: show the selected envelope in the Properties Sources tab.", false,
+                                [&ctx] { ctx.windows.properties.show( RailTab::Sources ); } } );
+    chrome.sidebar = [&] {
+        CompactRows compact;
+        if ( target ) previewSidebar( ctx, *target, true, true );
+    };
+    setEditorChrome( std::move( chrome ) );
+    if ( const ImGuiID dock = ctx.dock.targetFor( view_dock_id, kEnvelopeViewWindowId ) )
+        ImGui::SetNextWindowDockID( dock, ImGuiCond_Appearing );
+    if ( !beginWindow( ctx, kEnvelopeViewWindowId, &view_open, 0, WindowSize::Large ) ) {
+        endWindow();
+        return;
+    }
+    if ( const ImGuiID dock_id = ImGui::GetWindowDockID() ) view_dock_id = dock_id;
+
+    if ( !target ) {
+        if ( emptyState( Icon::kEnvelopeView, "No envelope selected. Pick one in the Sources tab.", "Open Sources" ) )
+            ctx.windows.properties.show( RailTab::Sources );
+        endWindow();
+        return;
     }
 
+    syncPanel( ctx, *target );
+    if ( !target->preview.valid() ) {
+        target->preview.init( (int)ctx.system().p.N_c, (int)ctx.system().p.N_r );
+        target->preview_dirty = true;
+    }
+    rebuildPreview( ctx, *target );
+
+    const ImVec2 avail = ImGui::GetContentRegionAvail();
+    const float  gap   = ImGui::GetStyle().ItemSpacing.y;
+    const float  top_h = std::max( 1.f, ( avail.y - gap ) * 0.6f );
+    if ( ImGui::BeginChild( "##envview_spatial", ImVec2( 0.f, top_h ), ImGuiChildFlags_None ) )
+        renderSpatialCanvas( ctx, *target, false );
     ImGui::EndChild();
+    if ( ImGui::BeginChild( "##envview_temporal", ImVec2( 0.f, 0.f ), ImGuiChildFlags_None ) )
+        renderTemporalPlot( ctx, *target, false );
+    ImGui::EndChild();
+
+    endWindow();
 }
 
 namespace {
@@ -191,7 +274,7 @@ Type::complex componentTemporalValueAt( const SpatialComponentEdit& comp, float 
 
 }
 
-void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorPanel& p ) {
+void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorPanel& p, bool interactive ) {
     auto& sys = ctx.system();
 
     std::vector<int> visible;
@@ -221,16 +304,19 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
     const float cur_t = (float)sys.p.t;
     const int N_plot = std::max( 2, p.temporal_n_steps );
     const ImVec2 avail_tp = ImGui::GetContentRegionAvail();
+    const TimeScale ts = timeScaleFor( std::max( std::fabs( (double)t_lo ), std::fabs( (double)t_hi ) ) );
+    const double    tf = ts.factor;
+    const bool show_components = visible.size() > 1 || p.temporal_show_components || !p.temporal_show_superpos;
 
     if ( ImPlot::BeginPlot( "##tenv_main", avail_tp, ImPlotFlags_NoTitle ) ) {
-        ImPlot::SetupAxes( axisLabel( "t", Unit::Kind::Time ).c_str(), "amplitude" );
-        ImPlot::SetupAxisLimits( ImAxis_X1, t_lo, t_hi, ImPlotCond_Always );
+        ImPlot::SetupAxes( axisLabel( "t", ts.unit ).c_str(), "amplitude" );
+        ImPlot::SetupAxisLimits( ImAxis_X1, t_lo * tf, t_hi * tf, ImPlotCond_Always );
         ImPlot::SetupAxisLimits( ImAxis_Y1, -1.15, 1.15, ImPlotCond_Always );
 
         std::vector<float> xs( N_plot ), s_re( N_plot ), s_im( N_plot ), s_abs( N_plot );
         for ( int k = 0; k < N_plot; k++ ) {
             const float tk = t_lo + ( t_hi - t_lo ) * k / float( N_plot - 1 );
-            xs[k] = tk;
+            xs[k] = (float)( (double)tk * tf );
             Type::complex acc{ 0.0, 0.0 };
             for ( int ci : visible ) acc += componentTemporalValueAt( p.components[ci], tk );
             s_re[k]  = (float)Math::real( acc );
@@ -242,43 +328,48 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
             auto& comp = p.components[ci];
             const bool has_imag = std::any_of( comp.temporals.begin(), comp.temporals.end(),
                                                []( const TemporalComponentEdit& t ) { return t.type_idx == 2; } );
-            std::vector<float> yre( N_plot ), yim( N_plot ), yabs( N_plot );
-            for ( int k = 0; k < N_plot; k++ ) {
-                const float tk = t_lo + ( t_hi - t_lo ) * k / float( N_plot - 1 );
-                const Type::complex v = componentTemporalValueAt( comp, tk );
-                yre[k]  = (float)Math::real( v );
-                yim[k]  = (float)Math::imag( v );
-                yabs[k] = (float)Math::sqrt( Math::abs2( v ) );
+            std::vector<float> yre, yim, yabs;
+            if ( show_components ) {
+                yre.resize( N_plot );
+                yim.resize( N_plot );
+                yabs.resize( N_plot );
+                for ( int k = 0; k < N_plot; k++ ) {
+                    const float tk = t_lo + ( t_hi - t_lo ) * k / float( N_plot - 1 );
+                    const Type::complex v = componentTemporalValueAt( comp, tk );
+                    yre[k]  = (float)Math::real( v );
+                    yim[k]  = (float)Math::imag( v );
+                    yabs[k] = (float)Math::sqrt( Math::abs2( v ) );
+                }
             }
             const ImVec4 col = Theme::seriesColor( ci );
             char lbl[40];
 
-            if ( p.temporal_show_abs ) {
+            if ( show_components && p.temporal_show_abs ) {
                 snprintf( lbl, sizeof( lbl ), "[%d] |A|", ci );
                 ImPlotSpec _s; _s.LineColor = Theme::withAlpha( Theme::shade( col, 0.7f ), 0.7f ); _s.LineWeight = 1.2f;
                 ImPlot::PlotLine( lbl, xs.data(), yabs.data(), N_plot, _s );
             }
-            if ( p.temporal_show_re ) {
+            if ( show_components && p.temporal_show_re ) {
                 snprintf( lbl, sizeof( lbl ), "[%d] Re", ci );
                 ImPlotSpec _s; _s.LineColor = col; _s.LineWeight = 1.5f;
                 ImPlot::PlotLine( lbl, xs.data(), yre.data(), N_plot, _s );
             }
-            if ( p.temporal_show_im && has_imag ) {
+            if ( show_components && p.temporal_show_im && has_imag ) {
                 snprintf( lbl, sizeof( lbl ), "[%d] Im", ci );
                 ImPlotSpec _s; _s.LineColor = Theme::withAlpha( Theme::mix( col, Theme::success(), 0.45f ), 0.85f ); _s.LineWeight = 1.2f;
                 ImPlot::PlotLine( lbl, xs.data(), yim.data(), N_plot, _s );
             }
 
-            if ( ci == p.selected_component && !comp.locked && !comp.temporals.empty() ) {
+            if ( interactive && ci == p.selected_component && !comp.locked && !comp.temporals.empty() ) {
                 auto& t         = comp.temporals.front();
-                double t0_d     = (double)t.t0;
-                double sigma_lo = (double)( t.t0 - std::abs( t.sigma ) );
-                double sigma_hi = (double)( t.t0 + std::abs( t.sigma ) );
+                double t0_d     = (double)t.t0 * tf;
+                double sigma_lo = (double)( t.t0 - std::abs( t.sigma ) ) * tf;
+                double sigma_hi = (double)( t.t0 + std::abs( t.sigma ) ) * tf;
 
                 bool changed = ImPlot::DragLineX( ci * 3 + 0, &t0_d, col, 2.f );
                 if ( changed ) {
-                    const double shift = t0_d - (double)t.t0;
-                    t.t0 = (float)t0_d;
+                    const double shift = t0_d - (double)t.t0 * tf;
+                    t.t0 = (float)( t0_d / tf );
                     sigma_lo += shift; sigma_hi += shift;
                     p.markEdited();
                 }
@@ -286,13 +377,13 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
                 const ImVec4 sigma_col = Theme::withAlpha( col, 0.55f );
                 bool sl = ImPlot::DragLineX( ci * 3 + 1, &sigma_lo, sigma_col, 1.5f );
                 if ( sl ) {
-                    t.sigma = (float)( (double)t.t0 - sigma_lo );
+                    t.sigma = (float)( (double)t.t0 - sigma_lo / tf );
                     if ( t.sigma < 0.001f ) t.sigma = 0.001f;
                     p.markEdited();
                 }
                 bool sr = ImPlot::DragLineX( ci * 3 + 2, &sigma_hi, sigma_col, 1.5f );
                 if ( sr ) {
-                    t.sigma = (float)( sigma_hi - (double)t.t0 );
+                    t.sigma = (float)( sigma_hi / tf - (double)t.t0 );
                     if ( t.sigma < 0.001f ) t.sigma = 0.001f;
                     p.markEdited();
                 }
@@ -314,7 +405,7 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
             }
         }
 
-        double t_now_d = (double)cur_t;
+        double t_now_d = (double)cur_t * tf;
         { ImPlotSpec _s; _s.LineColor = Theme::withAlpha( Theme::danger(), 0.9f ); _s.LineWeight = 1.5f;
           ImPlot::PlotInfLines( "t_now", &t_now_d, 1, _s ); }
 
@@ -322,7 +413,7 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
     }
 }
 
-void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditorPanel& p ) {
+void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditorPanel& p, bool interactive ) {
     auto& sys = ctx.system();
 
     ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -381,7 +472,7 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
     {
         ImVec2 mouse = ImGui::GetIO().MousePos;
 
-        if ( canvas_hovered && in_image && ImGui::IsMouseClicked( ImGuiMouseButton_Left )
+        if ( interactive && canvas_hovered && in_image && ImGui::IsMouseClicked( ImGuiMouseButton_Left )
              && p.drag_mode == EnvelopeEditorPanel::DragMode::None ) {
             const float hit_r = 10.f;
             auto dist = [&]( ImVec2 a, ImVec2 b ) {
@@ -417,7 +508,7 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
             }
         }
 
-        if ( p.drag_mode != EnvelopeEditorPanel::DragMode::None
+        if ( interactive && p.drag_mode != EnvelopeEditorPanel::DragMode::None
              && p.drag_component >= 0 && p.drag_component < (int)p.components.size() ) {
             if ( ImGui::IsMouseDown( ImGuiMouseButton_Left ) ) {
                 auto& comp = p.components[p.drag_component];
@@ -437,7 +528,7 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
             }
         }
 
-        if ( canvas_hovered && ImGui::IsMouseClicked( ImGuiMouseButton_Right )
+        if ( interactive && canvas_hovered && ImGui::IsMouseClicked( ImGuiMouseButton_Right )
              && p.drag_mode == EnvelopeEditorPanel::DragMode::None ) {
             auto [phx, phy] = screenToPhys( mouse );
             SpatialComponentEdit nc;
@@ -474,6 +565,7 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
                                     : ImGui::GetColorU32( Theme::withAlpha( Theme::success(), 180.f / 255.f ) ) );
 
         dl->AddCircle( center, r, col_circle, 32, 1.5f );
+        if ( !interactive ) continue;
         dl->AddLine( center, hx, col_circle, 1.0f );
         dl->AddLine( center, hy, col_circle, 1.0f );
         dl->AddCircleFilled( hx, 5.f, col_handle );

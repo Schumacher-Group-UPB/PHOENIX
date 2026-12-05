@@ -483,13 +483,20 @@ void TrackedCutsWindow::renderCards( GuiContext& ctx ) {
     const ImGuiStyle& st = ImGui::GetStyle();
 
     const ImVec2 card_pad( Layout::px( 8.f ), Layout::px( 6.f ) );
-    const float header_h = ImGui::GetFrameHeight() + 2.f * card_pad.y;
+    header_lines_.resize( cuts.size(), 1 );
+    const auto  headerH  = [&]( std::size_t i ) {
+        const float rows = (float)std::max( 1, header_lines_[i] );
+        return rows * ImGui::GetFrameHeight() + ( rows - 1.f ) * st.ItemSpacing.y + 2.f * card_pad.y;
+    };
     int n_active = 0;
     for ( const auto& tc : cuts )
         if ( tc.enabled && !tc.times.empty() ) ++n_active;
     const int   n_collapsed = (int)cuts.size() - n_active;
+    float collapsed_h = 0.f;
+    for ( std::size_t i = 0; i < cuts.size(); ++i )
+        if ( !( cuts[i].enabled && !cuts[i].times.empty() ) ) collapsed_h += headerH( i );
     const float spare       = ImGui::GetContentRegionAvail().y - (float)cuts.size() * st.ItemSpacing.y
-                            - (float)n_collapsed * header_h;
+                            - collapsed_h;
     const float card_h      = std::max( Layout::px( 230.f ), spare / (float)std::max( 1, n_active ) );
 
     int to_delete = -1;
@@ -498,10 +505,10 @@ void TrackedCutsWindow::renderCards( GuiContext& ctx ) {
         const bool shown = tc.enabled && !tc.times.empty();
         ImGui::PushID( i );
         ImGui::PushStyleVar( ImGuiStyleVar_WindowPadding, card_pad );
-        ImGui::BeginChild( "##kymo_card", ImVec2( 0.f, shown ? card_h : header_h ), ImGuiChildFlags_Border,
+        ImGui::BeginChild( "##kymo_card", ImVec2( 0.f, shown ? card_h : headerH( (std::size_t)i ) ), ImGuiChildFlags_Border,
                            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse );
         ImGui::PopStyleVar();
-        if ( renderCardHeader( ctx, tc ) ) to_delete = i;
+        if ( renderCardHeader( ctx, tc, header_lines_[(std::size_t)i] ) ) to_delete = i;
         if ( shown ) renderMainHeatmap( ctx, tc, i );
         ImGui::EndChild();
         ImGui::PopID();
@@ -509,41 +516,52 @@ void TrackedCutsWindow::renderCards( GuiContext& ctx ) {
     if ( to_delete >= 0 ) removeCut( ctx, to_delete );
 }
 
-bool TrackedCutsWindow::renderCardHeader( GuiContext& ctx, TrackedCut& tc ) {
+bool TrackedCutsWindow::renderCardHeader( GuiContext& ctx, TrackedCut& tc, int& rows ) {
+    rows = 1;
+    const float spacing  = ImGui::GetStyle().ItemSpacing.x;
+    const float pill_w   = Layout::px( 46.f );
+    const auto  flowNext = [&]( float w ) {
+        if ( !sameLineOrWrapWidth( w ) ) ++rows;
+    };
+    const auto switchUnitW = [&]( const char* label ) { return ImGui::CalcTextSize( label ).x + spacing + pill_w; };
+
     (void)switchControl( "##kymo_en", tc.enabled, nullptr, "Show this cut's kymograph" );
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted( tc.label.c_str() );
     attachTooltip( tc.slice_axis == 0 ? "Cut along y at column %d" : "Cut along x at row %d", tc.slice_index );
-    ImGui::SameLine();
 
     const SegmentItem comp_items[] = { { "|z|",    Theme::accent(), "Magnitude" },
                                        { "|z|\xc2\xb2", Theme::accent(), "Intensity" },
                                        { "Re",     Theme::accent(), "Real part" },
                                        { "Im",     Theme::accent(), "Imaginary part" },
                                        { "arg",    Theme::accent(), "Phase" } };
-    int comp_int = (int)tc.display_comp;
+    int   comp_int = (int)tc.display_comp;
+    float comp_w   = 0.f;
+    for ( const auto& it : comp_items ) comp_w += ImGui::CalcTextSize( it.label ).x + 24.f;
+    flowNext( comp_w );
     if ( segmentedSingle( "##comp", comp_items, 5, comp_int ) )
         tc.display_comp = (TrackedCut::DisplayComp)comp_int;
-    ImGui::SameLine();
 
+    flowNext( ImGui::CalcTextSize( ICON_SLIDERS "  Display" ).x + 2.f * ImGui::GetStyle().FramePadding.x );
     if ( ghostButton( ICON_SLIDERS "  Display##kymo_disp" ) ) ImGui::OpenPopup( "##kymo_display" );
     attachTooltip( "Colour range, colormap, autoscale and overlays of this heatmap" );
     if ( ImGui::BeginPopup( "##kymo_display" ) ) {
         renderDisplayMenu( ctx, tc );
         ImGui::EndPopup();
     }
-    ImGui::SameLine();
+    flowNext( switchUnitW( "k-FFT" ) );
     (void)labeledSwitch( "k-FFT", tc.show_spatial_fft, "##sfft",
                          "Open the k-space kymograph: spatial Fourier transform of each\n"
                          "recorded frame, showing the cut's momentum content vs time." );
-    ImGui::SameLine();
+    flowNext( switchUnitW( "f-FFT" ) );
     (void)labeledSwitch( "f-FFT", tc.show_temporal_fft, "##tfft",
                          "Open the spectrogram: temporal Fourier transform of each column,\n"
                          "showing the oscillation spectrum at every position along the cut." );
 
     const float btn_w = ImGui::GetFrameHeight();
-    ImGui::SameLine( ImGui::GetCursorPosX() + std::max( 0.f, ImGui::GetContentRegionAvail().x - btn_w ) );
+    flowNext( btn_w );
+    ImGui::SetCursorPosX( ImGui::GetWindowContentRegionMax().x - btn_w );
     const bool remove = dangerButton( ICON_XMARK "##kymo_del", ImVec2( btn_w, 0.f ) );
     attachTooltip( "Remove this cut" );
     return remove;

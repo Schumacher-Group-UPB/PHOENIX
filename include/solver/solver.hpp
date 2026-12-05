@@ -485,7 +485,8 @@ class Solver : public PHOENIX::Bench::Sink {
      * the headless timeline path, where no GUI editor uploads it. A state component that materialized
      * during this call is then seeded from its declared `& init` layers, exactly as at start-up, so a
      * reservoir is filled rather than left at zero. A regen field that only just appeared is zeroed,
-     * since nothing has generated its first sample yet. Finally the kernels are re-emitted with the
+     * since nothing has generated its first sample yet. When the FFT is scheduled, its spectrum and mask
+     * buffers are allocated here too, so enabling the FFT at runtime makes its matrices selectable. Finally the kernels are re-emitted with the
      * new guard defines and the plan is marked dirty.
      * @return [bool] true when a guard value or the allocation set changed.
      * @note Materializing reallocates device storage, so this must be called with the solver

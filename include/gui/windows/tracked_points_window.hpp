@@ -47,10 +47,10 @@ class TrackedPointsWindow {
      * show_fft_ is true.
      * The recompute gate follows the same FftCadence protocol as the Kymograph: a
      * changed window, component mask or point count forces an immediate rebuild.
-     * The rows are shown by their toggles and the X axes are deliberately not
-     * linked, because rows 1 and 3 are frequency axes of different scale while row 2
-     * is time. Each primary line's own maximum drives its dB scale and its peak
-     * annotations.
+     * The plots enabled by their toggles are the reorderable tabs of one tab bar (Spectrum first); a plot can be
+     * popped out into its own window and returns to the bar when that window is closed. The X axes are
+     * deliberately not linked, because the spectrum and drift plots are frequency axes of different scale while
+     * the track plots are time. Each primary line's own maximum drives its dB scale and its peak annotations.
      * @param[in,out] ctx [GuiContext&] Context owning the tracked points and the window state.
      */
     void renderFftWindow( GuiContext& ctx );
@@ -101,6 +101,19 @@ class TrackedPointsWindow {
     float list_h_effective_ = 0.f; ///< height used last frame (seeds the first drag)
 
     /**
+     * @brief The plots of the FFT popout, in their default tab order.
+     */
+    enum class FftPlot {
+        Spectrum = 0, ///< spectrum of every enabled point; always available.
+        PeakTrack,    ///< frequency of every followed peak over time.
+        PeakFft,      ///< spectrum of each track's frequency drift.
+        Fwhm,         ///< linewidth of every track over time.
+        RelPower,     ///< relative power share of every track over time.
+        Spacing,      ///< frequency difference of the two tracks picked on the Analysis tab.
+        Count         ///< number of plots; not a plot.
+    };
+
+    /**
      * @brief State of the FFT popout (persists while the popout is open).
      */
     struct FftUI {
@@ -133,6 +146,8 @@ class TrackedPointsWindow {
         FftCadence cadence; ///< Same FftCadence protocol as the Kymograph.
         bool       cadence_seeded = false; ///< whether cadence was seeded from the live data
         FftTimePoint last_time {};         ///< time of the last recompute
+
+        bool plot_floating[(int)FftPlot::Count] = {}; ///< Whether a plot was popped out of the tab bar into its own window.
 
         float subplot_h = 280.f; ///< Height of the sub-plot stack in px, adjusted by the draggable splitter between the graphs and the Peaks/Cursor/Window tabs.
 
@@ -194,9 +209,9 @@ class TrackedPointsWindow {
      */
     void renderPointList( GuiContext& ctx );
     /**
-     * @brief One point's header row: expand caret, enable switch, colour, truncated label, context menu, series picker and delete button.
-     * The label is truncated to a UTF-8 boundary. The compact component picker is only drawn while
-     * the card is collapsed; expanded cards show the full Series row, which covers the same selection.
+     * @brief One point's header row: expand caret, enable switch, colour, truncated label, context menu, series picker, "Show on matrix" icon and delete button.
+     * The label is truncated to a UTF-8 boundary. The series picker is only drawn while the card is collapsed
+     * and the row is wide enough to keep a readable label; expanded cards show it in the details instead.
      * @param[in,out] ctx [GuiContext&] Context owning the tracked points.
      * @param[in] i [int] Index of the point.
      * @param[in] row_h [float] Row height in pixels, for the card background.
@@ -211,7 +226,7 @@ class TrackedPointsWindow {
      */
     void renderPointContextMenu( GuiContext& ctx, int i, int& to_delete );
     /**
-     * @brief Expanded part of a point's card: series and FFT component pickers, colour, "Show on matrix" and the sample summary.
+     * @brief Expanded part of a point's card: series and FFT component pickers (the FFT picker wraps below the series one at narrow widths) and the sample summary.
      * @param[in,out] ctx [GuiContext&] Context owning the panels.
      * @param[in,out] tp [TrackedPoint&] Point being shown.
      */
@@ -325,55 +340,92 @@ class TrackedPointsWindow {
     void refreshFftCache( GuiContext& ctx );
 
     /**
+     * @brief Brings the spectrum cache up to date: seeds the refresh cadence, syncs the spectral settings,
+     * recomputes the cache when it is due and orders the integration band.
+     * Runs for the visible Spectrum window and, while plots are popped out, for the hidden one.
+     * @param[in,out] ctx [GuiContext&] Context owning the tracked points and the FFT UI state.
+     */
+    void updateFftCache( GuiContext& ctx );
+
+    /**
      * @brief Draws the FFT popout's compact toolbar: Spectrum, Plot, Window, Buffer and Export popovers.
      * @param[in,out] ctx [GuiContext&] Context owning the tracked points and the FFT UI state.
      */
     void renderFftToolbar( GuiContext& ctx );
 
     /**
-     * @brief Draws the stacked sub-plots enabled by the FFT UI toggles, in a fixed row order.
+     * @brief Whether the FFT UI toggles currently offer @p plot.
+     * @param[in] plot [FftPlot] Plot to query.
+     * @return [bool] true when the plot has a tab (or floating window).
+     */
+    bool fftPlotEnabled( FftPlot plot ) const;
+
+    /**
+     * @brief Draws the enabled plots as a reorderable tab bar, one tab per plot.
+     * A tab's context menu and the trailing pop-out button of the bar move the selected plot to a floating window;
+     * plots already floating have no tab.
      * @param[in,out] ctx [GuiContext&] Context owning the tracked points.
-     * @param[in] n_rows [int] Number of enabled rows.
-     * @param[in] sub_h [float] Height of the sub-plot stack in px.
+     * @param[in] height [float] Height in px of the tab bar plus the plot below it.
      */
-    void renderFftSubplots( GuiContext& ctx, int n_rows, float sub_h );
+    void renderFftPlots( GuiContext& ctx, float height );
 
     /**
-     * @brief Spectrum row: every enabled component line, band, cursor and peak annotations; the legend sits beside the plot.
-     * @param[in] points [const std::vector<TrackedPoint>&] Tracked points to draw.
+     * @brief Draws every plot that was popped out of the tab bar in its own dockable window; closing that window
+     * puts the plot back into the tab bar. Call outside the Spectrum editor's window scope, once per frame, also
+     * while the Spectrum window is hidden or collapsed. Without tracked points each window shows an empty state.
+     * @param[in,out] ctx [GuiContext&] Context owning the tracked points.
      */
-    void plotFftSpectrum( const std::vector<TrackedPoint>& points );
+    void renderFloatingFftPlots( GuiContext& ctx );
 
     /**
-     * @brief Peak-track row: mapped tracks with optional amplitude, chirp and growth overlays, or the scatter view.
+     * @brief Draws one plot of the popout.
+     * @param[in] plot [FftPlot] Plot to draw.
      * @param[in] points [const std::vector<TrackedPoint>&] Tracked points to draw.
+     * @param[in] size [const ImVec2&] Plot size; a negative component fills the remaining space.
      */
-    void plotFftPeakTrack( const std::vector<TrackedPoint>& points );
+    void drawFftPlot( FftPlot plot, const std::vector<TrackedPoint>& points, const ImVec2& size );
 
     /**
-     * @brief Peak-track-FFT row: spectrum of each alive track's frequency drift.
+     * @brief Spectrum plot: every enabled component line, band, cursor and peak annotations; the legend sits beside the plot.
      * @param[in] points [const std::vector<TrackedPoint>&] Tracked points to draw.
+     * @param[in] size [const ImVec2&] Plot size.
      */
-    void plotFftPeakFft( const std::vector<TrackedPoint>& points );
+    void plotFftSpectrum( const std::vector<TrackedPoint>& points, const ImVec2& size );
 
     /**
-     * @brief One time-series row of a per-track deque (FWHM or relative power).
+     * @brief Peak-track plot: mapped tracks with optional amplitude, chirp and growth overlays, or the scatter view.
      * @param[in] points [const std::vector<TrackedPoint>&] Tracked points to draw.
-     * @param[in] pid [const char*] ImPlot id of the row.
+     * @param[in] size [const ImVec2&] Plot size.
+     */
+    void plotFftPeakTrack( const std::vector<TrackedPoint>& points, const ImVec2& size );
+
+    /**
+     * @brief Peak-track-FFT plot: spectrum of each alive track's frequency drift.
+     * @param[in] points [const std::vector<TrackedPoint>&] Tracked points to draw.
+     * @param[in] size [const ImVec2&] Plot size.
+     */
+    void plotFftPeakFft( const std::vector<TrackedPoint>& points, const ImVec2& size );
+
+    /**
+     * @brief One time-series plot of a per-track deque (FWHM or relative power).
+     * @param[in] points [const std::vector<TrackedPoint>&] Tracked points to draw.
+     * @param[in] size [const ImVec2&] Plot size.
+     * @param[in] pid [const char*] ImPlot id of the plot.
      * @param[in] xlab [const char*] X axis label.
      * @param[in] ylab [const char*] Y axis label.
-     * @param[in,out] follow [AxisFollow&] Autoscale state of the row.
+     * @param[in,out] follow [AxisFollow&] Autoscale state of the plot.
      * @param[in] mem [std::deque<float> PHOENIX::Analysis::PointPeakTrack::*] Track series to plot against its time axis.
      */
-    void plotFftTrackSeries( const std::vector<TrackedPoint>& points, const char* pid, const char* xlab,
-                             const char* ylab, AxisFollow& follow,
+    void plotFftTrackSeries( const std::vector<TrackedPoint>& points, const ImVec2& size, const char* pid,
+                             const char* xlab, const char* ylab, AxisFollow& follow,
                              std::deque<float> PHOENIX::Analysis::PointPeakTrack::* mem );
 
     /**
-     * @brief Mode-spacing row: |f_a - f_b| between the two tracks selected on the Analysis tab.
+     * @brief Mode-spacing plot: |f_a - f_b| between the two tracks selected on the Analysis tab.
      * @param[in] points [const std::vector<TrackedPoint>&] Tracked points to draw.
+     * @param[in] size [const ImVec2&] Plot size.
      */
-    void plotFftSpacing( const std::vector<TrackedPoint>& points );
+    void plotFftSpacing( const std::vector<TrackedPoint>& points, const ImVec2& size );
 
     /**
      * @brief Draws the cursor readout table (value, band power, centroid and total power per point).

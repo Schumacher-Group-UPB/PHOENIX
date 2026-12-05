@@ -15,6 +15,7 @@
 #include "gui/core/theme_palette.hpp"
 #include "gui/core/workbench.hpp"
 #include "gui/widgets/layout_widgets.hpp"
+#include "gui/widgets/value_format.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -153,6 +154,7 @@ bool GuiApp::doFrame() {
     if ( kb.new_panel )  panels_.add( ctx_, 0 );
     if ( kb.env_editor ) env_editors_.add( ctx_ );
     kb = {};
+    processEditorRequests( ctx_ );
 
     {
         auto& st   = session_->threadState();
@@ -186,8 +188,8 @@ bool GuiApp::doFrame() {
         if ( ctx_.mode == AppMode::Setup )
             snprintf( title_buf, sizeof( title_buf ), "PHOENIX  |  Setup" );
         else
-            snprintf( title_buf, sizeof( title_buf ), "PHOENIX  |  t = %.2f / %.2f ps",
-                      (double)sys.p.t, (double)sys.t_max );
+            snprintf( title_buf, sizeof( title_buf ), "PHOENIX  |  t = %s",
+                      formatTimeProgress( (double)sys.p.t, (double)sys.t_max ).c_str() );
         surface_.rw.window.setTitle( title_buf );
     }
 

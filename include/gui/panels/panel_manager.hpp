@@ -21,6 +21,22 @@ struct MatrixDescriptor;
 struct PanelLayoutState;
 
 /**
+ * @brief A result panel queued by queueResult(), created by flushResults() at the frame boundary.
+ */
+struct ResultPanelRequest {
+    int                        panel_id;     ///< Id reserved for the panel when it was queued.
+    std::string                label;        ///< Label of the matrix the data came from.
+    std::vector<Type::complex> complex_data; ///< Retained complex samples; used when @ref is_complex.
+    std::vector<Type::real>    real_data;    ///< Retained real samples; used when not @ref is_complex.
+    bool                       is_complex;   ///< true when the data is in @ref complex_data.
+    int                        N_c;          ///< Grid width in cells.
+    int                        N_r;          ///< Grid height in cells.
+    double                     L_x;          ///< Physical width of the grid.
+    double                     L_y;          ///< Physical height of the grid.
+    double                     t;            ///< Simulation time the data was captured at.
+};
+
+/**
  * @brief Owns all matrix viewer panels: creation, per-frame texture updates
  * (GPU host-mirror → colorized pixels) and removal of closed panels.
  */
@@ -47,7 +63,9 @@ class PanelManager {
      * panel frozen at stop.
      * selected stays -1 because no registry row belongs to the panel; the first render paints it
      * through refreshResultIfDirty(), as there is no live updateAll() path without a solver.
+     * Grows `panels`, so it must run at the frame boundary; windows use queueResult() instead.
      * @param[in,out] ctx [GuiContext&] GUI context supplying the dock node and registries.
+     * @param[in] panel_id [int] Stable id of the new panel, reserved by queueResult().
      * @param[in] label [const std::string&] Label of the matrix the data came from.
      * @param[in] complex_data [std::vector<Type::complex>&&] Retained complex samples, moved into the panel; used when @p is_complex.
      * @param[in] real_data [std::vector<Type::real>&&] Retained real samples, moved into the panel; used when not @p is_complex.
@@ -57,12 +75,37 @@ class PanelManager {
      * @param[in] L_x [double] Physical width of the grid.
      * @param[in] L_y [double] Physical height of the grid.
      * @param[in] t [double] Simulation time the data was captured at.
-     * @return [int] The new panel id, or 0 when there is nothing to display.
+     * @return [int] The new panel id (@p panel_id), or 0 when there is nothing to display.
      */
-    [[nodiscard]] int addResult( GuiContext& ctx, const std::string& label,
+    [[nodiscard]] int addResult( GuiContext& ctx, int panel_id, const std::string& label,
                                  std::vector<Type::complex>&& complex_data,
                                  std::vector<Type::real>&& real_data, bool is_complex,
                                  int N_c, int N_r, double L_x, double L_y, double t );
+
+    /**
+     * @brief Queues a result panel; safe to call from inside a window's render.
+     * Reserves the panel id and keeps the data until flushResults() creates the panel, so `panels` does not grow
+     * while a window holds references into it. Takes the same data as addResult(), moved only when a panel is queued.
+     * @param[in] label [const std::string&] Label of the matrix the data came from.
+     * @param[in,out] complex_data [std::vector<Type::complex>&] Retained complex samples; moved from when queued.
+     * @param[in,out] real_data [std::vector<Type::real>&] Retained real samples; moved from when queued.
+     * @param[in] is_complex [bool] True when the data is in @p complex_data.
+     * @param[in] N_c [int] Grid width in cells.
+     * @param[in] N_r [int] Grid height in cells.
+     * @param[in] L_x [double] Physical width of the grid.
+     * @param[in] L_y [double] Physical height of the grid.
+     * @param[in] t [double] Simulation time the data was captured at.
+     * @return [int] The reserved panel id, or 0 when there is nothing to display (nothing is queued).
+     */
+    [[nodiscard]] int queueResult( const std::string& label, std::vector<Type::complex>& complex_data,
+                                   std::vector<Type::real>& real_data, bool is_complex,
+                                   int N_c, int N_r, double L_x, double L_y, double t );
+
+    /**
+     * @brief Creates the panels of all queued results via addResult(). Call once per frame before the window table is built.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the dock node and registries.
+     */
+    void flushResults( GuiContext& ctx );
 
     /**
      * @brief Restore a panel from persisted layout state.
@@ -146,6 +189,7 @@ class PanelManager {
 
    private:
     int next_panel_id_ = 1; ///< next stable panel id to hand out.
+    std::vector<ResultPanelRequest> pending_results_; ///< Result panels queued by queueResult(), created by flushResults().
 
     /**
      * @brief Refreshes one panel when the published frame changed or a redraw was requested.

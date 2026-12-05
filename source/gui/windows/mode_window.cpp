@@ -182,7 +182,7 @@ void ModeWindow::renderReferenceFields( GuiContext& ctx ) {
         case 1:
             if ( refFileRow( "Build matrix...##mode", Layout::px( 150.f ) ) ) {
                 ctx.request_mode_build = true;
-                ctx.env_editors.add( ctx );
+                requestEditor( ctx, EditorKind::Envelope );
             }
             ImGui::TextDisabled( "Build in the envelope editor, then Save as mode reference." );
             break;

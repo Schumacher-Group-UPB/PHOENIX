@@ -22,6 +22,18 @@
 namespace PHOENIX::Gui {
 
 /**
+ * @brief Begins a tooltip window with the one tooltip padding (Layout::kTooltipPad on every side).
+ * Every tooltip of the GUI goes through this pair, so all of them get the same padding regardless of content.
+ * Must be paired with endTooltipFrame().
+ */
+void beginTooltipFrame();
+
+/**
+ * @brief Ends the tooltip started by beginTooltipFrame() and restores the padding.
+ */
+void endTooltipFrame();
+
+/**
  * @brief Shows a tooltip now, wrapped at 35 em.
  * The single tooltip presentation of the GUI; call it only while the hover condition holds (a raw
  * ImGui::SetTooltip is not allowed because it does not wrap).

@@ -36,7 +36,7 @@ here computes a number; every row reads or writes `SystemParameters` through the
   (`railTabInfo()`: label, icon, tooltip) drives the rail, the Properties tab titles and the screenshot aliases.
   Separators sit before System and Analysis, Developer is pinned to the bottom, and a click calls
   `PropertiesWindow::show()`, which also reopens the window.
-* **Status bar** (`kStatusH` 32 px): the run state, then `t / t_end`, ms per iteration and ETA with a solver, or
+* **Status bar** (`kStatusH` 32 px): the run state, then `t / t_end` in one auto-scaled unit (for example `17.39 / 51.04 ns`, `timeScaleFor()` picks the unit from the larger value), ms per iteration and ETA with a solver, or
   `system  ·  N  ·  backend` without one; at the right the last notification.
 * **Notifications.** `NotificationCenter` is a thread-safe queue; the frame drains it. Warning and Error render as
   top-right toasts, Modal as a message box, and Info only as the status bar line (`NotificationCenter::last`). A run
@@ -54,6 +54,19 @@ a copy of the current arrangement or an empty one with a single matrix view. Nam
 window and its dockspace (`PropsDock##host`, 520 design px, resized by a splitter) are sticky: `stripSticky()` removes
 them from every workbench's ini snapshot and they are re-attached from the live state on a switch. Workbenches are
 persisted in layout files and projects (`WorkbenchSet::snapshot()` / `adopt()`).
+
+**Moving an editor between workbenches.** Dragging the type chip of an editor header (payload `kEditorDragPayload`,
+the window id) and dropping it on a workbench tab moves the editor into that workbench; dropping it on **+** creates a
+new empty workbench that contains it. Both raise `WorkbenchSet::requestMoveEditor()`, executed at the frame boundary
+like the other requests. A stored arrangement is an ini text, so a non-active target is not edited in place: the
+editor is removed from the active arrangement (matrix views from its stored panels, a singleton from its persisted
+open flag, `openWindowKeysOf()`) and added to the target's panels or flag, the target is applied, and the editor is
+docked into its centre node (`DockLayout::dockWhenReady()`, applied after a rebuild of the default tree too, so the
+window lands in the centre node rather than the analysis dock). Result panels (run-summary data of one run, stored in
+no layout) are not draggable: their type chip shows a tooltip that they stay in the workbench. A matrix view gets a fresh panel id in the target. Editors that belong to no workbench
+(envelope editors, per-cut FFT windows, windows without a persisted key) are only carried along: the target is
+applied and the window is docked into its centre node. Dropping on the active tab does nothing. Normal ImGui dock
+dragging (the free header area) is unchanged.
 
 ## Properties
 
@@ -101,7 +114,9 @@ real row's unit opens a field that accepts a value with its own unit.
   Envelopes list with the badge "reference". Sections: Envelopes (slots with a summary and a "staged" mark, the
   "why inactive" tooltip on the inactive badge, Link TE/TM), Selected envelope (Edits matrix, a component list whose
   rows summarise amp, position and size and carry the enabled switch, add / remove / duplicate under that list, then
-  the shape, formula or noise editor, Compute mode and Cache after), Presets, and Apply (mode Apply or Live, Apply,
+  the shape, formula or noise editor, Compute mode and Cache after; the Temporal sub-section starts with a "Terms" row
+  (count and add button), a component's temporal terms add up, and each term block gets a "Term n" header with its
+  remove button only when there are several), Presets, and Apply (mode Apply or Live, Apply,
   Revisions with Preview and Restore and apply). Live is off by default; switching it on opens a modal that says Live
   bypasses the revision history. With a solver an edit is applied to the running matrices and recorded; without one it
   is staged into the slot envelopes, so it reaches the launch runstring and its preview. Noise layers apply to the

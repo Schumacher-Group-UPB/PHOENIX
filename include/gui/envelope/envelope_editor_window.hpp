@@ -15,6 +15,8 @@
 
 namespace PHOENIX::Gui {
 
+constexpr const char* kEnvelopeViewWindowId = "Envelope View##envview"; ///< ImGui window id of the Envelope View editor. @note Must match the dispatch-table registration and the beginWindow() call.
+
 struct GuiContext;
 struct EnvelopeDescriptor;
 
@@ -36,6 +38,18 @@ class EnvelopeEditorManager {
     std::map<int, EnvelopeEditorPanel> slot_panels;    ///< slot index -> panel parked while no viewport shows the slot; created on first selection in Sources, moved into `panels` when a viewport opens and back when it closes.
     int                                sources_target_id = 0; ///< `panel_id` of the panel the Sources tab edits; 0 selects a default.
     bool                               sources_link_tetm = false; ///< Link TE/TM: every commit also writes the partner polarization slot.
+    bool                               view_open = false; ///< The Envelope View window is shown.
+    unsigned                           view_dock_id = 0;  ///< Dock node the Envelope View window last sat in; 0 = default node.
+
+    /**
+     * @brief Renders the Envelope View window (nothing while `view_open` is false): the spatial image above the temporal plot of the envelope the Sources tab has selected.
+     * The view is read-only and follows the Sources selection, so it switches with the selection and redraws
+     * while the envelope is edited (the preview is rebuilt here when dirty, even when the slot has no editor
+     * viewport). Zoom, pan, colormap and temporal axis options are the selected panel's, shared with its
+     * editor viewport. Its settings sidebar holds the spatial and temporal view sections.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the registries, dock state and run time.
+     */
+    void renderView( GuiContext& ctx );
 
     /**
      * @brief Finds a panel by its id among the open and parked panels.
@@ -68,8 +82,9 @@ class EnvelopeEditorManager {
      * host data, which downloads from the device, so the solver is parked around it.
      * @param[in,out] ctx [GuiContext&] GUI context supplying the registries and the default dock node.
      * @param[in] target_label [const std::string&] Label of the envelope target to open on (case-insensitive, for example `pulse`); empty or unknown selects the first available target.
+     * @return [bool] true when a new editor was opened; false when an editor of the target already exists (it is only focused) or no target is available.
      */
-    void add( GuiContext& ctx, const std::string& target_label = {} );
+    bool add( GuiContext& ctx, const std::string& target_label = {} );
 
     /**
      * @brief Renames each editor after the envelope it currently targets.
@@ -205,13 +220,30 @@ class EnvelopeEditorManager {
     void applyRevision( EnvelopeEditorPanel& p, int idx );
 
     /**
-     * @brief Draws the preview tab strip, its controls and the selected canvas.
-     * Every control marks the panel's preview dirty rather than recomputing here, so
-     * a frame with many changes still rebuilds the image once.
+     * @brief Draws the canvas of the panel's selected preview tab (spatial or temporal), filling the window body.
+     * The tab is switched by previewTabSwitch() in the header and its options live in the sidebar
+     * (previewSidebar()); no toolbar strip is drawn.
      * @param[in,out] ctx [GuiContext&] GUI context.
      * @param[in,out] p [EnvelopeEditorPanel&] Panel whose preview is shown.
      */
     void renderPreviewColumn( GuiContext& ctx, EnvelopeEditorPanel& p );
+
+    /**
+     * @brief Draws the Spatial / Temporal switch of the editor header.
+     * @param[in,out] p [EnvelopeEditorPanel&] Panel whose `active_preview_tab` is edited.
+     */
+    static void previewTabSwitch( EnvelopeEditorPanel& p );
+
+    /**
+     * @brief Draws the preview view sections of the settings sidebar.
+     * Every control marks the panel's preview dirty rather than recomputing here, so
+     * a frame with many changes still rebuilds the image once.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the colormaps, the system and the registry.
+     * @param[in,out] p [EnvelopeEditorPanel&] Panel whose preview options are edited.
+     * @param[in] spatial [bool] Draw the spatial section (component, colormap, scale, range, evaluation time, reset).
+     * @param[in] temporal [bool] Draw the temporal section (time range, curves, samples).
+     */
+    void previewSidebar( GuiContext& ctx, EnvelopeEditorPanel& p, bool spatial, bool temporal );
     /**
      * @brief Draws the preview image with pan, zoom and the component drag handles.
      * The image is letterboxed to the physical aspect ratio L_x:L_y, so a round pulse draws round.
@@ -222,8 +254,10 @@ class EnvelopeEditorManager {
      * capture clicks.
      * @param[in,out] ctx [GuiContext&] GUI context.
      * @param[in,out] p [EnvelopeEditorPanel&] Panel whose spatial preview is drawn and dragged.
+     * @param[in] interactive [bool] true for the editor viewport: component handles, drags and the right-click
+     *        "add component". false for the read-only view: only zoom, pan and the component circles.
      */
-    void renderSpatialCanvas( GuiContext& ctx, EnvelopeEditorPanel& p );
+    void renderSpatialCanvas( GuiContext& ctx, EnvelopeEditorPanel& p, bool interactive = true );
     /**
      * @brief Plots the temporal envelopes of every enabled layer with drag handles.
      * Constant-temporal layers participate as a flat line at 1.0 rather than being
@@ -232,8 +266,9 @@ class EnvelopeEditorManager {
      * temporal component, which the editor treats as the primary one.
      * @param[in,out] ctx [GuiContext&] GUI context.
      * @param[in,out] p [EnvelopeEditorPanel&] Panel whose temporal envelopes are plotted.
+     * @param[in] interactive [bool] false for the read-only view: the drag handles are not drawn.
      */
-    void renderTemporalPlot( GuiContext& ctx, EnvelopeEditorPanel& p );
+    void renderTemporalPlot( GuiContext& ctx, EnvelopeEditorPanel& p, bool interactive = true );
 
     /**
      * @brief Rebuild the CPU preview image from the panel's components.

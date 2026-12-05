@@ -18,6 +18,7 @@
 #include <nlohmann/json.hpp>
 
 #include "misc/print.hpp"
+#include "gui/core/editor_types.hpp"
 #include "gui/core/rail_tabs.hpp"
 #include "gui/core/workbench.hpp"
 #include "gui/windows/window_registry.hpp"
@@ -43,7 +44,7 @@ std::string normalizeName( const std::string& s ) {
 
 /**
  * @brief File-name stem for a window or tab label.
- * Drops the ImGui id suffix, writes the Greek capital delta as "d" (so the "Ît Schedule" window becomes "dt_Schedule"),
+ * Drops the ImGui id suffix, writes the Greek capital delta as "d" (so the "Δt Schedule" window becomes "dt_Schedule"),
  * drops every other non-ASCII byte and maps everything outside [A-Za-z0-9+._-] to '_'.
  * @param[in] label [const std::string&] Window label or tab label.
  * @return [std::string] A stem safe in a file name; "window" when nothing printable remains.
@@ -133,6 +134,28 @@ bool GuiApp::cliShotConditionHolds() const {
     return false;
 }
 
+bool GuiApp::applyCliEditorAction( const std::string& name ) {
+    constexpr const char* kReplacePrefix = "Replace Editor:";
+    constexpr const char* kMovePrefix    = "Move Editor:";
+    const bool            replace        = name.rfind( kReplacePrefix, 0 ) == 0;
+    if ( !replace && name.rfind( kMovePrefix, 0 ) != 0 ) return false;
+    std::string arg = name.substr( std::strlen( replace ? kReplacePrefix : kMovePrefix ) );
+    arg.erase( 0, arg.find_first_not_of( ' ' ) );
+    if ( ctx_.panels.panels.empty() ) return true;
+    const std::string source = ctx_.panels.panels.front().title;
+    if ( !replace ) {
+        const auto& items = ctx_.dock.workbenches.items();
+        int         target = -1;
+        for ( int i = 0; i < (int)items.size(); ++i )
+            if ( normalizeName( items[(size_t)i].name ) == normalizeName( arg ) ) target = i;
+        ctx_.dock.workbenches.requestMoveEditor( source, target );
+        return true;
+    }
+    for ( const EditorType& t : editorTypes() )
+        if ( normalizeName( t.name ) == normalizeName( arg ) ) requestEditor( ctx_, t.kind, source, true );
+    return true;
+}
+
 void GuiApp::applyCliOpenWindows() {
     const WindowTable        table = buildWindowTable( ctx_ );
     std::vector<std::string> unmatched;
@@ -145,6 +168,7 @@ void GuiApp::applyCliOpenWindows() {
             continue;
         }
         const std::string key = normalizeName( name );
+        if ( applyCliEditorAction( name ) ) continue;
         constexpr const char* kBenchPrefix = "Workbench:";
         if ( name.rfind( kBenchPrefix, 0 ) == 0 ) {
             std::string target = name.substr( std::strlen( kBenchPrefix ) );

@@ -53,6 +53,8 @@ class ShellBars {
 
     /**
      * @brief Draws the workbench tabs, the add button and the per-tab context menu.
+     * Every tab and the add button accept an editor dragged by its header type chip (kEditorDragPayload) and raise
+     * WorkbenchSet::requestMoveEditor() for it: into that workbench, or into a new one for the add button.
      * @param[in,out] ctx [GuiContext&] GUI context whose workbench set receives the requests.
      * @param[in] bar_w [float] Width of the top bar in pixels, used to centre the tabs.
      */

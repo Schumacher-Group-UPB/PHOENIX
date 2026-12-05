@@ -35,11 +35,12 @@
 #include "gui/widgets/plot_controls.hpp"
 #include "gui/core/layout_tokens.hpp"
 #include "gui/widgets/layout_widgets.hpp"
+#include "gui/widgets/kit.hpp"
 #include "gui/widgets/value_format.hpp"
 
 namespace PHOENIX::Gui {
 
-void EnvelopeEditorManager::add( GuiContext& ctx, const std::string& target_label ) {
+bool EnvelopeEditorManager::add( GuiContext& ctx, const std::string& target_label ) {
     const int W = (int)ctx.system().p.N_c;
     const int H = (int)ctx.system().p.N_r;
 
@@ -59,7 +60,7 @@ void EnvelopeEditorManager::add( GuiContext& ctx, const std::string& target_labe
         p.selected_component = 0;
         p.preview_dirty      = true;
         panels.push_back( std::move( p ) );
-        return;
+        return true;
     }
 
     const auto hasViewport = [&]( int slot ) {
@@ -76,11 +77,11 @@ void EnvelopeEditorManager::add( GuiContext& ctx, const std::string& target_labe
     for ( int i = 0; i < ctx.envelopes.count() && slot < 0; ++i )
         if ( ctx.envelopes[i].available && !hasViewport( i ) ) slot = i;
     if ( slot < 0 ) slot = ctx.envelopes.firstAvailable();
-    if ( !ctx.envelopes.validIndex( slot ) ) return;
+    if ( !ctx.envelopes.validIndex( slot ) ) return false;
 
     if ( hasViewport( slot ) ) {
         ImGui::SetWindowFocus( panelForSlot( slot )->title.c_str() );
-        return;
+        return false;
     }
     slotPanel( ctx, slot );
     adoptSlotPanel( slot );
@@ -88,6 +89,7 @@ void EnvelopeEditorManager::add( GuiContext& ctx, const std::string& target_labe
     p.saved_dock_id        = ctx.dock.default_dock_id;
     if ( !p.preview.valid() ) p.preview.init( W, H );
     p.preview_dirty = true;
+    return true;
 }
 
 EnvelopeEditorPanel& EnvelopeEditorManager::slotPanel( GuiContext& ctx, int slot ) {
@@ -126,8 +128,20 @@ void EnvelopeEditorManager::renderPanel( GuiContext& ctx, EnvelopeEditorPanel& p
         ImGui::PushStyleColor( ImGuiCol_Text, Theme::textDim() );
         ImGui::TextUnformatted( text.c_str() );
         ImGui::PopStyleColor();
+        ImGui::SameLine();
+        previewTabSwitch( p );
     };
-    chrome.actions.push_back( { "env_toprops", Icon::kSources, "", "Edit in Properties: show this envelope in the Sources tab.", false, [&ctx, &p, this] {
+    chrome.sidebar = [&] {
+        CompactRows compact;
+        const bool  spatial = p.active_preview_tab == EnvelopeEditorPanel::PreviewTab::Spatial;
+        previewSidebar( ctx, p, spatial, !spatial );
+    };
+    chrome.actions.push_back( { "env_view", Icon::kEnvelopeView, "", "Open Envelope view: the spatial image and the temporal plot of this envelope together in their own window.", view_open, [this, &p] {
+                                    sources_target_id = p.panel_id;
+                                    view_open         = true;
+                                    ImGui::SetWindowFocus( kEnvelopeViewWindowId );
+                                } } );
+    chrome.actions.push_back( { "env_toprops", Icon::kSources, "", "Edit components: show this envelope in the Properties Sources tab.", false, [&ctx, &p, this] {
                                     sources_target_id = p.panel_id;
                                     ctx.windows.properties.show( RailTab::Sources );
                                 } } );

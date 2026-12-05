@@ -280,18 +280,19 @@ bool movementExtras( GuiContext& ctx, EnvelopeEditorPanel& p, SpatialComponentEd
         switchRow( "Trajectory", p.move_plot_open, "Plot the centre trajectory over the run." );
         if ( p.move_plot_open ) {
             constexpr int      NP = 128;
+            const TimeScale    time_scale = timeScaleFor( (double)tmax );
             std::vector<float> ts( NP ), xs( NP ), ys( NP );
             for ( int k = 0; k < NP; ++k ) {
                 const Type::real tk = tmax * k / float( NP - 1 );
                 Type::real       ox = 0, oy = 0;
                 moveOffsetAt( c, tk, ox, oy );
-                ts[(std::size_t)k] = (float)tk;
+                ts[(std::size_t)k] = (float)( (double)tk * time_scale.factor );
                 xs[(std::size_t)k] = (float)( c.x + ox );
                 ys[(std::size_t)k] = (float)( c.y + oy );
             }
             if ( ImPlot::BeginPlot( "##mvtplot", ImVec2( -1, Layout::px( 150.f ) ) ) ) {
-                ImPlot::SetupAxes( axisLabel( "t", Unit::Kind::Time ).c_str(), axisLabel( "centre", Unit::Kind::Length ).c_str() );
-                ImPlot::SetupAxisLimits( ImAxis_X1, 0.0, (double)tmax, ImGuiCond_Always );
+                ImPlot::SetupAxes( axisLabel( "t", time_scale.unit ).c_str(), axisLabel( "centre", Unit::Kind::Length ).c_str() );
+                ImPlot::SetupAxisLimits( ImAxis_X1, 0.0, (double)tmax * time_scale.factor, ImGuiCond_Always );
                 ImPlotSpec sx;
                 sx.LineColor = Theme::seriesColor( 0 );
                 ImPlot::PlotLine( "x(t)", ts.data(), xs.data(), NP, sx );
@@ -320,7 +321,9 @@ bool movementExtras( GuiContext& ctx, EnvelopeEditorPanel& p, SpatialComponentEd
 }
 
 /**
- * @brief Draws the temporal components of a component.
+ * @brief Draws the temporal terms of a spatial component: a counter row with the add button, then one block per term.
+ * The terms of a component sum. A term block carries a header row with its remove button only when
+ * there is more than one term, so a single term reads as the component's own time dependence.
  * @param[in,out] ctx [GuiContext&] GUI context supplying the workspace.
  * @param[in,out] c [SpatialComponentEdit&] Component edited.
  * @return [bool] true when anything changed.
@@ -328,16 +331,31 @@ bool movementExtras( GuiContext& ctx, EnvelopeEditorPanel& p, SpatialComponentEd
 bool temporalRows( GuiContext& ctx, SpatialComponentEdit& c ) {
     bool changed    = false;
     int  remove_idx = -1;
+    bool add        = false;
+
+    RowOpts count_opts;
+    count_opts.desc = "A component's temporal terms add up. Each term is one time profile (constant, gauss, iexp, oscillating or loaded from a file).";
+    count_opts.span = true;
+    propertyRow( "Terms", count_opts, [&]( float ) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text( "%d", (int)c.temporals.size() );
+        ImGui::SameLine();
+        add = buttonIcon( "##tadd", Icon::kAdd, "Add a temporal term." );
+        return false;
+    } );
+
     for ( int ti = 0; ti < (int)c.temporals.size(); ++ti ) {
         auto& t = c.temporals[(std::size_t)ti];
         ImGui::PushID( ti );
-        const std::string head = "Component " + std::to_string( ti + 1 );
-        RowOpts           ho;
-        ho.span = true;
-        propertyRow( head.c_str(), ho, [&]( float ) {
-            if ( c.temporals.size() > 1 && buttonIcon( "##tdel", Icon::kRemove, "Remove this temporal component." ) ) remove_idx = ti;
-            return false;
-        } );
+        if ( c.temporals.size() > 1 ) {
+            const std::string head = "Term " + std::to_string( ti + 1 );
+            RowOpts           ho;
+            ho.span = true;
+            propertyRow( head.c_str(), ho, [&]( float ) {
+                if ( buttonIcon( "##tdel", Icon::kRemove, "Remove this temporal term." ) ) remove_idx = ti;
+                return false;
+            } );
+        }
         changed |= choiceRow( "Type", temporalNames(), t.type_idx );
         changed |= pathRow( "Load file", t.load_path, false, ctx.system().filehandler.workspacePath,
                             "Read the drive from a `t real imag` table (`time load <file>`); it replaces the generated profile." );
@@ -350,7 +368,7 @@ bool temporalRows( GuiContext& ctx, SpatialComponentEdit& c ) {
         c.temporals.erase( c.temporals.begin() + remove_idx );
         changed = true;
     }
-    if ( buttonGhost( "Add temporal component##tadd" ) ) {
+    if ( add ) {
         c.temporals.push_back( TemporalComponentEdit{} );
         changed = true;
     }

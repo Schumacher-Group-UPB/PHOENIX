@@ -503,7 +503,8 @@ bool Solver::refreshGuardsAndReconcile() {
     for ( const MatrixContainer::RegenField& rf : matrix.regenFields() )
         regen_before.push_back( rf.name );
 
-    const bool alloc_changed = matrix.reconcileAllocation( system.guard_defines, envelope_groups );
+    bool alloc_changed = matrix.reconcileAllocation( system.guard_defines, envelope_groups );
+    if ( system.fftScheduled() && matrix.ensureFft() ) alloc_changed = true;
 
     if ( !guards_changed && !alloc_changed ) return false;
 

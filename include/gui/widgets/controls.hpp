@@ -59,7 +59,7 @@ private:
  * @param[in] tooltip [const char*] Optional hover text, or nullptr.
  * @return [bool] True when the state changed this frame.
  * @note @p v already reflects the new state when this returns true. With @p label the
- * text is drawn first and the 46x26 pill switch follows, baseline-aligned (the one switch style of the kit).
+ * text is drawn first and the 46x26 pill switch follows, baseline-aligned (the one switch style of the kit). The item reserves the full pill width, so a following SameLine() item never overlaps the switch.
  */
 [[nodiscard]] bool switchControl( const char* id, bool& v, const char* label = nullptr,
                                   const char* tooltip = nullptr );
@@ -94,6 +94,14 @@ private:
 void sameLineOrWrap( const char* next_label );
 
 /**
+ * @brief Continues the current row after the previous item when a following item @p next_w pixels wide still fits
+ * before the right edge of the window content, and otherwise starts a new row.
+ * @param[in] next_w [float] Width in pixels of the item drawn next.
+ * @return [bool] true when the next item stays on the current row, false when it starts a new one.
+ */
+bool sameLineOrWrapWidth( float next_w );
+
+/**
  * @brief One entry of a segmented bar. @p label may carry a "##id" suffix.
  * @note The tooltip is per-segment on purpose: attachTooltip() after the bar would only
  * see the last segment's InvisibleButton.
@@ -116,10 +124,11 @@ struct SegmentItem {
  * @param[in] count [int] Number of segments.
  * @param[in,out] mask [unsigned&] Bit mask of the active segments (bit i for segment i); updated on click.
  * @param[in] allowed_mask [unsigned] Bit mask of the selectable segments; cleared bits hide the segment.
+ * @param[in] pad_x [float] Horizontal text padding of each segment in pixels; 0 keeps the default.
  * @return [bool] true when @p mask changed.
  */
 [[nodiscard]] bool segmentedMulti( const char* id, const SegmentItem* items, int count,
-                                   unsigned& mask, unsigned allowed_mask = 0xFFFFFFFFu );
+                                   unsigned& mask, unsigned allowed_mask = 0xFFFFFFFFu, float pad_x = 0.f );
 
 /**
  * @brief Single-select segmented bar (radio): clicking a segment sets @p idx.

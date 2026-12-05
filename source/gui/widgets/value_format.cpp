@@ -7,9 +7,11 @@
 
 #include "gui/widgets/value_format.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 namespace PHOENIX::Gui {
 
@@ -33,6 +35,28 @@ std::string formatNumber( double v, const char* fmt ) {
     return buf;
 }
 
+TimeScale timeScaleFor( double ps ) {
+    const double a = std::strtod( formatNumber( std::fabs( ps ), "%.4g" ).c_str(), nullptr );
+    if ( a >= 1e12 ) return { 1e-12, "s" };
+    if ( a >= 1e9 )  return { 1e-9, "ms" };
+    if ( a >= 1e6 )  return { 1e-6, "\xC2\xB5s" };
+    if ( a >= 1e3 )  return { 1e-3, "ns" };
+    if ( a != 0.0 && a < 0.1 ) return { 1e3, Unit::kFs };
+    return { 1.0, Unit::kPs };
+}
+
+std::string formatTimeIn( double ps, const TimeScale& scale, bool with_unit ) {
+    if ( !std::isfinite( ps ) ) return std::isnan( ps ) ? "nan" : ( ps > 0.0 ? "inf" : "-inf" );
+    std::string text = formatNumber( ps * scale.factor, "%.4g" );
+    if ( with_unit ) text += std::string( " " ) + scale.unit;
+    return text;
+}
+
+std::string formatTimeProgress( double value_ps, double total_ps ) {
+    const TimeScale scale = timeScaleFor( std::max( std::fabs( value_ps ), std::fabs( total_ps ) ) );
+    return formatTimeIn( value_ps, scale, false ) + " / " + formatTimeIn( total_ps, scale );
+}
+
 std::string formatValue( double v, Unit::Kind kind, bool with_unit ) {
     if ( !std::isfinite( v ) ) return std::isnan( v ) ? "nan" : ( v > 0.0 ? "inf" : "-inf" );
 
@@ -40,6 +64,7 @@ std::string formatValue( double v, Unit::Kind kind, bool with_unit ) {
     std::string text;
     switch ( kind ) {
         case Unit::Kind::Time:
+            if ( with_unit ) return formatTimeIn( v, timeScaleFor( v ) );
             if ( v != 0.0 && std::fabs( v ) < 0.1 ) {
                 text = formatNumber( v * 1000.0, "%.4g" );
                 unit = Unit::kFs;

@@ -34,13 +34,15 @@ share its styling. The Developer tab **Widgets** shows every element in every st
   custom items (Selectable rows, greyed entries; close with `ImGui::EndCombo()`): a framed field with a chevron instead
   of the arrow box. Every dropdown of the GUI (matrix picker, colormap, display mode, snapshot fields) is built on it;
   bare `ImGui::BeginCombo` / `Combo`, `CollapsingHeader`, `DragFloat` and `InputInt` do not appear next to kit widgets.
-  `switchControl()` is the on/off pill.
+  `switchControl()` is the on/off pill; it reserves its full width, so the next `SameLine()` item (or a label unit) never overlaps it. `sameLineOrWrapWidth( w )` continues the row only while an item `w` wide still fits.
 * **Buttons.** `buttonPrimary()` (one per area), `buttonSecondary()`, `buttonDanger()`, `buttonGhost()` and the square
   `buttonIcon( id, icon, tooltip, active, ghost )`. `drawIconCentered()` draws a glyph centred on its visible outline
   inside a rectangle (used by the rail and the editor header).
 * **Lists and feedback.** `listBegin()` / `listRow()` / `listEnd()` (icon tile, title, subtitle, badge, selection)
   with `listButtons()` for the add, remove and duplicate bar; `callout()` (Info, Warning, Success); `tagPill()`;
-  `tooltipRich( title, desc, why )`; `emptyState()` (icon, sentence, optional primary action) for a list or window with
+  `tooltipRich( title, desc, why )`; every tooltip (rich, plain `showTooltip()` / `attachTooltip()` and drag previews)
+  goes through `beginTooltipFrame()` / `endTooltipFrame()`, which give it the one padding `Layout::kTooltipPad` (12 px
+  on all sides, the mockup's `--s3`); `emptyState()` (icon, sentence, optional primary action) for a list or window with
   nothing to show.
 * **Sidebar rows** (`include/gui/widgets/sidebar_rows.hpp`): one-line label + control rows for editor sidebars,
   `switchRow()`, `choiceRow()`, `numberRow()`, `floatRow()`, `intRow()`, `autoscaleRow()` and `actionButton()`, built on

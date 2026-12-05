@@ -8,6 +8,7 @@
 #ifdef SFML_RENDER
 
 #include <algorithm>
+#include <cstring>
 #include <map>
 #include <set>
 #include <string>
@@ -23,6 +24,7 @@
 #include "gui/core/theme_palette.hpp"
 #include "gui/widgets/kit.hpp"
 #include "gui/core/popout_manager.hpp"
+#include "gui/panels/panel_manager.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/layout_widgets.hpp"
 #include "gui/core/layout_tokens.hpp"
@@ -275,11 +277,13 @@ std::map<std::string, DeferredActions> g_deferred; ///< Deferred header actions 
 
 /**
  * @brief Draws the editor-type switcher popup: a small caption and one icon + name row per editor type.
- * The current type is tinted with the accent; hovered rows get the soft accent fill.
- * @param[in,out] ctx [GuiContext&] GUI context passed to openEditorType().
+ * The current type is tinted with the accent; hovered rows get the soft accent fill. Choosing another type
+ * queues a replacement of the owning editor in place (same dock node), see requestEditor().
+ * @param[in,out] ctx [GuiContext&] GUI context whose editor request queue receives the choice.
+ * @param[in] title_id [const char*] ImGui id of the editor owning the popup, the editor that is replaced.
  * @param[in] type [const EditorType&] Type of the editor owning the popup.
  */
-void drawTypeMenu( GuiContext& ctx, const EditorType& type ) {
+void drawTypeMenu( GuiContext& ctx, const char* title_id, const EditorType& type ) {
     ImGui::PushStyleVar( ImGuiStyleVar_WindowPadding, ImVec2( Layout::px( 4.f ), Layout::px( 4.f ) ) );
     ImGui::PushStyleVar( ImGuiStyleVar_PopupRounding, Layout::px( 10.f ) );
     ImGui::PushStyleColor( ImGuiCol_Border, Theme::withAlpha( Theme::text(), 0.11f ) );
@@ -314,7 +318,7 @@ void drawTypeMenu( GuiContext& ctx, const EditorType& type ) {
         dl->AddText( ImVec2( a.x + Layout::px( 12.f ), ty ), ImGui::GetColorU32( Theme::accentBright() ), t.icon );
         dl->AddText( ImVec2( a.x + Layout::px( 44.f ), ty ),
                      ImGui::GetColorU32( cur ? Theme::accentBright() : Theme::text() ), t.name );
-        if ( clicked && !cur ) openEditorType( ctx, t.kind );
+        if ( clicked && !cur ) requestEditor( ctx, t.kind, title_id, true );
     }
 
     ImGui::PopStyleColor( 2 );
@@ -356,6 +360,10 @@ void drawEditorCard( ImGuiWindow* w ) {
  * Layout: type chip (opens the type switcher popup) and data slot on the left; the editor's header
  * actions, settings gear, split (new editor of the type), pop-out (dock back when hosted) and close on the right; a hairline underneath. While the editor is docked, the
  * free header area drags the editor's dock node: moving it undocks it and shows the docking targets.
+ * Dragging the type chip instead carries the editor as a kEditorDragPayload that the top bar's workbench tabs and
+ * "+" button accept; a drag does not open the switcher. Result panels are not draggable: they hold the retained data
+ * of one run, which a workbench layout does not store, so dragging their chip only explains that they stay. Split and the switcher only queue requests, because they
+ * add or close editors while this window is still rendering.
  * @param[in,out] ctx [GuiContext&] GUI context.
  * @param[in] title_id [const char*] ImGui id of the window.
  * @param[in,out] p_open [bool*] Open flag closed by the close button, or nullptr.
@@ -388,11 +396,30 @@ bool drawEditorHeader( GuiContext& ctx, const char* title_id, bool* p_open, bool
     {
         const std::string label = std::string( type.icon ) + "  " + type.name + "  " + Icon::kChevronDown;
         ScopedUiFont      f( UiFont::Bold );
-        if ( ImGui::Button( ( label + "##ed_type" ).c_str() ) || ctx.open_type_menu ) ImGui::OpenPopup( "##ed_types" );
+        const bool        clicked = ImGui::Button( ( label + "##ed_type" ).c_str() );
+        const ImVec2      moved   = ImGui::GetMouseDragDelta( ImGuiMouseButton_Left, 0.f );
+        const bool        dragged = moved.x * moved.x + moved.y * moved.y > Layout::px( 4.f ) * Layout::px( 4.f );
+        if ( ( clicked && !dragged ) || ctx.open_type_menu ) ImGui::OpenPopup( "##ed_types" );
         ctx.open_type_menu = false;
+        const auto& views       = ctx.panels.panels;
+        const bool  result_view = std::any_of( views.begin(), views.end(), [&]( const MatrixPanel& v ) { return v.is_result && v.title == title_id; } );
+        if ( result_view ) {
+            if ( dragged && ImGui::IsItemActive() ) {
+                beginTooltipFrame();
+                ImGui::TextDisabled( "Result panels belong to this run and stay in this workbench" );
+                endTooltipFrame();
+            }
+        } else if ( !hosted && ImGui::BeginDragDropSource( ImGuiDragDropFlags_SourceNoPreviewTooltip ) ) {
+            ImGui::SetDragDropPayload( kEditorDragPayload, title_id, std::strlen( title_id ) + 1 );
+            beginTooltipFrame();
+            ImGui::Text( "%s  %s", type.icon, type.name );
+            ImGui::TextDisabled( "Drop on a workbench tab or +" );
+            endTooltipFrame();
+            ImGui::EndDragDropSource();
+        }
     }
     ImGui::SetNextWindowPos( ImVec2( ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y + Layout::px( 4.f ) ) );
-    drawTypeMenu( ctx, type );
+    drawTypeMenu( ctx, title_id, type );
     if ( chrome.data ) {
         ImGui::SameLine();
         chrome.data();
@@ -430,7 +457,7 @@ bool drawEditorHeader( GuiContext& ctx, const char* title_id, bool* p_open, bool
     }
     ImGui::SameLine();
     if ( buttonIcon( "##ed_split", Icon::kLayout, "New editor of this type", false, true ) )
-        openEditorType( ctx, type.kind, true );
+        requestEditor( ctx, type.kind, title_id, false );
     ImGui::SameLine();
     if ( buttonIcon( "##ed_popout", Icon::kPopOut, hosted ? "Dock back into the main window" : "Pop out into a separate window", false, true ) ) {
         if ( hosted ) ctx.popouts.requestDock( title_id );
@@ -617,7 +644,7 @@ void tabBar( GuiContext& ctx, const char* id, const std::vector<TabPage>& pages,
     if ( ctx.screenshot_force_tab >= 0 )
         force = ctx.screenshot_force_tab;
 
-    if ( !ImGui::BeginTabBar( id ) )
+    if ( !ImGui::BeginTabBar( id, ImGuiTabBarFlags_Reorderable ) )
         return;
     for ( int i = 0; i < (int)pages.size(); i++ ) {
         const ImGuiTabItemFlags flags = ( i == force ) ? ImGuiTabItemFlags_SetSelected : 0;

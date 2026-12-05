@@ -260,7 +260,9 @@ Three locks and flags carry the rest:
 - `structural_reconcile_requested` is the deferral channel for a guard flip: a
   timeline event can enable a matrix, which reallocates device storage, so when
   rendering the solver thread only raises the flag and the GUI frame loop performs
-  `refreshGuardsAndReconcile()` under a pause. Headless runs reconcile inline.
+  `refreshGuardsAndReconcile()` under a pause. Headless runs reconcile inline. The same call allocates the FFT
+  spectrum and mask buffers when the FFT is scheduled after start-up (`MatrixContainer::ensureFft()`): their gate
+  does not change, so the guard reconcile alone would leave them unallocated and unlisted in the GUI.
 
 The worker also honours a pause request between steps and between output passes,
 not just at the top of a pass: a single pass can otherwise run for a whole output

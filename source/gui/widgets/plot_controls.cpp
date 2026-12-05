@@ -39,15 +39,7 @@ namespace {
 constexpr int kMinHistoryWindow  = 10; ///< Lower clamps for the history buffer controls; there is no upper ceiling. Shared by historyWindowRow() (window and capacity) and bufferCapRow() (capacity only), so a capacity edited outside a display-window row gets the same floor.
 constexpr int kMinMaxDiv2        = 16; ///< floor for the ÷2 button
 
-/**
- * @brief Single-letter label for the compact variant, in CompBits order.
- * @param[in] idx [int] Component index in CompBits order; clamped to the table.
- * @return [const char*] Static label string for the component.
- */
-const char* componentShortLabel( int idx ) {
-    static const char* s_short[] = { "a", "\xc2\xb2", "R", "I", "\xcf\x86", "z" };
-    return s_short[ std::clamp( idx, 0, (int)std::size( s_short ) - 1 ) ];
-}
+constexpr float kComponentPadX = 6.f; ///< Horizontal text padding of a component segment in pixels.
 
 /**
  * @brief "drag to change · double-click to edit" tooltip attached to every dragOrEdit* widget.
@@ -205,7 +197,7 @@ bool historyWindowRow( const char* id, HistoryWindowControl& h, float slider_wid
 
     const ImGuiStyle& st    = ImGui::GetStyle();
     const float       cap_w = ImGui::CalcTextSize( "Max" ).x + Layout::fieldXs() +
-                              2.f * ( ImGui::CalcTextSize( "Ã" "2" ).x + 2.f * st.FramePadding.x ) + 4.f * st.ItemSpacing.x;
+                              2.f * ( ImGui::CalcTextSize( "×" "2" ).x + 2.f * st.FramePadding.x ) + 4.f * st.ItemSpacing.x;
     const float       right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
     if ( ImGui::GetItemRectMax().x + st.ItemSpacing.x + cap_w <= right ) ImGui::SameLine();
     changed |= bufferCapRow( h.max );
@@ -265,18 +257,15 @@ std::span<const CompInfo> standardComponents() {
  * @param[in] id [const char*] ImGui id of the bar; must be unique within the window.
  * @param[in,out] mask [unsigned&] Selected components, one bit per entry; updated on a click.
  * @param[in] allowed_mask [unsigned] Bits of the components the bar offers; the others are hidden.
- * @param[in] compact [bool] true to use single-letter labels instead of the full suffixes.
  * @return [bool] true when `mask` changed this frame.
  */
-bool componentSegmentedRow( const char* id, unsigned& mask, unsigned allowed_mask,
-                            bool compact ) {
+bool componentSegmentedRow( const char* id, unsigned& mask, unsigned allowed_mask ) {
     const auto comps = standardComponents();
     std::vector<SegmentItem> items;
     items.reserve( comps.size() );
     for ( int i = 0; i < (int)comps.size(); ++i )
-        items.push_back( SegmentItem{ compact ? componentShortLabel( i ) : comps[i].suffix,
-                                      comps[i].col } );
-    return segmentedMulti( id, items.data(), (int)items.size(), mask, allowed_mask );
+        items.push_back( SegmentItem{ comps[i].suffix, comps[i].col } );
+    return segmentedMulti( id, items.data(), (int)items.size(), mask, allowed_mask, kComponentPadX );
 }
 
 bool componentToggleRow( const char* id, unsigned& mask, unsigned allowed_mask, const char* prefix ) {
@@ -284,15 +273,17 @@ bool componentToggleRow( const char* id, unsigned& mask, unsigned allowed_mask, 
         ImGui::TextDisabled( "%s", prefix );
         ImGui::SameLine();
     }
-    const bool changed = componentSegmentedRow( id, mask, allowed_mask, false );
+    const bool changed = componentSegmentedRow( id, mask, allowed_mask );
     attachTooltip( "Toggle which components the plot draws" );
     return changed;
 }
 
-bool componentToggleRowCompact( const char* id, unsigned& mask, unsigned allowed_mask ) {
-    const bool changed = componentSegmentedRow( id, mask, allowed_mask, true );
-    attachTooltip( "Toggle which components the plot draws" );
-    return changed;
+float componentToggleRowWidth( unsigned allowed_mask ) {
+    const auto comps = standardComponents();
+    float      w     = 0.f;
+    for ( int i = 0; i < (int)comps.size(); ++i )
+        if ( allowed_mask & ( 1u << i ) ) w += ImGui::CalcTextSize( comps[i].suffix ).x + kComponentPadX * 2.f;
+    return w;
 }
 
 namespace {

@@ -82,6 +82,18 @@ class WorkbenchSet {
     void requestReset( int index );
 
     /**
+     * @brief Requests moving an editor window into another workbench, or into a new one.
+     * The editor leaves the arrangement it is in and appears in the target, which becomes active. Matrix views and
+     * the singleton windows that a workbench stores (`openWindowKeys()`) are removed from the source arrangement and
+     * added to the target's; any other editor (envelope editors, per-cut FFT windows, ...) belongs to no workbench and
+     * is only brought along. The target is not edited in place: it is applied, then the editor is docked into its
+     * centre node.
+     * @param[in] window_id [const std::string&] ImGui id of the editor window, as passed to beginWindow().
+     * @param[in] target [int] Destination workbench, or -1 for a new one that starts empty.
+     */
+    void requestMoveEditor( const std::string& window_id, int target );
+
+    /**
      * @brief Renames a workbench immediately; the name is made unique among the workbenches.
      * @param[in] index [int] Workbench to rename.
      * @param[in] name [std::string] New name; empty names are ignored.
@@ -120,15 +132,24 @@ class WorkbenchSet {
     /**
      * @brief Kind of a pending operation.
      */
-    enum class Op { Switch, AddCopy, AddEmpty, Duplicate, Delete, Reset };
+    enum class Op { Switch, AddCopy, AddEmpty, Duplicate, Delete, Reset, MoveEditor };
 
     /**
      * @brief One queued request.
      */
     struct Request {
-        Op  op;    ///< What to do.
-        int index; ///< Workbench it applies to.
+        Op          op;        ///< What to do.
+        int         index;     ///< Workbench it applies to; the destination of a MoveEditor (-1: a new one).
+        std::string window_id; ///< Editor window of a MoveEditor.
     };
+
+    /**
+     * @brief Executes a MoveEditor request: transfers the editor between the stored arrangements and applies the target.
+     * @param[in,out] ctx [GuiContext&] Context to rebuild.
+     * @param[in] r [const Request&] The request.
+     * @param[in] live [const LayoutState&] Live workspace captured before the move.
+     */
+    void moveEditor( GuiContext& ctx, const Request& r, const LayoutState& live );
 
     /**
      * @brief Makes @p name unique among the workbenches other than @p skip.

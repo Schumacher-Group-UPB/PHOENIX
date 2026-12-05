@@ -34,6 +34,7 @@ is the capture of a tab. The old names stay valid in `windows <names>` and `open
 `Snapshots` the Data tab and `Developer` the Developer tab. The Properties window is captured in the real
 mode (the Run tab shows the Launch section when idle and the run state while a run exists; rows that cannot change while running are captured Locked). The workbench is
 selected with `open "Workbench: <name>"` (default: the Run workbench).
+`open "Replace Editor: <type>"` replaces the first matrix view in place by an editor of that type (the type switcher's request) and `open "Move Editor: <workbench>"` moves it to a workbench (`new`: a new one), the requests behind the header and the drag-and-drop.
 
 A capture never trusts a window's default size. The canvas is the GPU's maximum
 texture size capped at 4096 px. Each window starts from the size it took on its
