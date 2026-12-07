@@ -31,7 +31,7 @@ namespace PHOENIX {
  * @note True for a single subgrid with no periodic axis, where every stage launches over the
  * interior only and the halo filled at plan head stays untouched. `zero` fills it with 0
  * (Dirichlet); `absorber c` fills it with (1 - c) times the adjacent interior value
- * (0 = zero wall, 1 = mirror of the adjacent cell, between = lossy). A ghost that depends on the interior is
+ * (c = 0 mirrors the adjacent cell, c = 1 is a zero wall, between = lossy). A ghost that depends on the interior is
  * refilled from every stage input, see stageGhostsFollowInterior().
  */
 inline bool fixedGhostHalos( const SystemParameters::KernelParameters& p ) {

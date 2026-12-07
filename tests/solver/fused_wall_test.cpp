@@ -105,7 +105,7 @@ struct Rule {
  */
 Complex ghost( const Rule& rule, int depth, Complex adjacent, Complex mirror, double dx ) {
     switch ( rule.kind ) {
-        case 'a': return double( 1.0f - float( rule.value ) ) * adjacent;
+        case 'a': return ( 1.0 - rule.value ) * adjacent;
         case 'd': return rule.value;
         case 'n': return mirror + rule.value * dx * double( 2 * depth - 1 );
         default: return 0.0;
@@ -308,7 +308,7 @@ int main() {
         return 0;
     }
     const std::filesystem::path scratch = std::filesystem::temp_directory_path() / "phoenix_fused_wall_test";
-    const Rule zero{ 'z' }, periodic{ 'p' }, absorber3{ 'a', 0.3 }, absorber4{ 'a', 0.4 }, dirichlet{ 'd', 0.1 }, neumann{ 'n', 0.0 };
+    const Rule zero{ 'z' }, periodic{ 'p' }, absorber3{ 'a', 0.3 }, absorber4{ 'a', 0.4 }, absorber0{ 'a', 0.0 }, absorber_tiny{ 'a', 1.0e-4 }, absorber4e4{ 'a', 4.0e-4 }, absorber1e3{ 'a', 1.0e-3 }, absorber7{ 'a', 0.7 }, absorber1{ 'a', 1.0 }, dirichlet{ 'd', 0.1 }, neumann{ 'n', 0.0 };
     struct Case {
         const char* name;
         const char* boundary;
@@ -328,6 +328,13 @@ int main() {
         { "absorber 2x2 subgrids 9cell", "absorber 0.3", absorber3, absorber3, "9cell", "subgrid 2 2", 64, 64 },
         { "absorber periodic 9cell", "absorber 0.4 periodic", absorber4, periodic, "9cell", "", 64, 64 },
         { "periodic absorber 2x2 subgrids", "periodic absorber 0.4", periodic, absorber4, "5cell", "subgrid 2 2", 64, 64 },
+        { "absorber 0 (mirror)", "absorber 0", absorber0, absorber0, "5cell", "", 64, 64 },
+        { "absorber 1e-4 2x2 subgrids", "absorber 0.0001", absorber_tiny, absorber_tiny, "9cell", "subgrid 2 2", 64, 64 },
+        { "absorber 4e-4 2x2 subgrids", "absorber 0.0004", absorber4e4, absorber4e4, "5cell", "subgrid 2 2", 64, 64 },
+        { "absorber 1e-3 zero", "absorber 0.001 zero", absorber1e3, zero, "5cell", "", 64, 64 },
+        { "absorber 0.7 absorber 0.7", "absorber 0.7", absorber7, absorber7, "9cell", "", 64, 64 },
+        { "absorber 1 (zero wall) periodic", "absorber 1 periodic", absorber1, periodic, "5cell", "", 64, 64 },
+        { "absorber 0.4 zero", "absorber 0.4 zero", absorber4, zero, "9cell", "", 64, 64 },
         { "dirichlet", "dirichlet 0.1", dirichlet, dirichlet, "9cell4th", "", 64, 64 },
         { "zero neumann", "zero neumann", zero, neumann, "5cell", "", 64, 64 },
         { "neumann periodic", "neumann periodic", neumann, periodic, "5cell", "", 64, 64 },

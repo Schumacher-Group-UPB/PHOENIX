@@ -89,8 +89,9 @@ static void testSpectralGrid() {
            "value-wall support applies to zero, Dirichlet and Neumann axes with a value wall among them, never periodic or absorber" );
     CHECK( periodic.fusedWallRule() == -1 && zero.fusedWallRule() == 0 && flux.fusedWallRule() == 4 &&
                spec( BoundaryKind::Dirichlet ).fusedWallRule() == 3 && spec( BoundaryKind::Absorber, 0.5 ).fusedWallRule() == 2 &&
-               spec( BoundaryKind::Absorber, 0.0004 ).fusedWallRule() == 0,
-           "fused wall rules follow the halo_sync numbering; an absorber below 1e-3 is a zero wall, a periodic axis has none" );
+               spec( BoundaryKind::Absorber, 0.0 ).fusedWallRule() == 2 && spec( BoundaryKind::Absorber, 0.0004 ).fusedWallRule() == 2 &&
+               spec( BoundaryKind::Absorber, 1.0 ).fusedWallRule() == 2,
+           "fused wall rules follow the halo_sync numbering; every absorber coefficient in [0, 1] is rule 2 (no threshold), a periodic axis has none" );
 }
 
 /**

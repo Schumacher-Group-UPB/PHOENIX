@@ -146,9 +146,10 @@ class KernelEmitter {
     DSL::EnvGeometry envelopeGeometry() const;
 
     /**
-     * @brief Bakes the per-axis boundary defines of the halo-sync kernel: the periodic flags, the absorber
-     * coefficient and, per axis, the wall rule (`PHOENIX_WALL_*`) with its Dirichlet value and Neumann slope
-     * (flux times cell size) spelled in the element's scalar type.
+     * @brief Bakes the per-axis boundary defines of the halo-sync kernel: the periodic flags and, per axis,
+     * the wall rule (`PHOENIX_WALL_*`) with its Dirichlet value, Neumann slope (flux times cell size) and, for an
+     * absorber, the kept fraction `PHOENIX_KEEP_*` = 1 - c. Every scalar is spelled exactly in the run's precision
+     * (an fp64 literal for an FP64 ceiling, the rounded float otherwise), which the fused kernel's wall fill mirrors.
      */
     void bakeBoundary();
 

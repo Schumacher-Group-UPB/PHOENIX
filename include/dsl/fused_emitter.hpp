@@ -36,7 +36,7 @@ struct FusedComponent {
  */
 struct FusedWall {
     int rule = -1;       ///< -1 leaves the ghost cells to the stage region (periodic axis); 0 zero, 2 absorber, 3 Dirichlet, 4 Neumann, as in halo_sync.
-    double value = 0.0;  ///< Dirichlet value, or the absorber coefficient (spelled to 6 decimals with halo_sync's literal typing, so the kept fraction is bit-identical to it).
+    double value = 0.0;  ///< Dirichlet value, or the absorber coefficient c in [0, 1] (the ghost is (1 - c) times the adjacent interior cell, the factor rounded to the scalar type exactly like halo_sync's `PHOENIX_KEEP_*`).
     double slope = 0.0;  ///< Neumann flux times cell size.
 };
 

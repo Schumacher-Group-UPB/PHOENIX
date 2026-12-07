@@ -38,7 +38,7 @@ enum class SpectralExtension : int {
  */
 struct BoundarySpec {
     BoundaryKind kind = BoundaryKind::Zero; ///< Boundary kind applied to the axis.
-    Type::real absorber = 0.0; ///< Absorbed fraction in [0,1]: 0 fills zero ghosts (the zero wall), 1 copies the adjacent interior cell (a lossless mirror), intermediate values are lossy (worst near 0.25).
+    Type::real absorber = 0.0; ///< Absorber coefficient c in [0,1]: the ghost is (1 - c) times the adjacent interior cell, so 0 is a lossless mirror (zero flux), 1 a zero wall, and intermediate values are lossy (worst near 0.25).
     Type::real value = 0.0; ///< Dirichlet: the wall value. Neumann: the outward normal derivative, in field units per length unit. Unused by the other kinds.
 
     /**
@@ -75,13 +75,13 @@ struct BoundarySpec {
     bool isNeumann() const { return kind == BoundaryKind::Neumann; }
     /**
      * @brief The wall rule the fused kernel applies to this axis' stage-input ghost cells.
-     * @return [int] The `PHOENIX_WALL_*` numbering of halo_sync: 0 for a zero wall (also an absorber whose coefficient
-     * rounds to 0 at the kernel's 1e-3 resolution), 2 for a lossy absorber, 3 for Dirichlet, 4 for Neumann; -1 for a
+     * @return [int] The `PHOENIX_WALL_*` numbering of halo_sync: 0 for a zero wall, 2 for an absorber (any coefficient in
+     * [0, 1], the ghost scales continuously with it), 3 for Dirichlet, 4 for Neumann; -1 for a
      * periodic axis, whose ghost cells are evolved redundantly instead of rewritten.
      */
     int fusedWallRule() const {
         if ( isPeriodic() ) return -1;
-        if ( isAbsorber() ) return std::lround( (double)absorber * 1000.0 ) > 0 ? 2 : 0;
+        if ( isAbsorber() ) return 2;
         if ( isDirichlet() ) return 3;
         return isNeumann() ? 4 : 0;
     }

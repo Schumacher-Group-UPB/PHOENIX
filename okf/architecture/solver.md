@@ -97,7 +97,7 @@ only at interior seams:
 | Spelling | Ghost cell at depth `d` (1 = next to the interior) |
 | --- | --- |
 | `zero` | `0` |
-| `absorber c` | `(1 - c) *` the adjacent interior cell (`c = 0` behaves as `zero`) |
+| `absorber c` | `(1 - c) *` the adjacent interior cell, `0 <= c <= 1` (`c = 0` a mirror like `neumann 0`, `c = 1` the `zero` wall) |
 | `dirichlet v` | `v` |
 | `neumann g` | the interior cell `d - 1` cells inside the wall (its mirror image across the wall face) `+ g * h * (2 d - 1)`, `h` the cell size on that axis |
 
@@ -126,7 +126,9 @@ The absorber is defined like a Neumann wall: the ghost is `(1 - c)` times the ad
 the stage state the stencil reads, in every layout (earlier versions held it at its value from the
 start of the step on one subgrid and mixed in a stale step buffer elsewhere). The boundary relation
 is thereby the same for every stage, matches the semi-discrete system `d psi / dt = F(psi, ghosts(psi))`
-and does not depend on the subgrid count.
+and does not depend on the subgrid count. The coefficient scales the ghost continuously (no threshold, no special case: `c = 0` is a pure mirror, `c = 1` a zero ghost) and
+`--boundary` rejects a `c` outside `[0, 1]`. The kept fraction `1 - c` is computed once on the host in double and baked as `PHOENIX_KEEP_{X,Y}`, spelled exactly in
+the run's precision (an fp64 literal at the FP64 ceiling, the rounded float otherwise); the fused wall fill spells the same constant, so both paths multiply by the identical value.
 
 The fused kernel applies the same rules to its stage inputs (`wallFill()` in
 `source/dsl/fused_emitter.cpp`, after each stage input is formed and before the stencil reads it;

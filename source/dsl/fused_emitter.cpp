@@ -434,8 +434,10 @@ int activeWallEdges( const FusedOptions& opts ) {
  * needs no ordering among its threads. A corner next to a periodic or inner edge reads the evolved ghost row
  * (or column) of that edge, which holds the wrapped or neighbouring interior value. It runs after the stage input is
  * formed and before the stencil reads it, so the walls sit where the halo_sync rules put them and the ring the
- * fused kernel evolves outside the domain is overwritten. An absorber ghost follows the stage interior, like a
- * Neumann ghost: the boundary relation holds for every stage state, not only the one the step began with.
+ * fused kernel evolves outside the domain is overwritten. An absorber ghost is `(1 - c)` times the adjacent stage
+ * interior cell (c = 0 a mirror, c = 1 a zero wall), the factor spelled as an exact constant of the scalar type like
+ * halo_sync's `PHOENIX_KEEP_*`, so both paths round it identically; like a Neumann ghost it follows the stage
+ * interior, not only the state the step began with.
  * @param[in] opts [const FusedOptions&] Wall rules, edge set and subgrid size.
  * @param[in] geo [const FusedGeometry&] Tile geometry; the halo is the ghost depth.
  * @param[in] names [const std::vector<std::string>&] Tiled state components, whose `x_<name>` tiles are filled. A
@@ -452,12 +454,6 @@ std::string wallFill( const FusedOptions& opts, const FusedGeometry& geo, const 
     const std::string NC = std::to_string( opts.subgrid_N_c );
     const std::string NR = std::to_string( opts.subgrid_N_r );
     const auto lit = [&]( double v ) { return real_type + "(" + doubleLiteral( v ) + ")"; };
-    const auto keepText = [&]( double coefficient ) {
-        std::ostringstream os;
-        const std::string suffix = opts.ceiling == PrecisionCeiling::FP64 ? "" : "f";
-        os << "1.0" << suffix << " - " << std::fixed << std::setprecision( 6 ) << coefficient << suffix;
-        return os.str();
-    };
     const auto edgeTest = [&]( int bit, const std::string& test ) { return ( edges & bit ) ? test : std::string( "false" ); };
     const auto assign = [&]( const FusedWall& w, const std::string& n, const std::string& src ) {
         const std::string x = "x_" + n + "[phx_cell]";
@@ -465,7 +461,7 @@ std::string wallFill( const FusedOptions& opts, const FusedGeometry& geo, const 
         if ( w.rule == 4 ) return ref + "              " + x + " = phx_ref + " + lit( w.slope ) + " * (2 * phx_d - 1);\n";
         if ( w.rule == 3 ) return ref + "              " + x + " = (phx_ref - phx_ref) + " + lit( w.value ) + ";\n";
         if ( w.rule == 2 ) {
-            return ref + "              " + x + " = phx_ref * (" + keepText( w.value ) + ");\n";
+            return ref + "              " + x + " = phx_ref * " + lit( 1.0 - w.value ) + ";\n";
         }
         return ref + "              " + x + " = phx_ref - phx_ref;\n";
     };

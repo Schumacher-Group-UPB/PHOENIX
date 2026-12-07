@@ -69,14 +69,15 @@ halo_map : int32 & matrix
         #define PHOENIX_HALO_WALLS_ONLY 0
     #endif
     // Wall rules. `PHOENIX_WALL_{X,Y}` selects the rule of a non-periodic axis:
-    //   0 zero       exact zero (also an absorber with coefficient 0)
-    //   2 absorber   (1 - coefficient) times the boundary-adjacent interior value
+    //   0 zero       exact zero
+    //   2 absorber   `PHOENIX_KEEP_*` = (1 - c) times the boundary-adjacent interior value:
+    //                c = 0 is a pure mirror (zero flux), c = 1 a zero wall
     //   3 Dirichlet  the constant `PHOENIX_WALL_*_VALUE`
     //   4 Neumann    the mirror image of the interior value plus the flux term
     //                `PHOENIX_WALL_*_SLOPE * (2 depth - 1)`, depth = 1 at the first ghost
-    // `PHOENIX_ABSORBER_*` / `PHOENIX_ONE_*` / `PHOENIX_WALL_*_VALUE` /
-    // `PHOENIX_WALL_*_SLOPE` are scalars spelled in the element's own scalar
-    // type (0.5f vs 0.5), because the generic complex operators only match an
+    // `PHOENIX_KEEP_*` / `PHOENIX_WALL_*_VALUE` / `PHOENIX_WALL_*_SLOPE` are
+    // scalars spelled exactly in the element's own scalar type (0.5f vs the
+    // double literal 0.5lf), because the generic complex operators only match an
     // exactly-typed scalar. The integer flux multiplier promotes to that type.
     #if PHOENIX_WALL_X != 0 || PHOENIX_WALL_Y != 0
         // Geometry needed to find the cell ADJACENT to a boundary span (the halo
@@ -85,12 +86,6 @@ halo_map : int32 & matrix
         var width = PHOENIX_GEOM_SUBGRID_N_C + 2 * PHOENIX_GEOM_SUBGRID_HALO;
         var dst_row = dst_off / width;
         var dst_col = dst_off % width;
-    #endif
-    #if PHOENIX_WALL_X == 2
-        var keep_x = PHOENIX_ONE_X - PHOENIX_ABSORBER_X;
-    #endif
-    #if PHOENIX_WALL_Y == 2
-        var keep_y = PHOENIX_ONE_Y - PHOENIX_ABSORBER_Y;
     #endif
     // True when this span's column neighbour lies outside the subgrid layout,
     // i.e. the X direction is a WALL here (any non-periodic rule). An interior
@@ -119,10 +114,10 @@ halo_map : int32 & matrix
                        : (dr > 0 ? PHOENIX_GEOM_SUBGRID_N_R + PHOENIX_GEOM_SUBGRID_HALO - 1 : dst_row));
         #endif
         #if PHOENIX_WALL_X == 2
-            // The ghost is a constant (1-coefficient) extension of the nearest
-            // interior column (a Robin / impedance wall), held fixed for the step.
+            // The ghost is the nearest interior column scaled by (1 - c)
+            // (a Robin / impedance wall).
             var col_t = dc < 0 ? PHOENIX_GEOM_SUBGRID_HALO : PHOENIX_GEOM_SUBGRID_N_C + PHOENIX_GEOM_SUBGRID_HALO - 1;
-            dst_ptr[dst_off] = rd_ptr[row_t * width + col_t] * keep_x;
+            dst_ptr[dst_off] = rd_ptr[row_t * width + col_t] * PHOENIX_KEEP_X;
         #elif PHOENIX_WALL_X == 3
             var adj_x = dc < 0 ? PHOENIX_GEOM_SUBGRID_HALO : PHOENIX_GEOM_SUBGRID_N_C + PHOENIX_GEOM_SUBGRID_HALO - 1;
             var ref_x = rd_ptr[row_t * width + adj_x];
@@ -168,7 +163,7 @@ halo_map : int32 & matrix
             #endif
             var src_y = subgrids[src_sgy][row_ty * width + src_col];
             #if PHOENIX_WALL_Y == 2
-                dst_ptr[dst_off] = src_y * keep_y;
+                dst_ptr[dst_off] = src_y * PHOENIX_KEEP_Y;
             #elif PHOENIX_WALL_Y == 3
                 dst_ptr[dst_off] = (src_y - src_y) + PHOENIX_WALL_Y_VALUE;
             #else

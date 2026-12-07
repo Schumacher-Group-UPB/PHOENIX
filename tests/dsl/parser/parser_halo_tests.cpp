@@ -144,8 +144,8 @@ static void refSyncHalos( std::vector<std::vector<C2>>& subgrids, const std::vec
                  ( !periodic_y && ( R + dr < 0 || R + dr >= subgrids_rows ) ) ) {
                 for ( int k = 0; k < len; ++k ) subgrids[sg][dst_off + k] = C2{ 0.0f, 0.0f };
             } else {
-                const unsigned int r_new = (unsigned int)( R + dr ) % (unsigned int)subgrids_rows;
-                const unsigned int c_new = (unsigned int)( C + dc ) % (unsigned int)subgrids_columns;
+                const unsigned int r_new = (unsigned int)( R + dr + subgrids_rows ) % (unsigned int)subgrids_rows;
+                const unsigned int c_new = (unsigned int)( C + dc + subgrids_columns ) % (unsigned int)subgrids_columns;
                 for ( int k = 0; k < len; ++k )
                     subgrids[sg][dst_off + k] = subgrids[r_new * subgrids_columns + c_new][src_off + k];
             }
@@ -671,8 +671,7 @@ void roundTripHaloWalls( TestDevice& dev ) {
                     { p, std::to_string( w.rule ) },
                     { p + "_VALUE", text( w.value ) },
                     { p + "_SLOPE", text( w.slope ) },
-                    { std::string( "PHOENIX_ABSORBER_" ) + a, text( 1.0f - w.keep ) },
-                    { std::string( "PHOENIX_ONE_" ) + a, "1.0f" } };
+                    { std::string( "PHOENIX_KEEP_" ) + a, text( w.keep ) } };
             };
             PHOENIX::DSL::EmitConfig cfg;
             cfg.target = dev.target();

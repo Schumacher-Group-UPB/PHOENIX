@@ -398,17 +398,8 @@ DSL::DslKernel KernelEmitter::emitFused() {
 
 void KernelEmitter::bakeBoundary() {
     const bool dbl = ( runtime_.ceiling() == DSL::PrecisionCeiling::FP64 );
-    const auto lit = [&]( Type::real c ) {
-        std::ostringstream os;
-        os << std::fixed << std::setprecision( 6 ) << (double)c << ( dbl ? "" : "f" );
-        return os.str();
-    };
     cfg_.flag_defines = { { "PHOENIX_PERIODIC_X", kernelFlagText( lp_.periodic_boundary_x ) },
                           { "PHOENIX_PERIODIC_Y", kernelFlagText( lp_.periodic_boundary_y ) } };
-    cfg_.flag_defines["PHOENIX_ABSORBER_X"] = lit( lp_.boundary_x.absorber );
-    cfg_.flag_defines["PHOENIX_ABSORBER_Y"] = lit( lp_.boundary_y.absorber );
-    cfg_.flag_defines["PHOENIX_ONE_X"] = dbl ? "1.0" : "1.0f";
-    cfg_.flag_defines["PHOENIX_ONE_Y"] = dbl ? "1.0" : "1.0f";
 
     const auto exact = [&]( double v ) {
         if ( dbl ) return kernelWideLiteral( v );
@@ -416,15 +407,12 @@ void KernelEmitter::bakeBoundary() {
         if ( t.find_first_of( ".en" ) == std::string::npos ) t += ".0";
         return t + "f";
     };
-    const auto wallRule = [&]( const BoundarySpec& b ) {
-        if ( b.isPeriodic() ) return 0;
-        if ( b.isAbsorber() ) return std::lround( (double)b.absorber * 1000.0 ) > 0 ? 2 : 0;
-        return b.isDirichlet() ? 3 : ( b.isNeumann() ? 4 : 0 );
-    };
     const auto bakeWall = [&]( const std::string& axis, const BoundarySpec& b, double spacing ) {
-        cfg_.flag_defines["PHOENIX_WALL_" + axis] = std::to_string( wallRule( b ) );
-        cfg_.flag_defines["PHOENIX_WALL_" + axis + "_VALUE"] = exact( b.isDirichlet() ? (double)b.value : 0.0 );
-        cfg_.flag_defines["PHOENIX_WALL_" + axis + "_SLOPE"] = exact( b.isNeumann() ? (double)b.value * spacing : 0.0 );
+        const std::string p = "PHOENIX_WALL_" + axis;
+        cfg_.flag_defines[p] = std::to_string( std::max( 0, b.fusedWallRule() ) );
+        cfg_.flag_defines[p + "_VALUE"] = exact( b.isDirichlet() ? (double)b.value : 0.0 );
+        cfg_.flag_defines[p + "_SLOPE"] = exact( b.isNeumann() ? (double)b.value * spacing : 0.0 );
+        if ( b.isAbsorber() ) cfg_.flag_defines["PHOENIX_KEEP_" + axis] = exact( 1.0 - (double)b.absorber );
     };
     bakeWall( "X", lp_.boundary_x, (double)lp_.dx );
     bakeWall( "Y", lp_.boundary_y, (double)lp_.dy );
