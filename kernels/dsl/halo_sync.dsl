@@ -160,7 +160,7 @@ halo_map : int32 & matrix
             // dc == 0 is an interior column already; a corner span takes the
             // INTERIOR column of the X neighbour (this branch is only reached
             // when X is a copy, an X wall is handled above).
-            var src_sgy = dc == 0 ? sg : R * PHOENIX_GEOM_SUBGRIDS_COLUMNS + int(uint(C + dc) % uint(PHOENIX_GEOM_SUBGRIDS_COLUMNS));
+            var src_sgy = dc == 0 ? sg : R * PHOENIX_GEOM_SUBGRIDS_COLUMNS + int(uint(C + dc + PHOENIX_GEOM_SUBGRIDS_COLUMNS) % uint(PHOENIX_GEOM_SUBGRIDS_COLUMNS));
             var src_col = dc == 0 ? dst_col : src_off % width;
             #if PHOENIX_HALO_WALLS_ONLY != 0
                 src_sgy = sg;
@@ -181,8 +181,8 @@ halo_map : int32 & matrix
     else
     {
         #if PHOENIX_HALO_WALLS_ONLY == 0
-            var r_new = uint(R + dr) % uint(PHOENIX_GEOM_SUBGRIDS_ROWS);
-            var c_new = uint(C + dc) % uint(PHOENIX_GEOM_SUBGRIDS_COLUMNS);
+            var r_new = uint(R + dr + PHOENIX_GEOM_SUBGRIDS_ROWS) % uint(PHOENIX_GEOM_SUBGRIDS_ROWS);
+            var c_new = uint(C + dc + PHOENIX_GEOM_SUBGRIDS_COLUMNS) % uint(PHOENIX_GEOM_SUBGRIDS_COLUMNS);
             var src_sg = r_new * PHOENIX_GEOM_SUBGRIDS_COLUMNS + c_new;
             var src_ptr = subgrids[src_sg];
             dst_ptr[dst_off] = src_ptr[src_off];
