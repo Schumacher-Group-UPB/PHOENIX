@@ -62,8 +62,15 @@ class Solver : public PHOENIX::Bench::Sink {
      * under one submission without re-uploading between them.
      */
     struct TemporalAmplitude {
-        PHOENIX::TaggedDeviceBuffer amp;      ///< amplitudes, batch-sliced
-        PHOENIX::TaggedDeviceBuffer amp_next; ///< amplitudes at t + dt, batch-sliced
+        /**
+         * @brief The amplitude buffers of one refinement level.
+         * @note Each level steps with its own dt, so its amplitudes are sampled at its own times.
+         */
+        struct Slices {
+            PHOENIX::TaggedDeviceBuffer amp;      ///< amplitudes, sliced per step of the recorded plan
+            PHOENIX::TaggedDeviceBuffer amp_next; ///< amplitudes at t + dt, sliced per step of the recorded plan
+        };
+        std::vector<Slices> levels = std::vector<Slices>( 1 ); ///< Amplitude buffers per refinement level, indexed by level; level 0 always exists and is the only one filled for a run without refinement.
         std::size_t group_count = 0;          ///< elements per slice (envelope groups)
         std::string slot;                     ///< declared envelope slot name (binding key)
         Envelope* envelope = nullptr;         ///< resolved source (no per-step name lookup)
@@ -167,7 +174,7 @@ class Solver : public PHOENIX::Bench::Sink {
     /**
      * @brief The amplitude buffer of a declared temporal slot.
      * @param[in] slot [const std::string&] The declared envelope slot name.
-     * @return [const PHOENIX::TaggedDeviceBuffer*] The slot's amplitude buffer, or nullptr when it is not a temporal envelope.
+     * @return [const PHOENIX::TaggedDeviceBuffer*] The slot's level-0 amplitude buffer, or nullptr when it is not a temporal envelope.
      */
     const PHOENIX::TaggedDeviceBuffer* temporalAmplitude( const std::string& slot ) const;
 
@@ -276,6 +283,19 @@ class Solver : public PHOENIX::Bench::Sink {
      * @return [Dispatcher&] Dispatcher owned by this solver.
      */
     Dispatcher& dispatcher();
+
+    /**
+     * @brief The geometry and time parameters of one refinement level.
+     * @param[in] level [int] Refinement level; 0 is the base grid.
+     * @throws std::out_of_range When @p level is negative or no such level exists.
+     * @return [const SystemParameters::KernelParameters&] Level 0 is `system.p` itself (a reference, so live edits and the
+     * autotuner's re-layout stay visible); level `l > 0` is `refined_levels_[l - 1]`.
+     * @note Kernel emission, scalar sync and launch shapes read the level of the kernel they serve through this
+     * accessor instead of `system.p`.
+     */
+    const SystemParameters::KernelParameters& levelParameters( int level ) const;
+
+    std::vector<SystemParameters::KernelParameters> refined_levels_; ///< Parameters of the refined levels 1, 2, ...; empty while the run has no refinement zones.
 
     std::atomic<bool> parameters_are_dirty { false }; ///< Set when KernelParameters change at runtime, forcing the plan to be re-recorded. @note Re-recording is not free; set it on real parameter changes only. Atomic because the GUI thread sets it while the solver thread reads it.
 
@@ -566,6 +586,8 @@ class Solver : public PHOENIX::Bench::Sink {
      * resized, because a reallocation would invalidate the addresses the recorded plan bound; only
      * the first batch_steps_ slices of each call are written. A live envelope edit that changes a
      * slot's group count sets parameters_are_dirty, since the emitted `n_<slot>` scalar changes with it.
+     * Only the base level's amplitudes (`TemporalAmplitude::levels[0]`) are sampled; a refined level
+     * samples at its own dt once the run has refinement zones.
      */
     void updateKernelTime();
 

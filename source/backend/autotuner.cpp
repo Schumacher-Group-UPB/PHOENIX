@@ -514,12 +514,14 @@ constexpr double kFusedMargin = 0.05; ///< Fused must beat sequential by this fr
  * Shared by the tile sweep and the `--solver ... tile` fit validation, so the two cannot disagree
  * about what a tile is emitted against.
  * @param[in,out] solver [Solver&] Solver whose configuration, precision and iterator form the key.
+ * @param[in] level [int] Refinement level the key is emitted for.
  * @return [KernelRuntime::Key] Fused-family key with the tile left unset.
  */
-KernelRuntime::Key fusedBaseKeyFor( Solver& solver ) {
+KernelRuntime::Key fusedBaseKeyFor( Solver& solver, int level ) {
     auto& sys = solver.system;
     KernelRuntime::Key base;
     base.family = KernelRuntime::Family::FusedRK;
+    base.level = level;
     base.components = int( System::activeDocument().stateMatrices().size() );
     base.complex_dt = sys.use_imaginary_time && sys.imag_time_amplitude != 0.0;
     base.fused_plan = solver.fixedStepPlan();
@@ -527,20 +529,21 @@ KernelRuntime::Key fusedBaseKeyFor( Solver& solver ) {
 }
 }
 
-std::string Autotuner::fusedCacheKey() const {
+std::string Autotuner::fusedCacheKey( int level ) const {
     const auto& sys = solver_.system;
     std::string s = cacheKey() + "|fx" + executionModeName( sys.execution_mode )
                     + "|pl" + std::to_string( solver_.fixedStepPlan().actions.size() );
     if ( sys.fused_tile_explicit )
         s += "|ftv" + std::to_string( sys.fused_tile_c ) + "," + std::to_string( sys.fused_tile_r );
+    if ( level != 0 ) s += "|L" + std::to_string( level );
     return DSL::hex64( DSL::fnv1a64( s ) );
 }
 
-bool Autotuner::loadCachedFused( FusedResult& out ) const {
+bool Autotuner::loadCachedFused( int level, FusedResult& out ) const {
     DSL::JitCache* cache = solver_.dispatcher().jit().cache();
     if ( !cache ) return false;
     std::string text;
-    if ( !cache->loadText( fusedCacheKey(), text ) ) return false;
+    if ( !cache->loadText( fusedCacheKey( level ), text ) ) return false;
 
     std::istringstream iss( text );
     std::string line;
@@ -561,24 +564,25 @@ bool Autotuner::loadCachedFused( FusedResult& out ) const {
     return true;
 }
 
-void Autotuner::storeCachedFused( const FusedResult& r ) const {
+void Autotuner::storeCachedFused( int level, const FusedResult& r ) const {
     DSL::JitCache* cache = solver_.dispatcher().jit().cache();
     if ( !cache ) return;
     const std::string text = "fused=" + std::to_string( r.fused ? 1 : 0 ) + "\n"
                              + "tile_c=" + std::to_string( r.tile_c ) + "\n"
                              + "tile_r=" + std::to_string( r.tile_r ) + "\n";
-    cache->storeText( fusedCacheKey(), text );
+    cache->storeText( fusedCacheKey( level ), text );
 }
 
-bool Autotuner::measureFusedExecution( ExecutionMode requested, FusedResult& out,
+bool Autotuner::measureFusedExecution( int level, ExecutionMode requested, FusedResult& out,
                                        std::vector<FusedTiming>& rows, double& seq_step_us, double& best_fused_us ) {
     auto& sys = solver_.system;
     auto& disp = solver_.dispatcher();
     auto& jit = disp.jit();
+    const auto& lp = solver_.levelParameters( level );
 
-    const int sub_c = int( sys.p.subgrid_N_c );
-    const int sub_r = int( sys.p.subgrid_N_r );
-    const size_t stage_stride = sys.p.subgrid_N2_with_halo;
+    const int sub_c = int( lp.subgrid_N_c );
+    const int sub_r = int( lp.subgrid_N_r );
+    const size_t stage_stride = lp.subgrid_N2_with_halo;
 
     seq_step_us = 0.0;
     if ( requested == ExecutionMode::Auto ) {
@@ -587,7 +591,7 @@ bool Autotuner::measureFusedExecution( ExecutionMode requested, FusedResult& out
         seq_step_us = double( seq.k_max ) * ( seq.physics_us + seq.sum_us );
     }
 
-    const KernelRuntime::Key base = fusedBaseKeyFor( solver_ );
+    const KernelRuntime::Key base = fusedBaseKeyFor( solver_, level );
 
     const std::vector<std::pair<int, int>> tiles = jit.fusedTileCandidates( base );
     if ( tiles.empty() ) {
@@ -597,7 +601,7 @@ bool Autotuner::measureFusedExecution( ExecutionMode requested, FusedResult& out
     }
 
     std::vector<std::pair<int, int>> sweep;
-    if ( sys.fused_tile_explicit ) {
+    if ( level == 0 && sys.fused_tile_explicit ) {
         const std::pair<int, int> forced{ int( sys.fused_tile_c ), int( sys.fused_tile_r ) };
         if ( std::find( tiles.begin(), tiles.end(), forced ) != tiles.end() ) {
             sweep.push_back( forced );
@@ -701,22 +705,23 @@ bool Autotuner::measureFusedExecution( ExecutionMode requested, FusedResult& out
     return true;
 }
 
-void Autotuner::applyFusedResult( const FusedResult& r, ExecutionMode requested ) {
+void Autotuner::applyFusedResult( int level, const FusedResult& r, ExecutionMode requested ) {
     auto& sys = solver_.system;
     if ( r.fused ) {
-        sys.execution_mode = ExecutionMode::Fused;
-        solver_.dispatcher().setFusedTile( r.tile_c, r.tile_r );
+        if ( level == 0 ) sys.execution_mode = ExecutionMode::Fused;
+        solver_.dispatcher().setFusedTile( r.tile_c, r.tile_r, level );
         PHOENIX::print::info( "Autotuned: fused execution, tile " + std::to_string( r.tile_c )
                                            + "x" + std::to_string( r.tile_r ) );
-    } else if ( requested == ExecutionMode::Auto ) {
+    } else if ( requested == ExecutionMode::Auto && level == 0 ) {
         sys.execution_mode = ExecutionMode::Sequential;
         PHOENIX::print::info( "Autotuned: sequential execution (fused was not faster)." );
     }
 }
 
-void Autotuner::writeFusedReport( const FusedResult& r, const std::vector<FusedTiming>& rows,
+void Autotuner::writeFusedReport( int level, const FusedResult& r, const std::vector<FusedTiming>& rows,
                                   double seq_step_us, double best_fused_us, bool from_cache ) const {
     const auto& sys = solver_.system;
+    const auto& lp = solver_.levelParameters( level );
     const auto& tool = solver_.dispatcher().jit().toolchain();
     const std::string dir = sys.autotune.path.empty() ? sys.filehandler.outputPath : sys.autotune.path;
 
@@ -735,10 +740,10 @@ void Autotuner::writeFusedReport( const FusedResult& r, const std::vector<FusedT
         out << "  backend            : " << backendTag() << "\n";
         out << "  device             : " << tool.device_name << "\n";
         out << "  precision          : " << DSL::precisionCeilingName( sys.precision ) << "\n";
-        out << "  grid               : " << sys.p.N_c << " x " << sys.p.N_r << "  (halo " << sys.p.halo_size << ")\n";
+        out << "  grid               : " << lp.N_c << " x " << lp.N_r << "  (halo " << lp.halo_size << ")\n";
         out << "  iterator           : " << sys.iterator << "  (k_max " << solver_.maximum_k_used() << ")\n";
         out << "  final mode         : " << executionModeName( sys.execution_mode ) << "\n";
-        out << "  cache key          : " << fusedCacheKey() << "\n\n";
+        out << "  cache key          : " << fusedCacheKey( level ) << "\n\n";
 
         out << "Result\n";
         out << "  execution          : " << ( r.fused ? "fused" : "sequential" ) << "\n";
@@ -772,12 +777,12 @@ void Autotuner::writeFusedReport( const FusedResult& r, const std::vector<FusedT
     }
 }
 
-void Autotuner::applyExecutionMode() {
+void Autotuner::applyExecutionMode( int level ) {
     auto& sys = solver_.system;
 
     if ( sys.execution_mode == ExecutionMode::Sequential ) return;
 
-    const bool forced_tile = sys.fused_tile_explicit && sys.execution_mode == ExecutionMode::Fused;
+    const bool forced_tile = level == 0 && sys.fused_tile_explicit && sys.execution_mode == ExecutionMode::Fused;
 
     if ( !sys.autotune.enabled && sys.execution_mode == ExecutionMode::Auto ) {
         PHOENIX::print::info( "Auto execution without --autotune: using the default (fused).", PHOENIX::print::Style::Secondary );
@@ -788,8 +793,8 @@ void Autotuner::applyExecutionMode() {
     if ( forced_tile && !sys.autotune.enabled ) {
         auto& jit = solver_.dispatcher().jit();
         const int tc = int( sys.fused_tile_c ), tr = int( sys.fused_tile_r );
-        if ( jit.fusedTileFits( fusedBaseKeyFor( solver_ ), tc, tr ) ) {
-            solver_.dispatcher().setFusedTile( tc, tr );
+        if ( jit.fusedTileFits( fusedBaseKeyFor( solver_, level ), tc, tr ) ) {
+            solver_.dispatcher().setFusedTile( tc, tr, level );
             PHOENIX::print::info( "Fused execution: using --solver tile " + std::to_string( tc ) + "x" + std::to_string( tr ) );
         } else {
             PHOENIX::print::warn( "Fused execution: --solver tile " + std::to_string( tc ) + "x" + std::to_string( tr )
@@ -809,23 +814,23 @@ void Autotuner::applyExecutionMode() {
         double seq_step_us = 0.0, best_fused_us = 0.0;
         bool from_cache = false;
 
-        if ( cache && !sys.autotune.force && loadCachedFused( r ) ) {
+        if ( cache && !sys.autotune.force && loadCachedFused( level, r ) ) {
             from_cache = true;
             PHOENIX::print::info( "Autotune: using cached fused execution configuration", PHOENIX::print::Style::Secondary );
         } else {
-            if ( !measureFusedExecution( requested, r, rows, seq_step_us, best_fused_us ) ) {
+            if ( !measureFusedExecution( level, requested, r, rows, seq_step_us, best_fused_us ) ) {
                 PHOENIX::print::info( "Autotune: no fused tile fits this configuration; keeping the sequential path.", PHOENIX::print::Style::Secondary );
-                if ( requested == ExecutionMode::Auto ) sys.execution_mode = ExecutionMode::Sequential;
+                if ( requested == ExecutionMode::Auto && level == 0 ) sys.execution_mode = ExecutionMode::Sequential;
                 solver_.dispatcher().jit().invalidate();
                 return;
             }
-            if ( cache ) storeCachedFused( r );
+            if ( cache ) storeCachedFused( level, r );
         }
 
-        applyFusedResult( r, requested );
+        applyFusedResult( level, r, requested );
         solver_.dispatcher().jit().invalidate();
         if ( sys.autotune.enabled )
-            writeFusedReport( r, rows, seq_step_us, best_fused_us, from_cache );
+            writeFusedReport( level, r, rows, seq_step_us, best_fused_us, from_cache );
     } catch ( const std::exception& e ) {
         PHOENIX::print::warn( std::string( "Autotune (fused) skipped: " ) + e.what() );
         solver_.dispatcher().jit().invalidate();

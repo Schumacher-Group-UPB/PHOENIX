@@ -247,7 +247,7 @@ void Solver::initializeMatricesFromSystem() {
         c.current->setTo( *c.initial );
         c.current->hostToDeviceSync();
         dispatcher().synchronizeHalos( 0, c.current->getSubgridDevicePtrs(), c.current->deviceElemType() );
-        if ( c.buffer && staticGhostHalos( system ) ) {
+        if ( c.buffer && staticGhostHalos( system.p ) ) {
             c.buffer->setTo( *c.initial );
             c.buffer->hostToDeviceSync();
             dispatcher().synchronizeHalos( 0, c.buffer->getSubgridDevicePtrs(), c.buffer->deviceElemType() );

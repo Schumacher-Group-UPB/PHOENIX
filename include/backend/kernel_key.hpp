@@ -68,6 +68,7 @@ enum class KernelReduceMap { Sum, Abs2, Abs, Re, Im };
  */
 struct KernelKey {
     KernelFamily family = KernelFamily::Physics; ///< which kernel family to emit
+    int level = 0;              ///< Refinement level whose geometry the kernel is emitted for (0 = the base grid, `system.p`). Part of the codegen identity because geometry and grid-dependent scalars are baked; level 0 leaves the selector string unchanged.
     int stage = 0;              ///< 1..k_max for physics/summation
     int ch = 0;                 ///< baked current halo (0 for full-grid kernels)
     double w = 0.0;             ///< baked RK stage abscissa (physics)
@@ -94,7 +95,7 @@ struct KernelKey {
     /**
      * @brief Deterministic codegen-selector key (family + stage + ch + w +
      * element/map/axis/n + weights + hook target + fused plan + component
-     * count). The six legacy feature booleans are deliberately absent: the
+     * count, plus the refinement level when it is not 0). The six legacy feature booleans are deliberately absent: the
      * feature identity lives in the evaluated guard define map, which
      * KernelRuntime::emitKernel() folds into the variant group. The full compiled kernel
      * identity additionally folds in geometry, block size, system and the

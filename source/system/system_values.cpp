@@ -80,7 +80,7 @@ void SystemParameters::setSystemValue( const std::string& name, const ParamValue
 
 ParamValue SystemParameters::resolveIdentifier( const std::string& name ) const {
     if ( const System::BuiltinScalar* b = System::findBuiltinScalar( name ); b && b->get )
-        return b->get( *this );
+        return b->get( p, *this );
     const auto it = system_values.find( name );
     if ( it != system_values.end() ) return it->second;
     throw std::runtime_error( "unknown identifier '" + name + "'" );

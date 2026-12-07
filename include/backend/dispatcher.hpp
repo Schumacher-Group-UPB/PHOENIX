@@ -565,6 +565,8 @@ class Dispatcher {
      * @param[in] plan [const StepPlan&] The generated fixed-step sequence to inline.
      * @return [bool] false when no fused variant fits the shared-memory budget, so the caller falls
      * back to the sequential path.
+     * @note Runs on the level being recorded (`current_level_`): tile, tile guards and availability are
+     * that level's own (see FusedLevelState).
      * @note The component step buffers are bound as the kernel's stable input snapshot and the
      * current state as its output: the emitted `in_<c>`/`out_<c>` pair must not alias, because
      * tiled blocks overlap by the halo. The tile is chosen once and cached, and re-chosen with a
@@ -574,29 +576,33 @@ class Dispatcher {
     bool launchFusedRK( const StepPlan& plan );
 
     /**
-     * @brief Pre-seeds the fused-RK interior tile, so launchFusedRK skips its own fit probe.
+     * @brief Pre-seeds the fused-RK interior tile of one level, so launchFusedRK skips its own fit probe.
      * @param[in] tile_c [int] Interior tile width in cells.
      * @param[in] tile_r [int] Interior tile height in cells.
+     * @param[in] level [int] Refinement level the tile is for; 0 is the base grid.
      * @note A non-positive tile clears the choice, and the probe runs again.
      */
-    void setFusedTile( int tile_c, int tile_r ) {
-        fused_tile_c_ = tile_c;
-        fused_tile_r_ = tile_r;
-        if ( tile_c >= 1 && tile_r >= 1 ) fused_unavailable_ = false;
+    void setFusedTile( int tile_c, int tile_r, int level = 0 ) {
+        FusedLevelState& fs = fusedState( level );
+        fs.tile_c = tile_c;
+        fs.tile_r = tile_r;
+        if ( tile_c >= 1 && tile_r >= 1 ) fs.unavailable = false;
     }
     /**
-     * @brief Width of the fused-RK interior tile.
+     * @brief Width of the fused-RK interior tile of one level.
+     * @param[in] level [int] Refinement level; 0 is the base grid.
      * @return [int] the current fused-RK interior tile width (`-1` = not probed, `0` = none fits).
      */
-    int fusedTileC() const {
-        return fused_tile_c_;
+    int fusedTileC( int level = 0 ) const {
+        return level < int( fused_levels_.size() ) ? fused_levels_[std::size_t( level )].tile_c : -1;
     }
     /**
-     * @brief Height of the fused-RK interior tile.
+     * @brief Height of the fused-RK interior tile of one level.
+     * @param[in] level [int] Refinement level; 0 is the base grid.
      * @return [int] the current fused-RK interior tile height (`-1` = not probed, `0` = none fits).
      */
-    int fusedTileR() const {
-        return fused_tile_r_;
+    int fusedTileR( int level = 0 ) const {
+        return level < int( fused_levels_.size() ) ? fused_levels_[std::size_t( level )].tile_r : -1;
     }
     /**
      * @}
@@ -851,14 +857,35 @@ class Dispatcher {
 
     Type::uint32 current_subgrid_ = 0; ///< The subgrid the sequence content is currently being recorded for. @note Valid only while that content runs; the step verbs read it to pick the per-subgrid argument list.
 
+    int current_level_ = 0; ///< The refinement level the sequence content is currently being recorded for (0 = the base grid). @note Valid only while that content runs; the step verbs read the level's geometry from it and stamp it into their kernel keys.
+
+    Type::uint32 current_substep_ = 0; ///< The substep within the superstep the content is currently being recorded for; selects the scalar slot of every launch. @note 0 for the base level, which steps once per superstep.
+
     Type::uint32 plan_batch_steps_ = 1; ///< How many fixed steps the recorded plan folds in (1 = un-batched).
 
-    int fused_tile_c_ = -1; ///< The fused-RK interior tile chosen by the fit probe (or preset by setFusedTile()). @note `-1` = not probed, `0` = no tile fits, `>0` = the cached winner. Decided on the first launchFusedRK() and reused by every subgrid; re-chosen only when a guard change makes it stop fitting.
-    int fused_tile_r_ = -1; ///< The fused-RK interior tile height; same encoding as fused_tile_c_.
-    std::map<std::string, int> fused_tile_guards_; ///< The guard state (`SystemParameters::guard_defines`) the cached fused tile was last chosen or checked under. @note A different guard state changes which state components the fused kernel holds in groupshared tiles, so launchFusedRK() re-checks the tile against it.
+    /**
+     * @brief The state of the fused path of one refinement level.
+     * @note Each level has its own subgrid size and therefore its own tile, tile fit and availability.
+     */
+    struct FusedLevelState {
+        int tile_c = -1; ///< The fused-RK interior tile chosen by the fit probe (or preset by setFusedTile()). @note `-1` = not probed, `0` = no tile fits, `>0` = the cached winner. Decided on the first launchFusedRK() and reused by every subgrid; re-chosen only when a guard change makes it stop fitting.
+        int tile_r = -1; ///< The fused-RK interior tile height; same encoding as tile_c.
+        std::map<std::string, int> tile_guards; ///< The guard state (`SystemParameters::guard_defines`) the cached fused tile was last chosen or checked under. @note A different guard state changes which state components the fused kernel holds in groupshared tiles, so launchFusedRK() re-checks the tile against it.
+        bool unavailable = false; ///< Set once the fused path is ruled out for this level, so launchFusedRK returns false immediately and the caller's fallback happens exactly once.
+        bool no_fit_noted = false; ///< Whether the no-fit note has been printed (guards the repeat).
+    };
 
-    bool fused_unavailable_ = false; ///< Set once the fused path is ruled out for this run, so launchFusedRK returns false immediately and the caller's fallback happens exactly once.
-    bool fused_no_fit_noted_ = false; ///< Whether the no-fit note has been printed (guards the repeat).
+    /**
+     * @brief The fused-path state of a level, created on first use.
+     * @param[in] level [int] Refinement level; 0 is the base grid.
+     * @return [FusedLevelState&] The level's state; the reference is valid until a higher level is first requested.
+     */
+    FusedLevelState& fusedState( int level ) {
+        if ( level >= int( fused_levels_.size() ) ) fused_levels_.resize( std::size_t( level ) + 1 );
+        return fused_levels_[std::size_t( level )];
+    }
+
+    std::vector<FusedLevelState> fused_levels_ = std::vector<FusedLevelState>( 1 ); ///< Fused-path state per refinement level, indexed by level; level 0 always exists.
 
     std::unique_ptr<DeviceArguments> params_; ///< The named-parameter store, lazily created by parameters(); subclasses never touch it.
 

@@ -79,10 +79,14 @@ class Autotuner {
      * A pinned tile without tuning is only validated and selected, and an over-budget value is refused
      * so the plan-record fit probe decides. Results are cached only while tuning is on, and the sweep's
      * scratch argument lists are dropped before the first real plan.
+     * @param[in] level [int] Refinement level whose fused tile is tuned; 0 is the base grid. The launch-shape
+     * sweep of apply() (block size and subgrid layout) only ever concerns level 0, whose layout is `system.p`.
+     * The fused-versus-sequential verdict and a user-pinned tile belong to level 0 as well, and the
+     * sequential reference of `auto` is timed on the level-0 proxy.
      * @note Runs after apply() and after the geometry is derived, because it times the current
      * configuration. Best-effort: on failure the requested mode is preserved.
      */
-    void applyExecutionMode();
+    void applyExecutionMode( int level = 0 );
 
    protected:
     /**
@@ -197,21 +201,25 @@ class Autotuner {
      * Extends the launch-shape key with the requested mode, the fixed plan's action count and any
      * explicit tile, since all three are baked into the fused variant. JitCache uses the key verbatim as
      * a file name, so it must be hex rather than the readable string.
+     * The refinement level is part of the key when it is not 0.
+     * @param[in] level [int] Refinement level the result is for.
      * @return [std::string] Hex key string.
      */
-    std::string fusedCacheKey() const;
+    std::string fusedCacheKey( int level ) const;
     /**
      * @brief Loads the cached fused result; a fused verdict without a usable tile is a miss.
+     * @param[in] level [int] Refinement level the result is for.
      * @param[out] out [FusedResult&] Receives the cached mode and tile. Untouched when there is no cache or
      * no cache entry; filled even when the entry is rejected for a fused verdict without a usable tile.
      * @return [bool] true on a usable cache hit, false on a miss or a rejected entry.
      */
-    bool loadCachedFused( FusedResult& out ) const;
+    bool loadCachedFused( int level, FusedResult& out ) const;
     /**
      * @brief Persists a fused execution result under the fused cache key.
+     * @param[in] level [int] Refinement level the result is for.
      * @param[in] r [const FusedResult&] Fused result to persist.
      */
-    void storeCachedFused( const FusedResult& r ) const;
+    void storeCachedFused( int level, const FusedResult& r ) const;
 
     /**
      * @brief Times every fitting fused tile and fills @p out with the winner and verdict.
@@ -221,6 +229,7 @@ class Autotuner {
      * than an async fallback. An explicit tile that no longer fits warns and falls back to the fit probe
      * instead of failing the run, and the snapshot copy is timed with the kernel because it is part of a
      * real fused step.
+     * @param[in] level [int] Refinement level whose subgrid size and key the tiles are measured for.
      * @param[in] requested [ExecutionMode] Fused takes the fastest tile; Auto takes it only when meaningfully
      * faster than sequential.
      * @param[in,out] out [FusedResult&] Receives the winning tile and the mode verdict.
@@ -229,25 +238,27 @@ class Autotuner {
      * @param[in,out] best_fused_us [double&] Fastest fused subgrid step time, 0 when none fit.
      * @return [bool] false when no tile fits at all, so the caller falls back.
      */
-    bool measureFusedExecution( ExecutionMode requested, FusedResult& out,
+    bool measureFusedExecution( int level, ExecutionMode requested, FusedResult& out,
                                 std::vector<FusedTiming>& rows, double& seq_step_us, double& best_fused_us );
     /**
      * @brief Applies a fused execution result to the solver: mode and dispatcher tile.
+     * @param[in] level [int] Refinement level the tile is applied to; only level 0 changes the solver's execution mode.
      * @param[in] r [const FusedResult&] Fused result to apply.
      * @param[in] requested [ExecutionMode] Mode the user requested; Auto falls back to sequential when fused does not win.
      * @note An explicit fused request with no fitting tile keeps its mode and lets the plan-record fit
      * probe print the note, which is why only `auto` falls back here.
      */
-    void applyFusedResult( const FusedResult& r, ExecutionMode requested );
+    void applyFusedResult( int level, const FusedResult& r, ExecutionMode requested );
     /**
      * @brief Writes the fused section of the autotune report.
+     * @param[in] level [int] Refinement level the report is for.
      * @param[in] r [const FusedResult&] Fused result being reported.
      * @param[in] rows [const std::vector<FusedTiming>&] Per-tile timings; empty on a cache hit.
      * @param[in] seq_step_us [double] Sequential subgrid step time in microseconds.
      * @param[in] best_fused_us [double] Fastest fused subgrid step time in microseconds, 0 when none fit.
      * @param[in] from_cache [bool] true when the result came from the disk cache rather than a fresh sweep.
      */
-    void writeFusedReport( const FusedResult& r, const std::vector<FusedTiming>& rows,
+    void writeFusedReport( int level, const FusedResult& r, const std::vector<FusedTiming>& rows,
                            double seq_step_us, double best_fused_us, bool from_cache ) const;
 
     /**

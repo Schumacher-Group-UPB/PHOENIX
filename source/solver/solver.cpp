@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <iomanip>
 #include <sstream>
+#include <stdexcept>
 
 #include "core/types.hpp"
 #include "system/system_parameters.hpp"
@@ -30,6 +31,9 @@ namespace PHOENIX {
 
 SystemParameters& solverSystem( Solver& solver ) {
     return solver.system;
+}
+const SystemParameters::KernelParameters& solverLevelParameters( const Solver& solver, int level ) {
+    return solver.levelParameters( level );
 }
 std::size_t solverHaloMapSize( const Solver& solver ) {
     return solver.matrix.halo_map_host.size();
@@ -73,6 +77,14 @@ Dispatcher& Solver::dispatcher() {
     return *dispatcher_;
 }
 
+const SystemParameters::KernelParameters& Solver::levelParameters( int level ) const {
+    if ( level == 0 ) return system.p;
+    if ( level < 0 || std::size_t( level ) > refined_levels_.size() )
+        throw std::out_of_range( "Solver::levelParameters: refinement level " + std::to_string( level )
+                                 + " does not exist" );
+    return refined_levels_[std::size_t( level ) - 1];
+}
+
 void Solver::initializeTemporalAmplitudes() {
     dev_temporal_amplitudes.clear();
     const System::EnvelopeRegistry& reg = system.envelope_registry;
@@ -88,14 +100,16 @@ void Solver::initializeTemporalAmplitudes() {
                                          ? DSL::VectorType::Complex64
                                          : DSL::VectorType::Complex32;
     for ( auto& ta : dev_temporal_amplitudes ) {
-        ta.amp.setElementType( osc_type );
-        ta.amp_next.setElementType( osc_type );
+        for ( auto& level : ta.levels ) {
+            level.amp.setElementType( osc_type );
+            level.amp_next.setElementType( osc_type );
+        }
     }
 }
 
 const TaggedDeviceBuffer* Solver::temporalAmplitude( const std::string& slot ) const {
     for ( const auto& ta : dev_temporal_amplitudes )
-        if ( ta.slot == slot ) return &ta.amp;
+        if ( ta.slot == slot ) return &ta.levels.front().amp;
     return nullptr;
 }
 

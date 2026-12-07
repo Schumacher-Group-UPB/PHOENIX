@@ -15,10 +15,7 @@
 
 #include "dsl/kernel_format.hpp"
 #include "system/param_value.hpp"
-
-namespace PHOENIX {
-class SystemParameters;
-}
+#include "system/system_parameters.hpp"
 
 namespace PHOENIX::System {
 
@@ -42,13 +39,14 @@ struct BuiltinScalar {
 
     bool kernel; ///< True when the scalar catalog declares it for kernel bodies. @note False for the formula and guard-only names, whose identifiers kernel bodies may reuse for their own locals.
 
-    ParamValue ( *get )( const SystemParameters& ); ///< Reads the current value from a parameter set; nullptr for `w`, which the emitter bakes per RK stage.
+    ParamValue ( *get )( const SystemParameters::KernelParameters&, const SystemParameters& ); ///< Reads the current value: the grid and time values from the given level's parameters, everything else from the run's parameter set; nullptr for `w`, which the emitter bakes per RK stage.
 };
 
 /**
  * @brief Builds the built-in table once, in catalog order.
- * The table is static but the getters take a `SystemParameters` argument, so a
- * value is read from the current parameters at call time rather than captured.
+ * The table is static but the getters take the parameters as arguments, so a
+ * value is read from the current parameters at call time rather than captured. The
+ * level argument of a getter selects the refinement level whose grid and time values are read.
  * @return [const std::vector<BuiltinScalar>&] Table of built-in scalars.
  */
 const std::vector<BuiltinScalar>& builtinScalars();

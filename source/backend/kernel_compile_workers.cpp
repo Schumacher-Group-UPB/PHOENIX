@@ -123,7 +123,7 @@ void KernelRuntime::workerMain( DSL::JitToolchain tool ) {
             else if ( req.dump_cuda && res.from_cache ) debug_dump_.warnWarmCacheOnce();
             if ( req.dump_asm && !res.from_cache ) debug_dump_.dumpAsm( req.key, req.meta, res.asm_artifacts );
             else if ( req.dump_asm && res.from_cache ) debug_dump_.warnWarmCacheOnce();
-            auto ck = makeCompiledKernel( req.full_key, std::move( req.meta ), std::move( res.program ), res.cost );
+            auto ck = makeCompiledKernel( req.full_key, std::move( req.meta ), std::move( res.program ), req.key.level, res.cost );
             std::string note = compileNote( req.key, req.baked )
                                + ( res.from_cache ? " [loaded from cache]" : "" )
                                + ( req.verbose ? " " + std::to_string( elapsed_ms ) + " ms on thread "
@@ -237,7 +237,7 @@ CompiledKernel& KernelRuntime::compileInline( const Key& key, Emitted em ) {
         debug_dump_.dumpAsm( key, em.meta, res.asm_artifacts );
     else if ( want_asm && res.from_cache )
         debug_dump_.warnWarmCacheOnce();
-    auto ck = makeCompiledKernel( em.full_key, std::move( em.meta ), std::move( res.program ), res.cost );
+    auto ck = makeCompiledKernel( em.full_key, std::move( em.meta ), std::move( res.program ), key.level, res.cost );
     install( em.full_key, em.family_geo, std::move( ck ) );
     return *kernels_[em.full_key];
 }
@@ -256,9 +256,10 @@ CompiledKernel& KernelRuntime::takeReadyResult( std::unique_lock<std::mutex>& lk
 
 std::unique_ptr<CompiledKernel> KernelRuntime::makeCompiledKernel(
     const std::string& full_key, DSL::DslKernel meta, std::unique_ptr<KernelProgram> program,
-    const KernelCostStore::Cost& cost ) {
+    int level, const KernelCostStore::Cost& cost ) {
     auto ck = std::make_unique<CompiledKernel>( std::move( meta ), std::move( program ) );
     ck->identity = full_key;
+    ck->level = level;
     ck->cost = cost;
 
     for ( const DSL::Binding& b : ck->meta.bindings ) {

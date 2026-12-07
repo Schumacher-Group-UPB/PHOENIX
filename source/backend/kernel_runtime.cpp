@@ -134,7 +134,7 @@ DSL::PrecisionCeiling KernelRuntime::ceiling() const {
 CompiledKernel& KernelRuntime::kernel( const Key& key, const std::string& kstr ) {
     if ( auto memo = emit_memo_.find( kstr ); memo != emit_memo_.end() ) {
         const EmitMemo& m = memo->second;
-        if ( m.fingerprint == emitContextFingerprint( key ) + '|' + bakedScalarFingerprint( m.emitted.meta ) ) {
+        if ( m.fingerprint == emitContextFingerprint( key ) + '|' + bakedScalarFingerprint( m.emitted.meta, key.level ) ) {
             if ( auto it = kernels_.find( m.emitted.full_key ); it != kernels_.end() )
                 return *it->second;
             return compileKernel( key, m.emitted );
@@ -142,7 +142,7 @@ CompiledKernel& KernelRuntime::kernel( const Key& key, const std::string& kstr )
     }
 
     Emitted em = emitKernel( key, kstr );
-    const std::string fingerprint = emitContextFingerprint( key ) + '|' + bakedScalarFingerprint( em.meta );
+    const std::string fingerprint = emitContextFingerprint( key ) + '|' + bakedScalarFingerprint( em.meta, key.level );
     emit_memo_[kstr] = EmitMemo{ em, fingerprint };
 
     auto it = kernels_.find( em.full_key );
@@ -190,9 +190,9 @@ void KernelRuntime::kernelSync( const Key& key ) {
 }
 
 std::vector<std::pair<int, int>> KernelRuntime::fusedTileCandidates( const Key& key ) {
-    const auto& system = solverSystem( solver_ );
-    const int sub_c = int( system.p.subgrid_N_c );
-    const int sub_r = int( system.p.subgrid_N_r );
+    const auto& lp = solverLevelParameters( solver_, key.level );
+    const int sub_c = int( lp.subgrid_N_c );
+    const int sub_r = int( lp.subgrid_N_r );
 
     static const int kCandidates[] = { 64, 48, 32, 24, 16, 12, 8, 6, 4, 2, 1 };
     std::vector<std::pair<int, int>> out;
@@ -227,9 +227,9 @@ bool KernelRuntime::fusedTileFits( const Key& key, int tile_c, int tile_r ) {
 }
 
 std::pair<int, int> KernelRuntime::chooseFusedTile( const Key& key ) {
-    const auto& system = solverSystem( solver_ );
-    const int sub_c = int( system.p.subgrid_N_c );
-    const int sub_r = int( system.p.subgrid_N_r );
+    const auto& lp = solverLevelParameters( solver_, key.level );
+    const int sub_c = int( lp.subgrid_N_c );
+    const int sub_r = int( lp.subgrid_N_r );
 
     const std::vector<std::pair<int, int>> tiles = fusedTileCandidates( key );
     if ( tiles.empty() ) return { 0, 0 };
@@ -245,8 +245,9 @@ std::pair<int, int> KernelRuntime::chooseFusedTile( const Key& key ) {
     return tiles.front();
 }
 
-KernelRuntime::ScalarValue KernelRuntime::scalarValue( const std::string& name ) const {
+KernelRuntime::ScalarValue KernelRuntime::scalarValue( const std::string& name, int level, Type::uint32 substep ) const {
     const auto& sys = solverSystem( solver_ );
+    const auto& lp = solverLevelParameters( solver_, level );
     ScalarValue v;
     auto re = [&]( double x ) { v.re = x; return v; };
     auto fromParam = [&]( const ParamValue& value, ScalarValue& out ) -> bool {
@@ -258,7 +259,8 @@ KernelRuntime::ScalarValue KernelRuntime::scalarValue( const std::string& name )
     };
 
     if ( const System::BuiltinScalar* b = System::findBuiltinScalar( name ); b && b->get ) {
-        fromParam( b->get( sys ), v );
+        fromParam( b->get( lp, sys ), v );
+        if ( substep != 0 && name == "t" ) v.re = double( lp.t ) + double( substep ) * double( lp.dt );
         return v;
     }
 
@@ -283,12 +285,12 @@ KernelRuntime::ScalarValue KernelRuntime::scalarValue( const std::string& name )
     throw std::runtime_error( "KernelRuntime: unknown scalar parameter '" + name + "'" );
 }
 
-void KernelRuntime::bakeScalars( const DSL::DslSource& src, DSL::EmitConfig& cfg ) const {
+void KernelRuntime::bakeScalars( const DSL::DslSource& src, DSL::EmitConfig& cfg, int level ) const {
     if ( !solverSystem( solver_ ).bake_parameters ) return;
     for ( const DSL::DeclaredScalar& s : src.scalars ) {
         if ( s.name == "t" || s.name == "dt" || s.name == "t_max" ) continue;
         if ( s.name == "w" ) continue;
-        const ScalarValue v = scalarValue( s.name );
+        const ScalarValue v = scalarValue( s.name, level );
         const DSL::VectorType sel = DSL::resolveType( s.types, cfg.ceiling, s.name );
         const bool wide = sel == DSL::VectorType::Float64 || sel == DSL::VectorType::Complex64;
         const auto lit = [wide]( double x ) { return wide ? kernelWideLiteral( x ) : kernelLiteral( x ); };
@@ -299,25 +301,40 @@ void KernelRuntime::bakeScalars( const DSL::DslSource& src, DSL::EmitConfig& cfg
     }
 }
 
+void KernelRuntime::ensureScalarSlots( CompiledKernel& ck, Type::uint32 slots ) {
+    if ( slots <= ck.scalar_slot_count ) return;
+    ck.scalar_slot_count = slots;
+    if ( ck.scalar_buffers.empty() ) return;
+    ck.scalar_buffers.clear();
+    ck.last_scalar_bytes.clear();
+    const std::string prefix = ck.identity + "|mb";
+    for ( auto it = arglists_.begin(); it != arglists_.end(); )
+        it = it->first.compare( 0, prefix.size(), prefix ) == 0 ? arglists_.erase( it ) : std::next( it );
+}
+
 void KernelRuntime::syncKernelScalars( CompiledKernel& ck, const std::map<std::string, ScalarValue>* overrides ) {
     for ( auto& [type, names] : ck.scalar_slots ) {
         if ( names.empty() ) continue;
+        const std::size_t slot_bytes = names.size() * DSL::vectorTypeSize( type );
         auto& buf = ck.scalar_buffers[type];
         if ( !buf )
-            buf = dispatcher_.getBuffer( names.size() * DSL::vectorTypeSize( type ),
+            buf = dispatcher_.getBuffer( slot_bytes * ck.scalar_slot_count,
                                          BufferPersistence::PersistentDevice,
                                          "jit_scalar_" + ck.meta.entry_name + "_" + DSL::vectorMemberName( type ) );
 
-        std::vector<std::uint8_t> bytes( names.size() * DSL::vectorTypeSize( type ) );
-        for ( std::size_t k = 0; k < names.size(); ++k ) {
-            ScalarValue v;
-            if ( overrides ) {
-                const auto it = overrides->find( names[k] );
-                v = it != overrides->end() ? it->second : scalarValue( names[k] );
-            } else {
-                v = scalarValue( names[k] );
+        std::vector<std::uint8_t> bytes( slot_bytes * ck.scalar_slot_count );
+        for ( Type::uint32 slot = 0; slot < ck.scalar_slot_count; ++slot ) {
+            std::uint8_t* base = bytes.data() + slot * slot_bytes;
+            for ( std::size_t k = 0; k < names.size(); ++k ) {
+                ScalarValue v;
+                if ( overrides ) {
+                    const auto it = overrides->find( names[k] );
+                    v = it != overrides->end() ? it->second : scalarValue( names[k], ck.level, slot );
+                } else {
+                    v = scalarValue( names[k], ck.level, slot );
+                }
+                packScalar( type, base + k * DSL::vectorTypeSize( type ), v );
             }
-            packScalar( type, bytes.data() + k * DSL::vectorTypeSize( type ), v );
         }
         auto& last = ck.last_scalar_bytes[type];
         if ( last == bytes ) continue;
@@ -336,8 +353,9 @@ void KernelRuntime::syncPlanKernelScalars() {
 }
 
 DSL::KernelArgList& KernelRuntime::arglist( CompiledKernel& ck, const MatrixBindings& matrices,
-                                            Type::uint32 subgrid ) {
-    const std::string kstr = ck.identity + "|mb" + DSL::hex64( bindingHash( matrices ) );
+                                            Type::uint32 subgrid, Type::uint32 scalar_slot ) {
+    std::string kstr = ck.identity + "|mb" + DSL::hex64( bindingHash( matrices ) );
+    if ( scalar_slot != 0 ) kstr += "|sl" + std::to_string( scalar_slot );
     auto& slot = arglists_[kstr];
     if ( !slot ) slot = std::make_unique<ArgSlot>();
     auto it = slot->by_subgrid.find( subgrid );
@@ -354,7 +372,9 @@ DSL::KernelArgList& KernelRuntime::arglist( CompiledKernel& ck, const MatrixBind
         if ( b == ck.scalar_buffers.end() ) return false;
         const DeviceAddress address = b->second->deviceAddress();
         if ( address == 0 ) return false;
-        out = { reinterpret_cast<const void*>( address ), b->second->sizeBytes() / DSL::vectorTypeSize( t ) };
+        const std::size_t count = ck.scalar_slots.at( t ).size();
+        const std::size_t offset = std::size_t( scalar_slot ) * count * DSL::vectorTypeSize( t );
+        out = { reinterpret_cast<const void*>( address + offset ), count };
         return true;
     };
 
@@ -405,7 +425,7 @@ void KernelRuntime::recordLaunchCost( const std::string& name, const Key& key, C
 
 void KernelRuntime::launch( const Key& key, const MatrixBindings& matrices, Type::uint32 subgrid,
                             LaunchShape shape, const char* prefix, Type::uint32 label_index, StreamHandle stream,
-                            const std::map<std::string, ScalarValue>* overrides ) {
+                            const std::map<std::string, ScalarValue>* overrides, Type::uint32 scalar_slot ) {
     if ( prefetch_ ) {
         prefetchKernel( key );
         return;
@@ -417,10 +437,12 @@ void KernelRuntime::launch( const Key& key, const MatrixBindings& matrices, Type
     if ( stream != nullptr )
         plan_kernel_keys_.insert( ck.identity );
 
+    ensureScalarSlots( ck, scalar_slot + 1 );
+
     if ( preparing_ || !capturing_ )
         syncKernelScalars( ck, overrides );
 
-    DSL::KernelArgList& al = arglist( ck, matrices, subgrid );
+    DSL::KernelArgList& al = arglist( ck, matrices, subgrid, scalar_slot );
     if ( preparing_ ) return;
 
     if ( capture_sink_ ) {
@@ -433,6 +455,7 @@ void KernelRuntime::launch( const Key& key, const MatrixBindings& matrices, Type
         c.shape = shape;
         c.prefix = prefix;
         c.label_index = label_index;
+        c.scalar_slot = scalar_slot;
         if ( overrides ) {
             c.overrides = *overrides;
             c.has_overrides = true;

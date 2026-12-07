@@ -25,15 +25,14 @@ namespace PHOENIX {
 
 /**
  * @brief Whether the halo is fixed for the whole step and must not be rewritten by stages.
- * @param[in] system [const SystemParameters&] System whose boundary types and subgrid layout are inspected.
+ * @param[in] p [const SystemParameters::KernelParameters&] Parameters of the level whose boundary types and subgrid layout are inspected.
  * @return [bool] true when the halo is fixed for the whole step.
  * @note True for a single subgrid with no periodic axis, where every stage launches over the
  * interior only and the halo filled at plan head stays untouched. `zero` fills it with 0
  * (Dirichlet); `absorber c` fills it with (1 - c) times the adjacent interior value
  * (0 = zero wall, 1 = mirror of the adjacent cell, between = lossy).
  */
-inline bool fixedGhostHalos( const SystemParameters& system ) {
-    const auto& p = system.p;
+inline bool fixedGhostHalos( const SystemParameters::KernelParameters& p ) {
     if ( p.subgrids_columns * p.subgrids_rows > 1 ) return false;
     if ( p.boundary_x.isPeriodic() || p.boundary_y.isPeriodic() ) return false;
     return true;
@@ -41,14 +40,13 @@ inline bool fixedGhostHalos( const SystemParameters& system ) {
 
 /**
  * @brief Whether the ghost halo can never change during a run, so it is filled once at setup.
- * @param[in] system [const SystemParameters&] System whose boundary types and subgrid layout are inspected.
+ * @param[in] p [const SystemParameters::KernelParameters&] Parameters of the level whose boundary types and subgrid layout are inspected.
  * @return [bool] true when the halo is static.
  * @note Requires a single subgrid and a `zero` boundary on both axes. An `absorber` ghost
  * depends on the adjacent interior cell and is not static, and periodicity or multiple
  * subgrids move interior data between subgrids.
  */
-inline bool staticGhostHalos( const SystemParameters& system ) {
-    const auto& p = system.p;
+inline bool staticGhostHalos( const SystemParameters::KernelParameters& p ) {
     if ( p.subgrids_columns * p.subgrids_rows > 1 ) return false;
     if ( p.boundary_x.isPeriodic() || p.boundary_y.isPeriodic() ) return false;
     if ( p.boundary_x.isAbsorber() || p.boundary_y.isAbsorber() ) return false;
@@ -57,16 +55,15 @@ inline bool staticGhostHalos( const SystemParameters& system ) {
 
 /**
  * @brief Whether a stage's input state needs its ghost cells recomputed before the stencil reads them.
- * @param[in] system [const SystemParameters&] System whose boundary types and subgrid layout are inspected.
+ * @param[in] p [const SystemParameters::KernelParameters&] Parameters of the level whose boundary types and subgrid layout are inspected.
  * @return [bool] true on the fixed-ghost path with a Neumann axis.
  * @note A Neumann ghost is the mirror image of the interior, so a stage input that differs from the state
  * the plan began with (every stage after the first) needs its own ghosts, or the wall would see the
  * start-of-step interior and stop conserving the norm. Dirichlet ghosts are constants and an absorber
  * ghost is deliberately held for the whole step.
  */
-inline bool stageGhostsFollowInterior( const SystemParameters& system ) {
-    const auto& p = system.p;
-    return fixedGhostHalos( system ) && ( p.boundary_x.isNeumann() || p.boundary_y.isNeumann() );
+inline bool stageGhostsFollowInterior( const SystemParameters::KernelParameters& p ) {
+    return fixedGhostHalos( p ) && ( p.boundary_x.isNeumann() || p.boundary_y.isNeumann() );
 }
 
 /**
@@ -94,12 +91,13 @@ inline LaunchShape summationLaunchShape( Type::uint32 block_size, Type::uint32 N
  * @param[in,out] matrix [MatrixContainer&] Matrix container holding the envelope and regen buffers.
  * @param[in] subgrid [Type::uint32] Subgrid whose device pointers are bound.
  * @param[in] stage_stride [size_t] Elements of one stage's data in the bound buffers; scales the bound extent.
+ * @param[in] level [int] Refinement level whose temporal amplitude buffers are bound; 0 for the base grid.
  * @note Every `& envelope` matrix is bound under its own name, each temporal slot as
  * `<slot>_amp` / `<slot>_amp_next`, and each declared regen slot (null when inactive) so a
  * gated-off argument still resolves.
  */
 inline void bindEnvelopeInputs( KernelRuntime::MatrixBindings& m, Solver& solver,
-                                MatrixContainer& matrix, Type::uint32 subgrid, size_t stage_stride ) {
+                                MatrixContainer& matrix, Type::uint32 subgrid, size_t stage_stride, int level = 0 ) {
     for ( const MatrixContainer::EnvelopeBinding& b : matrix.envelopeBindings() ) {
         if ( b.complex_mat ) {
             const size_t groups = b.complex_mat->matrixCount();
@@ -110,11 +108,12 @@ inline void bindEnvelopeInputs( KernelRuntime::MatrixBindings& m, Solver& solver
         }
     }
     for ( auto& ta : solver.dev_temporal_amplitudes ) {
+        Solver::TemporalAmplitude::Slices& slices = ta.levels.at( size_t( level ) );
         const size_t off = size_t( solver.batch_index_ ) * ta.group_count;
         m.emplace( ta.slot + "_amp",
-                   DSL::SlangBuffer{ ta.amp.devicePtr( off ), ta.group_count, ta.amp.elemSize() } );
+                   DSL::SlangBuffer{ slices.amp.devicePtr( off ), ta.group_count, slices.amp.elemSize() } );
         m.emplace( ta.slot + "_amp_next",
-                   DSL::SlangBuffer{ ta.amp_next.devicePtr( off ), ta.group_count, ta.amp_next.elemSize() } );
+                   DSL::SlangBuffer{ slices.amp_next.devicePtr( off ), ta.group_count, slices.amp_next.elemSize() } );
     }
     if ( solver.env_origin.count() > 0 ) {
         m.emplace( DSL::kEnvelopeOriginBinding,
@@ -172,17 +171,19 @@ template <Type::uint32 Index>
  */
 void Dispatcher::calculateK( Type::real w, BufferRole input_role ) {
     auto& system = solver_.system;
+    const auto& lp = solver_.levelParameters( current_level_ );
     auto& matrix = solver_.matrix;
 
-    const Type::uint32 current_halo = fixedGhostHalos( system ) ? 0u
-        : currentHaloFor( system.p.halo_size, Index * system.stencil_radius, "calculateK" );
-    const LaunchShape shape = defaultLaunchShape( system.block_size, system.p.subgrid_N_c + 2 * current_halo, system.p.subgrid_N_r + 2 * current_halo );
+    const Type::uint32 current_halo = fixedGhostHalos( lp ) ? 0u
+        : currentHaloFor( lp.halo_size, Index * system.stencil_radius, "calculateK" );
+    const LaunchShape shape = defaultLaunchShape( system.block_size, lp.subgrid_N_c + 2 * current_halo, lp.subgrid_N_r + 2 * current_halo );
     const Type::uint32 subgrid = current_subgrid_;
 
-    const size_t stage_stride = system.p.subgrid_N2_with_halo;
+    const size_t stage_stride = lp.subgrid_N2_with_halo;
 
     KernelRuntime::Key key;
     key.family = KernelRuntime::Family::Physics;
+    key.level = current_level_;
     key.stage = Index;
     key.ch = int( current_halo );
     key.w = double( w );
@@ -201,9 +202,9 @@ void Dispatcher::calculateK( Type::real w, BufferRole input_role ) {
             m.emplace( StateBindings::out( n ), DSL::SlangBuffer{ nullptr, stage_stride } );
         }
     }
-    bindEnvelopeInputs( m, solver_, matrix, subgrid, stage_stride );
+    bindEnvelopeInputs( m, solver_, matrix, subgrid, stage_stride, current_level_ );
 
-    kernels_->launch( key, m, subgrid, shape, "K", Index, planStream() );
+    kernels_->launch( key, m, subgrid, shape, "K", Index, planStream(), nullptr, current_substep_ );
 }
 
 template <Type::uint32 Index>
@@ -219,27 +220,29 @@ template <Type::uint32 Index>
  */
 void Dispatcher::intermediateSumK( const std::vector<double>& weights ) {
     auto& system = solver_.system;
+    const auto& lp = solver_.levelParameters( current_level_ );
     auto& matrix = solver_.matrix;
 
-    const Type::uint32 current_halo = fixedGhostHalos( system ) ? 0u
-        : currentHaloFor( system.p.halo_size, Index * system.stencil_radius, "intermediateSumK" );
-    const LaunchShape shape = summationLaunchShape( system.block_size, system.p.subgrid_N_c, system.p.subgrid_N_r, current_halo );
+    const Type::uint32 current_halo = fixedGhostHalos( lp ) ? 0u
+        : currentHaloFor( lp.halo_size, Index * system.stencil_radius, "intermediateSumK" );
+    const LaunchShape shape = summationLaunchShape( system.block_size, lp.subgrid_N_c, lp.subgrid_N_r, current_halo );
     const Type::uint32 subgrid = current_subgrid_;
 
-    const size_t stage_stride = system.p.subgrid_N2_with_halo;
+    const size_t stage_stride = lp.subgrid_N2_with_halo;
     const size_t k_count = weights.size() * stage_stride;
     const bool use_imag = system.use_imaginary_time && system.imag_time_amplitude != 0.0;
 
     auto sum = [&]( KernelRuntime::MatrixBindings m, const std::string& hook_target ) {
         KernelRuntime::Key key;
         key.family = KernelRuntime::Family::SumToInput;
+        key.level = current_level_;
         key.stage = Index;
         key.ch = int( current_halo );
         key.complex_dt = use_imag;
         key.weights = weights;
         key.hook_target = hook_target;
         key.components = int( matrix.declaredStateComponents().size() );
-        kernels_->launch( key, m, subgrid, shape, "Sum for K", Index, planStream() );
+        kernels_->launch( key, m, subgrid, shape, "Sum for K", Index, planStream(), nullptr, current_substep_ );
     };
 
     for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
@@ -254,7 +257,7 @@ void Dispatcher::intermediateSumK( const std::vector<double>& weights ) {
         sum( std::move( m ), c.name );
     }
 
-    if ( stageGhostsFollowInterior( system ) )
+    if ( stageGhostsFollowInterior( lp ) )
         for ( const MatrixContainer::StateComponent& c : matrix.components() )
             synchronizeHalos( planStream(), c.buffer->getSubgridDevicePtrs(), c.buffer->deviceElemType() );
 }
@@ -268,27 +271,29 @@ template <Type::uint32 Index>
  */
 void Dispatcher::finalSumK( const std::vector<double>& weights ) {
     auto& system = solver_.system;
+    const auto& lp = solver_.levelParameters( current_level_ );
     auto& matrix = solver_.matrix;
 
-    const Type::uint32 current_halo = fixedGhostHalos( system ) ? 0u
-        : currentHaloFor( system.p.halo_size, Index * system.stencil_radius, "finalSumK" );
-    const LaunchShape shape = summationLaunchShape( system.block_size, system.p.subgrid_N_c, system.p.subgrid_N_r, current_halo );
+    const Type::uint32 current_halo = fixedGhostHalos( lp ) ? 0u
+        : currentHaloFor( lp.halo_size, Index * system.stencil_radius, "finalSumK" );
+    const LaunchShape shape = summationLaunchShape( system.block_size, lp.subgrid_N_c, lp.subgrid_N_r, current_halo );
     const Type::uint32 subgrid = current_subgrid_;
 
-    const size_t stage_stride = system.p.subgrid_N2_with_halo;
+    const size_t stage_stride = lp.subgrid_N2_with_halo;
     const size_t k_count = weights.size() * stage_stride;
     const bool use_imag = system.use_imaginary_time && system.imag_time_amplitude != 0.0;
 
     auto add = [&]( KernelRuntime::MatrixBindings m, const std::string& hook_target ) {
         KernelRuntime::Key key;
         key.family = KernelRuntime::Family::AddToInput;
+        key.level = current_level_;
         key.stage = Index;
         key.ch = int( current_halo );
         key.complex_dt = use_imag;
         key.weights = weights;
         key.hook_target = hook_target;
         key.components = int( matrix.declaredStateComponents().size() );
-        kernels_->launch( key, m, subgrid, shape, "Sum for K", Index, planStream() );
+        kernels_->launch( key, m, subgrid, shape, "Sum for K", Index, planStream(), nullptr, current_substep_ );
     };
 
     for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
@@ -310,13 +315,14 @@ void Dispatcher::finalSumK( const std::vector<double>& weights ) {
  */
 inline void Dispatcher::errorK( const std::vector<double>& weights ) {
     auto& system = solver_.system;
+    const auto& lp = solver_.levelParameters( current_level_ );
     auto& matrix = solver_.matrix;
 
-    const Type::uint32 current_halo = system.p.halo_size;
-    const LaunchShape shape = summationLaunchShape( system.block_size, system.p.subgrid_N_c, system.p.subgrid_N_r, current_halo );
+    const Type::uint32 current_halo = lp.halo_size;
+    const LaunchShape shape = summationLaunchShape( system.block_size, lp.subgrid_N_c, lp.subgrid_N_r, current_halo );
     const Type::uint32 subgrid = current_subgrid_;
 
-    const size_t stage_stride = system.p.subgrid_N2_with_halo;
+    const size_t stage_stride = lp.subgrid_N2_with_halo;
     const size_t k_count = weights.size() * stage_stride;
     const bool use_imag = system.use_imaginary_time && system.imag_time_amplitude != 0.0;
 
@@ -325,6 +331,7 @@ inline void Dispatcher::errorK( const std::vector<double>& weights ) {
         if ( c.error_exclude ) continue;
         KernelRuntime::Key key;
         key.family = KernelRuntime::Family::Error;
+        key.level = current_level_;
         key.ch = int( current_halo );
         key.complex_dt = use_imag;
         key.reset = reset;
@@ -335,15 +342,15 @@ inline void Dispatcher::errorK( const std::vector<double>& weights ) {
         DeviceMatrix<Type::complex>& k = *c.kstage;
         m.emplace( "k", k.binding( k.getDevicePtr( subgrid ), k_count ) );
         m.emplace( "rk_error", matrix.rk_error.binding( matrix.rk_error.getDevicePtr( subgrid ), stage_stride ) );
-        kernels_->launch( key, m, subgrid, shape, "Sum for Error", 0, planStream() );
+        kernels_->launch( key, m, subgrid, shape, "Sum for Error", 0, planStream(), nullptr, current_substep_ );
         reset = false;
     }
 }
 
 inline void Dispatcher::reduceErrorNorms() {
     auto& matrix = solver_.matrix;
-    const SystemParameters& system = solver_.system;
-    if ( current_subgrid_ + 1 != system.p.subgrids_columns * system.p.subgrids_rows ) return;
+    const auto& lp = solver_.levelParameters( current_level_ );
+    if ( current_subgrid_ + 1 != lp.subgrids_columns * lp.subgrids_rows ) return;
 
     error_jobs_.clear();
     for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
@@ -356,9 +363,10 @@ inline void Dispatcher::reduceErrorNorms() {
 
 inline void Dispatcher::commitCandidate() {
     auto& system = solver_.system;
+    const auto& lp = solver_.levelParameters( current_level_ );
     auto& matrix = solver_.matrix;
 
-    const size_t total = size_t( system.p.subgrid_N2_with_halo ) * system.p.subgrids_columns * system.p.subgrids_rows;
+    const size_t total = size_t( lp.subgrid_N2_with_halo ) * lp.subgrids_columns * lp.subgrids_rows;
     KernelRuntime::Key copy;
     copy.family = KernelRuntime::Family::BandwidthProbe;
     copy.elem = KernelRuntime::Elem::Complex;
@@ -371,7 +379,7 @@ inline void Dispatcher::commitCandidate() {
         kernels_->launch( copy, cm, 0, shape, "Commit step", 0, nullptr );
     };
 
-    const bool keep_previous = fixedGhostHalos( system ) && !staticGhostHalos( system );
+    const bool keep_previous = fixedGhostHalos( lp ) && !staticGhostHalos( lp );
     for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
         if ( keep_previous ) {
             copyOver( *c.current, *c.kstage );
@@ -406,52 +414,55 @@ inline void Dispatcher::commitCandidate() {
  */
 inline bool Dispatcher::launchFusedRK( const StepPlan& plan ) {
     auto& system = solver_.system;
+    const auto& lp = solver_.levelParameters( current_level_ );
     auto& matrix = solver_.matrix;
+    FusedLevelState& fs = fusedState( current_level_ );
 
     KernelRuntime::Key base;
     base.family = KernelRuntime::Family::FusedRK;
+    base.level = current_level_;
     base.components = int( matrix.declaredStateComponents().size() );
     base.complex_dt = system.use_imaginary_time && system.imag_time_amplitude != 0.0;
     base.fused_plan = plan;
 
-    if ( fused_unavailable_ ) return false;
+    if ( fs.unavailable ) return false;
     if ( plan.adaptive ) {
-        fused_unavailable_ = true;
+        fs.unavailable = true;
         return false;
     }
-    if ( fused_tile_c_ < 0 ) {
+    if ( fs.tile_c < 0 ) {
         const std::pair<int, int> tile = kernels_->chooseFusedTile( base );
-        fused_tile_c_ = tile.first;
-        fused_tile_r_ = tile.second;
-        fused_tile_guards_ = system.guard_defines;
-    } else if ( fused_tile_c_ > 0 && fused_tile_guards_ != system.guard_defines ) {
-        fused_tile_guards_ = system.guard_defines;
-        if ( !kernels_->fusedTileFits( base, fused_tile_c_, fused_tile_r_ ) ) {
-            const std::string old_tile = std::to_string( fused_tile_c_ ) + "x" + std::to_string( fused_tile_r_ );
-            const bool pinned = system.fused_tile_explicit && Type::uint32( fused_tile_c_ ) == system.fused_tile_c
-                                && Type::uint32( fused_tile_r_ ) == system.fused_tile_r;
+        fs.tile_c = tile.first;
+        fs.tile_r = tile.second;
+        fs.tile_guards = system.guard_defines;
+    } else if ( fs.tile_c > 0 && fs.tile_guards != system.guard_defines ) {
+        fs.tile_guards = system.guard_defines;
+        if ( !kernels_->fusedTileFits( base, fs.tile_c, fs.tile_r ) ) {
+            const std::string old_tile = std::to_string( fs.tile_c ) + "x" + std::to_string( fs.tile_r );
+            const bool pinned = current_level_ == 0 && system.fused_tile_explicit && Type::uint32( fs.tile_c ) == system.fused_tile_c
+                                && Type::uint32( fs.tile_r ) == system.fused_tile_r;
             const std::pair<int, int> tile = kernels_->chooseFusedTile( base );
-            fused_tile_c_ = tile.first;
-            fused_tile_r_ = tile.second;
+            fs.tile_c = tile.first;
+            fs.tile_r = tile.second;
             std::string note = std::string( "Fused execution: " ) + ( pinned ? "the pinned --solver tile " : "tile " )
                                + old_tile + " no longer fits the shared-memory budget after a guard change";
-            note += fused_tile_c_ > 0 ? "; using tile " + std::to_string( fused_tile_c_ ) + "x" + std::to_string( fused_tile_r_ ) + "."
+            note += fs.tile_c > 0 ? "; using tile " + std::to_string( fs.tile_c ) + "x" + std::to_string( fs.tile_r ) + "."
                                       : std::string( "." );
             PHOENIX::print::warn( note );
         }
     }
-    if ( fused_tile_c_ < 1 ) {
-        fused_unavailable_ = true;
-        if ( !fused_no_fit_noted_ ) {
+    if ( fs.tile_c < 1 ) {
+        fs.unavailable = true;
+        if ( !fs.no_fit_noted ) {
             PHOENIX::print::warn( "Fused execution: no fused tile fits the shared-memory budget for this "
                                   "configuration; using the sequential path." );
-            fused_no_fit_noted_ = true;
+            fs.no_fit_noted = true;
         }
         return false;
     }
 
     const Type::uint32 subgrid = current_subgrid_;
-    const size_t stage_stride = system.p.subgrid_N2_with_halo;
+    const size_t stage_stride = lp.subgrid_N2_with_halo;
 
     const Type::uint32 batch = plan_batch_steps_;
     const Type::uint32 step_in_batch = Type::uint32( solver_.batch_index_ );
@@ -476,8 +487,8 @@ inline bool Dispatcher::launchFusedRK( const StepPlan& plan ) {
     }
 
     KernelRuntime::Key key = base;
-    key.fused_tile_c = fused_tile_c_;
-    key.fused_tile_r = fused_tile_r_;
+    key.fused_tile_c = fs.tile_c;
+    key.fused_tile_r = fs.tile_r;
 
     KernelRuntime::MatrixBindings m;
     for ( const std::string& n : matrix.declaredStateComponents() ) {
@@ -494,14 +505,14 @@ inline bool Dispatcher::launchFusedRK( const StepPlan& plan ) {
             m.emplace( StateBindings::out( n ), DSL::SlangBuffer{ nullptr, stage_stride } );
         }
     }
-    bindEnvelopeInputs( m, solver_, matrix, subgrid, stage_stride );
+    bindEnvelopeInputs( m, solver_, matrix, subgrid, stage_stride, current_level_ );
 
-    const int blocks_c = ( int( system.p.subgrid_N_c ) + fused_tile_c_ - 1 ) / fused_tile_c_;
-    const int blocks_r = ( int( system.p.subgrid_N_r ) + fused_tile_r_ - 1 ) / fused_tile_r_;
+    const int blocks_c = ( int( lp.subgrid_N_c ) + fs.tile_c - 1 ) / fs.tile_c;
+    const int blocks_r = ( int( lp.subgrid_N_r ) + fs.tile_r - 1 ) / fs.tile_r;
     LaunchShape shape;
     shape.bx = system.block_size;
     shape.gx = Type::uint32( blocks_c * blocks_r );
-    kernels_->launch( key, m, subgrid, shape, "FusedRK", 0, planStream() );
+    kernels_->launch( key, m, subgrid, shape, "FusedRK", 0, planStream(), nullptr, current_substep_ );
     return true;
 }
 
@@ -517,16 +528,18 @@ inline bool Dispatcher::launchFusedRK( const StepPlan& plan ) {
  */
 inline void Dispatcher::synchronizeHalos( StreamHandle stream, void** subgrids, DSL::VectorType elem ) {
     auto& system = solver_.system;
+    const auto& lp = solver_.levelParameters( current_level_ );
     auto& matrix = solver_.matrix;
 
     const Type::uint32 copy_count = Type::uint32( matrix.halo_map_host.size() ) / kHaloCopyStride;
     if ( copy_count == 0 ) return;
 
-    const Type::uint32 S = system.p.subgrids_columns * system.p.subgrids_rows;
+    const Type::uint32 S = lp.subgrids_columns * lp.subgrids_rows;
     const LaunchShape shape = defaultLaunchShape( system.block_size, copy_count );
 
     KernelRuntime::Key key;
     key.family = KernelRuntime::Family::HaloSync;
+    key.level = current_level_;
     key.elem = ( elem == DSL::VectorType::Complex32 || elem == DSL::VectorType::Complex64 ) ? KernelRuntime::Elem::Complex : KernelRuntime::Elem::Real;
 
     KernelRuntime::MatrixBindings m;

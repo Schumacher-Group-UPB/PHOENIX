@@ -27,6 +27,15 @@ class Solver;
 SystemParameters& solverSystem( Solver& solver );
 
 /**
+ * @brief Forwards the geometry and time parameters of one refinement level.
+ * @param[in] solver [const Solver&] Solver whose state is read.
+ * @param[in] level [int] Refinement level; 0 is the base grid.
+ * @throws std::out_of_range When the level does not exist.
+ * @return [const SystemParameters::KernelParameters&] The level's parameters; level 0 is the solver's `system.p` itself.
+ */
+const SystemParameters::KernelParameters& solverLevelParameters( const Solver& solver, int level );
+
+/**
  * @brief Forwards the host halo map size.
  * @param[in] solver [const Solver&] Solver whose state is read.
  * @return [std::size_t] matrix.halo_map_host.size(), which the halo_sync kernel bakes into its source and launch domain.

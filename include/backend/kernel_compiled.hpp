@@ -38,8 +38,10 @@ struct CompiledKernel {
         : meta( std::move( m ) ), program( std::move( p ) ) {}
     DSL::DslKernel meta; ///< the emitted DSL kernel (geometry + flags baked)
     std::unique_ptr<KernelProgram> program; ///< the launchable compiled program
+    int level = 0; ///< Refinement level the kernel was emitted for; its scalar slots read that level's grid and time values.
+    Type::uint32 scalar_slot_count = 1; ///< Scalar slots the buffers are sized for: one per substep the kernel has been launched with (1 for a run without refinement).
     std::string identity; ///< The compiled kernel's identity (cacheKey + geometry + emitted-source hash, see KernelRuntime::kernel()). Distinct baked variants share an entry name but NOT an identity, and the arglist cache is keyed on it: an arglist built from the old variant's scalar buffers must never be served to the new one.
-    std::map<DSL::VectorType, std::unique_ptr<Buffer>> scalar_buffers; ///< Per-vector device buffers holding the kernel's unbaked scalars in declaration order (PersistentDevice).
+    std::map<DSL::VectorType, std::unique_ptr<Buffer>> scalar_buffers; ///< Per-vector device buffers holding the kernel's unbaked scalars in declaration order, `scalar_slot_count` consecutive copies (one per slot; PersistentDevice).
     std::map<DSL::VectorType, std::vector<std::string>> scalar_slots; ///< Per-vector scalar slot layout: for each type, the declared scalar names in index order.
     std::map<DSL::VectorType, std::vector<std::uint8_t>> last_scalar_bytes; ///< Last packed scalar bytes per vector — the device side is only refreshed when the values actually changed (dt moves every adaptive step; the physics constants do not).
     bool scalars_dirty = true; ///< true when the device scalars must be refreshed

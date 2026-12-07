@@ -301,6 +301,8 @@ class KernelRuntime {
      * @param[in] overrides [const std::map<std::string, ScalarValue>*] Per-launch scalar values that are not solver params (RNG seed, step,
      * amplitudes, convolve width, height, sigma); null keeps the kernel's declared scalars
      * reading their solver values.
+     * @param[in] scalar_slot [Type::uint32] Which scalar slot of the kernel's scalar buffer this launch reads: the substep within the
+     * superstep of the kernel's level (see scalarValue()). Slot 0 is the only slot of a run without refinement.
      * @note Two cache identities are in play, and conflating them is a correctness bug: the Key
      * identifies the compiled kernel (codegen inputs only), while (Key, bindings, subgrid)
      * identifies the argument list, which holds the device pointers. The same generated kernel
@@ -308,7 +310,7 @@ class KernelRuntime {
      */
     void launch( const Key& key, const MatrixBindings& matrices, Type::uint32 subgrid,
                  LaunchShape shape, const char* prefix, Type::uint32 label_index, StreamHandle stream,
-                 const std::map<std::string, ScalarValue>* overrides = nullptr );
+                 const std::map<std::string, ScalarValue>* overrides = nullptr, Type::uint32 scalar_slot = 0 );
 
     /**
      * @brief Forgets the kernels recorded into the last plan, so syncPlanKernelScalars touches
@@ -346,6 +348,7 @@ class KernelRuntime {
         Type::uint32 label_index = 0; ///< per-prefix index appended to the label
         std::map<std::string, ScalarValue> overrides; ///< BY VALUE, not the caller's pointer: the override map is routinely a local in the calling verb, so it is gone long before a captured launch is replayed.
         bool has_overrides = false; ///< whether `overrides` is meaningful
+        Type::uint32 scalar_slot = 0; ///< the scalar slot the launch read
     };
 
     /**
@@ -370,7 +373,7 @@ class KernelRuntime {
      */
     void replayCaptured( const CapturedLaunch& c, StreamHandle stream ) {
         launch( c.key, c.matrices, c.subgrid, c.shape, c.prefix.c_str(), c.label_index, stream,
-                c.has_overrides ? &c.overrides : nullptr );
+                c.has_overrides ? &c.overrides : nullptr, c.scalar_slot );
     }
 
    protected:
@@ -528,12 +531,13 @@ class KernelRuntime {
      * @param[in] full_key [const std::string&] The kernel's full identity key.
      * @param[in] meta [DSL::DslKernel] The emitted kernel; moved into the result.
      * @param[in] program [std::unique_ptr<KernelProgram>] The compiled program; ownership moves in.
+     * @param[in] level [int] Refinement level the kernel was emitted for; its scalar slots read that level's values.
      * @param[in] cost [const KernelCostStore::Cost&] The compile's static op counts.
      * @return [std::unique_ptr<CompiledKernel>] The wrapped kernel, not yet installed.
      */
     std::unique_ptr<CompiledKernel> makeCompiledKernel( const std::string& full_key,
                                                         DSL::DslKernel meta, std::unique_ptr<KernelProgram> program,
-                                                        const KernelCostStore::Cost& cost = {} );
+                                                        int level, const KernelCostStore::Cost& cost = {} );
     /**
      * @brief The installed variant for a family+geometry, or nullptr when none is installed.
      * @param[in] family_geo [const std::string&] The variant-group key.
@@ -636,13 +640,25 @@ class KernelRuntime {
     CompiledKernel& kernel( const Key& key, const std::string& key_str );
     /**
      * @brief Refresh a kernel's device scalar buffers when their values changed.
+     * Packs every scalar slot the kernel has been launched with into one buffer per vector type and
+     * uploads it once; slot `s` holds the values of substep `s` of the kernel's level.
      * @param[in,out] ck [CompiledKernel&] The kernel whose scalar buffers are refreshed.
-     * @param[in] overrides [const std::map<std::string, ScalarValue>*] Per-launch values that replace the solver's for the named slots; null reads every
-     * slot from the solver.
+     * @param[in] overrides [const std::map<std::string, ScalarValue>*] Per-launch values that replace the solver's for the named scalars (in every slot); null reads every
+     * scalar from the solver.
      * @note The packed bytes are compared against the last upload, so a steady step costs a handful of
      * byte compares: only dt actually moves per step.
      */
     void syncKernelScalars( CompiledKernel& ck, const std::map<std::string, ScalarValue>* overrides );
+    /**
+     * @brief Grows a kernel's scalar buffer to hold at least @p slots slots.
+     * A buffer that already exists is dropped and the kernel's arglists are purged, because they hold
+     * the old buffer's address; the next sync re-allocates and refills it.
+     * @param[in,out] ck [CompiledKernel&] The kernel whose scalar slot count is raised.
+     * @param[in] slots [Type::uint32] Required slot count; a smaller or equal value is a no-op.
+     * @note Growth only happens in the prepare pass, outside any stream capture, because a launch with a
+     * new slot is always seen there first.
+     */
+    void ensureScalarSlots( CompiledKernel& ck, Type::uint32 slots );
     /**
      * @brief Bakes the kernel's declared scalars into the emitted source as immediates.
      * Only runs under -bake. t/dt/t_max and the stage abscissa `w` stay dynamic. The baked values are part
@@ -651,8 +667,9 @@ class KernelRuntime {
      * `double(0.15)` would round to fp32 before the cast.
      * @param[in] src [const DSL::DslSource&] The source whose declared scalars are baked.
      * @param[in,out] cfg [DSL::EmitConfig&] Receives the literals in `bake_set`.
+     * @param[in] level [int] Refinement level whose grid values (`dx`, `dV`, ...) are baked.
      */
-    void bakeScalars( const DSL::DslSource& src, DSL::EmitConfig& cfg ) const;
+    void bakeScalars( const DSL::DslSource& src, DSL::EmitConfig& cfg, int level ) const;
     /**
      * @brief Resolves (or builds and caches) the argument list for one kernel, bindings and subgrid.
      * The cache key is the compiled identity, NOT the caller's cacheKey(): distinct baked variants share
@@ -663,21 +680,29 @@ class KernelRuntime {
      * @param[in,out] ck [CompiledKernel&] The kernel the list is built for.
      * @param[in] matrices [const MatrixBindings&] The launch's matrix bindings.
      * @param[in] subgrid [Type::uint32] The subgrid the list targets.
+     * @param[in] scalar_slot [Type::uint32] The scalar slot the list binds: the scalar vectors are bound as the sub-range of that slot,
+     * the same way a batched step binds its slice of a temporal amplitude buffer. Slot 0 adds nothing to the cache key.
      * @return [DSL::KernelArgList&] The cached or freshly built list.
      */
-    DSL::KernelArgList& arglist( CompiledKernel& ck, const MatrixBindings& matrices, Type::uint32 subgrid );
+    DSL::KernelArgList& arglist( CompiledKernel& ck, const MatrixBindings& matrices, Type::uint32 subgrid,
+                                 Type::uint32 scalar_slot );
     /**
-     * @brief Resolve one scalar's current value by name.
+     * @brief Resolve one scalar's current value by name, for a level and substep.
      * The system-agnostic built-ins come from the one table the scalar catalog is derived from; `w` has
      * no getter because it is baked per stage. An envelope count resolves from the registry's group size,
      * not from the amp buffer count, which is 0 until the first updateKernelTime(). The extrema sentinels
      * match the ceiling, so an fp32 kernel bakes FLT_MAX rather than a DBL_MAX the cast would overflow to
      * infinity, and no real value can cross them.
+     * The grid and time built-ins are read from the level's parameters: `t` of substep `s` is
+     * `t + s * dt` of that level, `dt` is the level's own step.
      * @param[in] name [const std::string&] The scalar's declared name.
+     * @param[in] level [int] Refinement level whose grid and time values are read; 0 is `system.p`.
+     * @param[in] substep [Type::uint32] Substep within the superstep; 0 leaves `t` untouched.
      * @throws std::runtime_error When no source knows the name.
+     * @throws std::out_of_range When the level does not exist.
      * @return [ScalarValue] The current value.
      */
-    ScalarValue scalarValue( const std::string& name ) const;
+    ScalarValue scalarValue( const std::string& name, int level, Type::uint32 substep = 0 ) const;
     /**
      * @brief The run's device precision ceiling, which every DSL kernel is compiled for.
      * @return [DSL::PrecisionCeiling] The ceiling of the solver's system.
@@ -692,7 +717,8 @@ class KernelRuntime {
      * active system, solver geometry, periodic flags, halo-map size and the inline envelope specs.
      * Conservative by construction — an extra field only costs a redundant re-emit, while a missing one
      * would serve a stale kernel.
-     * @param[in] key [const Key&] Unused: the key's selectors already live in the caller's cache key.
+     * @param[in] key [const Key&] Selects the refinement level whose geometry enters the fingerprint; the rest of the key's
+     * selectors already live in the caller's cache key.
      * @return [std::string] The fingerprint.
      */
     std::string emitContextFingerprint( const Key& key ) const;
@@ -703,10 +729,11 @@ class KernelRuntime {
      * -1; re-resolving the live value is what detects the edit. A name that does not resolve is a baked
      * weight or type limit, already covered by the key or the ceiling.
      * @param[in] meta [const DSL::DslKernel&] The emitted kernel whose baked bindings are re-resolved.
+     * @param[in] level [int] Refinement level the kernel was emitted for.
      * @return [std::string] The fingerprint; empty when -bake is off, because the source then carries
      * no parameter immediates.
      */
-    std::string bakedScalarFingerprint( const DSL::DslKernel& meta ) const;
+    std::string bakedScalarFingerprint( const DSL::DslKernel& meta, int level ) const;
 
     Dispatcher& dispatcher_; ///< the dispatcher launches are submitted through
     KernelDebugDump debug_dump_; ///< writes the `--jit debug` dumps of the kernels this runtime compiles

@@ -227,6 +227,18 @@ the step-start time, which a stage body reads as `t + w * dt`, see
 [stage time](/architecture/solver.md#stage-time)) before every submission, gated by a byte comparison so an unchanged value costs
 nothing.
 
+### Levels and scalar slots
+
+A kernel belongs to one refinement level (`KernelKey::level`, default 0). The emitter reads
+the geometry of that level (`Solver::levelParameters( level )`; level 0 is `system.p` itself),
+and `cacheKey()` appends `|L<level>` only when the level is not 0, so a run without
+refinement produces the same selector strings, entry names and source as before. The
+built-in grid and time scalars (`dx`, `dV`, `dt`, `t`, ...) are read from the kernel's level.
+A kernel's scalar buffer holds one slot per substep of its level (`launch( ..., scalar_slot )`):
+slot `s` carries `t + s * dt` of that level. `syncKernelScalars()` packs all slots into one
+buffer and uploads it once; `arglist()` binds the sub-range of the launch's slot. A run
+without refinement has exactly one slot, so the buffer layout is unchanged.
+
 ## Cost accounting
 
 `compileProgram()` counts static ops from the IR it just produced — `countPtxOps`

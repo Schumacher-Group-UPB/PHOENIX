@@ -144,8 +144,12 @@ ring) ping-pongs instead: even steps read `current` and write `buffer`, odd
 steps the reverse, with no copy. The ping-pong run has even length so the
 newest state ends in `current`; an odd batch takes the snapshot path for its
 first step and ping-pongs the rest. It returns false — once, latched in
-`fused_unavailable_` — when the plan is adaptive or no tile fits
+the level's `FusedLevelState::unavailable` — when the plan is adaptive or no tile fits
 `fusedSharedMemoryBudget()`, and the strategy falls back to the sequential path.
+
+The fused path keeps its state per refinement level (`Dispatcher::FusedLevelState`: tile,
+tile guards, `unavailable`, no-fit note), indexed by `current_level_`. A run without
+refinement only ever uses level 0.
 
 ## Plan primitives: graph versus command buffer
 

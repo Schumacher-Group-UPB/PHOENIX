@@ -41,15 +41,16 @@ void PHOENIX::Solver::updateKernelTime() {
             ta.group_count = groups;
             parameters_are_dirty.store( true );
         }
-        ta.amp.ensure( *dispatcher_, osc_type, size_t( kMaxBatchSteps ) * groups, "osc" );
-        ta.amp_next.ensure( *dispatcher_, osc_type, size_t( kMaxBatchSteps ) * groups, "osc" );
+        auto& base = ta.levels.front();
+        base.amp.ensure( *dispatcher_, osc_type, size_t( kMaxBatchSteps ) * groups, "osc" );
+        base.amp_next.ensure( *dispatcher_, osc_type, size_t( kMaxBatchSteps ) * groups, "osc" );
         for ( int b = 0; b < K; ++b ) {
             const Type::real tb = system.p.t + Type::real( b ) * system.p.dt;
             const size_t off = size_t( b ) * groups;
             ta.envelope->updateTemporal( tb );
-            ta.amp.fromHostComplex( ta.envelope->temporal_envelope.data(), groups, off );
+            base.amp.fromHostComplex( ta.envelope->temporal_envelope.data(), groups, off );
             ta.envelope->updateTemporal( tb + system.p.dt );
-            ta.amp_next.fromHostComplex( ta.envelope->temporal_envelope.data(), groups, off );
+            base.amp_next.fromHostComplex( ta.envelope->temporal_envelope.data(), groups, off );
         }
     }
 }

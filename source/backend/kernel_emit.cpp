@@ -191,7 +191,8 @@ DSL::DslSource documentSource( SystemParameters& system, System::KernelKind kind
 }
 
 KernelEmitter::KernelEmitter( KernelRuntime& runtime, const KernelKey& key, const std::string& kstr )
-    : runtime_( runtime ), system_( solverSystem( runtime.solver_ ) ), key_( key ), kstr_( kstr ) {
+    : runtime_( runtime ), system_( solverSystem( runtime.solver_ ) ),
+      lp_( solverLevelParameters( runtime.solver_, key.level ) ), key_( key ), kstr_( kstr ) {
     cfg_.kernel_name = std::string( kernelFamilyName( key.family ) ) + "_" + DSL::hex64( DSL::fnv1a64( kstr ) );
     cfg_.ceiling = runtime.ceiling();
     cfg_.block_size = int( system_.block_size );
@@ -244,12 +245,12 @@ DSL::DslKernel KernelEmitter::emitFamily() {
 }
 
 void KernelEmitter::setSubgridGeometry( int ch ) {
-    cfg_.geometry = { int( system_.p.subgrid_N_c ), int( system_.p.subgrid_N_r ),
-                      int( system_.p.halo_size ), ch, int( system_.p.subgrid_row_offset ) };
+    cfg_.geometry = { int( lp_.subgrid_N_c ), int( lp_.subgrid_N_r ),
+                      int( lp_.halo_size ), ch, int( lp_.subgrid_row_offset ) };
 }
 
 void KernelEmitter::setFullGridGeometry() {
-    cfg_.geometry = { int( system_.p.N_c ), int( system_.p.N_r ), 0, 0, int( system_.p.N_c ) };
+    cfg_.geometry = { int( lp_.N_c ), int( lp_.N_r ), 0, 0, int( lp_.N_c ) };
 }
 
 void KernelEmitter::setLinearGeometry() {
@@ -258,12 +259,12 @@ void KernelEmitter::setLinearGeometry() {
 
 DSL::EnvGeometry KernelEmitter::envelopeGeometry() const {
     DSL::EnvGeometry eg;
-    eg.L_x = system_.p.L_x;
-    eg.L_y = system_.p.L_y;
-    eg.dx = system_.p.dx;
-    eg.dy = system_.p.dy;
-    eg.N_c = int( system_.p.N_c );
-    eg.N_r = int( system_.p.N_r );
+    eg.L_x = lp_.L_x;
+    eg.L_y = lp_.L_y;
+    eg.dx = lp_.dx;
+    eg.dy = lp_.dy;
+    eg.N_c = int( lp_.N_c );
+    eg.N_r = int( lp_.N_r );
     eg.halo = cfg_.geometry.halo;
     eg.row_offset = cfg_.geometry.row_offset;
     eg.stage_stride = cfg_.geometry.row_offset * ( cfg_.geometry.N_r + 2 * cfg_.geometry.halo );
@@ -283,7 +284,7 @@ DSL::DslKernel KernelEmitter::emitPhysics() {
     cfg_.bake_set["w"] = cfg_.ceiling == DSL::PrecisionCeiling::FP64 ? kernelWideLiteral( key_.w ) : kernelLiteral( key_.w );
     cfg_.stage_time = true;
     const DSL::DslSource src = documentSource( system_, System::KernelKind::Compute, "compute" );
-    runtime_.bakeScalars( src, cfg_ );
+    runtime_.bakeScalars( src, cfg_, key_.level );
     return DSL::emitKernel( src, cfg_ );
 }
 
@@ -292,10 +293,10 @@ DSL::DslKernel KernelEmitter::emitSsfm() {
     mergeGuardDefines( cfg_.flag_defines, system_.guard_defines );
     switch ( key_.family ) {
         case KernelFamily::LinearFourier: {
-            const SpectralGrid grid = spectralGrid( system_.p.boundary_x, system_.p.boundary_y, system_.p.N_c, system_.p.N_r );
+            const SpectralGrid grid = spectralGrid( lp_.boundary_x, lp_.boundary_y, lp_.N_c, lp_.N_r );
             cfg_.geometry = { int( grid.cols ), int( grid.rows ), 0, 0, int( grid.cols ) };
             const DSL::DslSource src = documentSource( system_, System::KernelKind::SsfmLinear, "SSFM linear" );
-            runtime_.bakeScalars( src, cfg_ );
+            runtime_.bakeScalars( src, cfg_, key_.level );
             return DSL::emitKernel( src, cfg_ );
         }
         case KernelFamily::Nonlinear: {
@@ -304,13 +305,13 @@ DSL::DslKernel KernelEmitter::emitSsfm() {
                 System::activeDocument().kernel( System::KernelKind::SsfmNonlinear );
             if ( nonlinear && nonlinear->auto_body ) cfg_.bake_set["w"] = kernelLiteral( 0.0 );
             applyEnvelopes();
-            runtime_.bakeScalars( src, cfg_ );
+            runtime_.bakeScalars( src, cfg_, key_.level );
             return DSL::emitKernel( src, cfg_ );
         }
         default: {
             const DSL::DslSource src = documentSource( system_, System::KernelKind::SsfmIndependent, "SSFM independent" );
             applyEnvelopes();
-            runtime_.bakeScalars( src, cfg_ );
+            runtime_.bakeScalars( src, cfg_, key_.level );
             return DSL::emitKernel( src, cfg_ );
         }
     }
@@ -348,15 +349,15 @@ DSL::DslKernel KernelEmitter::emitFused() {
     fo.physics = documentSource( system_, System::KernelKind::Compute, "compute" );
     fo.plan = key_.fused_plan;
     fo.flags = cfg_.flag_defines;
-    fo.subgrid_N_c = int( system_.p.subgrid_N_c );
-    fo.subgrid_N_r = int( system_.p.subgrid_N_r );
-    fo.halo = int( system_.p.halo_size );
-    fo.row_offset = int( system_.p.subgrid_row_offset );
+    fo.subgrid_N_c = int( lp_.subgrid_N_c );
+    fo.subgrid_N_r = int( lp_.subgrid_N_r );
+    fo.halo = int( lp_.halo_size );
+    fo.row_offset = int( lp_.subgrid_row_offset );
     fo.stencil_radius = int( system_.stencil_radius );
     fo.tile_c = key_.fused_tile_c;
     fo.tile_r = key_.fused_tile_r;
     fo.complex_dt = key_.complex_dt;
-    if ( BoundarySpec::fusedValueWalls( system_.p.boundary_x, system_.p.boundary_y ) ) {
+    if ( BoundarySpec::fusedValueWalls( lp_.boundary_x, lp_.boundary_y ) ) {
         const auto wall = [&]( const BoundarySpec& b, double spacing ) {
             DSL::FusedWall w;
             w.rule = b.fusedWallRule();
@@ -364,8 +365,8 @@ DSL::DslKernel KernelEmitter::emitFused() {
             w.slope = b.isNeumann() ? (double)b.value * spacing : 0.0;
             return w;
         };
-        fo.wall_x = wall( system_.p.boundary_x, (double)system_.p.dx );
-        fo.wall_y = wall( system_.p.boundary_y, (double)system_.p.dy );
+        fo.wall_x = wall( lp_.boundary_x, (double)lp_.dx );
+        fo.wall_y = wall( lp_.boundary_y, (double)lp_.dy );
     }
     fo.ceiling = runtime_.ceiling();
     fo.max_shared_bytes = runtime_.dispatcher_.fusedSharedMemoryBudget();
@@ -391,7 +392,7 @@ DSL::DslKernel KernelEmitter::emitFused() {
     cfg_.fused_blocks_r = fused.geometry.blocks_r;
     cfg_.fused_stages = fused.geometry.stages;
     cfg_.stage_time = true;
-    runtime_.bakeScalars( fused.source, cfg_ );
+    runtime_.bakeScalars( fused.source, cfg_, key_.level );
     return DSL::emitKernel( fused.source, cfg_ );
 }
 
@@ -402,10 +403,10 @@ void KernelEmitter::bakeBoundary() {
         os << std::fixed << std::setprecision( 6 ) << (double)c << ( dbl ? "" : "f" );
         return os.str();
     };
-    cfg_.flag_defines = { { "PHOENIX_PERIODIC_X", kernelFlagText( system_.p.periodic_boundary_x ) },
-                          { "PHOENIX_PERIODIC_Y", kernelFlagText( system_.p.periodic_boundary_y ) } };
-    cfg_.flag_defines["PHOENIX_ABSORBER_X"] = lit( system_.p.boundary_x.absorber );
-    cfg_.flag_defines["PHOENIX_ABSORBER_Y"] = lit( system_.p.boundary_y.absorber );
+    cfg_.flag_defines = { { "PHOENIX_PERIODIC_X", kernelFlagText( lp_.periodic_boundary_x ) },
+                          { "PHOENIX_PERIODIC_Y", kernelFlagText( lp_.periodic_boundary_y ) } };
+    cfg_.flag_defines["PHOENIX_ABSORBER_X"] = lit( lp_.boundary_x.absorber );
+    cfg_.flag_defines["PHOENIX_ABSORBER_Y"] = lit( lp_.boundary_y.absorber );
     cfg_.flag_defines["PHOENIX_ONE_X"] = dbl ? "1.0" : "1.0f";
     cfg_.flag_defines["PHOENIX_ONE_Y"] = dbl ? "1.0" : "1.0f";
 
@@ -425,17 +426,17 @@ void KernelEmitter::bakeBoundary() {
         cfg_.flag_defines["PHOENIX_WALL_" + axis + "_VALUE"] = exact( b.isDirichlet() ? (double)b.value : 0.0 );
         cfg_.flag_defines["PHOENIX_WALL_" + axis + "_SLOPE"] = exact( b.isNeumann() ? (double)b.value * spacing : 0.0 );
     };
-    bakeWall( "X", system_.p.boundary_x, (double)system_.p.dx );
-    bakeWall( "Y", system_.p.boundary_y, (double)system_.p.dy );
+    bakeWall( "X", lp_.boundary_x, (double)lp_.dx );
+    bakeWall( "Y", lp_.boundary_y, (double)lp_.dy );
 }
 
 DSL::DslKernel KernelEmitter::emitHalo() {
     if ( key_.family == KernelFamily::HaloSync ) {
         const int halo_num = int( solverHaloMapSize( runtime_.solver_ ) / kHaloCopyStride );
         cfg_.geometry = { halo_num, 1, 0, 0, halo_num,
-                          int( system_.p.subgrid_N_c ), int( system_.p.subgrid_N_r ),
-                          int( system_.p.subgrids_columns ), int( system_.p.subgrids_rows ),
-                          int( system_.p.halo_size ) };
+                          int( lp_.subgrid_N_c ), int( lp_.subgrid_N_r ),
+                          int( lp_.subgrids_columns ), int( lp_.subgrids_rows ),
+                          int( lp_.halo_size ) };
         bakeBoundary();
         cfg_.type_aliases = { { "$T", elementTypes( key_.elem ) } };
         return DSL::emitKernel( kDslSource_halo_sync, cfg_.kernel_name, cfg_ );
@@ -506,7 +507,7 @@ DSL::DslKernel KernelEmitter::emitUtility() {
             setLinearGeometry();
             return DSL::emitKernel( kDslSource_bandwidth_probe, cfg_.kernel_name, cfg_ );
         case KernelFamily::SpectralExtend: {
-            const SpectralGrid grid = spectralGrid( system_.p.boundary_x, system_.p.boundary_y, system_.p.N_c, system_.p.N_r );
+            const SpectralGrid grid = spectralGrid( lp_.boundary_x, lp_.boundary_y, lp_.N_c, lp_.N_r );
             cfg_.kind = DSL::SkeletonKind::Linear;
             cfg_.block_size = 256;
             setLinearGeometry();
@@ -609,9 +610,9 @@ EmittedKernel KernelRuntime::emitKernel( const Key& key, const std::string& kstr
     return KernelEmitter( *this, key, kstr ).emit();
 }
 
-std::string KernelRuntime::emitContextFingerprint( const Key& ) const {
+std::string KernelRuntime::emitContextFingerprint( const Key& key ) const {
     const auto& system = solverSystem( solver_ );
-    const auto& p = system.p;
+    const auto& p = solverLevelParameters( solver_, key.level );
     std::string fp = "defs";
     for ( const auto& [name, value] : system.guard_defines ) {
         fp += name;
@@ -640,7 +641,7 @@ std::string KernelRuntime::emitContextFingerprint( const Key& ) const {
     return fp;
 }
 
-std::string KernelRuntime::bakedScalarFingerprint( const DSL::DslKernel& meta ) const {
+std::string KernelRuntime::bakedScalarFingerprint( const DSL::DslKernel& meta, int level ) const {
     if ( !solverSystem( solver_ ).bake_parameters ) return {};
 
     std::string fp;
@@ -648,7 +649,7 @@ std::string KernelRuntime::bakedScalarFingerprint( const DSL::DslKernel& meta ) 
         if ( b.baked_value.empty() ) continue;
         ScalarValue v;
         try {
-            v = scalarValue( b.name );
+            v = scalarValue( b.name, level );
         } catch ( const std::exception& ) {
             continue;
         }

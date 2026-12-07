@@ -130,6 +130,7 @@ std::string KernelKey::cacheKey() const {
             s += ';';
         }
     }
+    if ( level != 0 ) s += "|L" + std::to_string( level );
     return s;
 }
 

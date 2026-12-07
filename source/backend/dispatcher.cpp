@@ -84,9 +84,10 @@ void Dispatcher::solverSequence( const SequenceContent& content ) {
         if ( planRecorded() and solver_.parameters_are_dirty.load() )
             teardownPlan();
 
-        const Type::uint32 num_subgrids = system.p.subgrids_columns * system.p.subgrids_rows;
+        const auto& lp = solver_.levelParameters( current_level_ );
+        const Type::uint32 num_subgrids = lp.subgrids_columns * lp.subgrids_rows;
 
-        const bool fixed_ghosts = fixedGhostHalos( system );
+        const bool fixed_ghosts = fixedGhostHalos( lp );
         const auto refillHalos = [&]() {
             for ( const MatrixContainer::StateComponent& c : solver_.matrix.components() ) {
                 synchronizeHalos( planStream(), c.current->getSubgridDevicePtrs(), c.current->deviceElemType() );
@@ -100,7 +101,7 @@ void Dispatcher::solverSequence( const SequenceContent& content ) {
                 current_subgrid_ = subgrid;
                 for ( Type::uint32 b = 0; b < plan_batch_steps_; ++b ) {
                     solver_.batch_index_ = int( b );
-                    if ( b > 0 && fixed_ghosts && !staticGhostHalos( system ) ) refillHalos();
+                    if ( b > 0 && fixed_ghosts && !staticGhostHalos( lp ) ) refillHalos();
                     content();
                 }
             }
@@ -125,7 +126,7 @@ void Dispatcher::solverSequence( const SequenceContent& content ) {
         if ( system.benchmarkingActive() )
             resetTimestamps();
 
-        if ( !staticGhostHalos( system ) ) refillHalos();
+        if ( !staticGhostHalos( lp ) ) refillHalos();
 
         runContent();
 

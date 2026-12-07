@@ -14,11 +14,11 @@
 #include "backend/kernel_emitted.hpp"
 #include "backend/kernel_key.hpp"
 #include "dsl/kernel_format.hpp"
+#include "system/system_parameters.hpp"
 
 namespace PHOENIX {
 
 class KernelRuntime;
-class SystemParameters;
 
 /**
  * @brief Emits the DSL kernel for one KernelKey and derives its identity keys.
@@ -154,6 +154,7 @@ class KernelEmitter {
 
     KernelRuntime& runtime_; ///< The runtime whose private state the phases read.
     SystemParameters& system_; ///< The run's parameters.
+    const SystemParameters::KernelParameters& lp_; ///< The geometry and time parameters of the key's refinement level: `system_.p` itself for level 0. Every geometry read of the emit phases goes through it.
     const KernelKey& key_; ///< The codegen identity being emitted.
     const std::string& kstr_; ///< The key's cacheKey(), the prefix of both identity keys.
     DSL::EmitConfig cfg_; ///< The emit configuration the phases fill in.
