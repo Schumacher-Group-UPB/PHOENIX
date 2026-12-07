@@ -47,7 +47,14 @@ enum class KernelFamily {
     Gather,         ///< full grid -> compact region/point/line gather
     EnvelopeFill,   ///< device-side envelope fill: matrix = phx_env_<slot>(...)
     SpectralExtend, ///< SSFM: compact field -> reflected spectral domain, odd or even per axis
+    LevelTransfer,  ///< refinement zones: zero / copy / interpolate / restrict between level atlases, driven by index tables
 };
+
+/**
+ * @brief The four table-driven transfers of the level_transfer kernel.
+ * @note The numeric values are the kernel's `PHOENIX_TRANSFER_MODE` and part of the codegen identity.
+ */
+enum class TransferMode { Zero = 0, Copy = 1, Interpolate = 2, Restrict = 3 };
 
 /**
  * @brief Element type of the buffer a utility family operates on: Complex (two reals) or
@@ -91,6 +98,9 @@ struct KernelKey {
     int fused_tile_r = 0; ///< FusedRK: interior tile height in cells.
     bool halo_walls_only = false; ///< HaloSync: rewrite only the ghosts of a physical wall edge, leaving copied ghosts (periodic wrap, subgrid seams) as the stage launches evolved them. Part of the codegen identity.
     int fused_wall_edges = 0; ///< FusedRK: FusedWallEdge bits of the subgrid's edges on a physical wall (see fusedWallEdges()). Part of the codegen identity: the emitted wall fill is specific to the edge set.
+
+    TransferMode transfer_mode = TransferMode::Zero; ///< LevelTransfer: which transfer the kernel performs.
+    int transfer_taps = 0; ///< LevelTransfer: source cells per table entry (16 for interpolation, 4 or 16 for the restriction, 0 for zero and copy). Baked into the kernel body.
 
     std::string env_fill_slot; ///< EnvelopeFill: the slot to materialize. Part of the codegen identity (the emitted helper and body are slot-specific).
 

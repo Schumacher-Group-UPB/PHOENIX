@@ -93,7 +93,7 @@ class KernelEmitter {
     DSL::DslKernel emitReduce();
 
     /**
-     * @brief The fixed-source utility kernels: FFT mask and shift, bandwidth probe, gather, RNG and noise.
+     * @brief The fixed-source utility kernels: FFT mask and shift, bandwidth probe, gather, spectral extension, level transfer, RNG and noise.
      * @return [DSL::DslKernel] The emitted kernel.
      */
     DSL::DslKernel emitUtility();

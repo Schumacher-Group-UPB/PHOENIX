@@ -196,10 +196,17 @@ not serialized; the run-level equivalent is `--initRandom`.
 ```
 
 `--zone` declares a supersampling zone: a rectangle of the base grid that is to be refined to x2, x4,
-x8, ... with two-way coupling and subcycling. It is repeatable and **experimental: zones are parsed
-and validated, but not simulated yet**. A run with zones prints a warning with the atlas, memory and
-substep summary and then runs on the base grid only. Zones are written back by `toRunstring()` as
-`cells` entries.
+x8, ... with two-way coupling and subcycling (a level-`l` step is `1/4^l` of a base step). It is
+repeatable and **experimental**: the zones are simulated for deterministic runs whose envelopes only
+set the initial state of the base grid. A run with zones prints the atlas, memory and substep summary;
+the base output is the composite (the restriction of every zone is written into it) and each level's atlas is dumped
+at the end as `level<l>_<name>.npy` plus `level<l>_blocks.txt` (block offsets; patch output is a later phase).
+Zones are written back by `toRunstring()` as `cells` entries.
+
+Not supported on zones yet, and refused at start with an error naming the phase: envelopes that act on the
+levels (pump, pulse, potential, ...: phase 3b), stochastic noise, adaptive time stepping, imaginary time, FFT
+filters and SSFM (phase 5). The base grid runs as a single subgrid. Initial-state envelopes are fine: the zone
+cores are interpolated from the base state at start (bicubic, coarsest level first) and the base is left as it is.
 
 * `cells`: base cells, end exclusive; `x` is the column (first `--N` value), `y` the row. On a periodic
   axis a range may start below 0 or end above `N` and wraps over the edge.
@@ -221,7 +228,7 @@ mean for stochastic runs and fourth order otherwise. The model is described in
 
 ```bash
 PHOENIX --N 256 256 --L 100 100 --zone x2 cells 60 60 200 200 --zone x4 cells 90 90 170 170
-PHOENIX --envelope pulse 1 add width 5 5 pos 10 -10 --zone auto x4
+PHOENIX --envelope initial_state 1 add width 5 5 pos 10 -10 --zone auto x4
 ```
 
 ## Time

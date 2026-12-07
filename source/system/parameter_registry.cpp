@@ -1329,7 +1329,7 @@ const std::vector<ParameterDescriptor>& generalParameters() {
 
         { .cli_key = "--zone",
           .display_name = "Refinement zone",
-          .tooltip = "EXPERIMENTAL: locally refined rectangle (x2, x4, x8, ...) of the base grid; repeatable. Parsed and validated, not simulated yet",
+          .tooltip = "EXPERIMENTAL: locally refined rectangle (x2, x4, x8, ...) of the base grid; repeatable. Deterministic runs without envelopes on the zones only",
           .category = ParamCategory::Numerics,
           .type = ParamType::String,
           .requires_restart = true,

@@ -11,7 +11,9 @@
 #include <algorithm>
 #include <climits>
 #include <cstdio>
+#include <memory>
 #include <sstream>
+#include <stdexcept>
 
 #include "system/patch_hierarchy.hpp"
 
@@ -175,6 +177,42 @@ int blockOfRow( const LevelAtlas& level, int ring, int y ) {
     return -1;
 }
 
+
+/**
+ * @brief The 16 parent cells of the bicubic interpolation of one child cell.
+ * @param[in] grid [const GridSpec&] Base grid (periodicity of the parent lattice).
+ * @param[in] parent [const LevelAtlas&] Parent level (lattice size and flat indexing).
+ * @param[in] parent_owner [const OwnerMap*] Owner lookup of the parent level, null when the parent is the base grid.
+ * @param[in] gx [long] Normalized child column on the level lattice.
+ * @param[in] gy [long] Normalized child row.
+ * @param[out] src [std::array<int32_t, 16>&] Flat parent indices ordered `jy * 4 + ix` over ascending parent offsets (right
+ * child `-1..2`, left child `-2..1`); -1 for a cell outside the domain or outside every parent core.
+ * @return [bool] true when every source exists.
+ */
+bool interpolationSources( const GridSpec& grid, const LevelAtlas& parent, const OwnerMap* parent_owner, long gx, long gy,
+                           std::array<int32_t, 16>& src ) {
+    const int parx = int( gx & 1 ), pary = int( gy & 1 );
+    const long cx = gx >> 1, cy = gy >> 1;
+    bool ok = true;
+    for ( int jy = 0; jy < 4; ++jy )
+        for ( int ix = 0; ix < 4; ++ix ) {
+            const int offx = ( parx ? -1 : -2 ) + ix, offy = ( pary ? -1 : -2 ) + jy;
+            long nx = 0, ny = 0;
+            int32_t f = -1;
+            if ( normalize( cx + offx, parent.nx, grid.periodic_x, nx ) && normalize( cy + offy, parent.ny, grid.periodic_y, ny ) ) {
+                if ( !parent_owner ) {
+                    f = parent.flat( int( nx ), int( ny ) );
+                } else {
+                    int x = 0, y = 0;
+                    if ( parent_owner->position( nx, ny, x, y ) >= 0 ) f = parent.flat( x, y );
+                }
+            }
+            src[std::size_t( jy * 4 + ix )] = f;
+            ok = ok && f >= 0;
+        }
+    return ok;
+}
+
 }
 
 PatchHierarchy::PatchHierarchy( const HierarchyConfig& config, const std::vector<Zone>& zones )
@@ -294,15 +332,6 @@ PatchHierarchy::PatchHierarchy( const HierarchyConfig& config, const std::vector
         const OwnerMap& own = maps[std::size_t( l )];
         const OwnerMap& pown = maps[std::size_t( l - 1 )];
 
-        const auto parentFlat = [&]( long px, long py ) -> int32_t {
-            long nx = 0, ny = 0;
-            if ( !normalize( px, par.nx, grid.periodic_x, nx ) || !normalize( py, par.ny, grid.periodic_y, ny ) ) return -1;
-            if ( l == 1 ) return par.flat( int( nx ), int( ny ) );
-            int x = 0, y = 0;
-            if ( pown.position( nx, ny, x, y ) < 0 ) return -1;
-            return par.flat( x, y );
-        };
-
         std::vector<long> bad_interp( lev.blocks.size(), 0 ), bad_restrict( lev.blocks.size(), 0 );
 
         for ( int y = 0; y < lev.height; ++y )
@@ -321,25 +350,15 @@ PatchHierarchy::PatchHierarchy( const HierarchyConfig& config, const std::vector
                     }
                     continue;
                 }
-                const int parx = int( gx & 1 ), pary = int( gy & 1 );
-                const long cx = gx >> 1, cy = gy >> 1;
                 std::array<int32_t, 16> src{};
-                bool ok = true;
-                for ( int jy = 0; jy < 4; ++jy )
-                    for ( int ix = 0; ix < 4; ++ix ) {
-                        const int offx = ( parx ? -1 : -2 ) + ix, offy = ( pary ? -1 : -2 ) + jy;
-                        const int32_t f = parentFlat( cx + offx, cy + offy );
-                        src[std::size_t( jy * 4 + ix )] = f;
-                        ok = ok && f >= 0;
-                    }
-                if ( !ok ) {
+                if ( !interpolationSources( grid, par, l == 1 ? nullptr : &pown, gx, gy, src ) ) {
                     const int b = blockOfRow( lev, ring, y );
                     if ( b >= 0 ) ++bad_interp[std::size_t( b )];
                     continue;
                 }
                 lev.interp_dst.push_back( lev.flat( x, y ) );
                 lev.interp_src.insert( lev.interp_src.end(), src.begin(), src.end() );
-                lev.interp_type.push_back( uint8_t( parx + 2 * pary ) );
+                lev.interp_type.push_back( uint8_t( ( gx & 1 ) + 2 * ( gy & 1 ) ) );
             }
 
         for ( std::size_t b = 0; b < lev.blocks.size(); ++b ) {
@@ -416,6 +435,37 @@ PatchHierarchy::PatchHierarchy( const HierarchyConfig& config, const std::vector
                 }
         }
     }
+}
+
+InterpolationTable PatchHierarchy::coreInterpolation( int level ) const {
+    if ( level < 1 || level >= int( levels_.size() ) )
+        throw std::out_of_range( "PatchHierarchy::coreInterpolation: level " + std::to_string( level ) + " has no atlas" );
+    const LevelAtlas& lev = levels_[std::size_t( level )];
+    const LevelAtlas& par = levels_[std::size_t( level - 1 )];
+    const OwnerMap own( lev, config_.ring );
+    std::unique_ptr<OwnerMap> pown;
+    if ( level > 1 ) pown = std::make_unique<OwnerMap>( par, config_.ring );
+
+    InterpolationTable table;
+    for ( const AtlasBlock& blk : lev.blocks ) {
+        for ( int y = 0; y < blk.h; ++y )
+            for ( int x = 0; x < blk.w; ++x ) {
+                long gx = 0, gy = 0;
+                normalize( blk.gx0 + x, lev.nx, true, gx );
+                normalize( blk.gy0 + y, lev.ny, true, gy );
+                int ox = 0, oy = 0;
+                own.position( gx, gy, ox, oy );
+                if ( ox != config_.ring + x || oy != blk.oy + config_.ring + y ) continue;
+                std::array<int32_t, 16> src{};
+                if ( !interpolationSources( config_.grid, par, pown.get(), gx, gy, src ) )
+                    throw ZoneError( "Zone " + describeZone( zones_[std::size_t( blk.zone )] ) +
+                                     ": the core initialization reads parent cells outside every parent core." );
+                table.dst.push_back( lev.flat( ox, oy ) );
+                table.src.insert( table.src.end(), src.begin(), src.end() );
+                table.type.push_back( uint8_t( ( gx & 1 ) + 2 * ( gy & 1 ) ) );
+            }
+    }
+    return table;
 }
 
 std::string PatchHierarchy::describe( double bytes_per_cell ) const {

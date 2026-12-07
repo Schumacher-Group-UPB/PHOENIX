@@ -116,7 +116,7 @@ std::vector<Autotuner::Candidate> Autotuner::candidates() const {
     const auto layouts = subgridCandidates();
     const bool tune_blocks = !solver_.system.block_size_explicit;
     const auto mode = solver_.system.execution_mode;
-    const bool tune_layout = !solver_.system.subgrids_explicit &&
+    const bool tune_layout = !solver_.system.subgrids_explicit && solver_.system.zones.empty() &&
                              mode != ExecutionMode::Fused && mode != ExecutionMode::Auto;
 
 

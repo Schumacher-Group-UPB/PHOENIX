@@ -117,8 +117,8 @@ void SystemParameters::reportZones() const {
         bytes_per_cell += double( DSL::vectorTypeSize( DSL::resolveType( m.types, precision, m.name ) ) ) * m.group_count * 2.0;
     }
 
-    print::warn( "--zone is experimental: " + std::to_string( zones.size() ) +
-                 " zone(s) were parsed and validated but are NOT simulated yet; the run uses the base grid only." );
+    print::info( "--zone is experimental: " + std::to_string( zones.size() ) +
+                 " zone(s) refine the base grid (deterministic runs without envelopes on the zones only; noise, adaptive stepping, imaginary time and FFT are refused)." );
     print::info( "Refinement zones (state memory counts " + std::to_string( int( bytes_per_cell ) ) +
                  " bytes per cell: every state component, current and step buffer):\n" + zone_hierarchy->describe( bytes_per_cell ) );
 }

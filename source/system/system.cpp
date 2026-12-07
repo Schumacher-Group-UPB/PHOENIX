@@ -124,6 +124,11 @@ void PHOENIX::SystemParameters::calculateAuto() {
         p.subgrids_rows = 1;
     }
 
+    if ( !zones.empty() && !subgrids_explicit ) {
+        p.subgrids_columns = 1;
+        p.subgrids_rows = 1;
+    }
+
     if ( execution_mode == ExecutionMode::Fused || execution_mode == ExecutionMode::Auto ) {
         if ( subgrids_explicit ) {
             if ( p.subgrids_columns != 1 || p.subgrids_rows != 1 )

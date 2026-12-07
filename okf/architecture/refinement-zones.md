@@ -14,11 +14,8 @@ A *zone* is a rectangle of base cells that is refined to the resolution x2, x4, 
 coupling to its parent and subcycling (a level-`l` step is `1/4^l` of a base step). This page
 describes the **host-only model**: parsing and validating zones, the level coordinates, the packing of
 the zones of one level into an *atlas*, and the integer *transfer tables* that say how the atlas is
-filled from its parent and restricted back. Nothing here touches the solver: a run with `--zone` parses
-and validates the zones, prints a warning that they are **not simulated yet**, writes them back in
-`toRunstring()` and then runs on the base grid only. The runtime that executes levels exists (see
-[solver](/architecture/solver.md#refined-levels-developer-only)); the wiring of zones to it and the
-transfer kernel are the next phase.
+filled from its parent and restricted back. The model itself touches no solver code; the solver uses it as
+described in [Runtime](#runtime) below.
 
 | File | Content |
 | --- | --- |
@@ -26,6 +23,7 @@ transfer kernel are the next phase.
 | `source/system/zone_runstring.cpp` | The `--zone` grammar: `parseZoneTokens()`, `formatZone()` |
 | `include/system/patch_hierarchy.hpp`, `source/system/patch_hierarchy.cpp` | `PatchHierarchy`: atlas packing, tables, nesting checks, `validateZones()` |
 | `source/system/cli/parse_zone.cpp` | `SystemParameters::parseZoneClauses()` and `reportZones()`: reads grid, scheme, noise and envelopes |
+| `include/solver/level_transfer.hpp`, `source/solver/level_transfer.cpp`, `kernels/dsl/level_transfer.dsl` | Device tables and the transfer kernel (see [Runtime](#runtime)) |
 
 The library is free of solver, envelope and backend dependencies. The numerical scheme it encodes is the
 NumPy reference; `PHOENIX_zone_test` compares the C++
@@ -121,7 +119,7 @@ halo `h` of the matrices around the grid; atlas cell `(x, y)` (column, row) is a
 final indices; `halo = 0` gives the plain `y * width + x`. `PatchHierarchy::describe()` prints, per level,
 the number of zones, the atlas size, the memory of the state components at the run precision (every state
 component, current and step buffer, with the halo of the hierarchy config, which is 0 at start-up because the solver chooses halos later) and the steps per base step (`4^l`). The same text is
-printed at start-up after the not-simulated warning.
+printed at start-up.
 
 ## Transfer tables
 
@@ -146,6 +144,45 @@ the zones.
 `SystemParameters::parseZoneClauses()` stores the resolved list in `zones` and the hierarchy built while validating
 in `zone_hierarchy` (halos 0 until the solver chooses them), so the start-up summary does not rebuild it.
 
+## Runtime
+
+`Solver::initializeZoneLevels()` (called from `initialize()` after the base matrices) turns `SystemParameters::zone_hierarchy` into
+levels. It rebuilds the hierarchy with the halos the solver chose (`HierarchyConfig::base_halo`/`atlas_halo` = `system.p.halo_size`),
+creates for every level `l >= 1` its `KernelParameters` (`Solver::refined_levels_`: atlas `width x height`, one subgrid, `zero` boundary,
+`dx_l`, `dt_l = dt_0 / 4^l`) and its `MatrixContainer` (`refined_matrices_`), and constructs a `LevelTransfer`, which uploads the tables once into
+persistent device buffers. The base grid must be one subgrid; with zones the automatic subgrid layout and the autotuner's layout sweep are
+fixed to 1x1, an explicit larger layout is an error.
+
+The `level_transfer` kernel (one thread per table entry, `PHOENIX_TRANSFER_MODE` selects the table kind) performs
+
+| Mode | Table | Operation |
+| --- | --- | --- |
+| zero | `zero_dst` | `dst = 0` |
+| interpolate | `interp_dst/src/type` | `dst = sum_j src[16 i + j] * w[16 type + j]` |
+| copy | `copy_dst/src` | `dst = dst[src]` (same atlas) |
+| restrict | `restrict_dst/src` | `dst = sum_j src[T i + j] * w[j]` (`T = taps^2`) |
+
+with the weights in the run's real precision. Every state component of the level is transferred (one launch per table kind and component;
+empty tables launch nothing). Kernel and tables are specific to a table length (the entry count is baked), so every level compiles a few small variants.
+
+`Solver::recordSuperstep(level, substep)` records, for a level that has a finer one: `fill(level+1)` (zero, interpolate the ring from the parent's
+current state, copy overlaps), the step of `level`, four recursive supersteps of `level+1`, `restrictToParent(level+1)` (into every atlas copy of
+the covered parent cells). Everything goes through `Dispatcher::launchInPlan()` into the one plan (CUDA graph or Vulkan command buffer), in fused
+and sequential mode alike. The atlas is a static zero-ghost subgrid, so transfers write interior cells only; the base halo is refreshed by the plan head as
+before. This is `Hierarchy.superstep` of the NumPy reference step for step.
+
+Initialization (`LevelTransfer::initializeFromParent()`): after the base state exists, the core cells of level 1, 2, ... are interpolated from the parent
+(`PatchHierarchy::coreInterpolation()`, a table built on demand because it has an entry per core cell), then every level is filled once. Like `Hierarchy.set_base`, the
+base is not restricted at start: it keeps the user's state until the first superstep.
+
+Refused with an error naming the planned phase: envelopes that are more than the initial state of a state component, stochastic noise, adaptive stepping,
+imaginary time, FFT filters, SSFM, a multi-subgrid base. Batching is off while levels exist. At `finalize()` every atlas is dumped as `level<l>_<name>.npy`
+(rings included, `[row, column]`) with `level<l>_blocks.txt` listing atlas size, ring and blocks (`zone ox oy w h gx0 gy0`).
+
+Verified by gate scripts (`gate_a.py`: base composite and every core of nlse2d x2, x2/x4/x8, two overlapping x2 with an x4 across both and a
+zone wrapping the periodic edge against the NumPy reference, 8e-15 relative; `gate_b.py`: fused equals sequential bit for bit, CUDA against Vulkan) and by
+`PHOENIX_zone_runtime_test` (fixtures from `export_runtime_fixture.py`).
+
 # Why
 
 The prototype showed that a wide ring (`4 * k_max * radius + 2` cells) with a bicubic fill, the fill taken
@@ -167,9 +204,9 @@ touching, an x4 spanning two x2 zones, zones wrapping a periodic edge, mean and 
 # Examples
 
 ```bash
-# an x2 zone, an x4 zone nested in it (experimental: parsed and validated, not simulated yet)
+# an x2 zone, an x4 zone nested in it (experimental)
 PHOENIX --N 256 256 --L 100 100 --zone x2 cells 60 60 200 200 --zone x4 cells 90 90 170 170
 
 # stacks around the pulse, up to x8
-PHOENIX --envelope pulse 1 add width 5 5 pos 10 -10 --zone auto x8
+PHOENIX --envelope initial_state 1 add width 5 5 pos 10 -10 --zone auto x8
 ```

@@ -72,6 +72,7 @@ const char* kernelFamilyName( KernelFamily family ) {
         case KernelFamily::Gather: return "gather";
         case KernelFamily::EnvelopeFill: return "envelope_fill";
         case KernelFamily::SpectralExtend: return "spectral_extend";
+        case KernelFamily::LevelTransfer: return "level_transfer";
     }
     return "kernel";
 }
@@ -118,6 +119,8 @@ std::string KernelKey::cacheKey() const {
     if ( !hook_target.empty() ) s += "|h:" + hook_target;
     if ( !env_fill_slot.empty() ) s += "|ef:" + env_fill_slot;
     if ( halo_walls_only ) s += "|hw";
+    if ( family == KernelFamily::LevelTransfer )
+        s += "|lt" + std::to_string( int( transfer_mode ) ) + "," + std::to_string( transfer_taps );
     if ( family == KernelFamily::FusedRK ) {
         s += "|ft" + std::to_string( fused_tile_c ) + "," + std::to_string( fused_tile_r );
         if ( fused_wall_edges != 0 ) s += "|fw" + std::to_string( fused_wall_edges );

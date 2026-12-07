@@ -107,11 +107,15 @@ void Solver::syncRefinedLevelTimes() {
 }
 
 void Solver::recordSuperstep( int level, Type::uint32 substep ) {
+    const bool has_finer = std::size_t( level ) < refined_levels_.size();
+    if ( has_finer ) level_transfer_->fill( level + 1 );
     dispatcher_->setRecordingLevel( level, substep );
     execution_strategy_->executeStep( fixed_plan_, false );
-    if ( std::size_t( level ) < refined_levels_.size() )
+    if ( has_finer ) {
         for ( Type::uint32 k = 0; k < 4; ++k )
             recordSuperstep( level + 1, substep * 4 + k );
+        level_transfer_->restrictToParent( level + 1 );
+    }
     if ( level == 0 ) dispatcher_->setRecordingLevel( 0 );
 }
 

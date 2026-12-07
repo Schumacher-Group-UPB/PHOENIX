@@ -328,8 +328,8 @@ class SystemParameters {
 
     System::EnvelopeRegistry envelope_registry; ///< Envelope slots: every `& envelope` matrix owns its Envelope here, populated from the `--envelope <slot>` grammar.
 
-    std::shared_ptr<const Zones::PatchHierarchy> zone_hierarchy; ///< Atlas packing and transfer tables of `zones`, built by parseZoneClauses() with halo 0; null without zones.
-    std::vector<Zones::Zone> zones; ///< Resolved refinement zones in priority order, filled by parseZoneClauses(). @note Experimental: zones are parsed, validated and written back by toRunstring() (as `cells`), but not simulated yet.
+    std::shared_ptr<const Zones::PatchHierarchy> zone_hierarchy; ///< Atlas packing and transfer tables of `zones`, built by parseZoneClauses() with halo 0 (the solver rebuilds it with the halos it chose); null without zones.
+    std::vector<Zones::Zone> zones; ///< Resolved refinement zones in priority order, filled by parseZoneClauses(). @note Experimental: simulated by Solver::initializeZoneLevels() and Solver::recordSuperstep(); written back by toRunstring() as `cells`.
 
     Units::UnitSystem units_; ///< The run's unit table (built by buildUnitSystem() from the active system).
     bool             units_ready_ = false; ///< True once buildUnitSystem() ran.
@@ -858,7 +858,7 @@ class SystemParameters {
      */
     void parseZoneClauses( int argc, char** argv );
     /**
-     * @brief Prints the notice that zones are parsed but not simulated yet, plus the atlas, memory and substep summary.
+     * @brief Prints the notice that zones are experimental, plus the atlas, memory and substep summary.
      * Does nothing without zones.
      */
     void reportZones() const;

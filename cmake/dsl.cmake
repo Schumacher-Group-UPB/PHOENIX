@@ -184,6 +184,7 @@ phoenix_embed_dsl_sources(
     "${PROJECT_SOURCE_DIR}/kernels/dsl/halo_sync.dsl"
     "${PROJECT_SOURCE_DIR}/kernels/dsl/halo_to_subgrid.dsl"
     "${PROJECT_SOURCE_DIR}/kernels/dsl/halo_to_full.dsl"
+    "${PROJECT_SOURCE_DIR}/kernels/dsl/level_transfer.dsl"
 )
 
 function(phoenix_check_slang_spirv gen_spv)

@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -22,6 +24,8 @@
 #include "system/definition/kernel_binding.hpp"
 #include "backend/autotuner.hpp"
 #include "backend/bandwidth_probe.hpp"
+#include "solver/level_transfer.hpp"
+#include "system/patch_hierarchy.hpp"
 #include "misc/kernel_cost.hpp"
 #include "misc/escape_sequences.hpp"
 #include "misc/commandline_io.hpp"
@@ -100,7 +104,7 @@ void Solver::initialize() {
     PHOENIX::print::print( "Butcher Tableau:\n" + butcher_tableau_ );
 
     initializeMatricesFromSystem();
-    initializeDebugLevels();
+    initializeZoneLevels();
     initializeStability();
     if ( system.initialOutputEnabled() )
         outputInitialMatrices();
@@ -207,13 +211,14 @@ namespace {
  * @param[in] lp [const SystemParameters::KernelParameters&] Grid size, subgrid layout and halo of the level.
  * @param[in] use_fft [bool] Allocate the FFT spectrum and mask buffers.
  * @param[in] render_active [bool] Keep host mirrors for the GUI display set.
+ * @param[in] envelopes [bool] Allocate the envelope matrices at their group counts; false gives every envelope slot zero groups (refined levels).
  */
 void constructLevelMatrices( Solver& solver, MatrixContainer& target, const SystemParameters::KernelParameters& lp,
-                             bool use_fft, bool render_active ) {
+                             bool use_fft, bool render_active, bool envelopes = true ) {
     auto& system = solver.system;
     std::map<std::string, int> envelope_groups;
     for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() )
-        envelope_groups[s.name] = ( s.envelope ? s.envelope->groupSize() : 0 );
+        envelope_groups[s.name] = ( envelopes && s.envelope ? s.envelope->groupSize() : 0 );
     target.constructAll( solver.dispatcher(), system.precision, lp.N_c, lp.N_r, use_fft, solver.maximum_k_used(), envelope_groups, lp.subgrids_columns, lp.subgrids_rows, lp.halo_size, render_active, system.guard_defines );
     std::vector<std::string> env_names;
     for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() ) env_names.push_back( s.name );
@@ -298,44 +303,65 @@ void Solver::initializeMatricesFromSystem() {
     uploadInitialState( *this, 0 );
 }
 
-void Solver::initializeDebugLevels() {
-    const char* spec = std::getenv( "PHOENIX_DEBUG_LEVELS" );
-    if ( !spec || !*spec ) return;
+namespace {
 
-    int levels = 0, atlas = 0;
-    {
-        std::istringstream in( spec );
-        if ( !( in >> levels >> atlas ) || levels < 1 || levels > 8 || atlas < 8 )
-            throw std::runtime_error( "PHOENIX_DEBUG_LEVELS must be '<levels 1..8> <atlas size >= 8>', got '" + std::string( spec ) + "'." );
+/**
+ * @brief Whether an envelope slot only supplies a state's initial condition and is never read by a kernel.
+ * @param[in] matrix [const MatrixContainer&] Base container whose state slots are inspected.
+ * @param[in] name [const std::string&] Matrix name of the envelope slot.
+ * @return [bool] true when some state slot declares `init envelope <name>` or `init copy <name>`.
+ */
+bool isInitialStateEnvelope( const MatrixContainer& matrix, const std::string& name ) {
+    for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
+        const System::MatrixSlot* slot = matrix.registry().slot( c.name );
+        if ( !slot ) continue;
+        for ( const System::InitLayer& layer : slot->init )
+            if ( ( layer.kind == System::InitKind::Envelope || layer.kind == System::InitKind::Copy ) && layer.arg == name ) return true;
     }
-    for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() )
-        if ( s.envelope && s.envelope->groupSize() > 0 )
-            throw std::runtime_error( "PHOENIX_DEBUG_LEVELS: refined levels carry no envelopes; remove the '" + s.name + "' envelope." );
-    if ( system.evaluateStochastic() )
-        throw std::runtime_error( "PHOENIX_DEBUG_LEVELS: refined levels carry no stochastic noise." );
-    if ( system.fftScheduled() || system.iterator == "SSFM" )
-        throw std::runtime_error( "PHOENIX_DEBUG_LEVELS: refined levels carry no FFT; use a Runge-Kutta scheme without --fft." );
-    if ( system.use_adaptive_timestep )
-        throw std::runtime_error( "PHOENIX_DEBUG_LEVELS: refined levels do not support adaptive time stepping." );
-    if ( system.use_imaginary_time && system.imag_time_amplitude != 0.0 )
-        throw std::runtime_error( "PHOENIX_DEBUG_LEVELS: refined levels do not support imaginary time." );
-    if ( system.p.subgrids_columns * system.p.subgrids_rows > 1 )
-        throw std::runtime_error( "PHOENIX_DEBUG_LEVELS: the base grid must use a single subgrid." );
+    return false;
+}
 
+}
+
+void Solver::initializeZoneLevels() {
     refined_levels_.clear();
     refined_matrices_.clear();
+    level_transfer_.reset();
+    if ( !system.zone_hierarchy ) return;
+
+    const auto refuse = [&]( const std::string& what, const char* phase ) {
+        throw std::runtime_error( "--zone: " + what + " (planned for " + phase + "). Remove it or the zones." );
+    };
+    for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() )
+        if ( s.envelope && s.envelope->groupSize() > 0 && !isInitialStateEnvelope( matrix, s.matrix ) )
+            refuse( "the envelope '" + s.name + "' would act on the refined levels, which do not evaluate envelopes yet", "refinement phase 3b" );
+    if ( system.evaluateStochastic() ) refuse( "refined levels do not support stochastic noise yet", "refinement phase 5" );
+    if ( system.use_adaptive_timestep ) refuse( "refined levels do not support adaptive time stepping yet", "refinement phase 5" );
+    if ( system.use_imaginary_time && system.imag_time_amplitude != 0.0 ) refuse( "refined levels do not support imaginary time yet", "refinement phase 5" );
+    if ( system.fftScheduled() || system.iterator == "SSFM" ) refuse( "refined levels do not support FFT filters or the SSFM scheme", "refinement phase 5" );
+    if ( system.p.subgrids_columns * system.p.subgrids_rows > 1 )
+        throw std::runtime_error( "--zone: the base grid must use a single subgrid (got " + std::to_string( system.p.subgrids_columns ) + "x" +
+                                  std::to_string( system.p.subgrids_rows ) + "); drop the explicit subgrid layout." );
+
+    Zones::HierarchyConfig config = system.zone_hierarchy->config();
+    config.base_halo = config.atlas_halo = int( system.p.halo_size );
+    const auto hierarchy = std::make_shared<const Zones::PatchHierarchy>( config, system.zone_hierarchy->zones() );
+    const int levels = int( hierarchy->levels().size() ) - 1;
+
     refined_levels_.reserve( std::size_t( levels ) );
     for ( int l = 1; l <= levels; ++l ) {
+        const Zones::LevelAtlas& atlas = hierarchy->levels()[std::size_t( l )];
         SystemParameters::KernelParameters lp = system.p;
         const Type::real scale = Type::real( Type::uint32( 1 ) << l );
-        lp.N_c = lp.N_r = Type::uint32( atlas );
+        lp.N_c = Type::uint32( atlas.width );
+        lp.N_r = Type::uint32( atlas.height );
         lp.N2 = lp.N_c * lp.N_r;
         lp.subgrids_columns = lp.subgrids_rows = 1;
         lp.dx = system.p.dx / scale;
         lp.dy = system.p.dy / scale;
         lp.dV = lp.dx * lp.dy;
-        lp.L_x = lp.dx * Type::real( atlas - 1 );
-        lp.L_y = lp.dy * Type::real( atlas - 1 );
+        lp.L_x = lp.dx * Type::real( lp.N_c - 1 );
+        lp.L_y = lp.dy * Type::real( lp.N_r - 1 );
         lp.one_over_dx2 = Type::real( 1.0 ) / ( lp.dx * lp.dx );
         lp.one_over_dy2 = Type::real( 1.0 ) / ( lp.dy * lp.dy );
         lp.m2_over_dx2_p_dy2 = Type::real( -2.0 ) * ( lp.one_over_dx2 + lp.one_over_dy2 );
@@ -349,12 +375,8 @@ void Solver::initializeDebugLevels() {
     syncRefinedLevelTimes();
 
     for ( int l = 1; l <= levels; ++l ) {
-        const SystemParameters::KernelParameters& lp = levelParameters( l );
-        MatrixContainer& m = levelMatrix( l );
-        constructLevelMatrices( *this, m, lp, false, false );
+        constructLevelMatrices( *this, levelMatrix( l ), levelParameters( l ), false, false, false );
         initializeHaloMap( l );
-        if ( system.randomly_initialize_system )
-            randomizeInitialState( *this, m, lp );
         uploadInitialState( *this, l );
     }
 
@@ -369,12 +391,18 @@ void Solver::initializeDebugLevels() {
         }
     }
 
-    PHOENIX::print::info( "DEBUG refined levels: " + std::to_string( levels ) + " x " + std::to_string( atlas ) + "^2 atlas, dx_l = dx_0 / 2^l, dt_l = dt_0 / 4^l, no transfers (PHOENIX_DEBUG_LEVELS)." );
+    level_transfer_ = std::make_unique<LevelTransfer>( *this, hierarchy );
+    level_transfer_->initializeFromParent();
+    PHOENIX::print::info( "Refinement zones: " + std::to_string( levels ) + " refined level(s), " + std::to_string( system.zones.size() ) +
+                          " zone(s); one superstep is " + std::to_string( ( std::size_t( 1 ) << ( 2 * ( levels + 1 ) ) ) / 3 ) + " level steps." );
 }
 
-void Solver::dumpDebugLevels() {
+void Solver::dumpLevels() {
+    if ( !level_transfer_ ) return;
+    const Zones::PatchHierarchy& hierarchy = level_transfer_->hierarchy();
     for ( std::size_t i = 0; i < refined_levels_.size(); ++i ) {
         const SystemParameters::KernelParameters& lp = refined_levels_[i];
+        const Zones::LevelAtlas& atlas = hierarchy.levels()[i + 1];
         MatrixContainer& m = *refined_matrices_[i];
         const PHOENIX::FileHandler::Header header( lp.L_x, lp.L_y, lp.dx, lp.dy, system.p.t );
         for ( const MatrixContainer::StateComponent& c : m.components() ) {
@@ -383,6 +411,12 @@ void Solver::dumpDebugLevels() {
             Type::host_vector<Type::complex> buffer = c.current->extractRegion( 0, 0, lp.N_c, lp.N_r, 1, 1, 0 );
             filehandler.outputMatrixToFile( buffer.data(), 0, lp.N_c, 0, lp.N_r, lp.N_c, lp.N_r, 1u, header, name, "npy", -1 );
         }
+        std::ofstream blocks( std::filesystem::path( filehandler.outputPath ) / ( "level" + std::to_string( i + 1 ) + "_blocks.txt" ) );
+        blocks << "level " << atlas.level << "\natlas_width " << atlas.width << "\natlas_height " << atlas.height << "\nring "
+               << hierarchy.config().ring << "\ndx " << atlas.dx << "\ndy " << atlas.dy << "\ncells_x " << atlas.nx << "\ncells_y " << atlas.ny
+               << "\n# zone ox oy w h gx0 gy0 (core of block = [ox + ring, ox + ring + w) x [oy + ring, oy + ring + h) in atlas cells)\n";
+        for ( const Zones::AtlasBlock& b : atlas.blocks )
+            blocks << b.zone << ' ' << b.ox << ' ' << b.oy << ' ' << b.w << ' ' << b.h << ' ' << b.gx0 << ' ' << b.gy0 << '\n';
     }
 }
 

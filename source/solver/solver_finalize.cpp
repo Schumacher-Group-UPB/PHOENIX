@@ -21,7 +21,7 @@ void PHOENIX::Solver::finalize() {
     if ( system.finalOutputEnabled() )
         outputMatrices( 0, system.p.N_c, 0, system.p.N_r, 1u, 1u,
                         "", "", &system.finalOutputKeys(), &system.output_plan.final_rule );
-    dumpDebugLevels();
+    dumpLevels();
     PHOENIX::print::debug( "Plan: " + std::to_string( dispatcher().jit().planLaunchCount() ) + " launches per replay (last recording)." );
     PHOENIX::print::debug( "Batching: " + std::to_string( batch_plan_changes_ ) + " plan re-record(s), "
                            + std::to_string( forced_single_steps_ ) + " forced single step(s) over "

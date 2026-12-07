@@ -8,6 +8,7 @@
 
 #include "backend/kernel_runtime.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <iomanip>
@@ -233,6 +234,7 @@ DSL::DslKernel KernelEmitter::emitFamily() {
         case KernelFamily::BandwidthProbe:
         case KernelFamily::Gather:
         case KernelFamily::SpectralExtend:
+        case KernelFamily::LevelTransfer:
         case KernelFamily::RngGaussian:
         case KernelFamily::RngUniform:
         case KernelFamily::NoiseConvolve:
@@ -519,6 +521,13 @@ DSL::DslKernel KernelEmitter::emitUtility() {
             cfg_.bake_set["sx"]     = std::to_string( key_.gather_sx );
             cfg_.bake_set["sy"]     = std::to_string( key_.gather_sy );
             return DSL::emitKernel( kDslSource_gather_region, cfg_.kernel_name, cfg_ );
+        case KernelFamily::LevelTransfer:
+            cfg_.kind = DSL::SkeletonKind::Linear;
+            cfg_.block_size = 256;
+            setLinearGeometry();
+            cfg_.flag_defines = { { "PHOENIX_TRANSFER_MODE", std::to_string( int( key_.transfer_mode ) ) },
+                                  { "PHOENIX_TRANSFER_TAPS", std::to_string( std::max( key_.transfer_taps, 1 ) ) } };
+            return DSL::emitKernel( kDslSource_level_transfer, cfg_.kernel_name, cfg_ );
         default: {
             setLinearGeometry();
             if ( key_.family == KernelFamily::NoiseConvolve )

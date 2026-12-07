@@ -117,6 +117,15 @@ struct LevelAtlas {
 };
 
 /**
+ * @brief An interpolation table: destination cells, their 16 parent cells and the weight set.
+ */
+struct InterpolationTable {
+    std::vector<int32_t> dst;  ///< Flat atlas indices of the destination cells.
+    std::vector<int32_t> src;  ///< 16 flat parent indices per entry, ordered `jy * 4 + ix` over ascending parent offsets.
+    std::vector<uint8_t> type; ///< Per entry: `parity_x + 2 * parity_y` of the child; selects the weight set.
+};
+
+/**
  * @brief The base grid plus the packed levels of a validated zone list.
  */
 class PatchHierarchy {
@@ -166,6 +175,17 @@ class PatchHierarchy {
      * @return [const std::vector<int>&] `{0, 1}` for the mean, `{-1, 0, 1, 2}` for the fourth-order kernel.
      */
     const std::vector<int>& restrictionOffsets() const { return restrict_offsets_; }
+
+    /**
+     * @brief Interpolation table that fills every owner copy of a level's core cells from the parent level.
+     * Same stencil, ordering and weight types as `LevelAtlas::interp_*`; used once to initialize a level from its
+     * parent. Built on demand because it has an entry per core cell, which is far larger than the ring tables.
+     * @param[in] level [int] Level `>= 1`.
+     * @return [InterpolationTable] One entry per core cell whose atlas copy is the owner copy.
+     * @throws std::out_of_range When @p level has no atlas.
+     * @throws ZoneError When a core cell reads a parent cell outside every parent core.
+     */
+    InterpolationTable coreInterpolation( int level ) const;
 
     /**
      * @brief Multi-line startup summary: per level zones, atlas size, memory and substeps.

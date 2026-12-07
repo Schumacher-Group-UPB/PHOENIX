@@ -21,6 +21,7 @@
 #include "system/system_parameters.hpp"
 #include "system/filehandler.hpp"
 #include "solver/matrix_container.cuh"
+#include "solver/level_transfer.hpp"
 #include "backend/dispatcher.hpp"
 #include "compute/device/fft.hpp"
 #include "compute/device/rng.hpp"
@@ -287,23 +288,23 @@ class Solver : public PHOENIX::Bench::Sink {
     const MatrixContainer& levelMatrix( int level ) const;
 
     /**
-     * @brief Creates the refined levels requested by the developer-only `PHOENIX_DEBUG_LEVELS` environment variable.
-     * The variable holds `<levels> <atlas>` (for example `"3 128"`): levels 1..L, each a single zero-boundary
-     * atlas of `atlas x atlas` cells with `dx_l = dx_0 / 2^l` and `dt_l = dt_0 / 4^l`. Every level gets its own
-     * matrix container and the same initial-state procedure as the base grid (`--initRandom`), so it can be
-     * compared with a standalone run of the same grid. Levels evolve independently: there are no transfers, no
-     * envelopes, no noise, no FFT and no adaptive stepping on them.
-     * @throws std::runtime_error When the variable is malformed, or the run uses an unsupported feature (envelope
-     * groups, stochastic noise, FFT or SSFM, adaptive stepping, imaginary time, several base subgrids).
-     * @note No-op when the variable is unset. Called once from initialize(), after the base matrices exist.
+     * @brief Creates the refined levels of the run's refinement zones and initializes them from the base state.
+     * The zone hierarchy parsed from `--zone` is rebuilt with the halos the solver chose. Level `l` gets one
+     * zero-boundary atlas (`atlas.width x atlas.height` cells, one subgrid) with `dx_l = dx_0 / 2^l` and `dt_l = dt_0 / 4^l`, its
+     * own matrix container and halo map. The transfer tables are uploaded (LevelTransfer), every level core is interpolated from its
+     * parent, coarsest first, and every level is filled once. The base state is not changed.
+     * @throws std::runtime_error When the run uses a feature the levels do not support yet (an envelope that is more than an
+     * initial state, stochastic noise, adaptive stepping, imaginary time, FFT filters or SSFM, several base subgrids); the message names the phase that adds it.
+     * @note No-op without zones. Called once from initialize(), after the base matrices and their initial state exist.
      */
-    void initializeDebugLevels();
+    void initializeZoneLevels();
 
     /**
-     * @brief Writes every refined level's state components to the run's output path as `level<l>_<name>`.
-     * @note Developer-only counterpart of initializeDebugLevels(); no-op without refined levels.
+     * @brief Writes every refined level's atlas to the run's output path as `level<l>_<name>.npy` (the whole atlas, rings included)
+     * and the block layout as `level<l>_blocks.txt`.
+     * @note Debug output until the patch output of a later phase; no-op without refined levels.
      */
-    void dumpDebugLevels();
+    void dumpLevels();
 
     /**
      * @brief Sets t and dt of every refined level from the base level, for the superstep about to be recorded or replayed.
@@ -313,10 +314,10 @@ class Solver : public PHOENIX::Bench::Sink {
     void syncRefinedLevelTimes();
 
     /**
-     * @brief Records one superstep: a step on level @p level, then four recursive advances of the next finer level.
+     * @brief Records one superstep: the next finer level is filled from level @p level, @p level steps, the finer level advances four times (recursively) and is restricted back.
      * Each level-`l` step launches with scalar slot = its substep index within the base step, so a refined
-     * level that steps `4^l` times per base step uses slots `0 .. 4^l - 1`. Called inside the solverSequence
-     * content lambda only, never on replay.
+     * level that steps `4^l` times per base step uses slots `0 .. 4^l - 1`. The fill and restriction are LevelTransfer launches
+     * in the same plan. Called inside the solverSequence content lambda only, never on replay.
      * @param[in] level [int] The level to step; 0 is the base grid.
      * @param[in] substep [Type::uint32] Index of this step among the level's steps of the superstep.
      * @note Finishes by resetting the dispatcher's recording level to 0.
@@ -350,6 +351,8 @@ class Solver : public PHOENIX::Bench::Sink {
      * accessor instead of `system.p`.
      */
     const SystemParameters::KernelParameters& levelParameters( int level ) const;
+
+    std::unique_ptr<LevelTransfer> level_transfer_; ///< Device transfer tables and launches of the refinement zones; null without refined levels.
 
     std::vector<SystemParameters::KernelParameters> refined_levels_; ///< Parameters of the refined levels 1, 2, ...; empty while the run has no refinement zones.
 
@@ -523,7 +526,7 @@ class Solver : public PHOENIX::Bench::Sink {
      * The execution mode is captured before the tuning section because the fused tuner may resolve
      * `auto` and update it, in which case the constructor's strategy is replaced. The FFT cadence
      * markers are per-Solver and seeded here so a relaunched GUI cannot inherit a previous run's.
-     * Developer-only refined levels (initializeDebugLevels()) are created right after the base matrices.
+     * The refined levels of the refinement zones (initializeZoneLevels()) are created right after the base matrices.
      * The halo must cover k_max stages times the stencil radius, since stage s is launched on
      * (halo - s*r) rings; rejecting the pair up front beats a throw mid-plan. Bandwidth is measured
      * after tuning so it runs at the block size the solver will use, and also when only the isolated
