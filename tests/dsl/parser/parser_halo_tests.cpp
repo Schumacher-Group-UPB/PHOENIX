@@ -559,6 +559,8 @@ struct WallRule {
 
 /**
  * @brief Host evaluation of the wall rules of halo_sync, one ghost element per entry of the copy list.
+ * A corner of an x wall whose y direction is a copy (periodic or a neighbouring subgrid) reads the row of its wrap
+ * source inside the y neighbour; otherwise it reads the nearest interior row.
  * @param[in,out] subgrids [std::vector<std::vector<C2>>&] Padded subgrids; ghosts are overwritten, interiors are read.
  * @param[in] copies [const std::vector<int>&] Expanded copy list, four ints (dir, src_off, dst_off, subgrid) per element.
  * @param[in] n_c [int] Interior columns of a subgrid.
@@ -579,17 +581,19 @@ static void refWallHalo( std::vector<std::vector<C2>>& subgrids, const std::vect
         const bool x_wall = !wx.periodic && ( C + dc < 0 || C + dc >= cols );
         C2& out = subgrids[sg][dst_off];
         if ( x_wall ) {
-            const int row_t = dr < 0 ? halo : ( dr > 0 ? n_r + halo - 1 : dst_row );
+            const bool y_copy = dr != 0 && ( wy.periodic || ( R + dr >= 0 && R + dr < rows ) );
+            const std::vector<C2>& feed = y_copy ? subgrids[( ( R + dr + rows ) % rows ) * cols + C] : subgrids[sg];
+            const int row_t = y_copy ? src_off / width : ( dr < 0 ? halo : ( dr > 0 ? n_r + halo - 1 : dst_row ) );
             const int adj = dc < 0 ? halo : n_c + halo - 1;
             if ( wx.rule == 2 ) {
-                const C2 s = subgrids[sg][row_t * width + adj];
+                const C2 s = feed[row_t * width + adj];
                 out = C2{ s.re * wx.keep, s.im * wx.keep };
             } else if ( wx.rule == 3 ) {
                 out = C2{ wx.value, 0.0f };
             } else if ( wx.rule == 4 ) {
                 const int col_m = dc < 0 ? 2 * halo - 1 - dst_col : 2 * ( n_c + halo ) - 1 - dst_col;
                 const int depth = dc < 0 ? halo - dst_col : dst_col - ( n_c + halo ) + 1;
-                const C2 s = subgrids[sg][row_t * width + col_m];
+                const C2 s = feed[row_t * width + col_m];
                 out = C2{ s.re + wx.slope * float( 2 * depth - 1 ), s.im };
             } else {
                 out = C2{ 0.0f, 0.0f };

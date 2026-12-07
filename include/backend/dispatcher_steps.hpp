@@ -16,6 +16,7 @@
 #include "backend/state_bindings.hpp"
 #include "core/types.hpp"
 #include "dsl/envelope_emitter.hpp"
+#include "dsl/fused_emitter.hpp"
 #include "dsl/summation_emitter.hpp"
 #include "misc/print.hpp"
 #include "solver/solver.hpp"
@@ -30,7 +31,8 @@ namespace PHOENIX {
  * @note True for a single subgrid with no periodic axis, where every stage launches over the
  * interior only and the halo filled at plan head stays untouched. `zero` fills it with 0
  * (Dirichlet); `absorber c` fills it with (1 - c) times the adjacent interior value
- * (0 = zero wall, 1 = mirror of the adjacent cell, between = lossy).
+ * (0 = zero wall, 1 = mirror of the adjacent cell, between = lossy). A ghost that depends on the interior is
+ * refilled from every stage input, see stageGhostsFollowInterior().
  */
 inline bool fixedGhostHalos( const SystemParameters::KernelParameters& p ) {
     if ( p.subgrids_columns * p.subgrids_rows > 1 ) return false;
@@ -54,16 +56,41 @@ inline bool staticGhostHalos( const SystemParameters::KernelParameters& p ) {
 }
 
 /**
- * @brief Whether a stage's input state needs its ghost cells recomputed before the stencil reads them.
+ * @brief Whether a stage's input state needs its ghost cells rewritten before the stencil reads it.
  * @param[in] p [const SystemParameters::KernelParameters&] Parameters of the level whose boundary types and subgrid layout are inspected.
- * @return [bool] true on the fixed-ghost path with a Neumann axis.
- * @note A Neumann ghost is the mirror image of the interior, so a stage input that differs from the state
- * the plan began with (every stage after the first) needs its own ghosts, or the wall would see the
- * start-of-step interior and stop conserving the norm. Dirichlet ghosts are constants and an absorber
- * ghost is deliberately held for the whole step.
+ * @return [bool] true when every stage input after the first gets a halo refill.
+ * @note On the fixed-ghost path (one subgrid, no periodic axis) the refill is needed only for a ghost that depends on
+ * the interior: a Neumann ghost is the mirror image of the interior and a lossy absorber ghost is `(1 - c)` times the
+ * adjacent interior cell, so a stage input that differs from the state the plan began with needs its own ghosts. A
+ * zero ghost is always 0 and a Dirichlet ghost a constant, so those stay as the plan head wrote them. With a periodic
+ * axis or several subgrids the stage launches evolve a ring of ghost cells, so any wall axis (zero included) must be
+ * rewritten from the new interior, together with the periodic and inter-subgrid ghosts the same sync refreshes.
  */
 inline bool stageGhostsFollowInterior( const SystemParameters::KernelParameters& p ) {
-    return fixedGhostHalos( p ) && ( p.boundary_x.isNeumann() || p.boundary_y.isNeumann() );
+    if ( !fixedGhostHalos( p ) )
+        return !p.periodic_boundary_x || !p.periodic_boundary_y;
+    return p.boundary_x.isNeumann() || p.boundary_y.isNeumann() || p.boundary_x.fusedWallRule() == 2 || p.boundary_y.fusedWallRule() == 2;
+}
+
+/**
+ * @brief The edges of one subgrid that lie on a physical wall, for the fused kernel's wall fill.
+ * @param[in] p [const SystemParameters::KernelParameters&] Parameters of the level whose boundary types and subgrid layout are inspected.
+ * @param[in] subgrid [Type::uint32] Subgrid index, row-major over the subgrid layout.
+ * @return [int] FusedWallEdge bits: an edge is set when its axis is not periodic and the subgrid is the first or last of the layout along it.
+ */
+inline int fusedWallEdges( const SystemParameters::KernelParameters& p, Type::uint32 subgrid ) {
+    const Type::uint32 column = subgrid % p.subgrids_columns;
+    const Type::uint32 row = subgrid / p.subgrids_columns;
+    int edges = 0;
+    if ( !p.periodic_boundary_x ) {
+        if ( column == 0 ) edges |= DSL::FusedEdgeLeft;
+        if ( column + 1 == p.subgrids_columns ) edges |= DSL::FusedEdgeRight;
+    }
+    if ( !p.periodic_boundary_y ) {
+        if ( row == 0 ) edges |= DSL::FusedEdgeTop;
+        if ( row + 1 == p.subgrids_rows ) edges |= DSL::FusedEdgeBottom;
+    }
+    return edges;
 }
 
 /**
@@ -213,7 +240,7 @@ template <Type::uint32 Index>
  * @brief Launches the SumToInput kernel for every declared state component.
  * @tparam Index Compile-time stage index, 1-based.
  * @param[in] weights [const std::vector<double>&] Tableau row, positional from K1.
- * With a Neumann axis (stageGhostsFollowInterior()) the ghost cells of the new stage input are then refilled.
+ * With a ghost that follows the interior (stageGhostsFollowInterior()) the ghost cells of the new stage input are then refilled.
  * @p weights is a tableau row, positional from K1: weight n multiplies K[n+1]
  * (`k[i + n*stage_stride]`), and `k` is bound at stage 0 with `weights.size()` stages in
  * view. A single weight for a later stage must be zero-padded ({0, 0, 1}, not {1});
@@ -261,7 +288,7 @@ void Dispatcher::intermediateSumK( const std::vector<double>& weights ) {
 
     if ( stageGhostsFollowInterior( lp ) )
         for ( const MatrixContainer::StateComponent& c : matrix.components() )
-            synchronizeHalos( planStream(), c.buffer->getSubgridDevicePtrs(), c.buffer->deviceElemType() );
+            synchronizeHalos( planStream(), c.buffer->getSubgridDevicePtrs(), c.buffer->deviceElemType(), !fixedGhostHalos( lp ) );
 }
 
 template <Type::uint32 Index>
@@ -494,6 +521,7 @@ inline bool Dispatcher::launchFusedRK( const StepPlan& plan ) {
     KernelRuntime::Key key = base;
     key.fused_tile_c = fs.tile_c;
     key.fused_tile_r = fs.tile_r;
+    key.fused_wall_edges = fusedWallEdges( lp, subgrid );
 
     KernelRuntime::MatrixBindings m;
     for ( const std::string& n : matrix.declaredStateComponents() ) {
@@ -526,12 +554,13 @@ inline bool Dispatcher::launchFusedRK( const StepPlan& plan ) {
  * @param[in] stream [StreamHandle] Stream the kernel is launched on.
  * @param[in,out] subgrids [void**] Per-subgrid device pointers of the matrix whose halos are copied.
  * @param[in] elem [DSL::VectorType] Element type of the matrix.
+ * @param[in] walls_only [bool] Rewrite only the ghosts of a physical wall edge (the between-stage refill).
  * @note A zero-length copy list returns early: the kernel bakes the list length into its
  * source, so emitting it with none produces `x / 0` and slangc rejects it. This deliberately
  * does not test staticGhostHalos() — setup, upload and structural-change callers are what
  * fill those rings in the first place. The halo map is the one of the level being recorded.
  */
-inline void Dispatcher::synchronizeHalos( StreamHandle stream, void** subgrids, DSL::VectorType elem ) {
+inline void Dispatcher::synchronizeHalos( StreamHandle stream, void** subgrids, DSL::VectorType elem, bool walls_only ) {
     auto& system = solver_.system;
     const auto& lp = solver_.levelParameters( current_level_ );
     auto& matrix = solver_.levelMatrix( current_level_ );
@@ -544,6 +573,7 @@ inline void Dispatcher::synchronizeHalos( StreamHandle stream, void** subgrids, 
 
     KernelRuntime::Key key;
     key.family = KernelRuntime::Family::HaloSync;
+    key.halo_walls_only = walls_only;
     key.level = current_level_;
     key.elem = ( elem == DSL::VectorType::Complex32 || elem == DSL::VectorType::Complex64 ) ? KernelRuntime::Elem::Complex : KernelRuntime::Elem::Real;
 

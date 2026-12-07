@@ -6,6 +6,7 @@
  */
 
 #include <charconv>
+#include <cmath>
 #include <string>
 
 #include "core/types.hpp"
@@ -74,22 +75,27 @@ struct BoundarySpec {
     bool isNeumann() const { return kind == BoundaryKind::Neumann; }
     /**
      * @brief The wall rule the fused kernel applies to this axis' stage-input ghost cells.
-     * @return [int] 0 for a zero wall, 3 for Dirichlet, 4 for Neumann (the `PHOENIX_WALL_*` numbering of halo_sync);
-     * -1 for a periodic or absorber axis, which the fused kernel does not implement.
+     * @return [int] The `PHOENIX_WALL_*` numbering of halo_sync: 0 for a zero wall (also an absorber whose coefficient
+     * rounds to 0 at the kernel's 1e-3 resolution), 2 for a lossy absorber, 3 for Dirichlet, 4 for Neumann; -1 for a
+     * periodic axis, whose ghost cells are evolved redundantly instead of rewritten.
      */
     int fusedWallRule() const {
-        if ( isZero() ) return 0;
+        if ( isPeriodic() ) return -1;
+        if ( isAbsorber() ) return std::lround( (double)absorber * 1000.0 ) > 0 ? 2 : 0;
         if ( isDirichlet() ) return 3;
-        return isNeumann() ? 4 : -1;
+        return isNeumann() ? 4 : 0;
     }
     /**
-     * @brief Whether the fused kernel can realise a run with these two axes: both walls, at least one Dirichlet or Neumann.
+     * @brief Whether a run with these two axes needs the fused kernel's Dirichlet or Neumann wall support.
      * @param[in] x [const BoundarySpec&] Column (x) boundary.
      * @param[in] y [const BoundarySpec&] Row (y) boundary.
-     * @return [bool] true when both axes have a fused wall rule and one of them is a Dirichlet or Neumann wall.
+     * @return [bool] true when each axis is a zero, Dirichlet or Neumann wall and at least one is a Dirichlet or
+     * Neumann wall. A zero-only, periodic or absorber combination is handled by the plain wall rules and returns false.
      */
     static bool fusedValueWalls( const BoundarySpec& x, const BoundarySpec& y ) {
-        return x.fusedWallRule() >= 0 && y.fusedWallRule() >= 0 && ( x.fusedWallRule() > 0 || y.fusedWallRule() > 0 );
+        const auto plain = []( const BoundarySpec& b ) { return b.isZero() || b.isDirichlet() || b.isNeumann(); };
+        const auto value = []( const BoundarySpec& b ) { return b.isDirichlet() || b.isNeumann(); };
+        return plain( x ) && plain( y ) && ( value( x ) || value( y ) );
     }
 
     /**

@@ -86,7 +86,11 @@ static void testSpectralGrid() {
     CHECK( spectralOffset( g.x ) == 0 && spectralOffset( SpectralExtension::Odd ) == 1, "the field starts after the wall node of an odd axis only" );
     CHECK( BoundarySpec::fusedValueWalls( zero, flux ) && !BoundarySpec::fusedValueWalls( zero, zero ) &&
                !BoundarySpec::fusedValueWalls( periodic, flux ) && !BoundarySpec::fusedValueWalls( spec( BoundaryKind::Absorber, 0.5 ), flux ),
-           "the fused kernel takes two walls with a value wall among them, never periodic or absorber" );
+           "value-wall support applies to zero, Dirichlet and Neumann axes with a value wall among them, never periodic or absorber" );
+    CHECK( periodic.fusedWallRule() == -1 && zero.fusedWallRule() == 0 && flux.fusedWallRule() == 4 &&
+               spec( BoundaryKind::Dirichlet ).fusedWallRule() == 3 && spec( BoundaryKind::Absorber, 0.5 ).fusedWallRule() == 2 &&
+               spec( BoundaryKind::Absorber, 0.0004 ).fusedWallRule() == 0,
+           "fused wall rules follow the halo_sync numbering; an absorber below 1e-3 is a zero wall, a periodic axis has none" );
 }
 
 /**

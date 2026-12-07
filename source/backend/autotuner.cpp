@@ -23,6 +23,7 @@
 
 #include "backend/buffer.hpp"
 #include "backend/dispatcher.hpp"
+#include "backend/dispatcher_steps.hpp"
 #include "backend/kernel_runtime.hpp"
 #include "dsl/hash.hpp"
 #include "dsl/jit_cache.hpp"
@@ -525,6 +526,7 @@ KernelRuntime::Key fusedBaseKeyFor( Solver& solver, int level ) {
     base.components = int( System::activeDocument().stateMatrices().size() );
     base.complex_dt = sys.use_imaginary_time && sys.imag_time_amplitude != 0.0;
     base.fused_plan = solver.fixedStepPlan();
+    base.fused_wall_edges = fusedWallEdges( solver.levelParameters( level ), 0 );
     return base;
 }
 }

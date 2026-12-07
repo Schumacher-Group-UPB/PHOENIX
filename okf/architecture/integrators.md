@@ -416,7 +416,8 @@ code can list schemes without device headers.
   (an absorber, a non-zero `dirichlet` value or `neumann` flux), see
   [Walls in SSFM](#walls-in-ssfm); a Dirichlet or Neumann wall forces
   `sequential` only next to a periodic or absorber axis or on several subgrids,
-  where the fused kernel has no wall rule.
+  where the fused kernel does not implement it (zero and absorber walls stay fused
+  in every layout, see [solver](solver.md)).
 
 `available_solvers()` is the same registry minus an unavailable `SSFM`, and is
 what the start-up banner and `--help` enumerate.

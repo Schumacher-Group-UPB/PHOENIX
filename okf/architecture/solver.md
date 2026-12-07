@@ -101,22 +101,49 @@ only at interior seams:
 | `dirichlet v` | `v` |
 | `neumann g` | the interior cell `d - 1` cells inside the wall (its mirror image across the wall face) `+ g * h * (2 d - 1)`, `h` the cell size on that axis |
 
-Dirichlet and Neumann use the same fixed-ghost path as the absorber: the ghost is
-written at the head of every step (`staticGhostHalos()` stays false). A batched plan
-records that refill again before each folded step (`Dispatcher::solverSequence()`), so
-batching is allowed and bit-identical to `batch nobatch` whenever the output landing is aligned (the two can otherwise land one step apart). The absorber and Dirichlet
-ghosts are then held for the whole step; a Neumann ghost is the mirror image of the interior, so
-`Dispatcher::intermediateSumK()` refills the ghosts of every stage input
-(`stageGhostsFollowInterior()`), which is what keeps a zero-flux wall conserving the
-norm (without it RK4 lost 0.17 % over 20 000 steps). The fused kernel applies the same
-rules to its stage inputs (`wallFill()` in `source/dsl/fused_emitter.cpp`, after each
-stage input is formed and before the stencil reads it; only for its `groupshared`-tiled
-components, since a point-local component's ghost cells are read by no other cell and
-never written back), so a wall run with both axes
-zero, Dirichlet or Neumann on one subgrid stays fused; next to a periodic or absorber
-axis, or on several subgrids, `SolverFactory::create()` falls back to sequential. The value applies to every state
-component, so a reservoir sees the same `v`. A corner ghost where both axes are walls
-takes the x rule with the nearest interior row; only 9-point stencils read corners.
+Every wall ghost is a function of the state it surrounds, so it is rewritten for every
+Runge-Kutta stage input, not only at the head of the step. With one subgrid and no periodic
+axis the ghost cells are fixed for the step (`fixedGhostHalos()`): the ghost is written at the
+head of every step (`staticGhostHalos()` stays false unless both axes are `zero`), and a ghost
+that depends on the interior (Neumann, a lossy absorber) is refilled by
+`Dispatcher::intermediateSumK()` from every stage input (`stageGhostsFollowInterior()`), which
+is what keeps a zero-flux wall conserving the norm (without it RK4 lost 0.17 % over 20 000
+steps). A zero ghost is always 0 and a Dirichlet ghost a constant, so those stay as the head
+wrote them. A batched plan records the head refill again before each folded step
+(`Dispatcher::solverSequence()`), so batching is allowed and bit-identical to `batch nobatch`
+whenever the output landing is aligned (the two can otherwise land one step apart).
+
+With a periodic axis or several subgrids the stage launches evolve a ring of ghost cells
+redundantly (that is what lets a subgrid run a whole step alone). The ring that lies outside
+the domain must not evolve: after every stage sum `intermediateSumK()` runs `halo_sync` with
+`PHOENIX_HALO_WALLS_ONLY` (`KernelKey::halo_walls_only`), which rewrites only the ghosts of
+physical wall edges and leaves periodic and inter-subgrid ghosts as the redundant stage
+launches computed them. A corner next to such a copied edge reads the evolved ghost row (column)
+of its own subgrid, so every subgrid stays at its own stage; the full sync at the head of the
+step, where all subgrids are at the same time, reads the neighbour's interior row instead.
+
+The absorber is defined like a Neumann wall: the ghost is `(1 - c)` times the adjacent interior cell of
+the stage state the stencil reads, in every layout (earlier versions held it at its value from the
+start of the step on one subgrid and mixed in a stale step buffer elsewhere). The boundary relation
+is thereby the same for every stage, matches the semi-discrete system `d psi / dt = F(psi, ghosts(psi))`
+and does not depend on the subgrid count.
+
+The fused kernel applies the same rules to its stage inputs (`wallFill()` in
+`source/dsl/fused_emitter.cpp`, after each stage input is formed and before the stencil reads it;
+only for its `groupshared`-tiled components, since a point-local component's ghost cells are read by
+no other cell and never written back). The fill acts only on the edges of a subgrid that lie on a
+physical wall (`fusedWallEdges()`, `KernelKey::fused_wall_edges`, one emitted variant per edge set),
+so periodic axes and inner seams keep their evolved values and a run with no wall edge emits no fill.
+`zero` writes 0, Dirichlet `v`; Neumann and absorber ghosts are rewritten from the stage interior.
+A Dirichlet or Neumann axis next to a periodic or absorber axis, or on several subgrids, makes
+`SolverFactory::create()` fall back to sequential. The value applies to every state component, so a
+reservoir sees the same `v`. A corner ghost where both axes are walls takes the x rule with the
+nearest interior row; a corner next to a copied edge takes the rule of its wall axis applied to the
+ghost row or column of that edge. Only 9-point stencils read corners.
+
+Fused and sequential agree bit for bit for every boundary combination, subgrid layout, stencil
+and scheme, and both match an independent RK4 with the ghosts applied to every stage
+(`PHOENIX_fused_wall_test`).
 
 `subgridLayoutError()` is shared by the CLI and the GUI validator, so an invalid
 `--solver subgrid` fails identically in both. Fused and `auto` execution tile

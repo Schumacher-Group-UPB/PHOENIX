@@ -632,10 +632,11 @@ class Dispatcher {
      * @param[in] stream [StreamHandle] None for an eager sync, or the recorded-plan stream to capture it into the plan.
      * @param[in,out] subgrids [void**] A device array of per-subgrid base pointers.
      * @param[in] elem [DSL::VectorType] The device element type; its real/complex family selects the kernel source.
+     * @param[in] walls_only [bool] Rewrite only the ghosts of a physical wall edge; copied ghosts (periodic wrap, subgrid seams) keep their values, and a wall corner next to a copied edge reads its own subgrid's ghost row or column. Used between the stages of a step, where the other subgrids are not at the same stage.
      * @note Also used during initialization and after a host->device restore, outside any
      * recorded plan, which is why the stream is an explicit parameter here.
      */
-    void synchronizeHalos( StreamHandle stream, void** subgrids, DSL::VectorType elem );
+    void synchronizeHalos( StreamHandle stream, void** subgrids, DSL::VectorType elem, bool walls_only = false );
 
    protected:
     /**

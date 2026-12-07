@@ -35,9 +35,19 @@ struct FusedComponent {
  * @brief Wall rule of one axis for the fused kernel's stage-input ghost cells.
  */
 struct FusedWall {
-    int rule = -1;       ///< -1 leaves the ghost cells to the stage region; 0 zero, 3 Dirichlet, 4 Neumann, as in halo_sync.
-    double value = 0.0;  ///< Dirichlet value.
+    int rule = -1;       ///< -1 leaves the ghost cells to the stage region (periodic axis); 0 zero, 2 absorber, 3 Dirichlet, 4 Neumann, as in halo_sync.
+    double value = 0.0;  ///< Dirichlet value, or the absorber coefficient (spelled to 6 decimals with halo_sync's literal typing, so the kept fraction is bit-identical to it).
     double slope = 0.0;  ///< Neumann flux times cell size.
+};
+
+/**
+ * @brief Subgrid edges that lie on the physical domain boundary, as a bit set for FusedOptions::wall_edges.
+ */
+enum FusedWallEdge : int {
+    FusedEdgeLeft = 1,   ///< First interior column of the subgrid is the domain's first column.
+    FusedEdgeRight = 2,  ///< Last interior column of the subgrid is the domain's last column.
+    FusedEdgeTop = 4,    ///< First interior row of the subgrid is the domain's first row.
+    FusedEdgeBottom = 8  ///< Last interior row of the subgrid is the domain's last row.
 };
 
 /**
@@ -57,8 +67,9 @@ struct FusedOptions {
     int tile_r = 0;                ///< interior tile height (cells)
     int stencil_radius = 1; ///< Neighbour radius of the physics stencil (1 for 5/3-point bodies, 2 for a 4th-order 9-cell/5-cell one). Each stage consumes this many rings, so the tile halo must be at least stages*radius.
 
-    FusedWall wall_x;              ///< x wall rule; with both rules set, every stage input's ghost cells are refilled from its interior.
-    FusedWall wall_y;              ///< y wall rule.
+    FusedWall wall_x;              ///< Rule of the left and right edges.
+    FusedWall wall_y;              ///< Rule of the top and bottom edges.
+    int wall_edges = 0;            ///< FusedWallEdge bits of the subgrid's edges on a physical wall; each such edge's ghost cells are rewritten for every stage input after the first. 0 emits no fill (periodic, or an inner subgrid).
     bool complex_dt = false;       ///< apply the step as -i*dt (imaginary time)
     PrecisionCeiling ceiling = PrecisionCeiling::FP64; ///< run precision ceiling
 

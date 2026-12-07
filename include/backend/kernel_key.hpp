@@ -89,6 +89,8 @@ struct KernelKey {
     StepPlan fused_plan; ///< FusedRK: the fixed-step plan to inline, and the interior tile size (cells per block). Both are part of the codegen identity — the emitted source bakes every stage's abscissa/weights and the tile shape.
     int fused_tile_c = 0; ///< FusedRK: interior tile width in cells.
     int fused_tile_r = 0; ///< FusedRK: interior tile height in cells.
+    bool halo_walls_only = false; ///< HaloSync: rewrite only the ghosts of a physical wall edge, leaving copied ghosts (periodic wrap, subgrid seams) as the stage launches evolved them. Part of the codegen identity.
+    int fused_wall_edges = 0; ///< FusedRK: FusedWallEdge bits of the subgrid's edges on a physical wall (see fusedWallEdges()). Part of the codegen identity: the emitted wall fill is specific to the edge set.
 
     std::string env_fill_slot; ///< EnvelopeFill: the slot to materialize. Part of the codegen identity (the emitted helper and body are slot-specific).
 

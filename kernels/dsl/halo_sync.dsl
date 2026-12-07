@@ -61,6 +61,13 @@ halo_map : int32 & matrix
     #ifndef PHOENIX_WALL_Y
         #define PHOENIX_WALL_Y 0
     #endif
+    // PHOENIX_HALO_WALLS_ONLY = 1 rewrites only the ghosts of a wall edge and leaves every
+    // copied ghost (periodic wrap, subgrid seam) as the stage launches evolved it. A corner
+    // next to such a copied edge then reads the evolved ghost row (column) of its own
+    // subgrid instead of the neighbour's interior, so every subgrid stays at its own stage.
+    #ifndef PHOENIX_HALO_WALLS_ONLY
+        #define PHOENIX_HALO_WALLS_ONLY 0
+    #endif
     // Wall rules. `PHOENIX_WALL_{X,Y}` selects the rule of a non-periodic axis:
     //   0 zero       exact zero (also an absorber with coefficient 0)
     //   2 absorber   (1 - coefficient) times the boundary-adjacent interior value
@@ -92,20 +99,33 @@ halo_map : int32 & matrix
     if (x_is_wall)
     {
         #if PHOENIX_WALL_X != 0
-            // Nearest interior row. Every rule reads or writes INTERIOR cells and
-            // ghosts only, so this branch never reads a cell another thread
-            // writes. Corner spans sample the row of the nearest interior cell.
-            var row_t = dr < 0 ? PHOENIX_GEOM_SUBGRID_HALO
-                       : (dr > 0 ? PHOENIX_GEOM_SUBGRID_N_R + PHOENIX_GEOM_SUBGRID_HALO - 1 : dst_row);
+            // Row (and subgrid) feeding the ghost. Every rule reads or writes INTERIOR
+            // cells and ghosts only, so this branch never reads a cell another thread
+            // writes. A corner span whose Y direction is a wall samples the nearest
+            // interior row; one whose Y direction is a copy (periodic wrap or a
+            // neighbouring subgrid) samples the row the wrap source sits in, inside the
+            // Y neighbour, so the corner holds the wall rule of the value that
+            // neighbour's own ghost row will hold.
+            var y_copy = dr != 0 && (py || (R + dr >= 0 && R + dr < PHOENIX_GEOM_SUBGRIDS_ROWS));
+            var rd_ptr = dst_ptr;
+            var row_copy = dst_row;
+            #if PHOENIX_HALO_WALLS_ONLY == 0
+                if (y_copy)
+                    rd_ptr = subgrids[int(uint(R + dr + PHOENIX_GEOM_SUBGRIDS_ROWS) % uint(PHOENIX_GEOM_SUBGRIDS_ROWS)) * PHOENIX_GEOM_SUBGRIDS_COLUMNS + C];
+                row_copy = src_off / width;
+            #endif
+            var row_t = y_copy ? row_copy
+                       : (dr < 0 ? PHOENIX_GEOM_SUBGRID_HALO
+                       : (dr > 0 ? PHOENIX_GEOM_SUBGRID_N_R + PHOENIX_GEOM_SUBGRID_HALO - 1 : dst_row));
         #endif
         #if PHOENIX_WALL_X == 2
             // The ghost is a constant (1-coefficient) extension of the nearest
             // interior column (a Robin / impedance wall), held fixed for the step.
             var col_t = dc < 0 ? PHOENIX_GEOM_SUBGRID_HALO : PHOENIX_GEOM_SUBGRID_N_C + PHOENIX_GEOM_SUBGRID_HALO - 1;
-            dst_ptr[dst_off] = dst_ptr[row_t * width + col_t] * keep_x;
+            dst_ptr[dst_off] = rd_ptr[row_t * width + col_t] * keep_x;
         #elif PHOENIX_WALL_X == 3
             var adj_x = dc < 0 ? PHOENIX_GEOM_SUBGRID_HALO : PHOENIX_GEOM_SUBGRID_N_C + PHOENIX_GEOM_SUBGRID_HALO - 1;
-            var ref_x = dst_ptr[row_t * width + adj_x];
+            var ref_x = rd_ptr[row_t * width + adj_x];
             dst_ptr[dst_off] = (ref_x - ref_x) + PHOENIX_WALL_X_VALUE;
         #elif PHOENIX_WALL_X == 4
             // Mirror column about the wall face, then the flux term: the ghost at
@@ -114,7 +134,7 @@ halo_map : int32 & matrix
                        : 2 * (PHOENIX_GEOM_SUBGRID_N_C + PHOENIX_GEOM_SUBGRID_HALO) - 1 - dst_col;
             var depth_x = dc < 0 ? PHOENIX_GEOM_SUBGRID_HALO - dst_col
                          : dst_col - (PHOENIX_GEOM_SUBGRID_N_C + PHOENIX_GEOM_SUBGRID_HALO) + 1;
-            dst_ptr[dst_off] = dst_ptr[row_t * width + col_m] + PHOENIX_WALL_X_SLOPE * (2 * depth_x - 1);
+            dst_ptr[dst_off] = rd_ptr[row_t * width + col_m] + PHOENIX_WALL_X_SLOPE * (2 * depth_x - 1);
         #else
             // Exact zero of the element type (self-subtraction, the codebase's
             // established pattern — `= 0` does not convert to complex in Slang).
@@ -141,7 +161,12 @@ halo_map : int32 & matrix
             // INTERIOR column of the X neighbour (this branch is only reached
             // when X is a copy, an X wall is handled above).
             var src_sgy = dc == 0 ? sg : R * PHOENIX_GEOM_SUBGRIDS_COLUMNS + int(uint(C + dc) % uint(PHOENIX_GEOM_SUBGRIDS_COLUMNS));
-            var src_y = subgrids[src_sgy][row_ty * width + (dc == 0 ? dst_col : src_off % width)];
+            var src_col = dc == 0 ? dst_col : src_off % width;
+            #if PHOENIX_HALO_WALLS_ONLY != 0
+                src_sgy = sg;
+                src_col = dst_col;
+            #endif
+            var src_y = subgrids[src_sgy][row_ty * width + src_col];
             #if PHOENIX_WALL_Y == 2
                 dst_ptr[dst_off] = src_y * keep_y;
             #elif PHOENIX_WALL_Y == 3
@@ -155,9 +180,11 @@ halo_map : int32 & matrix
     }
     else
     {
-        var r_new = uint(R + dr) % uint(PHOENIX_GEOM_SUBGRIDS_ROWS);
-        var c_new = uint(C + dc) % uint(PHOENIX_GEOM_SUBGRIDS_COLUMNS);
-        var src_sg = r_new * PHOENIX_GEOM_SUBGRIDS_COLUMNS + c_new;
-        var src_ptr = subgrids[src_sg];
-        dst_ptr[dst_off] = src_ptr[src_off];
+        #if PHOENIX_HALO_WALLS_ONLY == 0
+            var r_new = uint(R + dr) % uint(PHOENIX_GEOM_SUBGRIDS_ROWS);
+            var c_new = uint(C + dc) % uint(PHOENIX_GEOM_SUBGRIDS_COLUMNS);
+            var src_sg = r_new * PHOENIX_GEOM_SUBGRIDS_COLUMNS + c_new;
+            var src_ptr = subgrids[src_sg];
+            dst_ptr[dst_off] = src_ptr[src_off];
+        #endif
     }

@@ -357,17 +357,17 @@ DSL::DslKernel KernelEmitter::emitFused() {
     fo.tile_c = key_.fused_tile_c;
     fo.tile_r = key_.fused_tile_r;
     fo.complex_dt = key_.complex_dt;
-    if ( BoundarySpec::fusedValueWalls( lp_.boundary_x, lp_.boundary_y ) ) {
-        const auto wall = [&]( const BoundarySpec& b, double spacing ) {
-            DSL::FusedWall w;
-            w.rule = b.fusedWallRule();
-            w.value = b.isDirichlet() ? (double)b.value : 0.0;
-            w.slope = b.isNeumann() ? (double)b.value * spacing : 0.0;
-            return w;
-        };
-        fo.wall_x = wall( lp_.boundary_x, (double)lp_.dx );
-        fo.wall_y = wall( lp_.boundary_y, (double)lp_.dy );
-    }
+    const auto wall = [&]( const BoundarySpec& b, double spacing ) {
+        DSL::FusedWall w;
+        w.rule = b.fusedWallRule();
+        if ( b.isDirichlet() ) w.value = (double)b.value;
+        if ( b.isAbsorber() ) w.value = (double)b.absorber;
+        w.slope = b.isNeumann() ? (double)b.value * spacing : 0.0;
+        return w;
+    };
+    fo.wall_x = wall( lp_.boundary_x, (double)lp_.dx );
+    fo.wall_y = wall( lp_.boundary_y, (double)lp_.dy );
+    fo.wall_edges = key_.fused_wall_edges;
     fo.ceiling = runtime_.ceiling();
     fo.max_shared_bytes = runtime_.dispatcher_.fusedSharedMemoryBudget();
     for ( int mi : doc.stateMatrices() ) {
@@ -438,6 +438,7 @@ DSL::DslKernel KernelEmitter::emitHalo() {
                           int( lp_.subgrids_columns ), int( lp_.subgrids_rows ),
                           int( lp_.halo_size ) };
         bakeBoundary();
+        if ( key_.halo_walls_only ) cfg_.flag_defines["PHOENIX_HALO_WALLS_ONLY"] = "1";
         cfg_.type_aliases = { { "$T", elementTypes( key_.elem ) } };
         return DSL::emitKernel( kDslSource_halo_sync, cfg_.kernel_name, cfg_ );
     }

@@ -117,8 +117,10 @@ std::string KernelKey::cacheKey() const {
     }
     if ( !hook_target.empty() ) s += "|h:" + hook_target;
     if ( !env_fill_slot.empty() ) s += "|ef:" + env_fill_slot;
+    if ( halo_walls_only ) s += "|hw";
     if ( family == KernelFamily::FusedRK ) {
         s += "|ft" + std::to_string( fused_tile_c ) + "," + std::to_string( fused_tile_r );
+        if ( fused_wall_edges != 0 ) s += "|fw" + std::to_string( fused_wall_edges );
         s += "|fp:";
         for ( const StageAction& a : fused_plan.actions ) {
             s += std::to_string( static_cast<int>( a.verb ) ) + "/" + std::to_string( a.index ) + "/"
