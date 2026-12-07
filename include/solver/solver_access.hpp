@@ -38,9 +38,10 @@ const SystemParameters::KernelParameters& solverLevelParameters( const Solver& s
 /**
  * @brief Forwards the host halo map size.
  * @param[in] solver [const Solver&] Solver whose state is read.
- * @return [std::size_t] matrix.halo_map_host.size(), which the halo_sync kernel bakes into its source and launch domain.
+ * @param[in] level [int] Refinement level whose matrix container is read; 0 is the base grid.
+ * @return [std::size_t] the level's matrix.halo_map_host.size(), which the halo_sync kernel bakes into its source and launch domain.
  */
-std::size_t solverHaloMapSize( const Solver& solver );
+std::size_t solverHaloMapSize( const Solver& solver, int level = 0 );
 
 /**
  * @brief Forwards the pump slot's amplitude count.

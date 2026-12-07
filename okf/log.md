@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-07
+* **Update**: Per-level state and superstep plan (refinement zones, Phase 1b; developer-only). Each refined level owns a `MatrixContainer` (`Solver::levelMatrix()`), the step verbs operate on the container of `current_level_`, and `Solver::recordSuperstep()` records the whole `1 + 4 + 16 + 64` level-step superstep into one plan with scalar slot = substep. Levels are created only through the environment variable `PHOENIX_DEBUG_LEVELS="<levels> <atlas>"`; a run without it is unchanged. See [solver](architecture/solver.md#refined-levels-developer-only).
 * **Update**: Level-capable runtime (refinement zones, Phase 1a; no behaviour change). `KernelKey::level` and `Solver::levelParameters()` make kernel emission, scalar sync and launch shapes read the geometry of the kernel's level instead of `system.p`; a kernel's scalar buffer holds one slot per substep; fused tile, tile guards and availability (`Dispatcher::FusedLevelState`), temporal amplitude buffers and the fused autotune are kept per level. Level 0 emits byte-identical kernels. See [kernel DSL](architecture/dsl.md#levels-and-scalar-slots) and [compute backends](architecture/compute-backends.md).
 
 ## 2026-12-05

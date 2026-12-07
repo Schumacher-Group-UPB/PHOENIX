@@ -168,11 +168,12 @@ template <Type::uint32 Index>
  * @param[in] input_role [BufferRole] Selects which state buffer `in` reads.
  * @note Every declared state component is bound. A gated-off component binds a null
  * placeholder: the kernel still declares its accessor and the guard's `#if` drops every use.
+ * @note Operates on the state buffers of the level being recorded (`current_level_`), through Solver::levelMatrix().
  */
 void Dispatcher::calculateK( Type::real w, BufferRole input_role ) {
     auto& system = solver_.system;
     const auto& lp = solver_.levelParameters( current_level_ );
-    auto& matrix = solver_.matrix;
+    auto& matrix = solver_.levelMatrix( current_level_ );
 
     const Type::uint32 current_halo = fixedGhostHalos( lp ) ? 0u
         : currentHaloFor( lp.halo_size, Index * system.stencil_radius, "calculateK" );
@@ -217,11 +218,12 @@ template <Type::uint32 Index>
  * (`k[i + n*stage_stride]`), and `k` is bound at stage 0 with `weights.size()` stages in
  * view. A single weight for a later stage must be zero-padded ({0, 0, 1}, not {1});
  * getting this wrong silently lowers the method's order. Zero weights cost nothing.
+ * @note Operates on the state buffers of the level being recorded (`current_level_`), through Solver::levelMatrix().
  */
 void Dispatcher::intermediateSumK( const std::vector<double>& weights ) {
     auto& system = solver_.system;
     const auto& lp = solver_.levelParameters( current_level_ );
-    auto& matrix = solver_.matrix;
+    auto& matrix = solver_.levelMatrix( current_level_ );
 
     const Type::uint32 current_halo = fixedGhostHalos( lp ) ? 0u
         : currentHaloFor( lp.halo_size, Index * system.stencil_radius, "intermediateSumK" );
@@ -268,11 +270,12 @@ template <Type::uint32 Index>
  * @tparam Index Compile-time stage index, 1-based.
  * @param[in] weights [const std::vector<double>&] Tableau row, positional from K1.
  * @note @p weights follows the same tableau-row contract as intermediateSumK().
+ * @note Operates on the state buffers of the level being recorded (`current_level_`), through Solver::levelMatrix().
  */
 void Dispatcher::finalSumK( const std::vector<double>& weights ) {
     auto& system = solver_.system;
     const auto& lp = solver_.levelParameters( current_level_ );
-    auto& matrix = solver_.matrix;
+    auto& matrix = solver_.levelMatrix( current_level_ );
 
     const Type::uint32 current_halo = fixedGhostHalos( lp ) ? 0u
         : currentHaloFor( lp.halo_size, Index * system.stencil_radius, "finalSumK" );
@@ -312,11 +315,12 @@ void Dispatcher::finalSumK( const std::vector<double>& weights ) {
  * @param[in] weights [const std::vector<double>&] Tableau row applied to the K buffers.
  * @note `reset` is true for the first component only, so later ones accumulate. @p weights
  * follows the same tableau-row contract as intermediateSumK().
+ * @note Operates on the state buffers of the level being recorded (`current_level_`), through Solver::levelMatrix().
  */
 inline void Dispatcher::errorK( const std::vector<double>& weights ) {
     auto& system = solver_.system;
     const auto& lp = solver_.levelParameters( current_level_ );
-    auto& matrix = solver_.matrix;
+    auto& matrix = solver_.levelMatrix( current_level_ );
 
     const Type::uint32 current_halo = lp.halo_size;
     const LaunchShape shape = summationLaunchShape( system.block_size, lp.subgrid_N_c, lp.subgrid_N_r, current_halo );
@@ -348,7 +352,7 @@ inline void Dispatcher::errorK( const std::vector<double>& weights ) {
 }
 
 inline void Dispatcher::reduceErrorNorms() {
-    auto& matrix = solver_.matrix;
+    auto& matrix = solver_.levelMatrix( current_level_ );
     const auto& lp = solver_.levelParameters( current_level_ );
     if ( current_subgrid_ + 1 != lp.subgrids_columns * lp.subgrids_rows ) return;
 
@@ -364,7 +368,7 @@ inline void Dispatcher::reduceErrorNorms() {
 inline void Dispatcher::commitCandidate() {
     auto& system = solver_.system;
     const auto& lp = solver_.levelParameters( current_level_ );
-    auto& matrix = solver_.matrix;
+    auto& matrix = solver_.levelMatrix( current_level_ );
 
     const size_t total = size_t( lp.subgrid_N2_with_halo ) * lp.subgrids_columns * lp.subgrids_rows;
     KernelRuntime::Key copy;
@@ -411,11 +415,12 @@ inline void Dispatcher::commitCandidate() {
  * global-intermediate plan.
  * @warning The fused prologue derives its tile from a linear thread id and has no
  * out-of-range early return, so the launch must be exactly blocks_c * blocks_r blocks.
+ * @note Operates on the state buffers of the level being recorded (`current_level_`), through Solver::levelMatrix().
  */
 inline bool Dispatcher::launchFusedRK( const StepPlan& plan ) {
     auto& system = solver_.system;
     const auto& lp = solver_.levelParameters( current_level_ );
-    auto& matrix = solver_.matrix;
+    auto& matrix = solver_.levelMatrix( current_level_ );
     FusedLevelState& fs = fusedState( current_level_ );
 
     KernelRuntime::Key base;
@@ -524,12 +529,12 @@ inline bool Dispatcher::launchFusedRK( const StepPlan& plan ) {
  * @note A zero-length copy list returns early: the kernel bakes the list length into its
  * source, so emitting it with none produces `x / 0` and slangc rejects it. This deliberately
  * does not test staticGhostHalos() — setup, upload and structural-change callers are what
- * fill those rings in the first place.
+ * fill those rings in the first place. The halo map is the one of the level being recorded.
  */
 inline void Dispatcher::synchronizeHalos( StreamHandle stream, void** subgrids, DSL::VectorType elem ) {
     auto& system = solver_.system;
     const auto& lp = solver_.levelParameters( current_level_ );
-    auto& matrix = solver_.matrix;
+    auto& matrix = solver_.levelMatrix( current_level_ );
 
     const Type::uint32 copy_count = Type::uint32( matrix.halo_map_host.size() ) / kHaloCopyStride;
     if ( copy_count == 0 ) return;

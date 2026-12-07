@@ -432,7 +432,7 @@ void KernelEmitter::bakeBoundary() {
 
 DSL::DslKernel KernelEmitter::emitHalo() {
     if ( key_.family == KernelFamily::HaloSync ) {
-        const int halo_num = int( solverHaloMapSize( runtime_.solver_ ) / kHaloCopyStride );
+        const int halo_num = int( solverHaloMapSize( runtime_.solver_, key_.level ) / kHaloCopyStride );
         cfg_.geometry = { halo_num, 1, 0, 0, halo_num,
                           int( lp_.subgrid_N_c ), int( lp_.subgrid_N_r ),
                           int( lp_.subgrids_columns ), int( lp_.subgrids_rows ),
@@ -636,7 +636,7 @@ std::string KernelRuntime::emitContextFingerprint( const Key& key ) const {
     fp += "|bc" + std::to_string( int( p.boundary_x.kind ) ) + ',' + std::to_string( int( p.boundary_y.kind ) ) + ','
                 + kernelLiteral( (double)p.boundary_x.value ) + ',' + kernelLiteral( (double)p.boundary_y.value ) + ','
                 + kernelLiteral( (double)p.dx ) + ',' + kernelLiteral( (double)p.dy );
-    fp += "|hm" + std::to_string( solverHaloMapSize( solver_ ) );
+    fp += "|hm" + std::to_string( solverHaloMapSize( solver_, key.level ) );
     fp += "|env" + envSpecSignature( System::inlineEnvelopeSpecs( system, &solverForcedCachedLayers( solver_ ) ) );
     return fp;
 }

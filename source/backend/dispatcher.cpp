@@ -121,6 +121,7 @@ void Dispatcher::solverSequence( const SequenceContent& content ) {
         runContent();
         kernels_->endPrepare();
 
+        kernels_->resetPlanLaunchCount();
         beginPlanRecord();
 
         if ( system.benchmarkingActive() )

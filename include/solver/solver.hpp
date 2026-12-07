@@ -265,7 +265,63 @@ class Solver : public PHOENIX::Bench::Sink {
     bool fft_wall_initialized_ = false; ///< False until `fft_cached_wall_` has been seeded.
     bool fft_once_applied_ = false; ///< True once a `Cadence::once` FFT filter has been applied.
 
-    MatrixContainer matrix; ///< All compute matrices (device, plus host mirrors where persistence asks for them).
+    MatrixContainer matrix; ///< All compute matrices of the base grid (level 0): device, plus host mirrors where persistence asks for them. Refined levels own theirs in refined_matrices_.
+
+    std::vector<std::unique_ptr<MatrixContainer>> refined_matrices_; ///< The matrix containers of the refined levels 1, 2, ..., parallel to refined_levels_. Each holds the state components and RK stage buffers of one level's atlas, sized to its grid.
+
+    /**
+     * @brief The matrix container of one refinement level.
+     * @param[in] level [int] Refinement level; 0 is the base grid.
+     * @throws std::out_of_range When @p level is negative or no such level exists.
+     * @return [MatrixContainer&] Level 0 is `matrix` itself; level `l > 0` is `*refined_matrices_[l - 1]`.
+     * @note The step verbs operate on the container of the level they record for (Dispatcher::currentLevel()).
+     */
+    MatrixContainer& levelMatrix( int level );
+
+    /**
+     * @brief The matrix container of one refinement level.
+     * @param[in] level [int] Refinement level; 0 is the base grid.
+     * @throws std::out_of_range When @p level is negative or no such level exists.
+     * @return [const MatrixContainer&] See the non-const overload.
+     */
+    const MatrixContainer& levelMatrix( int level ) const;
+
+    /**
+     * @brief Creates the refined levels requested by the developer-only `PHOENIX_DEBUG_LEVELS` environment variable.
+     * The variable holds `<levels> <atlas>` (for example `"3 128"`): levels 1..L, each a single zero-boundary
+     * atlas of `atlas x atlas` cells with `dx_l = dx_0 / 2^l` and `dt_l = dt_0 / 4^l`. Every level gets its own
+     * matrix container and the same initial-state procedure as the base grid (`--initRandom`), so it can be
+     * compared with a standalone run of the same grid. Levels evolve independently: there are no transfers, no
+     * envelopes, no noise, no FFT and no adaptive stepping on them.
+     * @throws std::runtime_error When the variable is malformed, or the run uses an unsupported feature (envelope
+     * groups, stochastic noise, FFT or SSFM, adaptive stepping, imaginary time, several base subgrids).
+     * @note No-op when the variable is unset. Called once from initialize(), after the base matrices exist.
+     */
+    void initializeDebugLevels();
+
+    /**
+     * @brief Writes every refined level's state components to the run's output path as `level<l>_<name>`.
+     * @note Developer-only counterpart of initializeDebugLevels(); no-op without refined levels.
+     */
+    void dumpDebugLevels();
+
+    /**
+     * @brief Sets t and dt of every refined level from the base level, for the superstep about to be recorded or replayed.
+     * Level `l` takes the base time `t` and `dt_l = dt / 4^l`, so the scalar slot `s` of a level-`l` launch
+     * reads `t + s * dt_l`.
+     */
+    void syncRefinedLevelTimes();
+
+    /**
+     * @brief Records one superstep: a step on level @p level, then four recursive advances of the next finer level.
+     * Each level-`l` step launches with scalar slot = its substep index within the base step, so a refined
+     * level that steps `4^l` times per base step uses slots `0 .. 4^l - 1`. Called inside the solverSequence
+     * content lambda only, never on replay.
+     * @param[in] level [int] The level to step; 0 is the base grid.
+     * @param[in] substep [Type::uint32] Index of this step among the level's steps of the superstep.
+     * @note Finishes by resetting the dispatcher's recording level to 0.
+     */
+    void recordSuperstep( int level = 0, Type::uint32 substep = 0 );
 
     std::unique_ptr<Compute::Device::FFT> fft_; ///< Backend device FFT, created by the dispatcher; the host FFT is separate and for the GUI.
 
@@ -467,6 +523,7 @@ class Solver : public PHOENIX::Bench::Sink {
      * The execution mode is captured before the tuning section because the fused tuner may resolve
      * `auto` and update it, in which case the constructor's strategy is replaced. The FFT cadence
      * markers are per-Solver and seeded here so a relaunched GUI cannot inherit a previous run's.
+     * Developer-only refined levels (initializeDebugLevels()) are created right after the base matrices.
      * The halo must cover k_max stages times the stencil radius, since stage s is launched on
      * (halo - s*r) rings; rejecting the pair up front beats a throw mid-plan. Bandwidth is measured
      * after tuning so it runs at the block size the solver will use, and also when only the isolated
@@ -520,8 +577,9 @@ class Solver : public PHOENIX::Bench::Sink {
      * can rebuild it per candidate layout. The span form describes it readably; this expansion is
      * the form the device kernel consumes. The host copy is kept because its size drives the launch
      * geometry.
+     * @param[in] level [int] Refinement level whose container receives the map and whose geometry builds it; 0 is the base grid.
      */
-    void initializeHaloMap();
+    void initializeHaloMap( int level = 0 );
 
     /**
      * @brief Writes the selected matrix slots over an optional sub-window, prefix and suffix.
@@ -687,7 +745,8 @@ class Solver : public PHOENIX::Bench::Sink {
     /**
      * @brief Advances the state by one step, retrying the adaptive path until the step is accepted.
      * Dispatches the generated `StepPlan` through the Dispatcher's step verbs inside a
-     * solverSequence content lambda and contains no physics of its own. Every stage index a plan
+     * solverSequence content lambda and contains no physics of its own. A fixed step records a whole
+     * superstep (recordSuperstep()): the base level once, then every refined level `4^l` times. Every stage index a plan
      * dispatches must be covered by the k_max_/halo_size_ the iterator declares, or currentHaloFor()
      * throws.
      *

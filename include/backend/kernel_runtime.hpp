@@ -320,6 +320,19 @@ class KernelRuntime {
         plan_kernel_keys_.clear();
     }
     /**
+     * @brief Number of launches issued onto a plan stream since the last resetPlanLaunchCount().
+     * @return [std::uint64_t] Launches recorded into the plan being (or last) recorded; prepare passes do not count.
+     */
+    std::uint64_t planLaunchCount() const {
+        return plan_launch_count_;
+    }
+    /**
+     * @brief Restarts the plan launch count; called right before a plan is recorded.
+     */
+    void resetPlanLaunchCount() {
+        plan_launch_count_ = 0;
+    }
+    /**
      * @brief Re-syncs the device scalar buffers of every kernel the recorded plan launches.
      * @note A replayed plan never goes through launch(), so the unbaked scalars (t, dt, t_max)
      * would otherwise stay frozen at their recording-time values. Runs on the replay path just
@@ -744,6 +757,7 @@ class KernelRuntime {
     std::map<std::string, EmitMemo> emit_memo_; ///< memoized emissions, keyed by the caller's cacheKey()
     std::vector<std::unique_ptr<CompiledKernel>> retired_; ///< Variants replaced by a newer build of the same family+geometry. Destroying a CompiledKernel unloads its CUmodule, which invalidates the CUfunctions a recorded graph still holds — and install() can run inside a stream capture (the launch-path compile). So replaced kernels are parked here and freed by installReadyKernels(), which runs outside any capture, one re-record later.
     std::map<std::string, std::unique_ptr<ArgSlot>> arglists_; ///< cached arglists, keyed by kernel identity
+    std::uint64_t plan_launch_count_ = 0; ///< Launches issued onto a plan stream since resetPlanLaunchCount().
     bool preparing_ = false; ///< true during the prepare pass (compile/fill without launching)
     bool capturing_ = false; ///< true during stream capture (skip scalar fills)
     bool prefetch_ = false; ///< true during the dispatcher's prefetch sweep (see beginPrefetch): launch() emits + enqueues a missing kernel and returns instead of compiling it inline, so the whole step's first-use variants compile in parallel on the worker pool.

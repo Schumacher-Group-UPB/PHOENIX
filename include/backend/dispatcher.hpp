@@ -125,6 +125,25 @@ class Dispatcher {
         plan_batch_steps_ = k < 1 ? 1 : k;
     }
     /**
+     * @brief Selects the refinement level and substep the following step verbs record for.
+     * @param[in] level [int] Refinement level; 0 is the base grid.
+     * @param[in] substep [Type::uint32] Index of the step among the level's steps of the superstep; it selects the scalar slot of every launch.
+     * @note Called by Solver::recordSuperstep() and by setup code that launches level kernels eagerly; the
+     * default arguments restore the base level.
+     */
+    void setRecordingLevel( int level, Type::uint32 substep = 0 ) {
+        current_level_ = level;
+        current_substep_ = substep;
+    }
+    /**
+     * @brief The refinement level the step verbs currently record for.
+     * @return [int] The level; 0 is the base grid.
+     */
+    int currentLevel() const {
+        return current_level_;
+    }
+
+    /**
      * @brief The batch length the current plan was recorded with.
      * @return [Type::uint32] Batch length, 1 when un-batched.
      */

@@ -444,6 +444,7 @@ void KernelRuntime::launch( const Key& key, const MatrixBindings& matrices, Type
 
     DSL::KernelArgList& al = arglist( ck, matrices, subgrid, scalar_slot );
     if ( preparing_ ) return;
+    if ( stream != nullptr ) ++plan_launch_count_;
 
     if ( capture_sink_ ) {
         CapturedLaunch c;

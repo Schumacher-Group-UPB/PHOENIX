@@ -35,8 +35,8 @@ SystemParameters& solverSystem( Solver& solver ) {
 const SystemParameters::KernelParameters& solverLevelParameters( const Solver& solver, int level ) {
     return solver.levelParameters( level );
 }
-std::size_t solverHaloMapSize( const Solver& solver ) {
-    return solver.matrix.halo_map_host.size();
+std::size_t solverHaloMapSize( const Solver& solver, int level ) {
+    return solver.levelMatrix( level ).halo_map_host.size();
 }
 std::size_t solverPumpCount( const Solver& solver ) {
     return solver.temporalAmplitudeCount( "pump" );
@@ -83,6 +83,36 @@ const SystemParameters::KernelParameters& Solver::levelParameters( int level ) c
         throw std::out_of_range( "Solver::levelParameters: refinement level " + std::to_string( level )
                                  + " does not exist" );
     return refined_levels_[std::size_t( level ) - 1];
+}
+
+MatrixContainer& Solver::levelMatrix( int level ) {
+    if ( level == 0 ) return matrix;
+    if ( level < 0 || std::size_t( level ) > refined_matrices_.size() )
+        throw std::out_of_range( "Solver::levelMatrix: refinement level " + std::to_string( level )
+                                 + " does not exist" );
+    return *refined_matrices_[std::size_t( level ) - 1];
+}
+
+const MatrixContainer& Solver::levelMatrix( int level ) const {
+    return const_cast<Solver*>( this )->levelMatrix( level );
+}
+
+void Solver::syncRefinedLevelTimes() {
+    Type::real dt_level = system.p.dt;
+    for ( SystemParameters::KernelParameters& lp : refined_levels_ ) {
+        dt_level /= Type::real( 4 );
+        lp.t = system.p.t;
+        lp.dt = dt_level;
+    }
+}
+
+void Solver::recordSuperstep( int level, Type::uint32 substep ) {
+    dispatcher_->setRecordingLevel( level, substep );
+    execution_strategy_->executeStep( fixed_plan_, false );
+    if ( std::size_t( level ) < refined_levels_.size() )
+        for ( Type::uint32 k = 0; k < 4; ++k )
+            recordSuperstep( level + 1, substep * 4 + k );
+    if ( level == 0 ) dispatcher_->setRecordingLevel( 0 );
 }
 
 void Solver::initializeTemporalAmplitudes() {
@@ -347,6 +377,7 @@ int Solver::computeBatchSteps( bool force_fixed_time_step ) {
     if ( is_adaptive_ && system.use_adaptive_timestep ) return refuse( "adaptive time stepping is on" );
     if ( !batchesFixedSteps() ) return refuse( "the solver does not fold batched steps" );
     if ( system.p.dt <= 0 ) return refuse( "the timestep is not positive" );
+    if ( !refined_levels_.empty() ) return refuse( "refined levels are active" );
     if ( system.use_imaginary_time && system.imag_time_amplitude != 0.0 ) return refuse( "imaginary-time propagation is on" );
     if ( system.evaluateStochastic() ) return refuse( "stochastic noise is enabled" );
     if ( system.benchmarkingActive() ) return refuse( "benchmarking is active" );
@@ -472,6 +503,7 @@ bool Solver::iterate( bool force_fixed_time_step ) {
     updateKernelTime();
     updateEnvelopeMotion();
     refreshHostEnvelopeChains();
+    syncRefinedLevelTimes();
 
     const Type::real step_start = system.p.t;
     step_dt_ = system.p.dt;

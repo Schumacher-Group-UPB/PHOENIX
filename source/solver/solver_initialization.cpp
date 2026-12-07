@@ -6,7 +6,9 @@
 #include <memory>
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -98,6 +100,7 @@ void Solver::initialize() {
     PHOENIX::print::print( "Butcher Tableau:\n" + butcher_tableau_ );
 
     initializeMatricesFromSystem();
+    initializeDebugLevels();
     initializeStability();
     if ( system.initialOutputEnabled() )
         outputInitialMatrices();
@@ -195,20 +198,85 @@ bool Solver::materializeEnvelopeMatrix( const std::string& slot_name ) {
     return false;
 }
 
+namespace {
+
+/**
+ * @brief Allocates every matrix of one refinement level and resolves its envelope bindings.
+ * @param[in,out] solver [Solver&] Solver whose system, dispatcher and scheme sizes drive the allocation.
+ * @param[out] target [MatrixContainer&] Container that receives the level's matrices.
+ * @param[in] lp [const SystemParameters::KernelParameters&] Grid size, subgrid layout and halo of the level.
+ * @param[in] use_fft [bool] Allocate the FFT spectrum and mask buffers.
+ * @param[in] render_active [bool] Keep host mirrors for the GUI display set.
+ */
+void constructLevelMatrices( Solver& solver, MatrixContainer& target, const SystemParameters::KernelParameters& lp,
+                             bool use_fft, bool render_active ) {
+    auto& system = solver.system;
+    std::map<std::string, int> envelope_groups;
+    for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() )
+        envelope_groups[s.name] = ( s.envelope ? s.envelope->groupSize() : 0 );
+    target.constructAll( solver.dispatcher(), system.precision, lp.N_c, lp.N_r, use_fft, solver.maximum_k_used(), envelope_groups, lp.subgrids_columns, lp.subgrids_rows, lp.halo_size, render_active, system.guard_defines );
+    std::vector<std::string> env_names;
+    for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() ) env_names.push_back( s.name );
+    target.buildEnvelopeBindings( env_names );
+}
+
+/**
+ * @brief Fills the initial-condition host vectors of a level's state components with `--initRandom` noise.
+ * @param[in,out] solver [Solver&] Solver whose system settings and host RNG are used.
+ * @param[in,out] target [MatrixContainer&] Container whose state components are filled.
+ * @param[in] lp [const SystemParameters::KernelParameters&] Grid size and spacing of the level.
+ * @note Every level starts from the same seed, so equal grids draw equal noise.
+ */
+void randomizeInitialState( Solver& solver, MatrixContainer& target, const SystemParameters::KernelParameters& lp ) {
+    auto& system = solver.system;
+    Type::uint32 seed = system.random_seed;
+    for ( const MatrixContainer::StateComponent& c : target.components() ) {
+        if ( system.init_noise_type == "perlin" ) {
+            solver.host_rng_.fillCorrelated( c.initial->data(), lp.N_c, lp.N_r,
+                                             system.random_system_amplitude, seed,
+                                             system.init_noise_correlation_length,
+                                             lp.dx, lp.dy );
+        } else if ( system.init_noise_type == "gauss" ) {
+            solver.host_rng_.fillGaussian( c.initial->data(), c.initial->size(),
+                                           system.random_system_amplitude, seed );
+        } else {
+            solver.host_rng_.fillUniform( c.initial->data(), c.initial->size(),
+                                          system.random_system_amplitude, seed );
+        }
+        ++seed;
+    }
+}
+
+/**
+ * @brief Uploads the initial-condition host vectors of a level into its device state and fills the halos.
+ * @param[in,out] solver [Solver&] Solver whose dispatcher launches the halo exchange.
+ * @param[in] level [int] Refinement level whose state components are uploaded; 0 is the base grid.
+ * @note A static ghost halo is filled once here, in both the current and the step buffer, because the plan never refreshes it.
+ */
+void uploadInitialState( Solver& solver, int level ) {
+    const SystemParameters::KernelParameters& lp = solver.levelParameters( level );
+    solver.dispatcher().setRecordingLevel( level );
+    for ( const MatrixContainer::StateComponent& c : solver.levelMatrix( level ).components() ) {
+        c.current->setTo( *c.initial );
+        c.current->hostToDeviceSync();
+        solver.dispatcher().synchronizeHalos( 0, c.current->getSubgridDevicePtrs(), c.current->deviceElemType() );
+        if ( c.buffer && staticGhostHalos( lp ) ) {
+            c.buffer->setTo( *c.initial );
+            c.buffer->hostToDeviceSync();
+            solver.dispatcher().synchronizeHalos( 0, c.buffer->getSubgridDevicePtrs(), c.buffer->deviceElemType() );
+        }
+    }
+    solver.dispatcher().setRecordingLevel( 0 );
+}
+
+}
+
 void Solver::initializeMatricesFromSystem() {
     PHOENIX::print::info( "-------------------- Initializing Host and Device Matrices ------------------------", PHOENIX::print::Style::Bold );
 
     const bool is_ssfm = system.iterator == "SSFM";
     const bool use_fft = system.fftScheduled() or is_ssfm;
-    std::map<std::string, int> envelope_groups;
-    for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() )
-        envelope_groups[s.name] = ( s.envelope ? s.envelope->groupSize() : 0 );
-    matrix.constructAll( dispatcher(), system.precision, system.p.N_c, system.p.N_r, use_fft, k_max_, envelope_groups, system.p.subgrids_columns, system.p.subgrids_rows, system.p.halo_size, not system.disableRender, system.guard_defines );
-    {
-        std::vector<std::string> env_names;
-        for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() ) env_names.push_back( s.name );
-        matrix.buildEnvelopeBindings( env_names );
-    }
+    constructLevelMatrices( *this, matrix, system.p, use_fft, not system.disableRender );
     if ( is_ssfm ) {
         const SpectralGrid grid = spectralGrid( system.p.boundary_x, system.p.boundary_y, system.p.N_c, system.p.N_r );
         if ( grid.extended() ) matrix.constructSpectralScratch( size_t( grid.cols ) * grid.rows );
@@ -225,32 +293,95 @@ void Solver::initializeMatricesFromSystem() {
 
     reinitializeEnvelopeMatrices( *this );
 
-    if ( system.randomly_initialize_system ) {
-        Type::uint32 seed = system.random_seed;
-        for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
-            if ( system.init_noise_type == "perlin" ) {
-                host_rng_.fillCorrelated( c.initial->data(), system.p.N_c, system.p.N_r,
-                                          system.random_system_amplitude, seed,
-                                          system.init_noise_correlation_length,
-                                          system.p.dx, system.p.dy );
-            } else if ( system.init_noise_type == "gauss" ) {
-                host_rng_.fillGaussian( c.initial->data(), c.initial->size(),
-                                        system.random_system_amplitude, seed );
-            } else {
-                host_rng_.fillUniform( c.initial->data(), c.initial->size(),
-                                       system.random_system_amplitude, seed );
-            }
-            ++seed;
+    if ( system.randomly_initialize_system )
+        randomizeInitialState( *this, matrix, system.p );
+    uploadInitialState( *this, 0 );
+}
+
+void Solver::initializeDebugLevels() {
+    const char* spec = std::getenv( "PHOENIX_DEBUG_LEVELS" );
+    if ( !spec || !*spec ) return;
+
+    int levels = 0, atlas = 0;
+    {
+        std::istringstream in( spec );
+        if ( !( in >> levels >> atlas ) || levels < 1 || levels > 8 || atlas < 8 )
+            throw std::runtime_error( "PHOENIX_DEBUG_LEVELS must be '<levels 1..8> <atlas size >= 8>', got '" + std::string( spec ) + "'." );
+    }
+    for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() )
+        if ( s.envelope && s.envelope->groupSize() > 0 )
+            throw std::runtime_error( "PHOENIX_DEBUG_LEVELS: refined levels carry no envelopes; remove the '" + s.name + "' envelope." );
+    if ( system.evaluateStochastic() )
+        throw std::runtime_error( "PHOENIX_DEBUG_LEVELS: refined levels carry no stochastic noise." );
+    if ( system.fftScheduled() || system.iterator == "SSFM" )
+        throw std::runtime_error( "PHOENIX_DEBUG_LEVELS: refined levels carry no FFT; use a Runge-Kutta scheme without --fft." );
+    if ( system.use_adaptive_timestep )
+        throw std::runtime_error( "PHOENIX_DEBUG_LEVELS: refined levels do not support adaptive time stepping." );
+    if ( system.use_imaginary_time && system.imag_time_amplitude != 0.0 )
+        throw std::runtime_error( "PHOENIX_DEBUG_LEVELS: refined levels do not support imaginary time." );
+    if ( system.p.subgrids_columns * system.p.subgrids_rows > 1 )
+        throw std::runtime_error( "PHOENIX_DEBUG_LEVELS: the base grid must use a single subgrid." );
+
+    refined_levels_.clear();
+    refined_matrices_.clear();
+    refined_levels_.reserve( std::size_t( levels ) );
+    for ( int l = 1; l <= levels; ++l ) {
+        SystemParameters::KernelParameters lp = system.p;
+        const Type::real scale = Type::real( Type::uint32( 1 ) << l );
+        lp.N_c = lp.N_r = Type::uint32( atlas );
+        lp.N2 = lp.N_c * lp.N_r;
+        lp.subgrids_columns = lp.subgrids_rows = 1;
+        lp.dx = system.p.dx / scale;
+        lp.dy = system.p.dy / scale;
+        lp.dV = lp.dx * lp.dy;
+        lp.L_x = lp.dx * Type::real( atlas - 1 );
+        lp.L_y = lp.dy * Type::real( atlas - 1 );
+        lp.one_over_dx2 = Type::real( 1.0 ) / ( lp.dx * lp.dx );
+        lp.one_over_dy2 = Type::real( 1.0 ) / ( lp.dy * lp.dy );
+        lp.m2_over_dx2_p_dy2 = Type::real( -2.0 ) * ( lp.one_over_dx2 + lp.one_over_dy2 );
+        lp.boundary_x = BoundarySpec{};
+        lp.boundary_y = BoundarySpec{};
+        lp.periodic_boundary_x = lp.periodic_boundary_y = false;
+        deriveSubgridGeometry( lp );
+        refined_levels_.push_back( lp );
+        refined_matrices_.push_back( std::make_unique<MatrixContainer>() );
+    }
+    syncRefinedLevelTimes();
+
+    for ( int l = 1; l <= levels; ++l ) {
+        const SystemParameters::KernelParameters& lp = levelParameters( l );
+        MatrixContainer& m = levelMatrix( l );
+        constructLevelMatrices( *this, m, lp, false, false );
+        initializeHaloMap( l );
+        if ( system.randomly_initialize_system )
+            randomizeInitialState( *this, m, lp );
+        uploadInitialState( *this, l );
+    }
+
+    const DSL::VectorType osc_type = system.precision == DSL::PrecisionCeiling::FP64
+                                         ? DSL::VectorType::Complex64
+                                         : DSL::VectorType::Complex32;
+    for ( auto& ta : dev_temporal_amplitudes ) {
+        ta.levels.resize( std::size_t( levels ) + 1 );
+        for ( auto& slices : ta.levels ) {
+            slices.amp.setElementType( osc_type );
+            slices.amp_next.setElementType( osc_type );
         }
     }
-    for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
-        c.current->setTo( *c.initial );
-        c.current->hostToDeviceSync();
-        dispatcher().synchronizeHalos( 0, c.current->getSubgridDevicePtrs(), c.current->deviceElemType() );
-        if ( c.buffer && staticGhostHalos( system.p ) ) {
-            c.buffer->setTo( *c.initial );
-            c.buffer->hostToDeviceSync();
-            dispatcher().synchronizeHalos( 0, c.buffer->getSubgridDevicePtrs(), c.buffer->deviceElemType() );
+
+    PHOENIX::print::info( "DEBUG refined levels: " + std::to_string( levels ) + " x " + std::to_string( atlas ) + "^2 atlas, dx_l = dx_0 / 2^l, dt_l = dt_0 / 4^l, no transfers (PHOENIX_DEBUG_LEVELS)." );
+}
+
+void Solver::dumpDebugLevels() {
+    for ( std::size_t i = 0; i < refined_levels_.size(); ++i ) {
+        const SystemParameters::KernelParameters& lp = refined_levels_[i];
+        MatrixContainer& m = *refined_matrices_[i];
+        const PHOENIX::FileHandler::Header header( lp.L_x, lp.L_y, lp.dx, lp.dy, system.p.t );
+        for ( const MatrixContainer::StateComponent& c : m.components() ) {
+            const System::MatrixSlot* slot = m.registry().slot( c.name );
+            const std::string name = "level" + std::to_string( i + 1 ) + "_" + ( slot ? slot->output_name : c.name );
+            Type::host_vector<Type::complex> buffer = c.current->extractRegion( 0, 0, lp.N_c, lp.N_r, 1, 1, 0 );
+            filehandler.outputMatrixToFile( buffer.data(), 0, lp.N_c, 0, lp.N_r, lp.N_c, lp.N_r, 1u, header, name, "npy", -1 );
         }
     }
 }
@@ -462,18 +593,20 @@ void Solver::refreshHostEnvelopeChains() {
     }
 }
 
-void Solver::initializeHaloMap() {
+void Solver::initializeHaloMap( int level ) {
     PHOENIX::print::info( "Initializing Halo Map..." );
 
-    const std::vector<int> halo_copies = buildHaloCopies( system.p.subgrid_N_r, system.p.subgrid_N_c,
-                                                          system.p.halo_size, system.p.subgrids_columns,
-                                                          system.p.subgrids_rows );
+    const SystemParameters::KernelParameters& lp = levelParameters( level );
+    MatrixContainer& target = levelMatrix( level );
+    const std::vector<int> halo_copies = buildHaloCopies( lp.subgrid_N_r, lp.subgrid_N_c,
+                                                          lp.halo_size, lp.subgrids_columns,
+                                                          lp.subgrids_rows );
     PHOENIX::print::debug( "Designated number of halo copy elements: "
                                + std::to_string( halo_copies.size() / kHaloCopyStride ),
                            PHOENIX::print::Style::Secondary );
-    matrix.halo_map_host = halo_copies;
-    matrix.halo_map.ensure( dispatcher(), DSL::VectorType::Int32, halo_copies.size(), "halo_map" );
-    matrix.halo_map.fromHost( halo_copies.data(), halo_copies.size() * sizeof( int ) );
+    target.halo_map_host = halo_copies;
+    target.halo_map.ensure( dispatcher(), DSL::VectorType::Int32, halo_copies.size(), "halo_map" );
+    target.halo_map.fromHost( halo_copies.data(), halo_copies.size() * sizeof( int ) );
 }
 
 bool Solver::ensureMatrix( const std::string& name, int groups ) {

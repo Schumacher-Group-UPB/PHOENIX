@@ -240,6 +240,29 @@ change of the batch length does. `finalize()` logs, at debug level, how many tim
 length changed (each re-recording the plan) and how many iterations were forced to a single
 shortened step.
 
+## Refined levels (developer-only)
+
+A refined level `l > 0` is one dense atlas grid with its own `KernelParameters`
+(`Solver::refined_levels_`: `dx_l = dx_0 / 2^l`, `dt_l = dt_0 / 4^l`, one subgrid, `zero`
+boundary) and its own `MatrixContainer` (`Solver::refined_matrices_`: state components, stage
+buffers, k-stages and `rk_error`, sized to the atlas). `Solver::levelMatrix( level )` returns the
+container; level 0 is `Solver::matrix`, unchanged. The step verbs read it through
+`Dispatcher::current_level_`.
+
+`Solver::step()` records a *superstep* with `recordSuperstep()`: one step on level 0, then, depth first, each
+finer level `l` four times per step of its parent (`1 + 4 + 16 + 64` level steps up to x8). All
+of them go into the one plan, so the CUDA graph or Vulkan command buffer is replayed once per base step. A
+level-`l` launch uses scalar slot = its substep index (`0 .. 4^l - 1`), so `t = t_0 + s * dt_l` and `dt = dt_l`.
+`syncRefinedLevelTimes()` sets the levels' `t` and `dt` from level 0 before each step. Batching is refused while
+refined levels exist.
+
+There is no zone model yet. The only way to create levels is the developer environment variable
+`PHOENIX_DEBUG_LEVELS="<levels> <atlas>"` (for example `"3 128"`): that many levels, each a
+`atlas x atlas` zero-boundary grid initialised like the base grid (`--initRandom`), evolving
+independently (no transfers). Envelopes, noise, FFT, SSFM, adaptive stepping, imaginary time and a multi-subgrid base grid are refused
+with an error. At `finalize()` the level states are written as `level<l>_<name>.npy`. Used to check that a level evolves bit-identically to a standalone run of
+the same grid, and to measure the cost of the many small launches.
+
 ## The threading contract with the GUI
 
 The solver runs on its own thread (`SimulationSession::solverThreadFunc`). The GUI

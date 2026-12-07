@@ -90,9 +90,7 @@ void Solver::step( bool variable_time_step ) {
             recorded_adaptive_ = false;
             parameters_are_dirty.store( true );
         }
-        dispatcher().solverSequence( [this] {
-            execution_strategy_->executeStep( fixed_plan_, false );
-        } );
+        dispatcher().solverSequence( [this] { recordSuperstep(); } );
         return;
     }
 
