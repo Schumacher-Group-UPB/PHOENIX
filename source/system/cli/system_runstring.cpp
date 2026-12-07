@@ -228,7 +228,7 @@ void emitOutputSelection( const SystemParameters& sys, std::ostringstream& ss ) 
 }
 
 /**
- * @brief Emits `--boundary`, the random-initialisation flags and the envelope blocks.
+ * @brief Emits `--boundary`, the random-initialisation flags, the envelope blocks and the resolved `--zone` entries.
  * @param[in] sys [const SystemParameters&] Parameters to serialise.
  * @param[in,out] ss [std::ostringstream&] Runstring under construction.
  */
@@ -252,6 +252,7 @@ void emitInputs( const SystemParameters& sys, std::ostringstream& ss ) {
     }
 
     ss << EnvelopeText::clauses( sys.envelope_registry );
+    ss << Zones::formatZones( sys.zones );
 }
 
 /**

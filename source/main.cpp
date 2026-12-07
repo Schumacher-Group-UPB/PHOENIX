@@ -126,6 +126,8 @@ int main( int argc, char* argv[] ) {
     if ( system.test_runstring_roundtrip )
         return PHOENIX::runstringRoundtripTest( system );
 
+    system.reportZones();
+
     {
         const char* mode = system.benchmark.kernels.enabled ? "isolated kernel benchmark"
                          : system.compare.enabled()           ? "matrix comparison"

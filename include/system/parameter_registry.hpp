@@ -369,7 +369,7 @@ inline HelpSection helpSectionOf( const ParameterDescriptor& d ) {
     const std::string k = d.cli_key ? d.cli_key : "";
     if ( d.system_scoped || k == "--system" ) return HelpSection::System;
     if ( k == "--help" || k == "--helpVerbose" || k == "--markdown" ) return HelpSection::Help;
-    if ( k == "--N" || k == "--L" || k == "--boundary" )
+    if ( k == "--N" || k == "--L" || k == "--boundary" || k == "--zone" )
         return HelpSection::Grid;
     if ( k == "--time" || k == "--fft" || k == "--timeline" )
         return HelpSection::Time;

@@ -283,7 +283,8 @@ level-`l` launch uses scalar slot = its substep index (`0 .. 4^l - 1`), so `t = 
 `syncRefinedLevelTimes()` sets the levels' `t` and `dt` from level 0 before each step. Batching is refused while
 refined levels exist.
 
-There is no zone model yet. The only way to create levels is the developer environment variable
+The zone model exists on the host only (`--zone`, [refinement zones](/architecture/refinement-zones.md)) and is not wired to
+the solver yet. The only way to create levels is the developer environment variable
 `PHOENIX_DEBUG_LEVELS="<levels> <atlas>"` (for example `"3 128"`): that many levels, each a
 `atlas x atlas` zero-boundary grid initialised like the base grid (`--initRandom`), evolving
 independently (no transfers). Envelopes, noise, FFT, SSFM, adaptive stepping, imaginary time and a multi-subgrid base grid are refused

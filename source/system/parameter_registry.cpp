@@ -1327,6 +1327,17 @@ const std::vector<ParameterDescriptor>& generalParameters() {
               return formatBoundarySpec( s.p.boundary_x ) + " " + formatBoundarySpec( s.p.boundary_y );
           } },
 
+        { .cli_key = "--zone",
+          .display_name = "Refinement zone",
+          .tooltip = "EXPERIMENTAL: locally refined rectangle (x2, x4, x8, ...) of the base grid; repeatable. Parsed and validated, not simulated yet",
+          .category = ParamCategory::Numerics,
+          .type = ParamType::String,
+          .requires_restart = true,
+          .structural = true,
+          .arg_signature = "x<2^l> cells <x0> <y0> <x1> <y1> | x<2^l> pos <X> <Y> width <W> <H> | auto x<2^l> (repeatable, EXPERIMENTAL)",
+          .details = "EXPERIMENTAL. Declares a supersampling zone: a rectangle of the base grid that is refined to the resolution x2, x4, x8, ... with two-way coupling and subcycling (a level-l step is 1/4^l of a base step). The option is repeatable. Until the zones are wired to the solver they are only parsed and validated: the run prints a warning, uses the base grid and writes the resolved zones back as `cells` entries into its runstring.\nForms:\n  x<2^l> cells <x0> <y0> <x1> <y1>: base cells, end exclusive. x is the column (first --N value), y the row (second). On a periodic axis the range may start below 0 or end above N and wraps over the edge.\n  x<2^l> pos <X> <Y> width <W> <H>: centre and full size in physical units (same unit handling as an envelope's pos and width), snapped outward to base cells.\n  auto x<2^l>: a nested stack of zones x2 ... x<2^l> around every spatially localized envelope term (pulse, pump, potential, initial state; anything with a position and a width). The finest zone covers pos +- width per axis; every coarser level grows by the nesting distance plus a reserve of 2 parent cells. Envelopes that cover more than half of the domain on either axis (2*width > L/2) get no zone. Positions are the initial ones: time dependence and movement are ignored. Stacks near a non-periodic wall are clipped, and dropped with a warning when nothing is left.\nRules (an error is reported otherwise): the factor is a power of two >= 2; a level-l zone needs a level-(l-1) zone around it (an x4 zone may span several overlapping x2 zones); every parent cell read by the ring fill and the restriction must lie inside a parent zone; on non-periodic axes the zone keeps the ring distance from the wall (4*stages*radius+2 level cells, e.g. 11 base cells for RK4); SSFM is not supported. Zones of one level may overlap or touch; the first one in the list owns an overlapped cell. The restriction is a block mean for stochastic runs (stochastic_amplitude != 0) and fourth order otherwise.",
+          .examples = "--N 256 256 --zone x2 cells 60 60 200 200 (x2 zone over base cells 60..199)\n--N 256 256 --zone x2 cells 60 60 200 200 --zone x4 cells 100 100 160 160 (x4 nested in x2; the order of the clauses does not matter)\n--N 256 256 --L 100 100 --zone x2 pos 0 0 width 20 20 (centre 0 0, 20 x 20 mum, snapped to base cells)\n--N 256 256 --L 100 100 --envelope pulse 1 add width 5 5 pos 10 -10 --zone auto x4 (x2 and x4 stack around the pulse)" },
+
         { .cli_key = "--envelope",
           .display_name = "Envelope slot",
           .tooltip = "Configure a declared envelope slot: amplitude, behaviour and optional named keywords",

@@ -148,6 +148,7 @@ void SystemParameters::init( int argc, char** argv ) {
 
     buildEnvelopeRegistry( argc, argv );
     parseEnvelopeSlots( argc, argv );
+    parseZoneClauses( argc, argv );
 
     parseAnalysisClauses( argc, argv, output_cadence_given );
 

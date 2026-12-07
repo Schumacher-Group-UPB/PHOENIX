@@ -27,6 +27,7 @@
 #include "system/units.hpp"
 #include "system/filehandler.hpp"
 #include "system/envelope.hpp"
+#include "system/zone_spec.hpp"
 #include "system/definition/envelope_registry.hpp"
 #include "system/change_timeline.hpp"
 #include "system/config/run_configs.hpp"
@@ -326,6 +327,9 @@ class SystemParameters {
     std::map<std::string, int> guard_defines; ///< The evaluated guard map (`name -> 0|1`), filled once at startup by evaluateSystemGuards(). @note Drives matrix allocation, the baked kernel `#define`s and the summation-hook gating. The hot path reads the cached `use_*` booleans, never this map.
 
     System::EnvelopeRegistry envelope_registry; ///< Envelope slots: every `& envelope` matrix owns its Envelope here, populated from the `--envelope <slot>` grammar.
+
+    std::shared_ptr<const Zones::PatchHierarchy> zone_hierarchy; ///< Atlas packing and transfer tables of `zones`, built by parseZoneClauses() with halo 0; null without zones.
+    std::vector<Zones::Zone> zones; ///< Resolved refinement zones in priority order, filled by parseZoneClauses(). @note Experimental: zones are parsed, validated and written back by toRunstring() (as `cells`), but not simulated yet.
 
     Units::UnitSystem units_; ///< The run's unit table (built by buildUnitSystem() from the active system).
     bool             units_ready_ = false; ///< True once buildUnitSystem() ran.
@@ -842,6 +846,22 @@ class SystemParameters {
      * from the declared slots. Throws on an unknown slot name.
      */
     void parseEnvelopeSlots( int argc, char** argv );
+    /**
+     * @brief Parses every `--zone` clause into `zones`: resolves `pos` and `auto` requests against the grid and
+     * the envelopes, then validates the zone list (see Zones::validateZones()).
+     * `auto` stacks surround each spatially localized envelope term at its initial position; time dependence and
+     * movement are ignored.
+     * @param[in] argc [int] Argument count.
+     * @param[in,out] argv [char**] Argument vector scanned for `--zone` clauses.
+     * @throws std::runtime_error (Zones::ZoneError) when a clause is malformed or the zone list violates a zone rule.
+     * @note Must run after the grid, boundary, solver, noise and envelope clauses.
+     */
+    void parseZoneClauses( int argc, char** argv );
+    /**
+     * @brief Prints the notice that zones are parsed but not simulated yet, plus the atlas, memory and substep summary.
+     * Does nothing without zones.
+     */
+    void reportZones() const;
     /**
      * @brief Mutable envelope slot by name (nullptr when unknown).
      * @param[in] name [const std::string&] Envelope slot name.

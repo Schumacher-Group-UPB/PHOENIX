@@ -253,6 +253,7 @@ const std::vector<HiddenKey>& hiddenKeys() {
         { "--historyStartY", "History Matrix window." },
         { "--historyEndX", "History Matrix window." },
         { "--historyEndY", "History Matrix window." },
+        { "--zone", "Experimental refinement zones: command line only; the zone editor belongs to the GUI phase of the zone work." },
     };
     return keys;
 }

@@ -14,6 +14,9 @@ files that come out, and the window onto all of it.
   argv parsing, `--help`, the GUI editor, config load and timeline replay.
 * [Solver](solver.md) - Ownership of the device matrices, subgrids and halos, the
   host-mirror cache, `iterate()`, batching, and the pause handshake with the GUI.
+* [Refinement zones](refinement-zones.md) - The experimental host-side zone model:
+  the `--zone` spec and validation, level coordinates, atlas packing and the
+  transfer tables of locally refined x2, x4, x8 rectangles.
 * [Integrators](integrators.md) - The Butcher tableau, `SchemeSpec`, `StepPlan`
   and `ExecutionStrategy` chain, the scheme set, the SSFM exception, and
   `REGISTER_SOLVER`.

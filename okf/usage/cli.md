@@ -187,6 +187,43 @@ not serialized; the run-level equivalent is `--initRandom`.
 | `--L <Lx> <Ly>` | System size in the system's length unit (default `100 100` µm). |
 | `--boundary <spec> [<spec>]` | `zero` (reflecting wall, default), `periodic`, `absorber <c>` with `0 <= c <= 1`, `dirichlet <v>` (wall held at the constant `v`) or `neumann [<g>]` (outward normal derivative `g`, default 0: a zero-flux wall). One spec applies to both axes, two specs apply x then y. `dirichlet` and `neumann` refresh the halo every step (batched steps included) and run fused when both axes are walls on one subgrid; next to a `periodic` or `absorber` axis, or on several subgrids, fused falls back to sequential. `zero` and `absorber` walls run fused in every layout. SSFM supports `periodic`, `zero` (`dirichlet 0`) and `neumann 0` per axis and rejects the rest. |
 
+## Refinement zones (experimental)
+
+```bash
+--zone x<2^l> cells <x0> <y0> <x1> <y1>
+--zone x<2^l> pos <X> <Y> width <W> <H>
+--zone auto x<2^l>
+```
+
+`--zone` declares a supersampling zone: a rectangle of the base grid that is to be refined to x2, x4,
+x8, ... with two-way coupling and subcycling. It is repeatable and **experimental: zones are parsed
+and validated, but not simulated yet**. A run with zones prints a warning with the atlas, memory and
+substep summary and then runs on the base grid only. Zones are written back by `toRunstring()` as
+`cells` entries.
+
+* `cells`: base cells, end exclusive; `x` is the column (first `--N` value), `y` the row. On a periodic
+  axis a range may start below 0 or end above `N` and wraps over the edge.
+* `pos`: centre and full size in physical units, with unit suffixes like an envelope's `pos` and
+  `width`; snapped outward to base cells.
+* `auto x<2^l>`: a nested stack x2 ... x<2^l> around every spatially localized envelope term (pulse,
+  pump, potential, initial state; anything with a position and a width). The finest zone covers
+  `pos +- width`; coarser zones grow by the nesting distance plus 2 parent cells. Envelopes covering more
+  than half the domain on either axis get no zone. Positions are the initial ones; time dependence and
+  movement are ignored.
+
+Rules: the factor is a power of two >= 2; a level-`l` zone needs zones on level `l-1` that contain it plus
+the ring (an x4 zone may span several overlapping x2 zones); on non-periodic axes a zone keeps the
+nesting distance from the wall (`ceil(R/2) + 2` base cells with the ring `R = 4 * stages * radius + 2`,
+11 for RK4 with the default stencil, 17 for DP45, 19 for RK4 with `hamilton 9cell4th`); SSFM is refused.
+Zones of one level may overlap or touch; the first one owns a shared cell. The restriction is a block
+mean for stochastic runs and fourth order otherwise. The model is described in
+[refinement zones](/architecture/refinement-zones.md).
+
+```bash
+PHOENIX --N 256 256 --L 100 100 --zone x2 cells 60 60 200 200 --zone x4 cells 90 90 170 170
+PHOENIX --envelope pulse 1 add width 5 5 pos 10 -10 --zone auto x4
+```
+
 ## Time
 
 ```bash
