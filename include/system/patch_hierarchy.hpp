@@ -188,7 +188,28 @@ class PatchHierarchy {
     InterpolationTable coreInterpolation( int level ) const;
 
     /**
-     * @brief Multi-line startup summary: per level zones, atlas size, memory and substeps.
+     * @brief Bytes of the transfer tables (copy, interpolation, restriction and zero lists) of every level.
+     * The solver uploads exactly these vectors, so the figure holds for the host copy in the hierarchy and for the device copy alike.
+     * @return [std::size_t] Sum of the table sizes in bytes.
+     */
+    std::size_t tableBytes() const;
+
+    /**
+     * @brief Bytes of the per-cell global (column, row) maps of every atlas, `2 * int32` per atlas cell.
+     * Held on the host by the hierarchy; the solver uploads a halo-padded copy for the envelope helpers.
+     * @return [std::size_t] Sum of the map sizes in bytes (without halo).
+     */
+    std::size_t cellMapBytes() const;
+
+    /**
+     * @brief Bytes of the table `coreInterpolation()` builds for one level, the transient peak of the initialization.
+     * @param[in] level [int] Level `>= 1`.
+     * @return [std::size_t] `69` bytes (16 sources, destination, type) per core cell of the level.
+     */
+    std::size_t coreInterpolationBytes( int level ) const;
+
+    /**
+     * @brief Multi-line startup summary: per level zones, atlas size, memory, substeps and the memory of the transfer tables.
      * @param[in] bytes_per_cell [double] Bytes of the state components per cell at the run precision.
      * @return [std::string] Text without trailing newline.
      */

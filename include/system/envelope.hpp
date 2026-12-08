@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <bit>
+#include <cstdint>
 #include <stdexcept>
 
 #include "core/types.hpp"
@@ -381,10 +382,18 @@ class Envelope {
 
     /**
      * @brief Grid geometry passed to `calculate()`.
+     * @note A refinement level is evaluated through the cell map: `cell_gx` / `cell_gy` give every buffer cell its global
+     * cell on level `level` (`-1` for a cell no zone uses, which is written as zero), and `L_x`, `L_y`, `dx`, `dy`, `grid_N_c`
+     * and `grid_N_r` stay those of the base grid. The cell centre `-L/2 - dx/2 + (g + 1/2) dx / 2^level` is expressed as the
+     * fractional base node index `(g + 1/2) / 2^level - 1/2`; a file-loaded term is sampled there bilinearly.
      */
     struct Dimensions {
-        Type::uint32 N_c, N_r;             ///< Grid dimensions.
-        PHOENIX::Type::real L_x, L_y, dx, dy; ///< System size and spacing.
+        Type::uint32 N_c, N_r;             ///< Buffer dimensions (columns, rows).
+        PHOENIX::Type::real L_x, L_y, dx, dy; ///< System size and spacing of the base grid.
+        const std::int32_t* cell_gx = nullptr; ///< Per buffer cell (`row * N_c + col`): global column on level `level`, `-1` when unused; null evaluates on the base grid itself.
+        const std::int32_t* cell_gy = nullptr; ///< Per buffer cell: global row on level `level`, `-1` when unused.
+        int level = 0;                         ///< Refinement level of the cell map.
+        Type::uint32 grid_N_c = 0, grid_N_r = 0; ///< Columns and rows of the base grid (loaded matrices, `local` coordinates); 0 means the buffer dimensions.
         /**
          * @brief Construct from geometry.
          * @param[in] N_c [Type::uint32] Grid columns.

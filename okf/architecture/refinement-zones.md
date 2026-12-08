@@ -15,7 +15,7 @@ coupling to its parent and subcycling (a level-`l` step is `1/4^l` of a base ste
 describes the **host-only model**: parsing and validating zones, the level coordinates, the packing of
 the zones of one level into an *atlas*, and the integer *transfer tables* that say how the atlas is
 filled from its parent and restricted back. The model itself touches no solver code; the solver uses it as
-described in [Runtime](#runtime) below.
+described in [Refinement zones: runtime](refinement-zones-runtime.md).
 
 | File | Content |
 | --- | --- |
@@ -23,7 +23,7 @@ described in [Runtime](#runtime) below.
 | `source/system/zone_runstring.cpp` | The `--zone` grammar: `parseZoneTokens()`, `formatZone()` |
 | `include/system/patch_hierarchy.hpp`, `source/system/patch_hierarchy.cpp` | `PatchHierarchy`: atlas packing, tables, nesting checks, `validateZones()` |
 | `source/system/cli/parse_zone.cpp` | `SystemParameters::parseZoneClauses()` and `reportZones()`: reads grid, scheme, noise and envelopes |
-| `include/solver/level_transfer.hpp`, `source/solver/level_transfer.cpp`, `kernels/dsl/level_transfer.dsl` | Device tables and the transfer kernel (see [Runtime](#runtime)) |
+| `include/solver/level_transfer.hpp`, `source/solver/level_transfer.cpp`, `kernels/dsl/level_transfer.dsl` | Device tables and the transfer kernel (see [runtime](refinement-zones-runtime.md)) |
 
 The library is free of solver, envelope and backend dependencies. The numerical scheme it encodes is the
 NumPy reference; `PHOENIX_zone_test` compares the C++
@@ -39,7 +39,7 @@ tables with tables exported from it.
 | --- | --- |
 | `x<2^l> cells <x0> <y0> <x1> <y1>` | Base cells, end exclusive. `x` is the column (first `--N` value), `y` the row. On a periodic axis the range may start below 0 or end above `N` and wraps over the edge. |
 | `x<2^l> pos <X> <Y> width <W> <H>` | Centre and full size in physical units (parsed like an envelope's `pos` and `width`, including unit suffixes), snapped outward to base cells. |
-| `auto x<2^l>` | A nested stack of levels 1..`l` around every spatially localized envelope term. |
+| `auto x<2^l> [core <f>] [margin <cells>] [min <cells>] [max <cells>]` | A nested stack of levels 1..`l` around every spatially localized envelope term. |
 
 `toRunstring()` writes every resolved zone as a `cells` entry (so `pos` and `auto` disappear and a run is
 reproducible), in the order of the list. The order matters: on overlapping zones of one level the first
@@ -52,15 +52,17 @@ stack, in slot and term order, coarse to fine. Formula (`expr`) and file-loaded 
 and are skipped. A term's position is its initial one: time dependence and movement are ignored. `type
 local` terms (grid normalized to -1..1) are scaled to physical units.
 
-* The finest zone covers `pos +- width` per axis, snapped outward.
+* The finest zone covers `pos +- core * width` per axis, snapped outward (`core` defaults to 1). `min` / `max` then grow it or cut it
+  around its centre to that many base cells per axis.
 * Each coarser level grows by `nestingDistance(R) + 2` cells of that coarser level (converted to base cells,
-  rounded up), where `R` is the ring width. For RK4 with the five-point stencil: 7 base cells for x2 around
-  an x4, 4 for x4 around an x8.
+  rounded up) plus `margin` base cells (default 0), where `R` is the ring width. For RK4 with the five-point stencil: 7 base cells for x2
+  around an x4, 4 for x4 around an x8.
 * A term whose extent `2 * width` exceeds half the domain on either axis gets no zone (a homogeneous pump
   would otherwise refine everything); a term without any width is skipped. Both are reported as notes.
 * On non-periodic axes the x2 zone is clipped to keep `nestingDistance` base cells from the walls and every
   finer zone to keep its parent distance. A level that becomes empty is dropped with all finer levels, with
-  a warning; a stack with nothing left is dropped with a warning. On a periodic axis the stack wraps over
+  a warning; a stack with nothing left is dropped with a warning. A cut level is reported with its wanted and kept cells, saying whether the
+  finest zone still covers the whole envelope. On a periodic axis the stack wraps over
   the edge, capped at one period.
 * Stacks of several terms may overlap; a zone identical to an earlier one is kept once.
 
@@ -74,7 +76,8 @@ local` terms (grid normalized to -1..1) are scaled to physical units.
 * **nesting**: every parent cell read by the bicubic ring fill of every ring cell, and every parent cell
   written by the restriction, lies in a parent core (for level 1: inside the domain, wrapping on periodic
   axes). An x4 zone may therefore span two overlapping or touching x2 zones, but not a gap between them;
-* **walls**: the ring of a zone stays inside the domain on non-periodic axes. Together with the stencil
+* **walls**: the ring of a zone stays inside the domain on non-periodic axes; the error names every wall the ring crosses
+  (x-min, x-max, y-min, y-max). Together with the stencil
   reach this means a level-1 zone keeps `nestingDistance` base cells from a wall (11 for RK4 / 5cell).
 * the restriction stencil (2x2 children for the block mean, 4x4 for the fourth-order kernel) must lie
   inside the atlas block of the covered cell; the ring always provides this.
@@ -118,8 +121,8 @@ halo `h` of the matrices around the grid; atlas cell `(x, y)` (column, row) is a
 `HierarchyConfig` takes the halo of the atlas matrices and of the base matrices, so the tables carry the
 final indices; `halo = 0` gives the plain `y * width + x`. `PatchHierarchy::describe()` prints, per level,
 the number of zones, the atlas size, the memory of the state components at the run precision (every state
-component, current and step buffer, with the halo of the hierarchy config, which is 0 at start-up because the solver chooses halos later) and the steps per base step (`4^l`). The same text is
-printed at start-up.
+component, current and step buffer, with the halo of the hierarchy config, which is 0 at start-up because the solver chooses halos later), the steps per base step (`4^l`)
+and the memory of the transfer tables (below). The same text is printed at start-up and by `--validate`.
 
 ## Transfer tables
 
@@ -132,6 +135,12 @@ Level `l >= 1` has these tables (`int32` flat indices, weights in small sets). P
 | `interp_dst/src/type` | all other used cells (ring cells outside every core) | 16 parent indices ordered `jy * 4 + ix` over ascending parent offsets (right child `-1..2`, left child `-2..1`) read from the parent's *owner* copies; `type = parity_x + 2 * parity_y` selects one of four weight sets (`interpolationWeights()`; 1D weights `(-7, 105, 35, -5)/128`, mirrored for the left child). |
 | `restrict_dst/src` | every atlas copy of a parent cell covered by a core of this level | Destination: owner, overlapping cores and ring copies of the parent cell (on level 1: the base cell). Source: `taps^2` indices (`jy * taps + ix`) around the owner copy of the cell's first child; `restrictionWeights()`, offsets `{0,1}` (mean) or `{-1,0,1,2}` (fourth order). |
 | `zero_dst` | every atlas cell outside every block, including the padding | Cleared at every fill. |
+
+The tables live twice: as `int32` vectors in the hierarchy (host) and as device buffers uploaded by `LevelTransfer`, so `tableBytes()` is the
+cost of each side. They are the dominant non-state memory: a ring cell costs 68 bytes (16 interpolation sources, destination, type), a restricted cell
+`4 * taps^2 + 4` bytes (68 for the fourth-order kernel), and a large x4 or x8 zone reaches hundreds of MiB. The per-cell global maps `cell_gx` / `cell_gy`
+(8 bytes per atlas cell) are held on the host and uploaded with the halo for the envelope helpers. During initialization the core interpolation table of one
+level exists additionally on both sides (69 bytes per core cell, `coreInterpolationBytes()`), freed after use. The summary prints all three figures.
 
 Writing the restriction into every copy (not only the owner) is required for accuracy; the table lists them
 all. Cores are given in base cells, so each parent cell is covered whole.
@@ -146,42 +155,8 @@ in `zone_hierarchy` (halos 0 until the solver chooses them), so the start-up sum
 
 ## Runtime
 
-`Solver::initializeZoneLevels()` (called from `initialize()` after the base matrices) turns `SystemParameters::zone_hierarchy` into
-levels. It rebuilds the hierarchy with the halos the solver chose (`HierarchyConfig::base_halo`/`atlas_halo` = `system.p.halo_size`),
-creates for every level `l >= 1` its `KernelParameters` (`Solver::refined_levels_`: atlas `width x height`, one subgrid, `zero` boundary,
-`dx_l`, `dt_l = dt_0 / 4^l`) and its `MatrixContainer` (`refined_matrices_`), and constructs a `LevelTransfer`, which uploads the tables once into
-persistent device buffers. The base grid must be one subgrid; with zones the automatic subgrid layout and the autotuner's layout sweep are
-fixed to 1x1, an explicit larger layout is an error.
-
-The `level_transfer` kernel (one thread per table entry, `PHOENIX_TRANSFER_MODE` selects the table kind) performs
-
-| Mode | Table | Operation |
-| --- | --- | --- |
-| zero | `zero_dst` | `dst = 0` |
-| interpolate | `interp_dst/src/type` | `dst = sum_j src[16 i + j] * w[16 type + j]` |
-| copy | `copy_dst/src` | `dst = dst[src]` (same atlas) |
-| restrict | `restrict_dst/src` | `dst = sum_j src[T i + j] * w[j]` (`T = taps^2`) |
-
-with the weights in the run's real precision. Every state component of the level is transferred (one launch per table kind and component;
-empty tables launch nothing). Kernel and tables are specific to a table length (the entry count is baked), so every level compiles a few small variants.
-
-`Solver::recordSuperstep(level, substep)` records, for a level that has a finer one: `fill(level+1)` (zero, interpolate the ring from the parent's
-current state, copy overlaps), the step of `level`, four recursive supersteps of `level+1`, `restrictToParent(level+1)` (into every atlas copy of
-the covered parent cells). Everything goes through `Dispatcher::launchInPlan()` into the one plan (CUDA graph or Vulkan command buffer), in fused
-and sequential mode alike. The atlas is a static zero-ghost subgrid, so transfers write interior cells only; the base halo is refreshed by the plan head as
-before. This is `Hierarchy.superstep` of the NumPy reference step for step.
-
-Initialization (`LevelTransfer::initializeFromParent()`): after the base state exists, the core cells of level 1, 2, ... are interpolated from the parent
-(`PatchHierarchy::coreInterpolation()`, a table built on demand because it has an entry per core cell), then every level is filled once. Like `Hierarchy.set_base`, the
-base is not restricted at start: it keeps the user's state until the first superstep.
-
-Refused with an error naming the planned phase: envelopes that are more than the initial state of a state component, stochastic noise, adaptive stepping,
-imaginary time, FFT filters, SSFM, a multi-subgrid base. Batching is off while levels exist. At `finalize()` every atlas is dumped as `level<l>_<name>.npy`
-(rings included, `[row, column]`) with `level<l>_blocks.txt` listing atlas size, ring and blocks (`zone ox oy w h gx0 gy0`).
-
-Verified by gate scripts (`gate_a.py`: base composite and every core of nlse2d x2, x2/x4/x8, two overlapping x2 with an x4 across both and a
-zone wrapping the periodic edge against the NumPy reference, 8e-15 relative; `gate_b.py`: fused equals sequential bit for bit, CUDA against Vulkan) and by
-`PHOENIX_zone_runtime_test` (fixtures from `export_runtime_fixture.py`).
+The solver turns the hierarchy into refined levels, runs them with a superstep per base step and evaluates envelopes on them; see
+[Refinement zones: runtime](refinement-zones-runtime.md).
 
 # Why
 

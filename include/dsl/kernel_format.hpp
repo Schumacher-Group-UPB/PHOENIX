@@ -337,11 +337,17 @@ struct EnvSlotSpec {
 
 /**
  * @brief Grid geometry the generated envelope function decodes into.
+ * @note On a refinement level (`level > 0`) the extents, spacings and `N_c`, `N_r` are those of the base grid and only
+ * `halo`, `row_offset` and `stage_stride` describe the level's atlas. The helper then reads the global cell of every
+ * atlas cell from the `phx_env_cells` binding (global column and row, interleaved, indexed like one stage of the atlas;
+ * `-1` marks an unused cell, which evaluates to zero) and places the cell centre at the fractional base node index
+ * `(g + 1/2) / 2^level - 1/2`.
  */
 struct EnvGeometry {
     double L_x = 0, L_y = 0, dx = 0, dy = 0; ///< Physical grid extents and cell spacings along x and y.
     int N_c = 0, N_r = 0;                  ///< FULL grid.
     int halo = 0, row_offset = 1, stage_stride = 1; ///< Halo width, padded row width and padded matrix stage size used to decode a linear index.
+    int level = 0;                         ///< Refinement level of the kernel; 0 decodes the linear index into base node coordinates.
 };
 
 /**

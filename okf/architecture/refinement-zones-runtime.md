@@ -1,0 +1,86 @@
+---
+type: Architecture
+title: Refinement zones runtime
+description: How the solver runs refinement zones - refined levels, the transfer kernel, the superstep plan, envelopes and temporal amplitudes on levels, and the memory they cost.
+resource: source/solver/solver_initialization.cpp
+tags: [zones, refinement, solver, envelopes, level-transfer, experimental]
+status: stable
+generated: { by: agent:phoenix-docs/1.0, at: 2026-12-08T00:00:00Z }
+---
+
+# What
+
+The solver side of [refinement zones](refinement-zones.md): `Solver::initializeZoneLevels()` builds the refined levels from the validated hierarchy,
+`Solver::recordSuperstep()` records the substeps into the one plan, and the envelopes (pump, pulse, potential, any user slot) are evaluated on every level.
+
+# How
+
+## Levels and the superstep
+
+`Solver::initializeZoneLevels()` (called from `initialize()` after the base matrices) turns `SystemParameters::zone_hierarchy` into
+levels. It rebuilds the hierarchy with the halos the solver chose (`HierarchyConfig::base_halo`/`atlas_halo` = `system.p.halo_size`),
+creates for every level `l >= 1` its `KernelParameters` (`Solver::refined_levels_`: atlas `width x height`, one subgrid, `zero` boundary,
+`dx_l`, `dt_l = dt_0 / 4^l`) and its `MatrixContainer` (`refined_matrices_`), and constructs a `LevelTransfer`, which uploads the tables once into
+persistent device buffers. The base grid must be one subgrid; with zones the automatic subgrid layout and the autotuner's layout sweep are
+fixed to 1x1, an explicit larger layout is an error.
+
+The `level_transfer` kernel (one thread per table entry, `PHOENIX_TRANSFER_MODE` selects the table kind) performs
+
+| Mode | Table | Operation |
+| --- | --- | --- |
+| zero | `zero_dst` | `dst = 0` |
+| interpolate | `interp_dst/src/type` | `dst = sum_j src[16 i + j] * w[16 type + j]` |
+| copy | `copy_dst/src` | `dst = dst[src]` (same atlas) |
+| restrict | `restrict_dst/src` | `dst = sum_j src[T i + j] * w[j]` (`T = taps^2`) |
+
+with the weights in the run's real precision. Every state component of the level is transferred (one launch per table kind and component;
+empty tables launch nothing). Kernel and tables are specific to a table length (the entry count is baked), so every level compiles a few small variants.
+
+`Solver::recordSuperstep(level, substep)` records, for a level that has a finer one: `fill(level+1)` (zero, interpolate the ring from the parent's
+current state, copy overlaps), the step of `level`, four recursive supersteps of `level+1`, `restrictToParent(level+1)` (into every atlas copy of
+the covered parent cells). Everything goes through `Dispatcher::launchInPlan()` into the one plan (CUDA graph or Vulkan command buffer), in fused
+and sequential mode alike. The atlas is a static zero-ghost subgrid, so transfers write interior cells only; the base halo is refreshed by the plan head as
+before. This is `Hierarchy.superstep` of the NumPy reference step for step.
+
+Initialization (`LevelTransfer::initializeFromParent()`): after the base state exists, the core cells of level 1, 2, ... are interpolated from the parent
+(`PatchHierarchy::coreInterpolation()`, a table built on demand because it has an entry per core cell), then every level is filled once. Like `Hierarchy.set_base`, the
+base is not restricted at start: it keeps the user's state until the first superstep.
+
+Refused with an error naming the planned phase: a host-refreshed envelope chain (phase 5), stochastic noise, adaptive stepping,
+imaginary time, FFT filters, SSFM, a multi-subgrid base. Batching is off while levels exist. At `finalize()` every atlas is dumped as `level<l>_<name>.npy`
+(rings included, `[row, column]`) with `level<l>_blocks.txt` listing atlas size, ring and blocks (`zone ox oy w h gx0 gy0`).
+
+Verified by gate scripts (`gate_a.py`: base composite and every core of nlse2d x2, x2/x4/x8, two overlapping x2 with an x4 across both and a
+zone wrapping the periodic edge against the NumPy reference, 8e-15 relative; `gate_b.py`: fused equals sequential bit for bit, CUDA against Vulkan) and by
+`PHOENIX_zone_runtime_test` (fixtures from `export_runtime_fixture.py`).
+
+## Envelopes on levels
+
+An envelope slot acts on the levels when the compute kernel reads it (`Solver::levelEnvelopeSlot()`: the slot has components and its name is an
+identifier of the `-- Kernel --` body). A slot that only supplies a state's `init envelope` / `init copy` and is not read by the kernel stays on the base; a slot used for
+both is evaluated on the levels as well. Level `l` cell `g` has its centre at `-L/2 - dx0/2 + (g + 1/2) dx0 / 2^l`, which every evaluator writes as the
+fractional base node index `(g + 1/2) / 2^l - 1/2` (`local` terms and `x`, `y` of formulas follow from it). The global cell of every atlas cell
+is `LevelAtlas::cell_gx` / `cell_gy` (wrapped on periodic axes, `-1` for an unused cell).
+
+| Path | How it reaches a level |
+| --- | --- |
+| Cached layers (static analytic terms, formulas, file-loaded terms, forced-cached moving layers) | `Solver::fillLevelEnvelopes()` evaluates every group on the host with `Envelope::calculate()` and a cell map (`Envelope::Dimensions::cell_gx/gy`, `level`, base `grid_N_c/r`) into the level's matrices, at the current time. Analytic terms and formulas are exact at the fine coordinates; a file-loaded matrix is interpolated **bilinearly** from the base matrix (clamped at the edges). Unused atlas cells hold 0. Called once at start and again by `materializeEnvelopeMatrix()` when the adaptive detector caches a layer. |
+| Inline layers (moving terms, temporal operator chains, `compute device`) | The emitted helper `phx_env_<slot>` gets `EnvGeometry::level > 0`: it reads the global cell from the `phx_env_cells` binding (`Solver::levelEnvelopeCells()`, two `int32` per padded atlas cell, bound by `bindEnvelopeInputs()`), returns zero for an unused cell and computes the same coordinates as the host. The time is the kernel scalar `t` of the level's slot (`t + substep * dt_l`), so a moving envelope moves with the substeps. |
+| Temporal amplitudes (`<slot>_amp`, `<slot>_amp_next`) | `TemporalAmplitude::levels[l]` holds `4^l` slices, refilled by `updateKernelTime()`: slice `s` has the amplitudes at `t + s dt_l` and `t + (s+1) dt_l`; `bindEnvelopeInputs()` binds the slice of the recorded substep. |
+| Host-refreshed chains (`Envelope::chainNeedsHost()`) | Refused with an error naming phase 5. |
+
+Moving envelopes follow the base's rules, including the adaptive switch to cached reads. The reservoir is an ordinary state component: it is zeroed, interpolated, copied and restricted
+with `psi`, so a pump into it works on levels (gate F, test `PHOENIX_zone_runtime_test`).
+
+## `--zone auto` options
+
+`auto x<2^l>` takes `core <f>`, `margin <cells>`, `min <cells>` and `max <cells>` (see [refinement zones](refinement-zones.md#auto-stacks)). They only change the
+resolved `cells`; the run is reproduced from the written-back zones.
+
+# Why
+
+Level kernels reuse the base's kernels, so the only thing that has to change per level is where a cell is. Putting the cell map in one buffer
+(`phx_env_cells`) keeps one generated helper per level shape and lets the same coordinates serve the host evaluation, so cached and inline layers cannot disagree.
+Host evaluation of the cached layers is the simplest way to cover formulas and files without a second device implementation; moving layers stay inline because they
+change every substep. Temporal amplitudes are sliced per substep (not interpolated from the base) because a level step samples the temporal profile at its own times.
+Tables and cell maps are uploaded once because changing zones re-uploads data and does not re-record the plan.

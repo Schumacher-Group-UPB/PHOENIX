@@ -117,6 +117,7 @@ int main( int argc, char* argv[] ) {
     if ( system.validate_only ) {
         const PHOENIX::LaunchChecks checks = PHOENIX::checkLaunch( system );
         PHOENIX::print::plain( system.toRunstring() );
+        system.reportZones();
         for ( const std::string& w : checks.warnings ) PHOENIX::print::warn( w );
         for ( const std::string& e : checks.errors ) PHOENIX::print::error( e );
         PHOENIX::print::info( checks.errors.empty() ? "Validation passed." : "Validation failed." );

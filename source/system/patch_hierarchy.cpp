@@ -265,9 +265,18 @@ PatchHierarchy::PatchHierarchy( const HierarchyConfig& config, const std::vector
             throw ZoneError( "There is no x" + std::to_string( 1 << l ) + " zone, but x" + std::to_string( 1 << max_level ) +
                              " zones need one: every x2^l zone must lie inside x2^(l-1) zones." );
 
-    const auto wallMessage = [&]( const Zone& z, const char* axis, int l ) {
-        return "Zone " + describeZone( z ) + ": its ring (" + std::to_string( ring ) + " cells of x" + std::to_string( 1 << l ) +
-               ") crosses the " + axis + " wall of the domain. On non-periodic axes " +
+    const auto wallMessage = [&]( const Zone& z, int l ) {
+        const int s = 1 << l;
+        std::string walls;
+        const auto add = [&]( bool crossed, const char* name ) {
+            if ( crossed ) walls += ( walls.empty() ? "" : ", " ) + std::string( name );
+        };
+        add( !grid.periodic_x && long( z.x0 ) * s - ring < 0, "x-min (left)" );
+        add( !grid.periodic_x && long( z.x1 ) * s + ring > levels_[std::size_t( l )].nx, "x-max (right)" );
+        add( !grid.periodic_y && long( z.y0 ) * s - ring < 0, "y-min (first row)" );
+        add( !grid.periodic_y && long( z.y1 ) * s + ring > levels_[std::size_t( l )].ny, "y-max (last row)" );
+        return "Zone " + describeZone( z ) + ": its ring (" + std::to_string( ring ) + " cells of x" + std::to_string( s ) +
+               ") crosses the " + walls + " wall" + ( walls.find( ',' ) == std::string::npos ? "" : "s" ) + " of the domain. On non-periodic axes " +
                ( l == 1 ? std::string( "a zone keeps " ) + std::to_string( nestingDistance( ring ) ) + " base cells away from the wall"
                         : "the x" + std::to_string( 1 << ( l - 1 ) ) + " zones around it must keep " + std::to_string( nestingDistance( ring ) ) +
                               " base cells away from the wall and the zone must lie well inside them" ) +
@@ -306,11 +315,11 @@ PatchHierarchy::PatchHierarchy( const HierarchyConfig& config, const std::vector
             for ( int yy = 0; yy < blk.h + 2 * ring; ++yy ) {
                 long gy = 0;
                 if ( !normalize( blk.gy0 - ring + yy, lev.ny, grid.periodic_y, gy ) )
-                    throw ZoneError( wallMessage( z, "y", l ) );
+                    throw ZoneError( wallMessage( z, l ) );
                 for ( int xx = 0; xx < blk.w + 2 * ring; ++xx ) {
                     long gx = 0;
                     if ( !normalize( blk.gx0 - ring + xx, lev.nx, grid.periodic_x, gx ) )
-                        throw ZoneError( wallMessage( z, "x", l ) );
+                        throw ZoneError( wallMessage( z, l ) );
                     const std::size_t at = std::size_t( blk.oy + yy ) * std::size_t( lev.width ) + std::size_t( xx );
                     lev.cell_gx[at] = int32_t( gx );
                     lev.cell_gy[at] = int32_t( gy );
@@ -468,6 +477,27 @@ InterpolationTable PatchHierarchy::coreInterpolation( int level ) const {
     return table;
 }
 
+std::size_t PatchHierarchy::tableBytes() const {
+    std::size_t bytes = 0;
+    for ( const LevelAtlas& lev : levels_ )
+        bytes += sizeof( int32_t ) * ( lev.copy_dst.size() + lev.copy_src.size() + lev.interp_dst.size() + lev.interp_src.size() +
+                                       lev.restrict_dst.size() + lev.restrict_src.size() + lev.zero_dst.size() ) +
+                 lev.interp_type.size();
+    return bytes;
+}
+
+std::size_t PatchHierarchy::cellMapBytes() const {
+    std::size_t bytes = 0;
+    for ( const LevelAtlas& lev : levels_ ) bytes += sizeof( int32_t ) * ( lev.cell_gx.size() + lev.cell_gy.size() );
+    return bytes;
+}
+
+std::size_t PatchHierarchy::coreInterpolationBytes( int level ) const {
+    std::size_t cells = 0;
+    for ( const AtlasBlock& blk : levels_.at( std::size_t( level ) ).blocks ) cells += std::size_t( blk.w ) * std::size_t( blk.h );
+    return cells * ( 17 * sizeof( int32_t ) + 1 );
+}
+
 std::string PatchHierarchy::describe( double bytes_per_cell ) const {
     const auto mib = []( double bytes ) {
         char buf[32];
@@ -488,7 +518,11 @@ std::string PatchHierarchy::describe( double bytes_per_cell ) const {
                << " cells, " << mib( bytes ) << ", " << lev.substeps << " steps per base step\n";
         }
     }
-    ss << "  total " << mib( total ) << ", " << steps << " level steps per base step, ring " << config_.ring << " cells";
+    std::size_t core_peak = 0;
+    for ( int l = 1; l < int( levels_.size() ); ++l ) core_peak = std::max( core_peak, coreInterpolationBytes( l ) );
+    ss << "  total " << mib( total ) << ", " << steps << " level steps per base step, ring " << config_.ring << " cells\n";
+    ss << "  transfer tables " << mib( double( tableBytes() ) ) << " (host and device each), level cell maps " << mib( double( cellMapBytes() ) )
+       << " (host and device each), initialization peak +" << mib( double( core_peak ) ) << " (core interpolation table, host and device each)";
     return ss.str();
 }
 

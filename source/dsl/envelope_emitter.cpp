@@ -320,11 +320,12 @@ std::string emitLayerBody( const EnvLayerSpec& layer, const EnvGeometry& geo,
  * @param[in] body [const std::string&] Kernel body text.
  * @param[in] slot [const std::string&] Slot whose reads are rewritten.
  * @param[in] with_cache [bool] When true the helper also receives the slot as a cache argument.
+ * @param[in] with_cells [bool] When true the helper also receives the level cell map.
  * @return [std::string] Body with each `slot[expr]` replaced by the helper call.
  * @note Skips comments, string literals and `.slot` member accesses, so only a real
  *       matrix read is rewritten.
  */
-std::string rewriteSlotReads( const std::string& body, const std::string& slot, bool with_cache ) {
+std::string rewriteSlotReads( const std::string& body, const std::string& slot, bool with_cache, bool with_cells ) {
     std::string out;
     out.reserve( body.size() + 32 );
     const std::size_t n = body.size();
@@ -372,7 +373,7 @@ std::string rewriteSlotReads( const std::string& body, const std::string& slot, 
                     }
                     if ( close != std::string::npos ) {
                         const std::string expr = body.substr( k + 1, close - k - 1 );
-                        out += envelopeCallExpression( slot, expr, with_cache );
+                        out += envelopeCallExpression( slot, expr, with_cache, with_cells );
                         p = close + 1;
                         prev = ')';
                         continue;
@@ -404,10 +405,11 @@ std::string envelopeRealType( VectorType elem ) {
     }
 }
 
-std::string envelopeCallExpression( const std::string& slot, const std::string& index_expr, bool with_cache ) {
+std::string envelopeCallExpression( const std::string& slot, const std::string& index_expr, bool with_cache, bool with_cells ) {
     std::string s = "phx_env_" + slot + "(" + index_expr + ", " + kEnvelopeOriginBinding + "[0], "
                     + kEnvelopeOriginBinding + "[1], t";
     if ( with_cache ) s += ", " + slot;
+    if ( with_cells ) s += std::string( ", " ) + kEnvelopeCellsBinding;
     return s + ")";
 }
 
@@ -434,15 +436,26 @@ std::string emitEnvelopeFunction( const EnvSlotSpec& slot, const EnvGeometry& ge
     o << "// envelope '" << slot.slot << "' -- generated from the parsed system + --envelope\n";
     o << ( cplx ? C : R ) << " phx_env_" << slot.slot << "(int idx, int ox, int oy, " << R << " t";
     if ( with_cache ) o << ", StructuredBuffer<" << slangElementType( elem ) << "> " << slot.slot;
+    const bool on_level = geo.level > 0;
+    if ( on_level ) o << ", StructuredBuffer<int> " << kEnvelopeCellsBinding;
     o << ")\n{\n";
     o << "    const int k = idx / " << geo.stage_stride << ";\n";
     o << "    const int cell = idx - k * " << geo.stage_stride << ";\n";
-    o << "    const int pr = cell / " << geo.row_offset << ";\n";
-    o << "    const int pc = cell - pr * " << geo.row_offset << ";\n";
-    o << "    const int gxi = ox + pc - " << geo.halo << ";\n";
-    o << "    const int gyi = oy + pr - " << geo.halo << ";\n";
-    o << "    const " << R << " col = " << R << "(gxi);\n";
-    o << "    const " << R << " row = " << R << "(gyi);\n";
+    if ( on_level ) {
+        o << "    const int gxi = " << kEnvelopeCellsBinding << "[2 * cell];\n";
+        o << "    const int gyi = " << kEnvelopeCellsBinding << "[2 * cell + 1];\n";
+        o << "    if (gxi < 0 || gyi < 0) return " << ( cplx ? C + "(" + R + "(0.0))" : R + "(0.0)" ) << ";\n";
+        const std::string scale = lit( R, std::ldexp( 1.0, -geo.level ) );
+        o << "    const " << R << " col = (" << R << "(gxi) + " << R << "(0.5)) * " << scale << " - " << R << "(0.5);\n";
+        o << "    const " << R << " row = (" << R << "(gyi) + " << R << "(0.5)) * " << scale << " - " << R << "(0.5);\n";
+    } else {
+        o << "    const int pr = cell / " << geo.row_offset << ";\n";
+        o << "    const int pc = cell - pr * " << geo.row_offset << ";\n";
+        o << "    const int gxi = ox + pc - " << geo.halo << ";\n";
+        o << "    const int gyi = oy + pr - " << geo.halo << ";\n";
+        o << "    const " << R << " col = " << R << "(gxi);\n";
+        o << "    const " << R << " row = " << R << "(gyi);\n";
+    }
 
     if ( with_cache ) {
         for ( int g = 0; g < (int)slot.layers.size(); ++g )
@@ -478,7 +491,7 @@ std::string injectEnvelopeCompute( DslSource& src, const EmitConfig& cfg ) {
         const bool is_input = std::any_of( src.inputs.begin(), src.inputs.end(), is_slot );
         if ( !is_input ) continue;
 
-        src.body = rewriteSlotReads( src.body, spec.slot, hybrid );
+        src.body = rewriteSlotReads( src.body, spec.slot, hybrid, cfg.env_geometry.level > 0 );
         if ( !hybrid && containsIdent( src.body, spec.slot ) )
             throw std::runtime_error( "envelope '" + spec.slot
                                       + "': device compute requires every read to use '" + spec.slot
@@ -488,6 +501,11 @@ std::string injectEnvelopeCompute( DslSource& src, const EmitConfig& cfg ) {
         rewrote = true;
     }
     if ( rewrote ) {
+        if ( cfg.env_geometry.level > 0 ) {
+            const auto has_cells = []( const DeclaredMatrix& m ) { return m.name == kEnvelopeCellsBinding; };
+            if ( !std::any_of( src.inputs.begin(), src.inputs.end(), has_cells ) )
+                src.inputs.push_back( { kEnvelopeCellsBinding, { VectorType::Int32 }, false } );
+        }
         const auto has_origin = []( const DeclaredMatrix& m ) { return m.name == kEnvelopeOriginBinding; };
         if ( !std::any_of( src.inputs.begin(), src.inputs.end(), has_origin ) )
             src.inputs.push_back( { kEnvelopeOriginBinding, { VectorType::Int32 }, false } );

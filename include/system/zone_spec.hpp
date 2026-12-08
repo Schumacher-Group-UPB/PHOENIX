@@ -171,6 +171,10 @@ struct ZoneRequest {
     int x0 = 0, y0 = 0, x1 = 0, y1 = 0; ///< `Cells`: base cells, end exclusive.
     double X = 0, Y = 0;             ///< `Pos`: centre [mum].
     double W = 0, H = 0;             ///< `Pos`: full width and height [mum].
+    double core = 1.0;               ///< `Auto`: half-width of the finest zone as a multiple of the envelope width (`pos +- core * width`).
+    int margin = 0;                  ///< `Auto`: extra base cells on every side of each coarser zone, on top of the nesting reserve.
+    int min_cells = 0;               ///< `Auto`: the finest zone spans at least this many base cells per axis (0: no limit).
+    int max_cells = 0;               ///< `Auto`: the finest zone spans at most this many base cells per axis (0: no limit).
 };
 
 /**
@@ -190,10 +194,12 @@ using QuantityReader = std::function<double( const std::string& what, const std:
 
 /**
  * @brief Parses the tokens after one `--zone` into a request.
- * Grammar: `x<2^l> cells <x0> <y0> <x1> <y1>`, `x<2^l> pos <X> <Y> width <W> <H>` or `auto x<2^l>`.
+ * Grammar: `x<2^l> cells <x0> <y0> <x1> <y1>`, `x<2^l> pos <X> <Y> width <W> <H>` or
+ * `auto x<2^l> [core <f>] [margin <cells>] [min <cells>] [max <cells>]` (options in any order, each at most once).
  * @param[in] tokens [const std::vector<std::string>&] Tokens following `--zone`.
  * @param[in] reader [const QuantityReader&] Reads `pos`/`width` values in mum; an empty function parses plain numbers.
- * @throws ZoneError When the factor is not a power of two >= 2 (or exceeds `x64`), a keyword or value is missing or malformed.
+ * @throws ZoneError When the factor is not a power of two >= 2 (or exceeds `x64`), a keyword or value is missing or malformed, an `auto`
+ * option is unknown, repeated or out of range (`core > 0`, `margin >= 0`, `min >= 1`, `max >= max(min, 1)`).
  * @return [ZoneRequest] The request.
  */
 ZoneRequest parseZoneTokens( const std::vector<std::string>& tokens, const QuantityReader& reader = {} );
@@ -234,11 +240,13 @@ struct ZoneResolution {
  * @brief Resolves `cells`, `pos` and `auto` requests into base-cell zones.
  *
  * `pos` is snapped outward to base cells. `auto x<2^L>` builds, around every footprint, a nested stack of
- * levels 1..L: the finest zone covers `pos +- width` per axis snapped outward, every coarser level grows by
- * `nestingDistance(ring) + 2` cells of the coarser level (converted to base cells, rounded up). Footprints
+ * levels 1..L: the finest zone covers `pos +- core * width` per axis snapped outward (then grown to `min` or cut to `max` cells
+ * per axis around its centre), every coarser level grows by `nestingDistance(ring) + 2` cells of the coarser level (converted to
+ * base cells, rounded up) plus `margin` base cells. Footprints
  * with `2*width > L/2` on either axis get no zone. On non-periodic axes the level-1 zone is clipped to keep
  * `nestingDistance` base cells from the walls and every finer zone to keep its parent distance; a level that
- * becomes empty is dropped together with all finer levels, with a warning. Footprints with no extent on both
+ * becomes empty is dropped together with all finer levels, with a warning; a level that is cut at a wall is reported with its
+ * wanted and kept cells, and whether the finest zone still covers the envelope. Footprints with no extent on both
  * axes are skipped. Identical zones produced by several footprints are kept once.
  * @param[in] requests [const std::vector<ZoneRequest>&] Parsed clauses.
  * @param[in] footprints [const std::vector<EnvelopeFootprint>&] Localized envelope terms, in slot and term order.

@@ -52,5 +52,19 @@ void PHOENIX::Solver::updateKernelTime() {
             ta.envelope->updateTemporal( tb + system.p.dt );
             base.amp_next.fromHostComplex( ta.envelope->temporal_envelope.data(), groups, off );
         }
+        for ( std::size_t l = 1; l < ta.levels.size(); ++l ) {
+            auto& slices = ta.levels[l];
+            const size_t substeps = size_t( 1 ) << ( 2 * l );
+            const Type::real dt_level = system.p.dt / Type::real( substeps );
+            slices.amp.ensure( *dispatcher_, osc_type, substeps * groups, "osc" );
+            slices.amp_next.ensure( *dispatcher_, osc_type, substeps * groups, "osc" );
+            for ( size_t s = 0; s < substeps; ++s ) {
+                const Type::real ts = system.p.t + Type::real( s ) * dt_level;
+                ta.envelope->updateTemporal( ts );
+                slices.amp.fromHostComplex( ta.envelope->temporal_envelope.data(), groups, s * groups );
+                ta.envelope->updateTemporal( ts + dt_level );
+                slices.amp_next.fromHostComplex( ta.envelope->temporal_envelope.data(), groups, s * groups );
+            }
+        }
     }
 }

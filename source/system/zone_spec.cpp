@@ -65,15 +65,19 @@ bool emptyRect( const Rect& r ) { return r[0][1] <= r[0][0] || r[1][1] <= r[1][0
 
 /**
  * @brief Builds the nested stack around one footprint.
+ * The finest zone covers `pos +- request.core * width` snapped outward, then grown to `min_cells` or cut to `max_cells` per axis
+ * around its centre; every coarser level grows by the nesting reserve plus `request.margin` base cells.
  * @param[in] fp [const EnvelopeFootprint&] Envelope term.
- * @param[in] level [int] Finest level.
+ * @param[in] request [const ZoneRequest&] The `auto` request: finest level and the `core`, `margin`, `min` and `max` options.
  * @param[in] grid [const GridSpec&] Base grid.
  * @param[in] ring [int] Ring width in level cells.
  * @param[out] stack [std::vector<Zone>&] Receives levels 1..k in ascending order (k < level when the stack was cut short).
- * @param[out] message [std::string&] Receives a warning text when the stack was clipped or dropped.
+ * @param[out] message [std::string&] Receives a warning text when the stack was clipped or dropped; it names every level that
+ * differs from the wanted cells and says whether the finest zone still covers the envelope.
  */
-void buildStack( const EnvelopeFootprint& fp, int level, const GridSpec& grid, int ring, std::vector<Zone>& stack,
+void buildStack( const EnvelopeFootprint& fp, const ZoneRequest& request, const GridSpec& grid, int ring, std::vector<Zone>& stack,
                  std::string& message ) {
+    const int level = request.level;
     const int d = nestingDistance( ring );
     std::vector<Rect> want( std::size_t( level ) + 1 );
 
@@ -81,7 +85,16 @@ void buildStack( const EnvelopeFootprint& fp, int level, const GridSpec& grid, i
     const double centre[2] = { fp.x, fp.y };
     const double width[2] = { fp.wx, fp.wy };
     for ( int a = 0; a < 2; ++a ) {
-        snapOutward( grid, a, centre[a] - width[a], centre[a] + width[a], finest[a][0], finest[a][1] );
+        const double reach = request.core * width[a];
+        snapOutward( grid, a, centre[a] - reach, centre[a] + reach, finest[a][0], finest[a][1] );
+        int size = finest[a][1] - finest[a][0];
+        if ( request.min_cells > 0 && size < request.min_cells ) {
+            finest[a][0] -= ( request.min_cells - size ) / 2;
+            finest[a][1] = finest[a][0] + request.min_cells;
+        } else if ( request.max_cells > 0 && size > request.max_cells ) {
+            finest[a][0] += ( size - request.max_cells ) / 2;
+            finest[a][1] = finest[a][0] + request.max_cells;
+        }
         if ( !grid.periodic( a ) ) {
             finest[a][0] = std::max( finest[a][0], 0 );
             finest[a][1] = std::min( finest[a][1], grid.cells( a ) );
@@ -89,7 +102,7 @@ void buildStack( const EnvelopeFootprint& fp, int level, const GridSpec& grid, i
     }
     want[std::size_t( level )] = finest;
     for ( int l = level - 1; l >= 1; --l ) {
-        const int grow = ceilDiv( d + 2, 1 << l );
+        const int grow = ceilDiv( d + 2, 1 << l ) + request.margin;
         Rect r = want[std::size_t( l + 1 )];
         for ( int a = 0; a < 2; ++a ) {
             r[a][0] -= grow;
@@ -122,11 +135,16 @@ void buildStack( const EnvelopeFootprint& fp, int level, const GridSpec& grid, i
     }
 
     int kept = 0;
-    bool clipped = false;
+    std::string cuts;
     for ( int l = 1; l <= level; ++l ) {
         if ( emptyRect( got[std::size_t( l )] ) ) break;
         kept = l;
-        clipped = clipped || got[std::size_t( l )] != want[std::size_t( l )];
+        const Rect& w = want[std::size_t( l )];
+        const Rect& r = got[std::size_t( l )];
+        if ( r != w )
+            cuts += std::string( cuts.empty() ? "" : "; " ) + "x" + std::to_string( 1 << l ) + " wanted cells " + std::to_string( w[0][0] ) + " " +
+                    std::to_string( w[1][0] ) + " " + std::to_string( w[0][1] ) + " " + std::to_string( w[1][1] ) + ", kept " + std::to_string( r[0][0] ) +
+                    " " + std::to_string( r[1][0] ) + " " + std::to_string( r[0][1] ) + " " + std::to_string( r[1][1] );
     }
     for ( int l = 1; l <= kept; ++l ) {
         const Rect& r = got[std::size_t( l )];
@@ -134,13 +152,17 @@ void buildStack( const EnvelopeFootprint& fp, int level, const GridSpec& grid, i
     }
 
     const std::string who = "--zone auto: envelope '" + fp.slot + "'";
-    const std::string wall = " (non-periodic walls need " + std::to_string( d ) + " base cells of distance)";
+    const std::string wall = "non-periodic walls need " + std::to_string( d ) + " base cells of distance";
     if ( kept == 0 )
-        message = who + " lies too close to a wall for any zone; no zone created" + wall + ".";
+        message = who + " lies too close to a wall for any zone; no zone created (" + wall + ").";
     else if ( kept < level )
-        message = who + ": levels above x" + std::to_string( 1 << kept ) + " do not fit next to the wall and were dropped" + wall + ".";
-    else if ( clipped )
-        message = who + ": the zone stack was clipped at the wall" + wall + ".";
+        message = who + ": levels above x" + std::to_string( 1 << kept ) + " do not fit next to the wall and were dropped (" + wall + ")" +
+                  ( cuts.empty() ? "." : "; " + cuts + "." );
+    else if ( !cuts.empty() )
+        message = who + ": " + ( got[std::size_t( level )] != want[std::size_t( level )]
+                                     ? "the x" + std::to_string( 1 << level ) + " zone no longer covers the whole envelope"
+                                     : "the coarser zones were cut, the x" + std::to_string( 1 << level ) + " zone still covers the whole envelope" ) +
+                  " (" + wall + "): " + cuts + ".";
 }
 
 }
@@ -186,7 +208,7 @@ ZoneResolution resolveZones( const std::vector<ZoneRequest>& requests, const std
                 }
                 std::vector<Zone> stack;
                 std::string message;
-                buildStack( fp, r.level, grid, ring, stack, message );
+                buildStack( fp, r, grid, ring, stack, message );
                 if ( !message.empty() ) out.warnings.push_back( message );
                 for ( const Zone& z : stack )
                     if ( std::find( out.zones.begin(), out.zones.end(), z ) == out.zones.end() ) out.zones.push_back( z );

@@ -192,21 +192,21 @@ not serialized; the run-level equivalent is `--initRandom`.
 ```bash
 --zone x<2^l> cells <x0> <y0> <x1> <y1>
 --zone x<2^l> pos <X> <Y> width <W> <H>
---zone auto x<2^l>
+--zone auto x<2^l> [core <f>] [margin <cells>] [min <cells>] [max <cells>]
 ```
 
 `--zone` declares a supersampling zone: a rectangle of the base grid that is to be refined to x2, x4,
 x8, ... with two-way coupling and subcycling (a level-`l` step is `1/4^l` of a base step). It is
-repeatable and **experimental**: the zones are simulated for deterministic runs whose envelopes only
-set the initial state of the base grid. A run with zones prints the atlas, memory and substep summary;
+repeatable and **experimental**: the zones are simulated, envelopes (pump, pulse, potential, any slot) are evaluated at
+the cell centres of every level (a file-loaded envelope is interpolated bilinearly from its base matrix) and the reservoir is refined with the
+wavefunction. A run with zones prints the atlas, memory (state and transfer tables) and substep summary, also under `--validate`;
 the base output is the composite (the restriction of every zone is written into it) and each level's atlas is dumped
 at the end as `level<l>_<name>.npy` plus `level<l>_blocks.txt` (block offsets; patch output is a later phase).
 Zones are written back by `toRunstring()` as `cells` entries.
 
-Not supported on zones yet, and refused at start with an error naming the phase: envelopes that act on the
-levels (pump, pulse, potential, ...: phase 3b), stochastic noise, adaptive time stepping, imaginary time, FFT
-filters and SSFM (phase 5). The base grid runs as a single subgrid. Initial-state envelopes are fine: the zone
-cores are interpolated from the base state at start (bicubic, coarsest level first) and the base is left as it is.
+Not supported on zones yet, and refused at start with an error naming the phase: stochastic noise, adaptive time stepping,
+imaginary time, FFT filters, SSFM and an envelope chain re-evaluated on the host every step (phase 5). The base grid runs as a
+single subgrid. The zone cores are interpolated from the base initial state at start (bicubic, coarsest level first) and the base is left as it is.
 
 * `cells`: base cells, end exclusive; `x` is the column (first `--N` value), `y` the row. On a periodic
   axis a range may start below 0 or end above `N` and wraps over the edge.
@@ -214,9 +214,12 @@ cores are interpolated from the base state at start (bicubic, coarsest level fir
   `width`; snapped outward to base cells.
 * `auto x<2^l>`: a nested stack x2 ... x<2^l> around every spatially localized envelope term (pulse,
   pump, potential, initial state; anything with a position and a width). The finest zone covers
-  `pos +- width`; coarser zones grow by the nesting distance plus 2 parent cells. Envelopes covering more
+  `pos +- core * width`; coarser zones grow by the nesting distance plus 2 parent cells plus `margin`. Envelopes covering more
   than half the domain on either axis get no zone. Positions are the initial ones; time dependence and
-  movement are ignored.
+  movement are ignored (give an explicit zone, or `core`, to cover a moving envelope's path).
+  Options, in any order, each at most once: `core <f>` (default 1) scales the finest zone's half-width relative to the
+  envelope width; `margin <cells>` (default 0) adds base cells on every side of each coarser zone; `min <cells>` and
+  `max <cells>` clamp the finest zone's size per axis in base cells.
 
 Rules: the factor is a power of two >= 2; a level-`l` zone needs zones on level `l-1` that contain it plus
 the ring (an x4 zone may span several overlapping x2 zones); on non-periodic axes a zone keeps the
@@ -224,11 +227,12 @@ nesting distance from the wall (`ceil(R/2) + 2` base cells with the ring `R = 4 
 11 for RK4 with the default stencil, 17 for DP45, 19 for RK4 with `hamilton 9cell4th`); SSFM is refused.
 Zones of one level may overlap or touch; the first one owns a shared cell. The restriction is a block
 mean for stochastic runs and fourth order otherwise. The model is described in
-[refinement zones](/architecture/refinement-zones.md).
+[refinement zones](/architecture/refinement-zones.md) and [its runtime](/architecture/refinement-zones-runtime.md).
 
 ```bash
 PHOENIX --N 256 256 --L 100 100 --zone x2 cells 60 60 200 200 --zone x4 cells 90 90 170 170
 PHOENIX --envelope initial_state 1 add width 5 5 pos 10 -10 --zone auto x4
+PHOENIX --envelope pump 3 add width 5 5 --zone auto x4 core 1.5 margin 2 max 60
 ```
 
 ## Time

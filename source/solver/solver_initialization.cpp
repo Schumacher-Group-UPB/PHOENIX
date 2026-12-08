@@ -197,8 +197,11 @@ void Solver::initializeEnvelopeOrigins() {
 
 bool Solver::materializeEnvelopeMatrix( const std::string& slot_name ) {
     for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() )
-        if ( s.name == slot_name )
-            return fillEnvelopeOnDevice( *this, s );
+        if ( s.name == slot_name ) {
+            const bool filled = fillEnvelopeOnDevice( *this, s );
+            fillLevelEnvelopes( slot_name );
+            return filled;
+        }
     return false;
 }
 
@@ -211,14 +214,14 @@ namespace {
  * @param[in] lp [const SystemParameters::KernelParameters&] Grid size, subgrid layout and halo of the level.
  * @param[in] use_fft [bool] Allocate the FFT spectrum and mask buffers.
  * @param[in] render_active [bool] Keep host mirrors for the GUI display set.
- * @param[in] envelopes [bool] Allocate the envelope matrices at their group counts; false gives every envelope slot zero groups (refined levels).
+ * @param[in] refined [bool] A refined level: only the envelope slots that act on the levels (Solver::levelEnvelopeSlot()) get their group count, every other slot zero groups.
  */
 void constructLevelMatrices( Solver& solver, MatrixContainer& target, const SystemParameters::KernelParameters& lp,
-                             bool use_fft, bool render_active, bool envelopes = true ) {
+                             bool use_fft, bool render_active, bool refined = false ) {
     auto& system = solver.system;
     std::map<std::string, int> envelope_groups;
     for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() )
-        envelope_groups[s.name] = ( envelopes && s.envelope ? s.envelope->groupSize() : 0 );
+        envelope_groups[s.name] = ( s.envelope && ( !refined || solver.levelEnvelopeSlot( s ) ) ? s.envelope->groupSize() : 0 );
     target.constructAll( solver.dispatcher(), system.precision, lp.N_c, lp.N_r, use_fft, solver.maximum_k_used(), envelope_groups, lp.subgrids_columns, lp.subgrids_rows, lp.halo_size, render_active, system.guard_defines );
     std::vector<std::string> env_names;
     for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() ) env_names.push_back( s.name );
@@ -303,24 +306,45 @@ void Solver::initializeMatricesFromSystem() {
     uploadInitialState( *this, 0 );
 }
 
-namespace {
-
-/**
- * @brief Whether an envelope slot only supplies a state's initial condition and is never read by a kernel.
- * @param[in] matrix [const MatrixContainer&] Base container whose state slots are inspected.
- * @param[in] name [const std::string&] Matrix name of the envelope slot.
- * @return [bool] true when some state slot declares `init envelope <name>` or `init copy <name>`.
- */
-bool isInitialStateEnvelope( const MatrixContainer& matrix, const std::string& name ) {
-    for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
-        const System::MatrixSlot* slot = matrix.registry().slot( c.name );
-        if ( !slot ) continue;
-        for ( const System::InitLayer& layer : slot->init )
-            if ( ( layer.kind == System::InitKind::Envelope || layer.kind == System::InitKind::Copy ) && layer.arg == name ) return true;
-    }
-    return false;
+bool Solver::levelEnvelopeSlot( const System::EnvelopeSlot& slot ) const {
+    if ( !slot.envelope || slot.envelope->size() == 0 ) return false;
+    const System::KernelBlock* compute = System::activeDocument().kernel( System::KernelKind::Compute );
+    return compute && std::find( compute->identifiers.begin(), compute->identifiers.end(), slot.name ) != compute->identifiers.end();
 }
 
+void Solver::fillLevelEnvelopes( const std::string& slot_name ) {
+    if ( !level_transfer_ ) return;
+    const Zones::PatchHierarchy& hierarchy = level_transfer_->hierarchy();
+    const Envelope::Dimensions grid{ system.p.N_c, system.p.N_r, system.p.L_x, system.p.L_y, system.p.dx, system.p.dy };
+
+    for ( const System::EnvelopeSlot& slot : system.envelope_registry.slots() ) {
+        if ( !slot_name.empty() && slot.name != slot_name ) continue;
+        if ( !levelEnvelopeSlot( slot ) ) continue;
+        for ( int l = 1; std::size_t( l ) < hierarchy.levels().size(); ++l ) {
+            const Zones::LevelAtlas& atlas = hierarchy.levels()[std::size_t( l )];
+            Envelope::Dimensions dim{ Type::uint32( atlas.width ), Type::uint32( atlas.height ), grid.L_x, grid.L_y, grid.dx, grid.dy };
+            dim.cell_gx = atlas.cell_gx.data();
+            dim.cell_gy = atlas.cell_gy.data();
+            dim.level = l;
+            dim.grid_N_c = grid.N_c;
+            dim.grid_N_r = grid.N_r;
+
+            MatrixContainer::SlotHandle h = levelMatrix( l ).handleFor( slot.name );
+            if ( h.tagged ) continue;
+            dispatcher().setRecordingLevel( l );
+            const auto upload = [&]( auto& m ) {
+                for ( Type::uint32 g = 0; g < m.matrixCount(); ++g ) {
+                    slot.envelope->prepareCache( filehandler, grid );
+                    slot.envelope->calculate( m.getHostPtr( g ), int( g ), dim, 0.0, true, system.p.t );
+                    m.hostToDeviceSync( g );
+                    dispatcher().synchronizeHalos( 0, m.getSubgridDevicePtrs( g ), m.deviceElemType() );
+                }
+            };
+            if ( h.real_mat ) upload( *h.real_mat );
+            else if ( h.complex_mat ) upload( *h.complex_mat );
+            dispatcher().setRecordingLevel( 0 );
+        }
+    }
 }
 
 void Solver::initializeZoneLevels() {
@@ -333,8 +357,8 @@ void Solver::initializeZoneLevels() {
         throw std::runtime_error( "--zone: " + what + " (planned for " + phase + "). Remove it or the zones." );
     };
     for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() )
-        if ( s.envelope && s.envelope->groupSize() > 0 && !isInitialStateEnvelope( matrix, s.matrix ) )
-            refuse( "the envelope '" + s.name + "' would act on the refined levels, which do not evaluate envelopes yet", "refinement phase 3b" );
+        if ( levelEnvelopeSlot( s ) && s.envelope->chainNeedsHost() )
+            refuse( "the envelope '" + s.name + "' is re-evaluated on the host every step (its time dependence does not factor out and a file-loaded or formula component prevents device compute); refined levels do not support that yet", "refinement phase 5" );
     if ( system.evaluateStochastic() ) refuse( "refined levels do not support stochastic noise yet", "refinement phase 5" );
     if ( system.use_adaptive_timestep ) refuse( "refined levels do not support adaptive time stepping yet", "refinement phase 5" );
     if ( system.use_imaginary_time && system.imag_time_amplitude != 0.0 ) refuse( "refined levels do not support imaginary time yet", "refinement phase 5" );
@@ -375,7 +399,7 @@ void Solver::initializeZoneLevels() {
     syncRefinedLevelTimes();
 
     for ( int l = 1; l <= levels; ++l ) {
-        constructLevelMatrices( *this, levelMatrix( l ), levelParameters( l ), false, false, false );
+        constructLevelMatrices( *this, levelMatrix( l ), levelParameters( l ), false, false, true );
         initializeHaloMap( l );
         uploadInitialState( *this, l );
     }
@@ -392,6 +416,23 @@ void Solver::initializeZoneLevels() {
     }
 
     level_transfer_ = std::make_unique<LevelTransfer>( *this, hierarchy );
+    level_env_cells_.clear();
+    level_env_cells_.resize( std::size_t( levels ) );
+    for ( int l = 1; l <= levels; ++l ) {
+        const Zones::LevelAtlas& atlas = hierarchy->levels()[std::size_t( l )];
+        const int stride = atlas.width + 2 * atlas.halo;
+        std::vector<std::int32_t> cells( std::size_t( stride ) * std::size_t( atlas.height + 2 * atlas.halo ) * 2, -1 );
+        for ( int y = 0; y < atlas.height; ++y )
+            for ( int x = 0; x < atlas.width; ++x ) {
+                const std::size_t flat = std::size_t( atlas.flat( x, y ) ) * 2;
+                cells[flat] = atlas.cell_gx[std::size_t( y ) * std::size_t( atlas.width ) + std::size_t( x )];
+                cells[flat + 1] = atlas.cell_gy[std::size_t( y ) * std::size_t( atlas.width ) + std::size_t( x )];
+            }
+        TaggedDeviceBuffer& buffer = level_env_cells_[std::size_t( l - 1 )];
+        buffer.construct( dispatcher(), DSL::VectorType::Int32, cells.size(), "env_cells", BufferPersistence::PersistentDevice );
+        buffer.fromHost( cells.data(), cells.size() * sizeof( std::int32_t ) );
+    }
+    fillLevelEnvelopes();
     level_transfer_->initializeFromParent();
     PHOENIX::print::info( "Refinement zones: " + std::to_string( levels ) + " refined level(s), " + std::to_string( system.zones.size() ) +
                           " zone(s); one superstep is " + std::to_string( ( std::size_t( 1 ) << ( 2 * ( levels + 1 ) ) ) / 3 ) + " level steps." );

@@ -858,8 +858,8 @@ class SystemParameters {
      */
     void parseZoneClauses( int argc, char** argv );
     /**
-     * @brief Prints the notice that zones are experimental, plus the atlas, memory and substep summary.
-     * Does nothing without zones.
+     * @brief Prints the notice that zones are experimental, plus the atlas, memory and substep summary (state memory, transfer tables).
+     * Does nothing without zones. Printed for a simulation and for `--validate`.
      */
     void reportZones() const;
     /**

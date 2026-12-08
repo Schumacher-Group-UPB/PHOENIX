@@ -118,7 +118,7 @@ void SystemParameters::reportZones() const {
     }
 
     print::info( "--zone is experimental: " + std::to_string( zones.size() ) +
-                 " zone(s) refine the base grid (deterministic runs without envelopes on the zones only; noise, adaptive stepping, imaginary time and FFT are refused)." );
+                 " zone(s) refine the base grid (noise, adaptive stepping, imaginary time, FFT and a host-refreshed envelope chain are refused)." );
     print::info( "Refinement zones (state memory counts " + std::to_string( int( bytes_per_cell ) ) +
                  " bytes per cell: every state component, current and step buffer):\n" + zone_hierarchy->describe( bytes_per_cell ) );
 }

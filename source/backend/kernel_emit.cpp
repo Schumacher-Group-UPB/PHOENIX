@@ -261,12 +261,14 @@ void KernelEmitter::setLinearGeometry() {
 
 DSL::EnvGeometry KernelEmitter::envelopeGeometry() const {
     DSL::EnvGeometry eg;
-    eg.L_x = lp_.L_x;
-    eg.L_y = lp_.L_y;
-    eg.dx = lp_.dx;
-    eg.dy = lp_.dy;
-    eg.N_c = int( lp_.N_c );
-    eg.N_r = int( lp_.N_r );
+    const auto& grid = solverLevelParameters( runtime_.solver_, 0 );
+    eg.L_x = grid.L_x;
+    eg.L_y = grid.L_y;
+    eg.dx = grid.dx;
+    eg.dy = grid.dy;
+    eg.N_c = int( grid.N_c );
+    eg.N_r = int( grid.N_r );
+    eg.level = key_.level;
     eg.halo = cfg_.geometry.halo;
     eg.row_offset = cfg_.geometry.row_offset;
     eg.stage_stride = cfg_.geometry.row_offset * ( cfg_.geometry.N_r + 2 * cfg_.geometry.halo );

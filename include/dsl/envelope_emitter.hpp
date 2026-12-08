@@ -15,6 +15,7 @@
 namespace PHOENIX::DSL {
 
 inline constexpr const char* kEnvelopeOriginBinding = "phx_env_origin"; ///< Kernel binding name of the per-subgrid padded-cell origin (2x int32).
+inline constexpr const char* kEnvelopeCellsBinding = "phx_env_cells"; ///< Kernel binding name of the per-cell global (column, row) map of a refinement level's atlas (2x int32 per padded cell; -1 marks an unused cell).
 
 /**
  * @brief Which layers a generated envelope helper emits.
@@ -38,6 +39,8 @@ std::string envelopeRealType( VectorType elem );
  * @param[in] elem [VectorType] Element type of the slot; selects the real type the helper computes in.
  * @param[in] with_cache [bool] When true the helper takes the cached matrix as a
  *        `StructuredBuffer` parameter and returns `cache[idx]` for cached layers.
+ * @note For `geo.level > 0` the helper takes the `phx_env_cells` buffer as its last parameter and ignores the origin
+ *       arguments (see EnvGeometry).
  * @param[in] filter [EnvLayerFilter] Which layers to emit; the device fill kernel asks for CachedOnly.
  * @return [std::string] The Slang source of the helper, or empty when the slot has no layers.
  */
@@ -50,10 +53,11 @@ std::string emitEnvelopeFunction( const EnvSlotSpec& slot, const EnvGeometry& ge
  * @param[in] slot [const std::string&] Slot name; the helper is named `phx_env_<slot>`.
  * @param[in] index_expr [const std::string&] The original linear index expression (`i + k*stage_stride`).
  * @param[in] with_cache [bool] Appends the matrix argument, for hybrid slots.
+ * @param[in] with_cells [bool] Appends the `phx_env_cells` argument, for the helpers of a refinement level.
  * @return [std::string] Call expression text.
  */
 std::string envelopeCallExpression( const std::string& slot, const std::string& index_expr,
-                                    bool with_cache = false );
+                                    bool with_cache = false, bool with_cells = false );
 
 /**
  * @brief Rewrites a kernel body's `<slot>[expr]` reads into helper calls.
@@ -64,7 +68,7 @@ std::string envelopeCallExpression( const std::string& slot, const std::string& 
  * dropped and a leftover bare or member reference is an error; a hybrid slot keeps the
  * matrix because it is the cache argument. Once any slot was rewritten, the `origin`
  * input matrix and the `t` scalar are injected when absent, since every helper needs
- * them.
+ * them; for `cfg.env_geometry.level > 0` the `phx_env_cells` input is injected as well.
  * @param[in,out] src [DslSource&] The DSL source to rewrite in place.
  * @param[in] cfg [const EmitConfig&] Carries env_slots, env_geometry and the ceiling.
  * @throws std::runtime_error When a fully-inline slot is still referenced other than as `<slot>[...]`.

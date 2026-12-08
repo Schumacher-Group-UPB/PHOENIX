@@ -293,11 +293,40 @@ class Solver : public PHOENIX::Bench::Sink {
      * zero-boundary atlas (`atlas.width x atlas.height` cells, one subgrid) with `dx_l = dx_0 / 2^l` and `dt_l = dt_0 / 4^l`, its
      * own matrix container and halo map. The transfer tables are uploaded (LevelTransfer), every level core is interpolated from its
      * parent, coarsest first, and every level is filled once. The base state is not changed.
-     * @throws std::runtime_error When the run uses a feature the levels do not support yet (an envelope that is more than an
-     * initial state, stochastic noise, adaptive stepping, imaginary time, FFT filters or SSFM, several base subgrids); the message names the phase that adds it.
+     * Every envelope slot that acts on the levels (levelEnvelopeSlot()) is evaluated on every level (fillLevelEnvelopes()) and the cell map
+     * the inline envelope helpers read is uploaded.
+     * @throws std::runtime_error When the run uses a feature the levels do not support yet (a host-refreshed envelope chain, stochastic noise,
+     * adaptive stepping, imaginary time, FFT filters or SSFM, several base subgrids); the message names the phase that adds it.
      * @note No-op without zones. Called once from initialize(), after the base matrices and their initial state exist.
      */
     void initializeZoneLevels();
+
+    /**
+     * @brief Whether an envelope slot has to be evaluated on the refined levels.
+     * A slot does unless its envelope is empty or it only supplies the initial state of a state component (`init envelope` /
+     * `init copy`) and no kernel reads it: the initial state lives on the base and the cores are interpolated from it.
+     * @param[in] slot [const System::EnvelopeSlot&] The declared slot.
+     * @return [bool] true when a level kernel can read the slot.
+     */
+    bool levelEnvelopeSlot( const System::EnvelopeSlot& slot ) const;
+
+    /**
+     * @brief Evaluates the envelope slots that act on the levels into the matrices of every refined level, at the current time.
+     * Every group of a slot is calculated on the host at the cell centres of the level's atlas cells (Envelope::Dimensions with the
+     * hierarchy's cell map): analytic terms and formulas exactly at the fine coordinates, a file-loaded term interpolated bilinearly
+     * from the base matrix. Layers the kernels compute inline ignore their matrix. A cell no zone uses holds zero.
+     * @param[in] slot_name [const std::string&] Only this slot, or every slot acting on the levels when empty.
+     * @note No-op without refined levels. Called once at initialization and again when an envelope layer is switched to a cached read.
+     */
+    void fillLevelEnvelopes( const std::string& slot_name = std::string() );
+
+    /**
+     * @brief The cell map of a refined level's atlas as the envelope helpers read it.
+     * @param[in] level [int] Refinement level `>= 1`.
+     * @throws std::out_of_range When the level does not exist.
+     * @return [PHOENIX::TaggedDeviceBuffer&] Two int32 per padded atlas cell (global column and row, `-1` when unused), bound as `phx_env_cells`.
+     */
+    PHOENIX::TaggedDeviceBuffer& levelEnvelopeCells( int level ) { return level_env_cells_.at( std::size_t( level - 1 ) ); }
 
     /**
      * @brief Writes every refined level's atlas to the run's output path as `level<l>_<name>.npy` (the whole atlas, rings included)
@@ -353,6 +382,8 @@ class Solver : public PHOENIX::Bench::Sink {
     const SystemParameters::KernelParameters& levelParameters( int level ) const;
 
     std::unique_ptr<LevelTransfer> level_transfer_; ///< Device transfer tables and launches of the refinement zones; null without refined levels.
+
+    std::vector<PHOENIX::TaggedDeviceBuffer> level_env_cells_; ///< Cell map of every refined level's atlas (levelEnvelopeCells()), parallel to refined_levels_.
 
     std::vector<SystemParameters::KernelParameters> refined_levels_; ///< Parameters of the refined levels 1, 2, ...; empty while the run has no refinement zones.
 
@@ -647,8 +678,9 @@ class Solver : public PHOENIX::Bench::Sink {
      * resized, because a reallocation would invalidate the addresses the recorded plan bound; only
      * the first batch_steps_ slices of each call are written. A live envelope edit that changes a
      * slot's group count sets parameters_are_dirty, since the emitted `n_<slot>` scalar changes with it.
-     * Only the base level's amplitudes (`TemporalAmplitude::levels[0]`) are sampled; a refined level
-     * samples at its own dt once the run has refinement zones.
+     * The base level's amplitudes (`TemporalAmplitude::levels[0]`) are sampled at the batch's steps; a refined
+     * level `l` has `4^l` slices (no batching with zones), slice `s` holding the amplitudes at `t + s * dt_l` and `t + (s + 1) * dt_l`
+     * for its substep `s`, `dt_l = dt / 4^l`.
      */
     void updateKernelTime();
 

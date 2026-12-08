@@ -62,6 +62,30 @@ inline void centeredCoordinates( const Env& e, int c, double cx, double cy, PHOE
 }
 
 /**
+ * @brief Samples a loaded matrix bilinearly at a fractional node index.
+ * @param[in] grid [const PHOENIX::Type::complex*] Row-major matrix of `n_c * n_r` values.
+ * @param[in] n_c [Type::uint32] Columns.
+ * @param[in] n_r [Type::uint32] Rows.
+ * @param[in] col [double] Fractional column; clamped to `[0, n_c - 1]`.
+ * @param[in] row [double] Fractional row; clamped to `[0, n_r - 1]`.
+ * @return [PHOENIX::Type::complex] The interpolated value.
+ */
+inline PHOENIX::Type::complex sampleBilinear( const PHOENIX::Type::complex* grid, Type::uint32 n_c, Type::uint32 n_r,
+                                              double col, double row ) {
+    col = std::clamp( col, 0.0, double( n_c - 1 ) );
+    row = std::clamp( row, 0.0, double( n_r - 1 ) );
+    const Type::uint32 c0 = std::min<Type::uint32>( Type::uint32( col ), n_c > 1 ? n_c - 2 : 0 );
+    const Type::uint32 r0 = std::min<Type::uint32>( Type::uint32( row ), n_r > 1 ? n_r - 2 : 0 );
+    const Type::uint32 c1 = std::min<Type::uint32>( c0 + 1, n_c - 1 );
+    const Type::uint32 r1 = std::min<Type::uint32>( r0 + 1, n_r - 1 );
+    const double fc = col - double( c0 );
+    const double fr = row - double( r0 );
+    const PHOENIX::Type::complex top = grid[r0 * n_c + c0] * ( 1.0 - fc ) + grid[r0 * n_c + c1] * fc;
+    const PHOENIX::Type::complex bottom = grid[r1 * n_c + c0] * ( 1.0 - fc ) + grid[r1 * n_c + c1] * fc;
+    return top * ( 1.0 - fr ) + bottom * fr;
+}
+
+/**
  * @brief Radial profile of a generated term before charge and momentum phase are applied.
  * @param[in] T [Env::EnvType] Shape flags of the term.
  * @param[in] rx [PHOENIX::Type::real] X coordinate relative to the term centre.
@@ -163,6 +187,9 @@ void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int gro
         if ( !expr[c].empty() && !EnvelopeExpression::compile( expr[c], formulas[c], error ) )
             PHOENIX::print::error( "Envelope formula '" + expr[c] + "': " + error );
     }
+    const Type::uint32 grid_N_c = dim.grid_N_c ? dim.grid_N_c : dim.N_c;
+    const Type::uint32 grid_N_r = dim.grid_N_r ? dim.grid_N_r : dim.N_r;
+    const double level_scale = std::ldexp( 1.0, -dim.level );
     std::string non_finite_formula;
     std::vector<char> seeds_buffer( amp.size(), 0 );
     for ( int c = 0; c < (int)amp.size(); c++ ) {
@@ -177,16 +204,20 @@ void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int gro
             int i = row * dim.N_c + col;
             if ( clear )
                 buffer[i] = PHOENIX::Type::complex( 0.0, 0.0 );
+            if ( dim.cell_gx && ( dim.cell_gx[i] < 0 || dim.cell_gy[i] < 0 ) )
+                continue;
+            const PHOENIX::Type::real node_col = dim.cell_gx ? ( dim.cell_gx[i] + 0.5 ) * level_scale - 0.5 : PHOENIX::Type::real( col );
+            const PHOENIX::Type::real node_row = dim.cell_gx ? ( dim.cell_gy[i] + 0.5 ) * level_scale - 0.5 : PHOENIX::Type::real( row );
             bool has_been_set = false;
             for ( int c = 0; c < (int)amp.size(); c++ ) {
                 if ( group >= 0 and group_identifier[c] != group )
                     continue;
 
-                auto cx = -dim.L_x / 2.0 + dim.dx * col;
-                auto cy = -dim.L_y / 2.0 + dim.dy * row;
+                auto cx = -dim.L_x / 2.0 + dim.dx * node_col;
+                auto cy = -dim.L_y / 2.0 + dim.dy * node_row;
                 if ( type[c] & PHOENIX::Envelope::EnvType::Local ) {
-                    cx = -1.0 + 2.0 * col / ( dim.N_c - 1 );
-                    cy = -1.0 + 2.0 * row / ( dim.N_r - 1 );
+                    cx = -1.0 + 2.0 * node_col / ( grid_N_c - 1 );
+                    cy = -1.0 + 2.0 * node_row / ( grid_N_r - 1 );
                 }
                 has_been_set = true;
 
@@ -198,7 +229,7 @@ void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int gro
                 PHOENIX::Type::complex charge( 1.0, 0 );
 
                 if ( c < (int)expr.size() && !expr[c].empty() ) {
-                    const std::complex<double> f = formulas[(std::size_t)c].evaluate( -dim.L_x / 2.0 + dim.dx * col, -dim.L_y / 2.0 + dim.dy * row );
+                    const std::complex<double> f = formulas[(std::size_t)c].evaluate( -dim.L_x / 2.0 + dim.dx * node_col, -dim.L_y / 2.0 + dim.dy * node_row );
                     amplitude = PHOENIX::Type::complex( amp[c] * f.real(), amp[c] * f.imag() );
                     if ( !std::isfinite( f.real() ) || !std::isfinite( f.imag() ) ) {
 #pragma omp critical( phoenix_envelope_formula )
@@ -206,7 +237,7 @@ void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int gro
                             non_finite_formula = expr[c];
                     }
                 } else if ( cache[c] != nullptr ) {
-                    amplitude = cache[c][i] * amp[c];
+                    amplitude = ( dim.cell_gx ? sampleBilinear( cache[c].get(), grid_N_c, grid_N_r, node_col, node_row ) : cache[c][i] ) * amp[c];
                 } else {
                     const auto T = type[c];
                     base_shape = radialProfile( T, rx, ry, width_x[c], width_y[c], exponent[c] );

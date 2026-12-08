@@ -287,9 +287,9 @@ sequential. A level-`l` launch uses scalar slot = its substep index (`0 .. 4^l -
 refined levels exist.
 
 The levels come from the run's `--zone` list: `Solver::initializeZoneLevels()` builds them from the packed
-hierarchy of [refinement zones](/architecture/refinement-zones.md#runtime), uploads the transfer tables and initializes the
-cores from the base state. Envelopes that act on the levels, noise, FFT, SSFM, adaptive stepping, imaginary time and a
-multi-subgrid base grid are refused with an error. At `finalize()` the atlases are written as `level<l>_<name>.npy` with
+hierarchy of [refinement zones](/architecture/refinement-zones-runtime.md), uploads the transfer tables, evaluates the
+envelopes on every level (cell map `phx_env_cells`, per-substep temporal amplitudes) and initializes the cores from the base state.
+A host-refreshed envelope chain, noise, FFT, SSFM, adaptive stepping, imaginary time and a multi-subgrid base grid are refused with an error. At `finalize()` the atlases are written as `level<l>_<name>.npy` with
 `level<l>_blocks.txt`. The earlier developer hook `PHOENIX_DEBUG_LEVELS` is gone; a trivial zone replaces it.
 
 ## The threading contract with the GUI

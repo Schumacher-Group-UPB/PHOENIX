@@ -17,6 +17,9 @@ files that come out, and the window onto all of it.
 * [Refinement zones](refinement-zones.md) - The experimental host-side zone model:
   the `--zone` spec and validation, level coordinates, atlas packing and the
   transfer tables of locally refined x2, x4, x8 rectangles.
+* [Refinement zones runtime](refinement-zones-runtime.md) - The solver side of the
+  zones: refined levels, the transfer kernel, the superstep plan, envelopes and temporal
+  amplitudes on levels, and the memory of the tables.
 * [Integrators](integrators.md) - The Butcher tableau, `SchemeSpec`, `StepPlan`
   and `ExecutionStrategy` chain, the scheme set, the SSFM exception, and
   `REGISTER_SOLVER`.

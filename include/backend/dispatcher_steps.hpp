@@ -119,12 +119,15 @@ inline LaunchShape summationLaunchShape( Type::uint32 block_size, Type::uint32 N
  * @param[in] subgrid [Type::uint32] Subgrid whose device pointers are bound.
  * @param[in] stage_stride [size_t] Elements of one stage's data in the bound buffers; scales the bound extent.
  * @param[in] level [int] Refinement level whose temporal amplitude buffers are bound; 0 for the base grid.
+ * @param[in] substep [Type::uint32] Index of the level step within the superstep; a refined level binds the amplitude slice of its
+ * substep (the slices of a level are its `4^level` steps, with no step batching).
  * @note Every `& envelope` matrix is bound under its own name, each temporal slot as
  * `<slot>_amp` / `<slot>_amp_next`, and each declared regen slot (null when inactive) so a
- * gated-off argument still resolves.
+ * gated-off argument still resolves. A refined level also binds its cell map as `phx_env_cells`.
  */
 inline void bindEnvelopeInputs( KernelRuntime::MatrixBindings& m, Solver& solver,
-                                MatrixContainer& matrix, Type::uint32 subgrid, size_t stage_stride, int level = 0 ) {
+                                MatrixContainer& matrix, Type::uint32 subgrid, size_t stage_stride, int level = 0,
+                                Type::uint32 substep = 0 ) {
     for ( const MatrixContainer::EnvelopeBinding& b : matrix.envelopeBindings() ) {
         if ( b.complex_mat ) {
             const size_t groups = b.complex_mat->matrixCount();
@@ -136,7 +139,7 @@ inline void bindEnvelopeInputs( KernelRuntime::MatrixBindings& m, Solver& solver
     }
     for ( auto& ta : solver.dev_temporal_amplitudes ) {
         Solver::TemporalAmplitude::Slices& slices = ta.levels.at( size_t( level ) );
-        const size_t off = size_t( solver.batch_index_ ) * ta.group_count;
+        const size_t off = size_t( level > 0 ? substep : solver.batch_index_ ) * ta.group_count;
         m.emplace( ta.slot + "_amp",
                    DSL::SlangBuffer{ slices.amp.devicePtr( off ), ta.group_count, slices.amp.elemSize() } );
         m.emplace( ta.slot + "_amp_next",
@@ -146,6 +149,11 @@ inline void bindEnvelopeInputs( KernelRuntime::MatrixBindings& m, Solver& solver
         m.emplace( DSL::kEnvelopeOriginBinding,
                    DSL::SlangBuffer{ solver.env_origin.devicePtr( size_t( subgrid ) * 2 ), 2,
                                      DSL::vectorTypeSize( DSL::VectorType::Int32 ) } );
+    }
+    if ( level > 0 ) {
+        TaggedDeviceBuffer& cells = solver.levelEnvelopeCells( level );
+        m.emplace( DSL::kEnvelopeCellsBinding,
+                   DSL::SlangBuffer{ cells.devicePtr( 0 ), cells.count(), DSL::vectorTypeSize( DSL::VectorType::Int32 ) } );
     }
     for ( const System::MatrixSlot& slot : matrix.registry().slots() ) {
         if ( !( slot.regen && slot.random ) ) continue;
@@ -230,7 +238,7 @@ void Dispatcher::calculateK( Type::real w, BufferRole input_role ) {
             m.emplace( StateBindings::out( n ), DSL::SlangBuffer{ nullptr, stage_stride } );
         }
     }
-    bindEnvelopeInputs( m, solver_, matrix, subgrid, stage_stride, current_level_ );
+    bindEnvelopeInputs( m, solver_, matrix, subgrid, stage_stride, current_level_, current_substep_ );
 
     kernels_->launch( key, m, subgrid, shape, "K", Index, planStream(), nullptr, current_substep_ );
 }
@@ -538,7 +546,7 @@ inline bool Dispatcher::launchFusedRK( const StepPlan& plan ) {
             m.emplace( StateBindings::out( n ), DSL::SlangBuffer{ nullptr, stage_stride } );
         }
     }
-    bindEnvelopeInputs( m, solver_, matrix, subgrid, stage_stride, current_level_ );
+    bindEnvelopeInputs( m, solver_, matrix, subgrid, stage_stride, current_level_, current_substep_ );
 
     const int blocks_c = ( int( lp.subgrid_N_c ) + fs.tile_c - 1 ) / fs.tile_c;
     const int blocks_r = ( int( lp.subgrid_N_r ) + fs.tile_r - 1 ) / fs.tile_r;

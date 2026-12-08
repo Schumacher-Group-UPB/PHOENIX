@@ -147,8 +147,24 @@ void testParse() {
     expectError( "fractional cells", "integer", [] { parse( "x2 cells 1 2 3.5 4" ); } );
     expectError( "pos without width", "width", [] { parse( "x2 pos 1 2 3 4" ); } );
     expectError( "pos non-number", "number", [] { parse( "x2 pos a 2 width 3 4" ); } );
-    expectError( "auto without factor", "exactly one factor", [] { parse( "auto" ); } );
-    expectError( "auto extra", "exactly one factor", [] { parse( "auto x2 x4" ); } );
+    expectError( "auto without factor", "needs a factor", [] { parse( "auto" ); } );
+    expectError( "auto extra word", "unknown option 'x4'", [] { parse( "auto x2 x4" ); } );
+
+    r = parse( "auto x2" );
+    check( r.core == 1.0 && r.margin == 0 && r.min_cells == 0 && r.max_cells == 0, "auto options default to the plain stack" );
+    r = parse( "auto x8 core 1.5 margin 3 min 12 max 40" );
+    check( r.level == 3 && r.core == 1.5 && r.margin == 3 && r.min_cells == 12 && r.max_cells == 40, "auto options core, margin, min, max" );
+    r = parse( "auto x4 max 30 core 2" );
+    check( r.core == 2 && r.max_cells == 30 && r.min_cells == 0, "auto options come in any order" );
+    expectError( "auto unknown option", "unknown option 'size'", [] { parse( "auto x4 size 3" ); } );
+    expectError( "auto repeated option", "given twice", [] { parse( "auto x4 core 1 core 2" ); } );
+    expectError( "auto option without value", "needs a value", [] { parse( "auto x4 margin" ); } );
+    expectError( "auto core not positive", "core must be positive", [] { parse( "auto x4 core 0" ); } );
+    expectError( "auto core text", "expected a number", [] { parse( "auto x4 core wide" ); } );
+    expectError( "auto margin negative", "margin must be", [] { parse( "auto x4 margin -1" ); } );
+    expectError( "auto margin fractional", "integer", [] { parse( "auto x4 margin 1.5" ); } );
+    expectError( "auto min zero", "at least 1", [] { parse( "auto x4 min 0" ); } );
+    expectError( "auto max below min", "smaller than min", [] { parse( "auto x4 min 20 max 10" ); } );
 
     const std::vector<Zone> zones = { Zone{ 1, 3, 4, 30, 40 }, Zone{ 3, -2, 0, 5, 7 } };
     for ( const Zone& z : zones ) {
@@ -208,6 +224,28 @@ void testResolve() {
     check( r.zones.size() == 2 && r.zones[0] == Zone{ 1, 111, 111, 146, 146 } && r.zones[1] == Zone{ 2, 118, 118, 139, 139 },
            "auto x4: finest = pos +- width, x2 grown by ceil((11+2)/2) = 7 base cells" );
     check( r.warnings.empty() && valid( r.zones, big ), "an interior stack is clipped by nothing and valid" );
+    const auto optioned = [&]( const char* options, int level, const EnvelopeFootprint& fp, const GridSpec& grid ) {
+        return resolveZones( { parse( ( "auto x" + std::to_string( 1 << level ) + " " + options ).c_str() ) }, { fp }, grid, 18 );
+    };
+    r = optioned( "core 2", 2, { "pulse", 0, 0, 10, 10 }, big );
+    check( r.zones.size() == 2 && r.zones[1] == Zone{ 2, 108, 108, 149, 149 } && r.zones[0] == Zone{ 1, 101, 101, 156, 156 } && valid( r.zones, big ),
+           "core 2 doubles the half-width of the finest zone, the coarser zone grows by the same reserve" );
+    r = optioned( "core 0.5", 2, { "pulse", 0, 0, 10, 10 }, big );
+    check( r.zones.size() == 2 && r.zones[1] == Zone{ 2, 123, 123, 134, 134 }, "core 0.5 halves it" );
+    r = optioned( "margin 3", 2, { "pulse", 0, 0, 10, 10 }, big );
+    check( r.zones.size() == 2 && r.zones[1] == Zone{ 2, 118, 118, 139, 139 } && r.zones[0] == Zone{ 1, 108, 108, 149, 149 },
+           "margin adds base cells to every coarser zone and leaves the finest alone" );
+    r = optioned( "min 40", 2, { "pulse", 0, 0, 10, 10 }, big );
+    check( r.zones.size() == 2 && r.zones[1].x1 - r.zones[1].x0 == 40 && r.zones[1].y1 - r.zones[1].y0 == 40 &&
+               r.zones[1].x0 + r.zones[1].x1 == 258 && valid( r.zones, big ),
+           "min grows the finest zone around its centre" );
+    r = optioned( "max 10", 2, { "pulse", 0, 0, 10, 10 }, big );
+    check( r.zones.size() == 2 && r.zones[1].x1 - r.zones[1].x0 == 10 && r.zones[1].y1 - r.zones[1].y0 == 10 &&
+               r.zones[1].x0 + r.zones[1].x1 == 256,
+           "max cuts the finest zone around its centre" );
+    r = optioned( "min 5 max 100", 2, { "pulse", 0, 0, 10, 10 }, big );
+    check( r.zones[1] == Zone{ 2, 118, 118, 139, 139 }, "limits that are not hit change nothing" );
+
     r = stack( { { "pulse", 0, 0, 10, 10 } }, 3, big );
     check( r.zones.size() == 3 && r.zones[0] == Zone{ 1, 107, 107, 150, 150 } && r.zones[2] == Zone{ 3, 118, 118, 139, 139 },
            "auto x8: x4 grows by ceil(13/4) = 4, x2 by 7" );
@@ -230,6 +268,14 @@ void testResolve() {
 
     r = stack( { { "wall", -120, 0, 5, 5 } }, 1, big );
     check( r.zones.size() == 1 && r.zones[0].x0 == 11 && !r.warnings.empty() && valid( r.zones, big ), "an x2 stack at a wall is clipped to the wall distance" );
+    check( r.warnings.size() == 1 && r.warnings[0].find( "x2 zone no longer covers the whole envelope" ) != std::string::npos &&
+               r.warnings[0].find( "wanted cells 3 " ) != std::string::npos && r.warnings[0].find( "kept 11 " ) != std::string::npos &&
+               r.warnings[0].find( "clipped" ) == std::string::npos,
+           "the warning says that the finest zone no longer covers the envelope and gives wanted and kept cells" );
+    r = stack( { { "wall", -106, 0, 5, 5 } }, 2, big );
+    check( r.zones.size() == 2 && valid( r.zones, big ) && r.warnings.size() == 1 &&
+               r.warnings[0].find( "the coarser zones were cut, the x4 zone still covers the whole envelope" ) != std::string::npos,
+           "a cut of only the coarser zones is reported as such" );
     r = stack( { { "wall", -120, 0, 5, 5 } }, 2, big );
     check( r.zones.size() == 1 && r.zones[0].level == 1 && !r.warnings.empty() && valid( r.zones, big ),
            "the finer level that no longer fits is dropped with a warning" );
@@ -721,8 +767,19 @@ void testCommandLine() {
     code = runExe( grid + "--zone x4 cells 50 50 100 100", scratch, out );
     check( code != 0 && out.find( "There is no x2 zone" ) != std::string::npos, "x4 without x2 is an error" );
     code = runExe( grid + "--zone x2 cells 5 50 100 100", scratch, out );
-    check( code != 0 && out.find( "crosses the x wall" ) != std::string::npos && out.find( "11 base cells" ) != std::string::npos,
-           "a zone too close to the wall is an error that names the distance" );
+    check( code != 0 && out.find( "crosses the x-min (left) wall" ) != std::string::npos && out.find( "11 base cells" ) != std::string::npos,
+           "a zone too close to the wall is an error that names the wall and the distance" );
+    code = runExe( grid + "--zone x2 cells 5 6 251 100", scratch, out );
+    check( code != 0 && out.find( "x-min (left), x-max (right), y-min (first row) walls" ) != std::string::npos,
+           "the wall error names every violated wall" );
+    code = runExe( grid + "--zone x2 cells 50 6 100 100", scratch, out );
+    check( code != 0 && out.find( "crosses the y-min (first row) wall " ) != std::string::npos, "a single y wall is named as such" );
+    code = runExe( grid + "--envelope pulse 1 add width 5 5 pos 10 -10 --zone auto x4 core 2 margin 1 max 60", scratch, out );
+    check( code == 0 && out.find( "--zone x2 cells" ) != std::string::npos && out.find( "--zone x4 cells" ) != std::string::npos &&
+               out.find( "auto" ) == std::string::npos && out.find( "round trip FAIL" ) == std::string::npos,
+           "auto with options is written back as cells" );
+    code = runExe( grid + "--zone auto x4 core -1", scratch, out );
+    check( code != 0 && out.find( "core must be positive" ) != std::string::npos, "a bad auto option is an error" );
     code = runExe( grid + "--boundary periodic --zone x2 cells -5 50 100 100", scratch, out );
     check( code == 0 && out.find( "--zone x2 cells -5 50 100 100" ) != std::string::npos, "a periodic axis lets the zone wrap" );
     code = runExe( grid + "--solver ssfm --zone x2 cells 30 40 120 130", scratch, out );
