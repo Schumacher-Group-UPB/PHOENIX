@@ -93,7 +93,7 @@ std::string composeLaunchRunstringFromBase( const std::string& base,
  * selected system decides its own twin mode.
  * Lines whose first token names a system-specific resource cannot survive the
  * switch, because the new document may not declare them, so they are dropped and
- * the general settings are kept. `--output type`, `--output precision` and
+ * the general settings are kept; `--zone` is dropped too (the zones were resolved against the old system's envelopes). `--output type`, `--output precision` and
  * `--output global` are run-wide rather than system-specific and stay. The
  * staged structural edits are re-applied last so a switch honours the window.
  * @param[in] sys [const SystemParameters&] Live parameters whose general settings are kept.

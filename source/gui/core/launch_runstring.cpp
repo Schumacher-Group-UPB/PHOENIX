@@ -97,7 +97,7 @@ std::string composeSystemSwitchRunstring( const SystemParameters& sys,
                                           const std::map<std::string, std::string>& staged ) {
     static const char* kSystemSpecific[] = { "--system", "--envelope", "--output", "--process",
                                              "--trackPoint", "--trackCut", "--matrixStats",
-                                             "--trackTopology", "--trackMode" };
+                                             "--trackTopology", "--trackMode", "--zone" };
 
     std::string base = "--system " + system_override + "\n";
     std::istringstream iss( sys.toRunstring() );

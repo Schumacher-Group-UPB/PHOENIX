@@ -74,6 +74,15 @@ edge (`sameLineOrWrap()`). While a capture runs the available height is capped a
 fill-height image does not make the window grow without bound; result views use the same editor. Display-change detection
 compares `MatrixPanel::colorize_key` with the previous frame, because edits happen in the sidebar.
 
+## Refinement zones in the matrix view
+
+For a live 2D panel of a run with `--zone` the View section has two switches (disabled with the reason on a run without zones, on a result panel and with FFT shift; both persisted per panel in layouts):
+
+* **Zones** outlines every zone block (core, pieces of a block that wraps over a periodic edge drawn separately) in the level colour `Theme::zoneLevelColor()` (cyan x2, magenta x4, green x8, orange x16) over a black edge, with the label `x2`, `x4`, ... in the top-left corner of the visible part.
+* **Fine levels** (default on) draws the block cores of every refined level at native resolution over the base image, coarse to fine, on the colour scale of the base: the auto range (and the colorbar labels, `hist_min/max`) is widened by the core range of the levels (`BlitOptions::extra_raw_min/max`), a fixed range and phase mode apply as they are. The hover tooltip shows the value, the cell-centre coordinates and `level = xN` of the finest level under the pointer.
+
+Geometry is `zone_view.hpp`: level cell `g` of `N 2^l` spans the image fractions `g / (N 2^l)` .. `(g + 1) / (N 2^l)`, the same convention as `imageFrac()`, so blocks follow pan and zoom exactly like the base pixels. Each level's atlas is one texture (`MatrixPanel::level_images`, nearest sampling, colorized with `pixelColorize()` outside the display lock); every core piece is one quad sampling its sub-rectangle, so no alpha mask, rings or unused cells are drawn. Data comes from `Solver::syncLevelDisplay()` (see [zones runtime](refinement-zones-runtime.md#display-in-the-gui)). Cuts, tracked points and kymographs still read the base composite. The Run Summary shows the zone summary the CLI prints (`SystemParameters::zoneSummary()`) in a Refinement zones block.
+
 ## Envelope editor
 
 The Envelope editor is the canvas only: the header carries a Spatial / Temporal switch (no toolbar strip above the canvas)

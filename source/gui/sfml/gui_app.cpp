@@ -162,6 +162,8 @@ bool GuiApp::doFrame() {
                        st.display_mirror_serial.load( std::memory_order_acquire ) };
     }
 
+    session_->threadState().level_display_wanted.store( panels_.wantsLevelData(), std::memory_order_relaxed );
+
     solver_ctl_.setThreadRunning( session_->hasSolver()
                                   && session_->state() == SimulationSession::State::Running
                                   && !session_->threadFinished() );

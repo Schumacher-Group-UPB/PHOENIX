@@ -13,6 +13,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -288,6 +289,13 @@ void RunSummaryWindow::renderConfiguration() {
                      { "Seed / RNG", data_.random_seed + "  /  " + data_.rng_engine } } );
     keyValueTable( "##runsum_cfg_long", 1,
                    { { "Device", data_.device_name }, { "Output folder", data_.output_path } } );
+    if ( data_.zone_summary.empty() ) return;
+    sectionHeader( "Refinement zones" );
+    std::istringstream lines( data_.zone_summary );
+    for ( std::string line; std::getline( lines, line ); ) {
+        const std::size_t first = line.find_first_not_of( ' ' );
+        ImGui::TextWrapped( "%s", first == std::string::npos ? "" : line.c_str() + first );
+    }
 }
 
 void RunSummaryWindow::renderMatrices( GuiContext& ctx ) {
@@ -414,6 +422,7 @@ std::string RunSummaryWindow::toText() const {
     s += "device: " + data_.device_name + "\n";
     s += "seed / RNG: " + data_.random_seed + " / " + data_.rng_engine + "\n";
     s += "output: " + data_.output_path + "\n";
+    if ( !data_.zone_summary.empty() ) s += data_.zone_summary + "\n";
     s += "\nMatrices:\n";
     for ( const auto& row : data_.rows ) {
         s += "  " + row.label + ( row.is_complex ? " [C]" : " [R]" )

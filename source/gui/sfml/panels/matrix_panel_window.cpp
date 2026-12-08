@@ -46,7 +46,7 @@ namespace {
  */
 MatrixColorizeKey colorizeKey( const MatrixPanel& p ) {
     return MatrixColorizeKey{ (int)p.display_mode, p.colormap_idx, p.subsample_3d,
-                        p.log_scale, p.use_manual_range, p.fft_shift,
+                        p.log_scale, p.use_manual_range, p.fft_shift, p.show_fine_levels,
                         p.manual_min, p.manual_max };
 }
 
@@ -222,10 +222,23 @@ void scaleSection( GuiContext& ctx, MatrixPanel& p ) {
 }
 
 /**
- * @brief View section of the settings sidebar: aspect, FFT shift, colorbar, axes, the max-history overlay and the reset action.
+ * @brief Whether the panel can show refinement zones: a live panel of a run that has zones.
+ * @param[in,out] ctx [GuiContext&] GUI context supplying the solver.
+ * @param[in] p [const MatrixPanel&] Panel asked about.
+ * @return [bool] true when the run's solver has refined levels and the panel is not a frozen result.
+ */
+bool zonesAvailable( GuiContext& ctx, const MatrixPanel& p ) {
+    const Solver* solver = ctx.solverOrNull();
+    return !p.is_result && solver && solver->zoneHierarchy();
+}
+
+/**
+ * @brief View section of the settings sidebar: aspect, FFT shift, colorbar, axes, the max-history overlay, the refinement zone overlays and the reset action.
+ * The Zones and Fine levels rows are disabled with the reason when the run has no zones (or the view is FFT-shifted, which the overlays do not follow).
+ * @param[in,out] ctx [GuiContext&] GUI context supplying the solver.
  * @param[in,out] p [MatrixPanel&] Panel edited.
  */
-void viewSection( MatrixPanel& p ) {
+void viewSection( GuiContext& ctx, MatrixPanel& p ) {
     if ( sectionBegin( "##mp_view", Icon::kView, "View" ) ) {
         propertyRow( "Square pixels", { nullptr, RowState::Normal, "Force square pixels (letterbox to N_c:N_r aspect ratio)" },
                      [&]( float ) { return switchControl( "##sq", p.square_aspect ); } );
@@ -238,6 +251,24 @@ void viewSection( MatrixPanel& p ) {
                          [&]( float ) { return switchControl( "##at", p.show_axis_ticks ); } );
             propertyRow( "Max history", { nullptr, RowState::Normal, "Overlay a mini plot of the running maximum in the image corner" },
                          [&]( float ) { return switchControl( "##mh", p.show_max_history ); } );
+            RowOpts zone_opts;
+            const bool zones = zonesAvailable( ctx, p );
+            if ( !zones || p.fft_shift ) {
+                zone_opts.state = RowState::Disabled;
+                zone_opts.why   = zones ? "Not available with FFT shift: the zone blocks are placed in the unshifted grid."
+                                        : "Needs a live run with refinement zones (--zone).";
+            }
+            zone_opts.desc = "Outline every refinement zone block, one colour and label per level";
+            const bool zones_off = zone_opts.state == RowState::Disabled;
+            const auto zoneSwitch = [&]( const char* id, bool& stored ) {
+                bool shown = !zones_off && stored;
+                const bool changed = switchControl( id, shown ) && !zones_off;
+                if ( changed ) stored = shown;
+                return changed;
+            };
+            propertyRow( "Zones", zone_opts, [&]( float ) { return zoneSwitch( "##zn", p.show_zones ); } );
+            zone_opts.desc = "Draw the refined levels at native resolution over the base image, on the same colour scale";
+            propertyRow( "Fine levels", zone_opts, [&]( float ) { return zoneSwitch( "##fl", p.show_fine_levels ); } );
         }
         ImGui::Dummy( ImVec2( 0.f, Layout::px( 8.f ) ) );
         if ( buttonSecondary( ICON_ROTATE_LEFT "  Reset view##rvbtn" ) ) {
@@ -546,7 +577,7 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
         CompactRows compact;
         sourceSection( ctx, p, info );
         scaleSection( ctx, p );
-        viewSection( p );
+        viewSection( ctx, p );
         toolsSection( ctx, p, info );
         if ( info.device_envelope && sectionBegin( "##mp_env", Icon::kSource, "Envelope preview" ) ) envelopeBody( ctx, p );
         if ( info.device_envelope ) sectionEnd();

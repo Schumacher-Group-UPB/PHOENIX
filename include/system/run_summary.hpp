@@ -55,6 +55,7 @@ struct RunSummary {
     std::string random_seed;                    ///< RNG seed, formatted.
     std::string device_name;                    ///< Selected device name.
     std::string output_path;                    ///< Per-run output directory.
+    std::string zone_summary;                   ///< Refinement zone summary (SystemParameters::zoneSummary()); empty without zones.
 
     std::vector<RunSummaryMatrix> matrices; ///< Per-matrix final statistics (headless capture only).
 };

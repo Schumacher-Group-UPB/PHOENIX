@@ -49,6 +49,7 @@ RunSummary captureRunSummary( const SystemParameters& system, bool failed, const
     s.rng_engine  = system.rng_engine;
     s.random_seed = std::to_string( (unsigned)system.random_seed );
     s.output_path = system.filehandler.outputPath;
+    s.zone_summary = system.zoneSummary();
 
     const int device_idx = Compute::Device::selected( system.backend, system.cuda_device );
     s.device_name = device_idx >= 0 ? Compute::Device::info( system.backend, device_idx ).name : std::string( "n/a" );

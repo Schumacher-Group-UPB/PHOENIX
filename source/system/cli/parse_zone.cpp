@@ -107,8 +107,8 @@ void SystemParameters::parseZoneClauses( int argc, char** argv ) {
     zones = resolved.zones;
 }
 
-void SystemParameters::reportZones() const {
-    if ( zones.empty() || !zone_hierarchy ) return;
+std::string SystemParameters::zoneSummary() const {
+    if ( zones.empty() || !zone_hierarchy ) return {};
 
     double bytes_per_cell = 0;
     const System::SystemDocument& doc = System::activeDocument();
@@ -116,11 +116,15 @@ void SystemParameters::reportZones() const {
         const System::MatrixDecl& m = doc.matrices[std::size_t( mi )];
         bytes_per_cell += double( DSL::vectorTypeSize( DSL::resolveType( m.types, precision, m.name ) ) ) * m.group_count * 2.0;
     }
+    return "Refinement zones (state memory counts " + std::to_string( int( bytes_per_cell ) ) +
+           " bytes per cell: every state component, current and step buffer):\n" + zone_hierarchy->describe( bytes_per_cell );
+}
 
+void SystemParameters::reportZones() const {
+    if ( zones.empty() || !zone_hierarchy ) return;
     print::info( "--zone is experimental: " + std::to_string( zones.size() ) +
                  " zone(s) refine the base grid (noise, adaptive stepping, imaginary time, FFT and a host-refreshed envelope chain are refused)." );
-    print::info( "Refinement zones (state memory counts " + std::to_string( int( bytes_per_cell ) ) +
-                 " bytes per cell: every state component, current and step buffer):\n" + zone_hierarchy->describe( bytes_per_cell ) );
+    print::info( zoneSummary() );
 }
 
 }

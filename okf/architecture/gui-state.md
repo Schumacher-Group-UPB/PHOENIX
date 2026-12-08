@@ -27,7 +27,7 @@ freed memory, not a blank panel. `MatrixDescriptor::displayView()` returns a `Di
 once per published frame, gated on `FrameStats::mirror_serial`, honours each
 panel's freeze and `download_every`, and takes the display lock through
 `SolverControl::lockDisplay()` — non-blocking, 1 ms budget, skip the frame on
-failure. After a stop the panels keep working from buffers they own
+failure. With refinement zones the same refresh also copies the level atlases of the panel's matrix under that lock (`Solver::levelDisplayData()`, filled by `Solver::syncLevelDisplay()` only while `SolverThreadState::level_display_wanted` is set; see [zones runtime](refinement-zones-runtime.md#display-in-the-gui)). After a stop the panels keep working from buffers they own
 (`addResult`, `refreshResultIfDirty`, `retainedResultBytes`).
 
 ## Projects

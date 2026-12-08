@@ -40,6 +40,8 @@ struct SolverThreadState {
     std::atomic<size_t> display_iteration { 0   }; ///< Solver iteration number last published for display.
     std::atomic<double> display_elapsed   { 0.0 }; ///< Wall-clock seconds elapsed in the run, last published for display.
 
+    std::atomic<bool>   level_display_wanted { true }; ///< Whether a visible view draws the refined levels, so the solver thread copies their atlases with each display refresh (Solver::syncLevelDisplay()). The GUI writes it every frame; true until the first frame decides, so the first published mirror is complete. Irrelevant without refinement zones.
+
     std::atomic<size_t> display_mirror_serial { 0 }; ///< Bumped each time the host display mirrors were refreshed. @note Unlike display_iteration, this changes only when the pixels the panels read actually changed, so the GUI rebuilds a texture once per published frame rather than per rendered frame.
 
     /**

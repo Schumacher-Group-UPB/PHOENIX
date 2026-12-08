@@ -33,6 +33,7 @@
 #include "gui/core/theme_palette.hpp"
 #include "gui/widgets/value_format.hpp"
 #include "gui/render/grid_sampling.hpp"
+#include "gui/render/zone_view.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -485,6 +486,58 @@ void drawHistoryRegion( const Canvas& cv ) {
 }
 
 /**
+ * @brief The refinement hierarchy a live 2D panel can draw: the run's zones, unless the view is FFT-shifted.
+ * @param[in] cv [const Canvas&] Geometry and pointer state of this frame's image.
+ * @return [const Zones::PatchHierarchy*] The hierarchy, or nullptr for a result panel, a run without zones or an FFT-shifted view.
+ */
+const Zones::PatchHierarchy* zoneHierarchyOf( const Canvas& cv ) {
+    if ( cv.p.is_result || cv.p.fft_shift ) return nullptr;
+    const Solver* solver = cv.ctx.solverOrNull();
+    return solver ? solver->zoneHierarchy() : nullptr;
+}
+
+/**
+ * @brief Value of the finest refined level under the pointer.
+ * Reads the host atlases of the level display mirror, so the caller holds the display lock; levels whose copy is not of the current mirror refresh are ignored.
+ * @param[in] cv [const Canvas&] Geometry and pointer state of this frame's image.
+ * @param[in] name [const std::string&] Declared name of the displayed matrix.
+ * @param[in] u [double] Image fraction under the pointer along x, in [0, 1].
+ * @param[in] s [double] Image fraction under the pointer along the screen y axis (0 = top), in [0, 1].
+ * @param[out] level [int&] Refinement level of the sample.
+ * @param[out] value [double&] The component of the display mode at the cell.
+ * @param[out] x [double&] Physical x of the cell centre [mum].
+ * @param[out] y [double&] Physical y of the cell centre [mum].
+ * @return [bool] true when a refined level covers the point and holds data; false leaves the outputs unchanged.
+ */
+bool sampleFinestLevel( const Canvas& cv, const std::string& name, double u, double s, int& level, double& value, double& x, double& y ) {
+    const MatrixPanel& p = cv.p;
+    if ( !p.show_fine_levels ) return false;
+    const Zones::PatchHierarchy* hierarchy = zoneHierarchyOf( cv );
+    if ( !hierarchy ) return false;
+    const Solver& solver = *cv.ctx.solverOrNull();
+    const std::size_t serial = cv.ctx.solver_ctl.threadState()->display_mirror_serial.load( std::memory_order_acquire );
+    const auto    pieces = zonePieces( *hierarchy );
+    const auto&   sys    = cv.ctx.system();
+    for ( int l = (int)hierarchy->levels().size() - 1; l >= 1; --l ) {
+        const Zones::LevelAtlas& atlas = hierarchy->levels()[(std::size_t)l];
+        const auto* cells = solver.levelDisplayData( l, name, serial );
+        if ( !cells || cells->size() < (std::size_t)atlas.width * (std::size_t)atlas.height ) continue;
+        const long gx = std::clamp( (long)std::floor( u * (double)atlas.nx ), 0L, atlas.nx - 1 );
+        const long gy = std::clamp( (long)std::floor( ( 1.0 - s ) * (double)atlas.ny ), 0L, atlas.ny - 1 );
+        const ZonePiece* piece = findZonePiece( pieces, l, gx, gy );
+        if ( !piece ) continue;
+        const std::size_t at = (std::size_t)( piece->ay + ( gy - piece->gy0 ) ) * (std::size_t)atlas.width + (std::size_t)( piece->ax + ( gx - piece->gx0 ) );
+        const double      scale = (double)( 1 << l );
+        level = l;
+        value = complexComponent( ( *cells )[at], p.display_mode );
+        x     = nodeCoord( ( (double)gx + 0.5 ) / scale - 0.5, (int)sys.p.N_c, (double)sys.p.L_x );
+        y     = nodeCoord( ( (double)gy + 0.5 ) / scale - 0.5, (int)sys.p.N_r, (double)sys.p.L_y );
+        return true;
+    }
+    return false;
+}
+
+/**
  * @brief Sets the mouse cursor and shows the value tooltip of the hovered cell.
  * @param[in] cv [const Canvas&] Geometry and pointer state of this frame's image.
  */
@@ -544,16 +597,19 @@ void handleHover( const Canvas& cv ) {
         const int    ri     = screenVToRow( p.pan_v + frac_r * cur_uv, p.image.height );
 
         double val = 0.0;
+        int    fine_level = 0;
+        double fine_x = 0.0, fine_y = 0.0;
         {
             const auto display_guard = ctx.solver_ctl.scopedDisplay();
             if ( display_guard ) {
-                if ( is_complex && desc.complex_mat ) {
+                const bool fine = is_complex && sampleFinestLevel( cv, desc.name, tex_u, p.pan_v + frac_r * cur_uv, fine_level, val, fine_x, fine_y );
+                if ( !fine && is_complex && desc.complex_mat ) {
                     const auto& hd = desc.complex_mat->getDisplayData();
                     if ( !hd.empty() ) {
                         const int idx_px = fftShiftIndex( ri, ci, p.image.width, p.image.height, p.fft_shift );
                         val = complexComponent( hd[idx_px], p.display_mode );
                     }
-                } else if ( desc.real_mat ) {
+                } else if ( !fine && desc.real_mat ) {
                     const auto& hd = desc.real_mat->getDisplayData();
                     if ( !hd.empty() ) {
                         const int idx_px = fftShiftIndex( ri, ci, p.image.width, p.image.height, p.fft_shift );
@@ -563,11 +619,15 @@ void handleHover( const Canvas& cv ) {
             }
         }
 
-        const double x_phys = nodeCoord( ci, (int)sys.p.N_c, (double)sys.p.L_x );
-        const double y_phys = nodeCoord( ri, (int)sys.p.N_r, (double)sys.p.L_y );
+        const double x_phys = fine_level > 0 ? fine_x : nodeCoord( ci, (int)sys.p.N_c, (double)sys.p.L_x );
+        const double y_phys = fine_level > 0 ? fine_y : nodeCoord( ri, (int)sys.p.N_r, (double)sys.p.L_y );
 
-        showTooltipf( "x = %s\ny = %s\nval = %s\nRight click to track", formatValue( x_phys, Unit::Kind::Length ).c_str(),
-                      formatValue( y_phys, Unit::Kind::Length ).c_str(), formatValue( val, Unit::Kind::Amplitude, false ).c_str() );
+        if ( fine_level > 0 )
+            showTooltipf( "x = %s\ny = %s\nval = %s\nlevel = x%d\nRight click to track", formatValue( x_phys, Unit::Kind::Length ).c_str(),
+                          formatValue( y_phys, Unit::Kind::Length ).c_str(), formatValue( val, Unit::Kind::Amplitude, false ).c_str(), 1 << fine_level );
+        else
+            showTooltipf( "x = %s\ny = %s\nval = %s\nRight click to track", formatValue( x_phys, Unit::Kind::Length ).c_str(),
+                          formatValue( y_phys, Unit::Kind::Length ).c_str(), formatValue( val, Unit::Kind::Amplitude, false ).c_str() );
     }
 }
 
@@ -879,6 +939,84 @@ void drawTopologyOverlay( const Canvas& cv ) {
 }
 
 /**
+ * @brief Draws the refined levels over the base image and outlines the zone blocks.
+ * The level textures hold whole atlases; each block core is one quad that samples its sub-rectangle at native resolution, placed by
+ * the cell edges of its level (`g / (N 2^l)` of the image, see zone_view.hpp) through the panel's pan and zoom. Levels are drawn coarse to
+ * fine, then the outlines (a black edge under the level colour) and a level label in the first corner of the visible part of each block (top-left,
+ * top-right, bottom-left, bottom-right) where it clears the time chip, the minimap and the max-history plot, or no label when every corner collides.
+ * @param[in] cv [const Canvas&] Geometry and pointer state of this frame's image.
+ */
+void drawRefinement( const Canvas& cv ) {
+    const MatrixPanel& p = cv.p;
+    if ( !p.show_zones && !p.show_fine_levels ) return;
+    const Zones::PatchHierarchy* hierarchy = zoneHierarchyOf( cv );
+    if ( !hierarchy ) return;
+
+    ImDrawList* dl = cv.dl;
+    const auto toX = [&]( double frac ) { return cv.img_cursor.x + ( ( (float)frac - p.pan_u ) / cv.uv_size ) * cv.img_size.x; };
+    const auto toY = [&]( double frac ) { return cv.img_cursor.y + ( ( (float)frac - p.pan_v ) / cv.uv_size ) * cv.img_size.y; };
+    const auto pieces = zonePieces( *hierarchy );
+
+    std::vector<ImVec4> reserved;
+    const ImVec2 stamp = ImGui::CalcTextSize( "t = 0000000.0 ps" );
+    reserved.emplace_back( cv.img_cursor.x, cv.img_cursor.y, cv.img_cursor.x + stamp.x + 22.f, cv.img_cursor.y + stamp.y + 16.f );
+    if ( p.zoom_scale > 1.01f ) {
+        const float dim = std::max( 40.0f, std::min( cv.img_size.x, cv.img_size.y ) * 0.20f );
+        reserved.emplace_back( cv.img_p1.x - dim - 8.f, cv.img_cursor.y, cv.img_p1.x, cv.img_cursor.y + dim + 8.f );
+    }
+    if ( p.show_max_history && !p.hist_max.empty() )
+        reserved.emplace_back( cv.img_p1.x - 188.f, cv.img_cursor.y, cv.img_p1.x, cv.img_cursor.y + 54.f );
+
+    dl->PushClipRect( cv.img_cursor, cv.img_p1, true );
+    const auto rectOf = [&]( const ZonePiece& z, ImVec2& p0, ImVec2& p1 ) {
+        p0 = ImVec2( toX( (double)z.gx0 / (double)z.nx ), toY( 1.0 - (double)( z.gy0 + z.h ) / (double)z.ny ) );
+        p1 = ImVec2( toX( (double)( z.gx0 + z.w ) / (double)z.nx ), toY( 1.0 - (double)z.gy0 / (double)z.ny ) );
+        return p1.x > cv.img_cursor.x && p0.x < cv.img_p1.x && p1.y > cv.img_cursor.y && p0.y < cv.img_p1.y;
+    };
+
+    if ( p.show_fine_levels )
+        for ( const ZonePiece& z : pieces ) {
+            if ( z.level < 1 || z.level > (int)p.level_images.size() || !p.level_images[z.level - 1].valid() ) continue;
+            const PixelImage& img = p.level_images[z.level - 1];
+            ImVec2 p0, p1;
+            if ( !rectOf( z, p0, p1 ) ) continue;
+            const float inv_w = 1.0f / (float)img.width, inv_h = 1.0f / (float)img.height;
+            dl->AddImage( img.imguiTextureId(), p0, p1, ImVec2( z.ax * inv_w, ( z.ay + z.h ) * inv_h ),
+                          ImVec2( ( z.ax + z.w ) * inv_w, z.ay * inv_h ) );
+        }
+
+    if ( p.show_zones )
+        for ( const ZonePiece& z : pieces ) {
+            ImVec2 p0, p1;
+            if ( !rectOf( z, p0, p1 ) ) continue;
+            const ImU32 col = ImGui::ColorConvertFloat4ToU32( Theme::zoneLevelColor( z.level ) );
+            dl->AddRect( p0, p1, Theme::overlayU32( Theme::Overlay::GuideEdge, 0.8f ), 0.f, 0, 3.f );
+            dl->AddRect( p0, p1, col, 0.f, 0, 1.5f );
+
+            char label[16];
+            std::snprintf( label, sizeof( label ), "x%d", 1 << z.level );
+            const ImVec2 tsz = ImGui::CalcTextSize( label );
+            const ImVec2 v0( std::max( p0.x, cv.img_cursor.x ), std::max( p0.y, cv.img_cursor.y ) );
+            const ImVec2 v1( std::min( p1.x, cv.img_p1.x ), std::min( p1.y, cv.img_p1.y ) );
+            const float  lw = tsz.x + 4.f, lh = tsz.y + 2.f;
+            const ImVec2 candidates[4] = { ImVec2( v0.x + 3.f, v0.y + 2.f ), ImVec2( v1.x - lw - 1.f, v0.y + 2.f ),
+                                           ImVec2( v0.x + 3.f, v1.y - lh - 1.f ), ImVec2( v1.x - lw - 1.f, v1.y - lh - 1.f ) };
+            for ( const ImVec2& tp : candidates ) {
+                const ImVec2 a( tp.x - 2.f, tp.y - 1.f ), b( tp.x + tsz.x + 2.f, tp.y + tsz.y + 1.f );
+                if ( a.x < v0.x || a.y < v0.y || b.x > v1.x || b.y > v1.y ) continue;
+                const bool hit = std::any_of( reserved.begin(), reserved.end(), [&]( const ImVec4& r ) {
+                    return a.x < r.z && b.x > r.x && a.y < r.w && b.y > r.y;
+                } );
+                if ( hit ) continue;
+                dl->AddRectFilled( a, b, Theme::overlayU32( Theme::Overlay::Scrim ) );
+                dl->AddText( tp, col, label );
+                break;
+            }
+        }
+    dl->PopClipRect();
+}
+
+/**
  * @brief Draws the colorbar and the physical axis ticks around the image.
  * @param[in] cv [const Canvas&] Geometry and pointer state of this frame's image.
  */
@@ -968,6 +1106,7 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     const Canvas cv{ ctx, p, dl, img_cursor, img_p1, img_size, mouse, uv_size, tex_id,
                      is_hovered, is_active, in_image, tools_free, !p.fft_shift };
 
+    drawRefinement( cv );
     if ( !p.is_result && p.history_region_pick && in_image ) pickHistoryRegion( cv );
     if ( tools_free && p.point_tool && in_image ) pointTool( cv );
     if ( tools_free && p.line_tool && in_image ) lineTool( cv );

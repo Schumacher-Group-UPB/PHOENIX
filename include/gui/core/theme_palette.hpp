@@ -263,6 +263,22 @@ inline ImVec4 overlay( Overlay role, float a = -1.0f ) {
 }
 
 /**
+ * @brief Outline and label colour of a refinement level, so x2, x4, x8 zones read apart on every colormap.
+ * Like the Overlay roles it is not themed (the image underneath is not); marks of this colour are drawn over a black edge.
+ * @param[in] level [int] Refinement level `>= 1`; the colours cycle after four levels.
+ * @param[in] a [float] Alpha in [0, 1], or a negative value for the default alpha.
+ * @return [ImVec4] Cyan (x2), magenta (x4), green (x8) or orange (x16).
+ */
+inline ImVec4 zoneLevelColor( int level, float a = -1.0f ) {
+    static const ImVec4 kLevels[4] = {
+        ImVec4( 0.35f, 0.82f, 1.00f, 0.95f ), ImVec4( 1.00f, 0.45f, 0.85f, 0.95f ),
+        ImVec4( 0.47f, 1.00f, 0.63f, 0.95f ), ImVec4( 1.00f, 0.70f, 0.30f, 0.95f ),
+    };
+    const ImVec4 c = kLevels[( ( level - 1 ) % 4 + 4 ) % 4];
+    return a < 0.0f ? c : withAlpha( c, a );
+}
+
+/**
  * @brief Packed draw-list colour of an overlay role.
  * @param[in] role [Overlay] Which mark is drawn.
  * @param[in] a [float] Alpha in [0, 1], or a negative value for the role's default alpha.

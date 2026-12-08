@@ -649,6 +649,7 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                         std::lock_guard<std::mutex> lk( st.display_mutex );
                         if ( !system.disableRender ) {
                             solver.syncDisplayMatrices();
+                            if ( st.level_display_wanted.load( std::memory_order_relaxed ) ) solver.syncLevelDisplay( st.display_mirror_serial.load( std::memory_order_relaxed ) + 1 );
                             st.display_mirror_serial.fetch_add( 1, std::memory_order_release );
                         }
                         st.display_t.store( system.p.t );
@@ -677,6 +678,7 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                     if ( channel_due( PHOENIX::OutputChannel::Gui, now_active ) ) {
                         if ( !system.disableRender ) {
                             solver.syncDisplayMatrices();
+                            if ( st.level_display_wanted.load( std::memory_order_relaxed ) ) solver.syncLevelDisplay( st.display_mirror_serial.load( std::memory_order_relaxed ) + 1 );
                             st.display_mirror_serial.fetch_add( 1, std::memory_order_release );
                         }
                         advance_channel( PHOENIX::OutputChannel::Gui, now_active );

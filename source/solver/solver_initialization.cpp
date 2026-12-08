@@ -350,6 +350,7 @@ void Solver::fillLevelEnvelopes( const std::string& slot_name ) {
 void Solver::initializeZoneLevels() {
     refined_levels_.clear();
     refined_matrices_.clear();
+    level_display_.clear();
     level_transfer_.reset();
     if ( !system.zone_hierarchy ) return;
 

@@ -8,11 +8,16 @@
  */
 
 #include <cstddef>
+#include <limits>
 #include <string>
 #include <vector>
 #include "misc/colormap.hpp"
 #include "gui/render/pixel_blit.hpp"
 #include "gui/panels/matrix_panel_state.hpp"
+
+namespace PHOENIX::Zones {
+class PatchHierarchy;
+}
 
 namespace PHOENIX::Gui {
 
@@ -187,6 +192,14 @@ class PanelManager {
      */
     [[nodiscard]] std::size_t retainedResultBytes() const;
 
+    /**
+     * @brief Whether any panel needs the refined levels' atlases copied to the host with the next display refresh.
+     * True for a live, unfrozen, visible 2D panel with "Fine levels" on and no FFT shift. GuiApp publishes it every frame as
+     * SolverThreadState::level_display_wanted, so a run without such a panel never pays the device-to-host copy.
+     * @return [bool] true when a panel will draw the levels.
+     */
+    [[nodiscard]] bool wantsLevelData() const;
+
    private:
     int next_panel_id_ = 1; ///< next stable panel id to hand out.
     std::vector<ResultPanelRequest> pending_results_; ///< Result panels queued by queueResult(), created by flushResults().
@@ -213,8 +226,19 @@ class PanelManager {
      * @param[in,out] p [MatrixPanel&] Panel to blit into.
      * @param[in] desc [const MatrixDescriptor&] Descriptor of the matrix whose host mirror is read.
      * @return [bool] false when the display mutex was busy or the descriptor holds no buffer.
+     * @note With zones and "Fine levels" on, the level atlases of the same matrix are copied under the same lock; their block cores widen the
+     * auto colour range and are colorized onto that shared scale (colorizeLevels()); levels whose copy is not of the mirror refresh the base was read from are left out. Without zones nothing extra is read or allocated.
      */
     bool blitLive( GuiContext& ctx, MatrixPanel& p, const MatrixDescriptor& desc );
+
+    /**
+     * @brief Colorizes the copied level atlases of @p p into its level textures on the colour scale the base used.
+     * @param[in,out] p [MatrixPanel&] Panel whose `scratch_levels` hold one atlas per level; `level_images` are (re)built.
+     * @param[in,out] cp [ColorPalette&] Palette of the panel.
+     * @param[in] hierarchy [const Zones::PatchHierarchy&] Atlas sizes of the levels.
+     * @param[in] range [const BlitRange&] Range the base blit applied (display-transformed).
+     */
+    void colorizeLevels( MatrixPanel& p, ColorPalette& cp, const Zones::PatchHierarchy& hierarchy, const BlitRange& range );
 
     template <typename T>
     /**
@@ -232,9 +256,14 @@ class PanelManager {
      * @param[in] count [std::size_t] Number of elements in @p data.
      * @param[in,out] cp [ColorPalette&] Palette used to colorize the samples.
      * @param[in] append_history [bool] True to append a history sample, false for result re-renders.
+     * @param[in] extra_raw_min [double] Raw component minimum of data drawn on top (refined level cores); infinity (with @p extra_raw_max -infinity) for none.
+     * @param[in] extra_raw_max [double] Raw component maximum of data drawn on top.
+     * @return [BlitRange] The range the blit applied; `.valid` is false when nothing was drawn.
      */
-    void blit( MatrixPanel& p, const T* data, std::size_t count, ColorPalette& cp,
-               bool append_history );
+    BlitRange blit( MatrixPanel& p, const T* data, std::size_t count, ColorPalette& cp,
+                    bool append_history,
+                    double extra_raw_min = std::numeric_limits<double>::infinity(),
+                    double extra_raw_max = -std::numeric_limits<double>::infinity() );
 };
 
 }

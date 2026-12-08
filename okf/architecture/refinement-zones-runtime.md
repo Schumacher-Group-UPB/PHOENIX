@@ -72,6 +72,15 @@ is `LevelAtlas::cell_gx` / `cell_gy` (wrapped on periodic axes, `-1` for an unus
 Moving envelopes follow the base's rules, including the adaptive switch to cached reads. The reservoir is an ordinary state component: it is zeroed, interpolated, copied and restricted
 with `psi`, so a pump into it works on levels (gate F, test `PHOENIX_zone_runtime_test`).
 
+## Display in the GUI
+
+The 2D matrix view shows the zones (see [GUI windows](gui-windows.md#refinement-zones-in-the-matrix-view)). The solver side is `Solver::syncLevelDisplay()`: right after
+`syncDisplayMatrices()`, under the same display lock and at the same GUI cadence, it copies every state component's atlas of every level device -> host
+(`Solver::levelDisplayData( level, name )`, whole atlas, rings included) into `level_display_`. It runs only while `SolverThreadState::level_display_wanted` is true,
+which the GUI sets each frame from `PanelManager::wantsLevelData()` (a visible, unfrozen 2D panel with Fine levels on), and never without zones. The block layout is
+read from `Solver::zoneHierarchy()` (immutable while the run lives). Only state components have level data; envelope matrices (pump, potential) show the base only.
+Each copy carries the display mirror serial of its refresh and `levelDisplayData()` hands it out only for that serial, so levels older than the base mirror (Fine levels was off for some refreshes) are never shown or sampled; switching Fine levels on at a standstill shows the levels from the next refresh on.
+
 ## `--zone auto` options
 
 `auto x<2^l>` takes `core <f>`, `margin <cells>`, `min <cells>` and `max <cells>` (see [refinement zones](refinement-zones.md#auto-stacks)). They only change the

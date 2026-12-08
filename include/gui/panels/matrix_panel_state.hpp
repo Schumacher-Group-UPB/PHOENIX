@@ -26,7 +26,7 @@ namespace PHOENIX::Gui {
  */
 struct MatrixColorizeKey {
     int    mode = 0, cmap = 0, stride = 0; ///< Display mode, colormap index and subsample stride.
-    bool   log = false, manual = false, shift = false; ///< Log-scale, manual-range and fft-shift flags.
+    bool   log = false, manual = false, shift = false, fine = false; ///< Log-scale, manual-range, fft-shift and fine-level flags.
     double mn = 0.0, mx = 0.0; ///< Manual range minimum and maximum.
     /**
      * @brief Member-wise equality over every field.
@@ -219,6 +219,11 @@ struct MatrixPanel {
     int  line_axis = 0;     ///< 0 = fixed col (vertical line), 1 = fixed row (horizontal)
 
     bool point_tool = false; ///< Point picker: hover previews the crosshair, click starts tracking it.
+
+    bool show_zones       = true; ///< View toggle "Zones": outline every refinement zone block with its level label. Only drawn while the run has zones.
+    bool show_fine_levels = true; ///< View toggle "Fine levels": draw the block cores of every refined level at native resolution over the base image, on the base's colour scale.
+    std::vector<PixelImage> level_images; ///< Colorized atlas texture of every refined level (index `level - 1`), rebuilt with the base texture while fine levels are shown; empty otherwise.
+    std::vector<std::vector<Type::complex>> scratch_levels; ///< Host copy of the displayed matrix's level atlases taken under the display lock, so the colourising runs outside it.
 
     bool show_colorbar   = true;  ///< draw a thin colorbar on the right edge
     bool show_axis_ticks = true; ///< draw physical coordinate tick marks

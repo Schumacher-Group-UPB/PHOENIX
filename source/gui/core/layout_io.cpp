@@ -104,6 +104,8 @@ void to_json( nlohmann::json& j, const PanelLayoutState& s ) {
     j["linked_zoom"]      = s.linked_zoom;
     j["show_colorbar"]    = s.show_colorbar;
     j["show_axis_ticks"]  = s.show_axis_ticks;
+    j["show_zones"]       = s.show_zones;
+    j["show_fine_levels"] = s.show_fine_levels;
     j["download_every"]   = s.download_every;
     j["subsample_3d"]     = s.subsample_3d;
 }
@@ -138,6 +140,8 @@ void from_json( const nlohmann::json& j, PanelLayoutState& s ) {
     s.linked_zoom       = j.value( "linked_zoom", false );
     s.show_colorbar     = j.value( "show_colorbar", true );
     s.show_axis_ticks   = j.value( "show_axis_ticks", false );
+    s.show_zones        = j.value( "show_zones", true );
+    s.show_fine_levels  = j.value( "show_fine_levels", true );
     s.download_every    = j.value( "download_every", 1 );
     s.subsample_3d      = j.value( "subsample_3d", 1 );
 }
@@ -267,6 +271,8 @@ PanelLayoutState panelLayoutStateFrom( const MatrixPanel& p, const std::string& 
     s.linked_zoom       = p.linked_zoom;
     s.show_colorbar     = p.show_colorbar;
     s.show_axis_ticks   = p.show_axis_ticks;
+    s.show_zones        = p.show_zones;
+    s.show_fine_levels  = p.show_fine_levels;
     s.download_every    = p.download_every;
     s.subsample_3d      = p.subsample_3d;
     return s;
@@ -295,6 +301,8 @@ void applyPanelLayoutState( MatrixPanel& p, const PanelLayoutState& s ) {
     p.linked_zoom       = s.linked_zoom;
     p.show_colorbar     = s.show_colorbar;
     p.show_axis_ticks   = s.show_axis_ticks;
+    p.show_zones        = s.show_zones;
+    p.show_fine_levels  = s.show_fine_levels;
     p.download_every    = std::max( 1, s.download_every );
     p.subsample_3d      = std::max( 1, s.subsample_3d );
 }

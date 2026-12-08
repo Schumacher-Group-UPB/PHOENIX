@@ -11,6 +11,8 @@
 #include <set>
 #include <type_traits>
 #include "solver/solver.hpp"
+#include "system/patch_hierarchy.hpp"
+#include "gui/render/zone_view.hpp"
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/dock_layout.hpp"
 #include "gui/core/gui_context.hpp"
@@ -200,6 +202,13 @@ void PanelManager::update( GuiContext& ctx, MatrixPanel& p ) {
     if ( !blitLive( ctx, p, desc ) ) p.needs_redraw = true;
 }
 
+bool PanelManager::wantsLevelData() const {
+    for ( const MatrixPanel& p : panels )
+        if ( !p.is_result && !p.frozen && p.visible && p.view_mode == MatrixPanel::ViewMode::Image2D && p.show_fine_levels && !p.fft_shift )
+            return true;
+    return false;
+}
+
 bool PanelManager::blitLive( GuiContext& ctx, MatrixPanel& p, const MatrixDescriptor& desc ) {
     ColorPalette& cp = ctx.colormaps.resolve( p.colormap_idx, isPhase( p.display_mode ) );
 
@@ -212,13 +221,48 @@ bool PanelManager::blitLive( GuiContext& ctx, MatrixPanel& p, const MatrixDescri
         p.scratch_real.assign( v.rdata, v.rdata + v.size );
     else
         return false;
+
+    const Solver* solver = ctx.solverOrNull();
+    const Zones::PatchHierarchy* hierarchy = solver && p.show_fine_levels && !p.fft_shift && v.cdata ? solver->zoneHierarchy() : nullptr;
+    bool have_levels = hierarchy != nullptr;
+    if ( hierarchy ) {
+        const std::size_t serial = ctx.solver_ctl.threadState()->display_mirror_serial.load( std::memory_order_acquire );
+        const int levels = int( hierarchy->levels().size() ) - 1;
+        p.scratch_levels.resize( std::size_t( levels ) );
+        for ( int l = 1; l <= levels; ++l ) {
+            const auto* atlas = solver->levelDisplayData( l, desc.name, serial );
+            if ( !atlas ) { have_levels = false; break; }
+            p.scratch_levels[std::size_t( l - 1 )].assign( atlas->begin(), atlas->end() );
+        }
+    }
     display_guard.lock.unlock();
 
-    if ( v.cdata )
-        blit<Type::complex>( p, p.scratch_complex.data(), p.scratch_complex.size(), cp, true );
-    else
-        blit<Type::real>( p, p.scratch_real.data(), p.scratch_real.size(), cp, true );
+    double extra_min = std::numeric_limits<double>::infinity(), extra_max = -extra_min;
+    if ( have_levels && !levelCoreRange( *hierarchy, p.scratch_levels, p.display_mode, extra_min, extra_max ) )
+        extra_min = std::numeric_limits<double>::infinity(), extra_max = -extra_min;
+
+    const BlitRange range = v.cdata ? blit<Type::complex>( p, p.scratch_complex.data(), p.scratch_complex.size(), cp, true, extra_min, extra_max )
+                                    : blit<Type::real>( p, p.scratch_real.data(), p.scratch_real.size(), cp, true );
+    if ( have_levels && range.valid )
+        colorizeLevels( p, cp, *hierarchy, range );
+    else if ( !p.level_images.empty() ) {
+        p.level_images.clear();
+        p.scratch_levels.clear();
+    }
     return true;
+}
+
+void PanelManager::colorizeLevels( MatrixPanel& p, ColorPalette& cp, const Zones::PatchHierarchy& hierarchy, const BlitRange& range ) {
+    BlitOptions opt;
+    opt.display_mode = p.display_mode;
+    opt.log_scale    = p.log_scale;
+    p.level_images.resize( hierarchy.levels().size() - 1 );
+    for ( std::size_t l = 1; l < hierarchy.levels().size(); ++l ) {
+        const Zones::LevelAtlas& atlas = hierarchy.levels()[l];
+        PixelImage& img = p.level_images[l - 1];
+        if ( !img.tex || img.width != atlas.width || img.height != atlas.height || img.stride != 1 ) img.init( atlas.width, atlas.height, 1 );
+        pixelColorize<Type::complex>( img, p.scratch_levels[l - 1].data(), opt, cp, range.vmin, range.vmax );
+    }
 }
 
 void PanelManager::refreshResultIfDirty( GuiContext& ctx, MatrixPanel& p ) {
@@ -247,11 +291,11 @@ std::size_t PanelManager::retainedResultBytes() const {
 }
 
 template <typename T>
-void PanelManager::blit( MatrixPanel& p, const T* data, std::size_t count, ColorPalette& cp,
-                         bool append_history ) {
+BlitRange PanelManager::blit( MatrixPanel& p, const T* data, std::size_t count, ColorPalette& cp,
+                              bool append_history, double extra_raw_min, double extra_raw_max ) {
     const int W = p.image.width, H = p.image.height;
-    if ( W == 0 || H == 0 ) return;
-    if ( !data || count < (std::size_t)W * (std::size_t)H ) return;
+    if ( W == 0 || H == 0 ) return {};
+    if ( !data || count < (std::size_t)W * (std::size_t)H ) return {};
 
     BlitOptions opt;
     opt.display_mode     = p.display_mode;
@@ -261,9 +305,11 @@ void PanelManager::blit( MatrixPanel& p, const T* data, std::size_t count, Color
     opt.manual_min       = p.manual_min;
     opt.manual_max       = p.manual_max;
     opt.stride           = std::max( 1, p.subsample_3d );
+    opt.extra_raw_min    = extra_raw_min;
+    opt.extra_raw_max    = extra_raw_max;
 
     const BlitRange r = pixelBlit<T>( p.image, data, count, opt, cp );
-    if ( !r.valid ) return;
+    if ( !r.valid ) return r;
 
     if ( append_history ) {
         p.hist_max.push_back( (float)r.raw_max );
@@ -275,6 +321,7 @@ void PanelManager::blit( MatrixPanel& p, const T* data, std::size_t count, Color
         p.result_vmax        = r.raw_max;
         p.result_range_valid = true;
     }
+    return r;
 }
 
 }

@@ -91,6 +91,23 @@ void PHOENIX::Solver::syncDisplayMatrices() {
     }
 }
 
+void PHOENIX::Solver::syncLevelDisplay( std::size_t serial ) {
+    if ( !level_transfer_ ) return;
+    level_display_serial_ = serial;
+    level_display_.resize( refined_levels_.size() );
+    for ( std::size_t i = 0; i < refined_levels_.size(); ++i ) {
+        const SystemParameters::KernelParameters& lp = refined_levels_[i];
+        for ( const MatrixContainer::StateComponent& c : refined_matrices_[i]->components() )
+            level_display_[i][c.name] = c.current->extractRegion( 0, 0, lp.N_c, lp.N_r, 1, 1, 0 );
+    }
+}
+
+const PHOENIX::Type::host_vector<PHOENIX::Type::complex>* PHOENIX::Solver::levelDisplayData( int level, const std::string& name, std::size_t serial ) const {
+    if ( serial != level_display_serial_ || level < 1 || std::size_t( level ) > level_display_.size() ) return nullptr;
+    const auto it = level_display_[std::size_t( level - 1 )].find( name );
+    return it == level_display_[std::size_t( level - 1 )].end() ? nullptr : &it->second;
+}
+
 void PHOENIX::Solver::cacheMatrices() {
     if ( not system.historyOutputEnabled() )
         return;

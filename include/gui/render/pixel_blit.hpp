@@ -33,6 +33,8 @@ struct BlitOptions {
     double      manual_min        = 0.0; ///< manual range lower bound.
     double      manual_max        = 1.0; ///< manual range upper bound.
     int         stride            = 1; ///< subsample: render every Nth element per axis
+    double      extra_raw_min     = std::numeric_limits<double>::infinity();  ///< Raw (pre-log) component minimum of data drawn on top of this image (refined levels); folded into the auto range and the reported raw range. Infinity (with extra_raw_max -infinity) means none.
+    double      extra_raw_max     = -std::numeric_limits<double>::infinity(); ///< Raw component maximum of the data drawn on top; see extra_raw_min.
 };
 
 /**
@@ -47,6 +49,47 @@ struct BlitRange {
 
 template <typename T>
 /**
+ * @brief Maps every sampled cell of @p data through the display transform and @p cp into @p img and uploads it.
+ *
+ * The colorizing pass of pixelBlit(), also used on its own for data that shares another image's colour scale (refined levels).
+ * `img` must already be sized for `opt.stride` (`ceil(W/stride)` x `ceil(H/stride)` texels); values outside [vmin, vmax] clamp to the
+ * colormap ends and a degenerate range maps to the first colour. Disjoint pixels are written in parallel.
+ * @tparam T Sample element type, complex or real.
+ * @param[in,out] img [PixelImage&] Image receiving the colours; sized for @p opt.stride by the caller.
+ * @param[in] data [const T*] Row-major source samples of img.width x img.height cells.
+ * @param[in] opt [const BlitOptions&] Display mode, FFT shift, log scale and stride; the range fields are ignored.
+ * @param[in,out] cp [ColorPalette&] Palette that maps normalized values to colours.
+ * @param[in] vmin [double] Display-transformed value mapped to the first colour.
+ * @param[in] vmax [double] Display-transformed value mapped to the last colour.
+ */
+void pixelColorize( PixelImage& img, const T* data, const BlitOptions& opt, ColorPalette& cp, double vmin, double vmax ) {
+    const int  W = img.width, H = img.height;
+    const bool is_phase = isPhase( opt.display_mode );
+    const int  stride   = std::max( 1, opt.stride );
+    const int  cols_s   = ( W + stride - 1 ) / stride;
+    const int  rows_s   = ( H + stride - 1 ) / stride;
+    const double rng   = vmax - vmin;
+    const double scale = ( rng > 0.0 && std::isfinite( rng ) ) ? 1.0 / rng : 0.0;
+#pragma omp parallel for schedule( static )
+    for ( int ri = 0; ri < rows_s; ri++ ) {
+        for ( int ci = 0; ci < cols_s; ci++ ) {
+            const int    idx = fftShiftIndex( std::min( ri * stride, H - 1 ), std::min( ci * stride, W - 1 ), W, H, opt.fft_shift );
+            double       raw;
+            if constexpr ( std::is_same_v<T, Type::complex> )
+                raw = complexComponent( data[idx], opt.display_mode );
+            else
+                raw = (double)data[idx];
+            const double t  = ( displayValue( raw, opt.log_scale, is_phase ) - vmin ) * scale;
+            const double tc = std::max( 0.0, std::min( 1.0, t ) );
+            auto& col = cp.getColor( tc );
+            img.setColor( ri * cols_s + ci, col.r, col.g, col.b );
+        }
+    }
+    img.upload();
+}
+
+template <typename T>
+/**
  * @brief Colorizes @p data into @p img using @p cp.
  *
  * `img.width` and `img.height` define the source grid, so @p count must be at least
@@ -56,7 +99,8 @@ template <typename T>
  * One pass collects the raw, non-log component range for history and result
  * publishing, plus the display-transformed range when the colormap range is auto.
  * Phase and manual ranges come from the options instead, so their raw range needs a
- * short second loop. The colorizing pass writes disjoint pixels and runs in parallel.
+ * short second loop. The range of data drawn on top (`opt.extra_raw_min/max`) is folded
+ * into both the auto range and the reported raw range, so the two share one scale.
  * @tparam T Sample element type, complex or real.
  * @param[in,out] img [PixelImage&] Image receiving the colours; re-initialized when its stride differs from @p opt.
  * @param[in] data [const T*] Row-major source samples of img.width x img.height cells.
@@ -87,9 +131,6 @@ BlitRange pixelBlit( PixelImage& img, const T* data, std::size_t count,
         else
             return (double)data[i];
     };
-    auto displayVal = [&]( int i ) -> double {
-        return displayValue( rawVal( i ), opt.log_scale, is_phase );
-    };
     auto sampleIdx = [&]( int ri, int ci ) -> int {
         return fftShiftIndex( std::min( ri * stride, H - 1 ), std::min( ci * stride, W - 1 ),
                               W, H, opt.fft_shift );
@@ -103,7 +144,7 @@ BlitRange pixelBlit( PixelImage& img, const T* data, std::size_t count,
         if ( raw < hmin ) hmin = raw;
         return displayValue( raw, opt.log_scale, is_phase );
     };
-    const auto [vmin, vmax] = computeValueRange(
+    auto [vmin, vmax] = computeValueRange(
         (size_t)rows_s * (size_t)cols_s, sampledDisplay,
         { is_phase, opt.use_manual_range, opt.manual_min, opt.manual_max, opt.log_scale } );
 
@@ -116,25 +157,22 @@ BlitRange pixelBlit( PixelImage& img, const T* data, std::size_t count,
             }
     }
 
+    if ( opt.extra_raw_min <= opt.extra_raw_max ) {
+        hmin = std::min( hmin, opt.extra_raw_min );
+        hmax = std::max( hmax, opt.extra_raw_max );
+        if ( !is_phase && !opt.use_manual_range ) {
+            vmin = std::min( vmin, displayValue( opt.extra_raw_min, opt.log_scale, false ) );
+            vmax = std::max( vmax, displayValue( opt.extra_raw_max, opt.log_scale, false ) );
+        }
+    }
+
     range.vmin = vmin;
     range.vmax = vmax;
     range.raw_min = hmin;
     range.raw_max = hmax;
     range.valid   = true;
 
-    const double rng   = vmax - vmin;
-    const double scale = ( rng > 0.0 && std::isfinite( rng ) ) ? 1.0 / rng : 0.0;
-#pragma omp parallel for schedule( static )
-    for ( int ri = 0; ri < rows_s; ri++ ) {
-        for ( int ci = 0; ci < cols_s; ci++ ) {
-            const double t  = ( displayVal( sampleIdx( ri, ci ) ) - vmin ) * scale;
-            const double tc = std::max( 0.0, std::min( 1.0, t ) );
-            auto& col = cp.getColor( tc );
-            img.setColor( ri * cols_s + ci, col.r, col.g, col.b );
-        }
-    }
-
-    img.upload();
+    pixelColorize<T>( img, data, opt, cp, vmin, vmax );
     return range;
 }
 

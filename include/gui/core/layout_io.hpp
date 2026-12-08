@@ -53,6 +53,8 @@ struct PanelLayoutState {
     bool   linked_zoom     = false; ///< propagate view changes to linked panels.
     bool   show_colorbar   = true;  ///< draw the colorbar.
     bool   show_axis_ticks = false; ///< draw physical coordinate ticks.
+    bool   show_zones      = true;  ///< outline the refinement zone blocks.
+    bool   show_fine_levels = true; ///< draw the refined levels over the base image.
     int    download_every  = 1;     ///< blit every N updatePanel calls.
     int    subsample_3d    = 1;     ///< 3D surface stride
 };

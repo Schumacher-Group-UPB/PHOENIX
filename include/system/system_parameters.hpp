@@ -863,6 +863,12 @@ class SystemParameters {
      */
     void reportZones() const;
     /**
+     * @brief The refinement summary the CLI prints: per level the zone count, atlas size, state memory and level steps per base step, then the totals and the
+     * transfer-table memory (`PatchHierarchy::describe()`), headed by the bytes-per-cell the memory figures count.
+     * @return [std::string] The multi-line summary, or an empty string without zones.
+     */
+    std::string zoneSummary() const;
+    /**
      * @brief Mutable envelope slot by name (nullptr when unknown).
      * @param[in] name [const std::string&] Envelope slot name.
      * @return [Envelope*] Matching envelope, or nullptr when unknown.

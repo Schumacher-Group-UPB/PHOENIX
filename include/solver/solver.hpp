@@ -385,6 +385,9 @@ class Solver : public PHOENIX::Bench::Sink {
 
     std::vector<PHOENIX::TaggedDeviceBuffer> level_env_cells_; ///< Cell map of every refined level's atlas (levelEnvelopeCells()), parallel to refined_levels_.
 
+    std::size_t level_display_serial_ = 0; ///< Display mirror serial of the copies in level_display_ (syncLevelDisplay()).
+    std::vector<std::map<std::string, Type::host_vector<Type::complex>>> level_display_; ///< Host copies of the refined levels' state atlases for the GUI (syncLevelDisplay()), parallel to refined_levels_; written on the solver thread and read under the display lock.
+
     std::vector<SystemParameters::KernelParameters> refined_levels_; ///< Parameters of the refined levels 1, 2, ...; empty while the run has no refinement zones.
 
     std::atomic<bool> parameters_are_dirty { false }; ///< Set when KernelParameters change at runtime, forcing the plan to be re-recorded. @note Re-recording is not free; set it on real parameter changes only. Atomic because the GUI thread sets it while the solver thread reads it.
@@ -736,6 +739,31 @@ class Solver : public PHOENIX::Bench::Sink {
      * would refresh group 0 only.
      */
     void syncDisplayMatrices();
+
+    /**
+     * @brief Copies the state atlases of every refined level device -> host for the GUI, replacing the previous copy.
+     * Whole atlases are copied (rings and unused cells included, `[row, column]`, no halo); the caller picks the block cores with
+     * zoneHierarchy(). One copy per state component and level, so it is called only while a view shows the refined levels.
+     * @param[in] serial [std::size_t] Display mirror serial the base mirrors get with this refresh; levelDisplayData() hands the copy out only for that serial, so a copy older than the base mirror is never shown.
+     * @note Called from the solver thread under the display lock, right after syncDisplayMatrices(); no-op without refined levels.
+     */
+    void syncLevelDisplay( std::size_t serial );
+
+    /**
+     * @brief The zone hierarchy of the running refined levels.
+     * @return [const Zones::PatchHierarchy*] Atlas layout of every level (immutable while the run lives), or nullptr without refined levels.
+     */
+    const Zones::PatchHierarchy* zoneHierarchy() const { return level_transfer_ ? &level_transfer_->hierarchy() : nullptr; }
+
+    /**
+     * @brief Host copy of one refined level's atlas of a state component, as left by the last syncLevelDisplay().
+     * @param[in] level [int] Refinement level `>= 1`.
+     * @param[in] name [const std::string&] Declared state matrix name (`psi_plus`).
+     * @param[in] serial [std::size_t] Display mirror serial of the base mirrors the caller reads (SolverThreadState::display_mirror_serial, read under the display lock).
+     * @return [const Type::host_vector<Type::complex>*] The atlas (`width * height` cells of `zoneHierarchy()->levels()[level]`), or nullptr when
+     * the level or component has no copy yet or the copy belongs to another refresh than @p serial. Read it under the display lock.
+     */
+    const Type::host_vector<Type::complex>* levelDisplayData( int level, const std::string& name, std::size_t serial ) const;
 
     /**
      * @brief Renormalize wavefunction and reservoir to the target norm, for imaginary-time

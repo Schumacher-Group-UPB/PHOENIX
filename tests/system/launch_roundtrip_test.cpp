@@ -111,6 +111,8 @@ int main() {
         check( out.find( "--initRandom 0.1 7" ) != std::string::npos && out.find( "uniform" ) == std::string::npos,
                "initRandom gauss round-trips to the default spelling" );
     }
+    testCase( "zones", "--N 128 128 --L 100 100 --zone x2 pos 0 0 width 40 40 --zone x4 pos 0 0 width 10 10",
+              { "--zone x2 cells ", "--zone x4 cells " }, scratch );
     testCase( "size", "--L 10.5 20.25", { "--L 10.5 20.25" }, scratch );
     testCase( "output", "--time 100 --process output initial never --process output interval every 5ps exactly mat type txt --process output final mat",
               { "--process output initial never", "--process output interval every 5ps exactly", "--process output final" }, scratch );

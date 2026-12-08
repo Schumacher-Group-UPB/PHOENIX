@@ -60,6 +60,19 @@ static void testSystem( const char* system ) {
 }
 
 /**
+ * @brief Pins `--zone` as a restart-only, non-structural key: the launch composer drops every base line of a structural key and re-emits
+ * it from the staged map, which has no zone seed, so a structural `--zone` was silently lost when a run was started from the Setup.
+ */
+static void testZoneSurvivesLaunch() {
+    std::printf( "-- unit: --zone survives the launch composition --\n" );
+    System::selectActiveSystem( "gpscalar" );
+    const ParameterDescriptor* zone = ParameterRegistry::findParameter( "--zone" );
+    CHECK( zone != nullptr, "--zone exists in the registry" );
+    CHECK( zone && !zone->structural, "--zone is not structural (its lines pass through composeLaunchRunstring)" );
+    CHECK( zone && zone->requires_restart, "--zone still needs a restart" );
+}
+
+/**
  * @brief Pins the hidden list: each entry is a registry key and not also a row.
  */
 static void testHiddenKeys() {
@@ -127,6 +140,7 @@ int main() {
     testSystem( "gptetm" );
     testSystem( "nlse2d" );
     testHiddenKeys();
+    testZoneSurvivesLaunch();
     testSystemGroups();
     std::printf( "%d checks, %d failures\n", g_checks, g_failures );
     return g_failures == 0 ? 0 : 1;
