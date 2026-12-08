@@ -25,6 +25,7 @@
 #include "gui/envelope/envelope_editor_window.hpp"
 #include "gui/envelope/envelope_registry.hpp"
 #include "gui/panels/panel_manager.hpp"
+#include "gui/panels/zone_tool.hpp"
 #include "gui/render/panel_export.hpp"
 #include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
@@ -33,6 +34,7 @@
 #include "gui/widgets/kit.hpp"
 #include "gui/widgets/layout_widgets.hpp"
 #include "gui/widgets/value_format.hpp"
+#include "gui/windows/setup_window.hpp"
 #include "gui/windows/window_registry.hpp"
 
 namespace PHOENIX::Gui {
@@ -284,8 +286,39 @@ void viewSection( GuiContext& ctx, MatrixPanel& p ) {
 }
 
 /**
- * @brief Tools section body: arms exactly one of the topology, line and point tools.
- * @param[in,out] ctx [GuiContext&] GUI context supplying the matrix registry.
+ * @brief Zone tool controls: level picker, cost of the selected zone, Delete and the restart bar.
+ * @param[in,out] ctx [GuiContext&] GUI context owning the staged zones.
+ * @param[in,out] p [MatrixPanel&] Panel whose tool state is edited.
+ */
+void zoneToolBody( GuiContext& ctx, MatrixPanel& p ) {
+    const ImVec4 accent = Theme::accent();
+    ZoneStaging& zs     = ctx.windows.setup.zoneStaging( ctx );
+    static const char* const names[] = { "x2", "x4", "x8" };
+    ImGui::TextUnformatted( "Level" );
+    for ( int lv = 1; lv <= 3; ++lv ) {
+        ImGui::SameLine();
+        bool on = p.zone.level == lv;
+        ScopedDisabled lock( !zs.levelAvailable( lv ) );
+        char id[24];
+        std::snprintf( id, sizeof( id ), "%s##zone_lv%d", names[lv - 1], lv );
+        if ( toggleChip( id, on, accent ) ) p.zone.level = lv;
+    }
+    attachTooltip( "Level of the zones the tool draws and edits.\nx4 needs an x2 zone to nest in, x8 needs an x4 zone." );
+
+    const auto& zones = zs.zones();
+    syncZoneSelection( p.zone, zones );
+    if ( p.zone.selected >= 0 && p.zone.selected < static_cast<int>( zones.size() ) ) {
+        ImGui::TextDisabled( "%s", zs.zoneCost( zones[p.zone.selected] ).c_str() );
+        if ( ImGui::Button( "Delete##zone_del" ) ) (void)deleteSelectedZone( ctx, p.zone );
+    } else
+        ImGui::TextDisabled( "Drag on the image to add a zone." );
+    ctx.windows.setup.renderZoneRestart( ctx );
+}
+
+/**
+ * @brief Tools section body: arms exactly one of the topology, line, point and zone tools.
+ * An armed Zone tool shows its level picker, the cost of the selected zone, the Delete action and the restart bar of the staged zones.
+ * @param[in,out] ctx [GuiContext&] GUI context supplying the matrix registry and the staged zones.
  * @param[in,out] p [MatrixPanel&] Panel edited.
  */
 void trackBody( GuiContext& ctx, MatrixPanel& p ) {
@@ -296,7 +329,8 @@ void trackBody( GuiContext& ctx, MatrixPanel& p ) {
 
     const auto armOnly = [&]( bool& tool ) {
         const bool on = tool;
-        p.topology_tool = p.line_tool = p.point_tool = false;
+        p.topology_tool = p.line_tool = p.point_tool = p.zone_tool = false;
+        cancelZoneDrag( ctx, p.zone );
         p.history_region_pick = false;
         p.topology_dragging   = false;
         p.region_dragging     = false;
@@ -330,6 +364,18 @@ void trackBody( GuiContext& ctx, MatrixPanel& p ) {
     }
     attachTooltip( "Hover the image to preview the tracked value at the pixel;\n"
                    "click to start tracking it (same as right-click on the image)." );
+    sameLineOrWrap( ICON_ZONES "  Zone" );
+    const char* zone_why = nullptr;
+    const bool  zone_ok  = live && zoneToolAvailable( ctx, p, zone_why );
+    {
+        ScopedDisabled lock( !zone_ok );
+        if ( toggleChip( ICON_ZONES "  Zone##trk_zone", p.zone_tool, accent ) ) armOnly( p.zone_tool );
+    }
+    attachTooltip( zone_ok ? "Draw refinement zones on the image: drag to create, drag inside to move,\n"
+                             "drag edges or corners to resize, Del removes the selection.\n"
+                             "Edits are staged; apply them with Restart with new zones."
+                           : zone_why );
+    if ( p.zone_tool && zone_ok ) zoneToolBody( ctx, p );
 }
 
 /**

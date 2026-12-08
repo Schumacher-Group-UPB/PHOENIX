@@ -80,14 +80,16 @@ void SetupWindow::refreshLaunchPreview( const GuiContext& ctx ) {
     }
 }
 
+std::string SetupWindow::composeStaged( const GuiContext& ctx ) const {
+    const SystemParameters& sys           = ctx.system();
+    const bool              switch_system = ctx.setup.systemSwitchStaged( sys.system_name );
+    return ctx.setup.import_staged ? composeLaunchRunstringFromBase( ctx.setup.import_runstring, ctx.setup.staged )
+           : switch_system         ? composeSystemSwitchRunstring( sys, ctx.setup.selected_system, ctx.setup.staged )
+                                   : composeLaunchRunstring( sys, ctx.setup.staged );
+}
+
 void SetupWindow::refreshRunstring( GuiContext& ctx ) {
-    auto&      sys           = ctx.system();
-    const bool switch_system = !ctx.setup.import_staged && !ctx.setup.selected_system.empty()
-                               && ctx.setup.selected_system != sys.system_name;
-    const std::string composed =
-        ctx.setup.import_staged ? composeLaunchRunstringFromBase( ctx.setup.import_runstring, ctx.setup.staged )
-        : switch_system ? composeSystemSwitchRunstring( sys, ctx.setup.selected_system, ctx.setup.staged )
-                        : composeLaunchRunstring( sys, ctx.setup.staged );
+    const std::string composed = composeStaged( ctx );
 
     if ( composed != runstring_cache_ ) {
         runstring_cache_ = composed;

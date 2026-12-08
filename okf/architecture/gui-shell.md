@@ -103,7 +103,7 @@ real row's unit opens a field that accepts a value with its own unit.
   launch discards it (`SetupWindow::discardRunstringEdits()`).
 * **System.** System cards and workspace, physical parameters grouped into Rates, Interactions and Masses &
   constants, and the TE-TM splitting section, greyed for systems other than `gptetm`.
-* **Grid.** Points (N), Spacing (dx, dy; `L = (N - 1) dx`) and Size (L) as paired fields, then Boundaries.
+* **Grid.** Points (N), Spacing (dx, dy; `L = (N - 1) dx`) and Size (L) as paired fields, then Boundaries, then Refinement zones (the zone editor, see [GUI windows](gui-windows.md#editing-refinement-zones)). Time & solver > Solver shows the read-only row "Substeps per base step" while zones are staged.
   `--solver` and `--boundary` stay staged text that the rows read and write through the CLI clause parsers, so
   keywords such as `hamilton` or `absorber <c>` survive an edit of any other row.
 * **Initial state.** Random noise (`--initRandom`) and a pointer to the envelope tools.

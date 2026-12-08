@@ -154,6 +154,8 @@ std::vector<SpecTab> buildSpec() {
             } } } },
         { "##sec_boundary", Icon::kBoundaries, "Boundaries", true, nullptr, nullptr, RowWhen::Always, {
             { nullptr, nullptr, nullptr, { custom( C::Boundary, "Boundary conditions", { "--boundary" } ) } } } },
+        { "##sec_zones", Icon::kZones, "Refinement zones", true, nullptr, nullptr, RowWhen::Always, {
+            { nullptr, nullptr, nullptr, { custom( C::Zones, "Refinement zones zone x2 x4 x8 auto generate", { "--zone" } ) } } } },
     } } );
 
     spec.push_back( { RailTab::InitialState, {
@@ -178,6 +180,7 @@ std::vector<SpecTab> buildSpec() {
                 param( "--rkvdt", RowWhen::RunningOnly ),
                 param( "--tol", RowWhen::RunningOnly ),
                 custom( C::DtSchedule, "dt schedule", { "--dt-adaptive" } ),
+                custom( C::ZoneSubsteps, "Substeps per base step zones refinement" ),
             } },
             { "##sub_imag", Icon::kRates, "Imaginary time", {
                 param( "--imagTimeEnabled" ), param( "--imagTime" ), param( "-bake" ) } } } },
@@ -253,7 +256,6 @@ const std::vector<HiddenKey>& hiddenKeys() {
         { "--historyStartY", "History Matrix window." },
         { "--historyEndX", "History Matrix window." },
         { "--historyEndY", "History Matrix window." },
-        { "--zone", "Experimental refinement zones: command line only; the zone editor belongs to the GUI phase of the zone work." },
     };
     return keys;
 }

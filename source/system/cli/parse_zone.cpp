@@ -82,6 +82,13 @@ void SystemParameters::parseZoneClauses( int argc, char** argv ) {
     }
     if ( requests.empty() ) return;
 
+    const Zones::ZoneResolution resolved = resolveZoneRequests( requests );
+    for ( const std::string& n : resolved.notes ) print::info( n );
+    for ( const std::string& w : resolved.warnings ) print::warn( w );
+    applyZones( resolved.zones );
+}
+
+Zones::GridSpec SystemParameters::zoneGrid() const {
     Zones::GridSpec grid;
     grid.nx = int( p.N_c );
     grid.ny = int( p.N_r );
@@ -89,7 +96,10 @@ void SystemParameters::parseZoneClauses( int argc, char** argv ) {
     grid.Ly = double( p.L_y );
     grid.periodic_x = p.periodic_boundary_x;
     grid.periodic_y = p.periodic_boundary_y;
+    return grid;
+}
 
+Zones::ZoneRules SystemParameters::zoneRules() const {
     Zones::ZoneRules rules;
     rules.ssfm = iterator == "SSFM";
     if ( !rules.ssfm ) rules.k_max = schemeSpec( iterator ).maxStage();
@@ -98,24 +108,35 @@ void SystemParameters::parseZoneClauses( int argc, char** argv ) {
     const bool stochastic = amplitude != system_values.end() && std::holds_alternative<Type::real>( amplitude->second ) &&
                             std::get<Type::real>( amplitude->second ) != Type::real( 0 );
     rules.restriction = Zones::restrictionFor( stochastic );
-
-    const Zones::ZoneResolution resolved =
-        Zones::resolveZones( requests, envelopeFootprints( *this ), grid, Zones::ringWidth( rules.k_max, rules.stencil_radius ) );
-    for ( const std::string& n : resolved.notes ) print::info( n );
-    for ( const std::string& w : resolved.warnings ) print::warn( w );
-    zone_hierarchy = Zones::validateZones( resolved.zones, grid, rules );
-    zones = resolved.zones;
+    return rules;
 }
 
-std::string SystemParameters::zoneSummary() const {
-    if ( zones.empty() || !zone_hierarchy ) return {};
+Zones::ZoneResolution SystemParameters::resolveZoneRequests( const std::vector<Zones::ZoneRequest>& requests ) const {
+    const Zones::ZoneRules rules = zoneRules();
+    return Zones::resolveZones( requests, envelopeFootprints( *this ), zoneGrid(), Zones::ringWidth( rules.k_max, rules.stencil_radius ) );
+}
 
+void SystemParameters::applyZones( const std::vector<Zones::Zone>& list ) {
+    zones.clear();
+    zone_hierarchy.reset();
+    zone_hierarchy = Zones::validateZones( list, zoneGrid(), zoneRules() );
+    zones = list;
+}
+
+double SystemParameters::zoneBytesPerCell() const {
     double bytes_per_cell = 0;
     const System::SystemDocument& doc = System::activeDocument();
     for ( const int mi : doc.stateMatrices() ) {
         const System::MatrixDecl& m = doc.matrices[std::size_t( mi )];
         bytes_per_cell += double( DSL::vectorTypeSize( DSL::resolveType( m.types, precision, m.name ) ) ) * m.group_count * 2.0;
     }
+    return bytes_per_cell;
+}
+
+std::string SystemParameters::zoneSummary() const {
+    if ( zones.empty() || !zone_hierarchy ) return {};
+
+    const double bytes_per_cell = zoneBytesPerCell();
     return "Refinement zones (state memory counts " + std::to_string( int( bytes_per_cell ) ) +
            " bytes per cell: every state component, current and step buffer):\n" + zone_hierarchy->describe( bytes_per_cell );
 }

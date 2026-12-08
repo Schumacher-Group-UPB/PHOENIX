@@ -144,6 +144,12 @@ void from_json( const nlohmann::json& j, PanelLayoutState& s ) {
     s.show_fine_levels  = j.value( "show_fine_levels", true );
     s.download_every    = j.value( "download_every", 1 );
     s.subsample_3d      = j.value( "subsample_3d", 1 );
+    s.zone_tool         = j.value( "zone_tool", false );
+    s.zone_level        = j.value( "zone_level", 1 );
+    s.zone_selected     = j.value( "zone_selected", -1 );
+    s.zone_stage        = j.value( "zone_stage", std::string() );
+    if ( j.contains( "zone_drag" ) && j["zone_drag"].is_array() && j["zone_drag"].size() == 4 )
+        for ( int i = 0; i < 4; ++i ) s.zone_drag[i] = j["zone_drag"][i].get<int>();
 }
 
 /**
@@ -305,6 +311,22 @@ void applyPanelLayoutState( MatrixPanel& p, const PanelLayoutState& s ) {
     p.show_fine_levels  = s.show_fine_levels;
     p.download_every    = std::max( 1, s.download_every );
     p.subsample_3d      = std::max( 1, s.subsample_3d );
+    p.zone_tool         = s.zone_tool;
+    p.zone.level        = std::clamp( s.zone_level, 1, 3 );
+    p.zone.selected     = s.zone_selected;
+    p.zone.script_stage = s.zone_stage;
+    if ( s.zone_drag[0] >= 0 && s.zone_drag[1] >= 0 && s.zone_drag[2] >= 0 && s.zone_drag[3] >= 0 ) {
+        p.zone.scripted = true;
+        p.zone.drag     = ZoneToolState::Drag::Create;
+        p.zone.start    = Zones::Zone{};
+        p.zone.start.level = p.zone.level;
+        p.zone.start.x0 = s.zone_drag[0];
+        p.zone.start.y0 = s.zone_drag[1];
+        p.zone.start.x1 = p.zone.start.x0 + 1;
+        p.zone.start.y1 = p.zone.start.y0 + 1;
+        p.zone.target_x = s.zone_drag[2];
+        p.zone.target_y = s.zone_drag[3];
+    }
 }
 
 LayoutState captureLayout( const GuiContext& ctx ) {

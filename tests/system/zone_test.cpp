@@ -21,6 +21,7 @@
 
 #include "solver/iterator/scheme_specs.hpp"
 #include "system/patch_hierarchy.hpp"
+#include "system/zone_edit.hpp"
 #include "system/zone_spec.hpp"
 
 #ifndef PHOENIX_TEST_EXE
@@ -802,6 +803,106 @@ void testCommandLine() {
  * @brief Runs every zone test and returns non-zero on any failed check.
  * @return [int] 0 when every check passed, 1 otherwise.
  */
+/**
+ * @brief Compares AllowedRegion with validateZones() on a sweep of rectangles: a rectangle is allowed exactly when the library accepts the list.
+ * @param[in] what [const std::string&] Description of the case.
+ * @param[in] parents [const std::vector<Zone>&] Zones already placed (valid on their own).
+ * @param[in] grid [const GridSpec&] Grid.
+ * @param[in] level [int] Level of the swept zone.
+ * @param[in] size [int] Side of the swept square in base cells.
+ */
+void expectRegionMatchesValidation( const std::string& what, const std::vector<Zone>& parents, const GridSpec& grid, int level, int size ) {
+    const ZoneRules rules = rk4Rules();
+    const AllowedRegion region( parents, grid, ringWidth( rules.k_max, rules.stencil_radius ), level );
+    int mismatches = 0, accepted = 0;
+    for ( int x0 = -2; x0 + size <= grid.nx + 2; ++x0 ) {
+        for ( int y0 : { -1, grid.ny / 2 - size / 2, grid.ny / 3, grid.ny - size + 1 } ) {
+            std::vector<Zone> list = parents;
+            list.push_back( Zone{ level, x0, y0, x0 + size, y0 + size } );
+            const bool lib = valid( list, grid, rules );
+            const bool mine = region.allowsRect( x0, y0, x0 + size, y0 + size );
+            accepted += lib ? 1 : 0;
+            if ( lib != mine ) {
+                ++mismatches;
+                if ( mismatches <= 3 ) std::printf( "  %s: x0 %d y0 %d library %d region %d\n", what.c_str(), x0, y0, int( lib ), int( mine ) );
+            }
+        }
+    }
+    check( mismatches == 0, what + ": the allowed region agrees with validateZones() (" + std::to_string( mismatches ) + " mismatches)" );
+    check( accepted > 0, what + ": the sweep contains accepted placements" );
+}
+
+/**
+ * @brief Tests the zone text form, physical extents and the allowed-region helpers used by the GUI zone editor.
+ */
+void testZoneEdit() {
+    const std::vector<Zone> zones = { Zone{ 1, 3, 4, 30, 40 }, Zone{ 3, -2, 0, 5, 7 } };
+    check( formatZoneLines( zones ) == "x2 cells 3 4 30 40\nx8 cells -2 0 5 7", "formatZoneLines writes one clause body per line" );
+    check( parseZoneLines( formatZoneLines( zones ) ) == zones, "zone text round trips" );
+    check( parseZoneLines( "" ).empty() && formatZoneLines( {} ).empty(), "empty text is an empty list" );
+    expectError( "pos is not staged", "cells", [] { parseZoneLines( "x2 pos 0 0 width 1 1" ); } );
+
+    const GridSpec grid = unitGrid( 101, false );
+    const ZoneExtent e = zoneExtent( grid, Zone{ 1, 40, 45, 60, 65 } );
+    check( std::fabs( e.x - ( -50 - 0.5 + 50 ) ) < 1e-12 && std::fabs( e.w - 20 ) < 1e-12 && std::fabs( e.y - ( -50 - 0.5 + 55 ) ) < 1e-12, "zoneExtent centre and size" );
+    check( zoneFromExtent( grid, 1, e ) == Zone{ 1, 40, 45, 60, 65 }, "zoneFromExtent inverts zoneExtent" );
+    expectError( "extent size", "positive", [&] { zoneFromExtent( grid, 1, ZoneExtent{ 0, 0, 0, 5 } ); } );
+    check( zoneBlockCells( Zone{ 2, 0, 0, 10, 20 }, 18 ) == ( 40 + 36 ) * ( 80 + 36 ), "zoneBlockCells counts core and ring" );
+
+    const GridSpec g128 = unitGrid( 128, false );
+    expectRegionMatchesValidation( "x2 on a walled grid", {}, g128, 1, 10 );
+    expectRegionMatchesValidation( "x2 on a wide rectangle", {}, g128, 1, 30 );
+    const std::vector<Zone> x2 = { Zone{ 1, 20, 20, 100, 100 } };
+    expectRegionMatchesValidation( "x4 in one x2", x2, g128, 2, 8 );
+    expectRegionMatchesValidation( "x4 in one x2, large", x2, g128, 2, 30 );
+    const std::vector<Zone> touching = { Zone{ 1, 12, 20, 60, 100 }, Zone{ 1, 60, 20, 116, 100 } };
+    expectRegionMatchesValidation( "x4 across two touching x2", touching, g128, 2, 12 );
+    const std::vector<Zone> stack = { Zone{ 1, 12, 12, 116, 116 }, Zone{ 2, 30, 30, 98, 98 } };
+    expectRegionMatchesValidation( "x8 in an x4 in an x2", stack, g128, 3, 6 );
+    const GridSpec periodic = unitGrid( 96, true );
+    expectRegionMatchesValidation( "x2 on a periodic grid", {}, periodic, 1, 12 );
+    expectRegionMatchesValidation( "x4 in an x2 on a periodic grid", { Zone{ 1, 30, 30, 70, 70 } }, periodic, 2, 10 );
+    check( AllowedRegion( {}, g128, 18, 2 ).empty(), "no x4 region without an x2 zone" );
+    check( AllowedRegion( x2, g128, 18, 2 ).allows( 60, 60 ) && !AllowedRegion( x2, g128, 18, 2 ).allows( 22, 60 ), "cells near the parent edge are not allowed" );
+    check( AllowedRegion( {}, g128, 18, 1 ).allows( 11, 11 ) && !AllowedRegion( {}, g128, 18, 1 ).allows( 10, 11 ), "level 1 keeps nestingDistance (11) cells from the wall" );
+
+    const AllowedRegion region( {}, g128, 18, 1 );
+    const Zone grown = region.fit( Zone{ 1, 60, 60, 61, 61 }, 0, 0, 128, 128 );
+    check( grown == Zone{ 1, 11, 11, 117, 117 }, "fit grows an anchor cell to the largest allowed rectangle" );
+    check( region.fit( grown, 40, 40, 70, 70 ) == Zone{ 1, 40, 40, 70, 70 }, "fit shrinks freely" );
+    check( region.fit( Zone{ 1, 20, 20, 40, 40 }, 5, 5, 100, 100 ) == Zone{ 1, 11, 11, 100, 100 }, "fit stops each edge at the region" );
+    check( region.shift( Zone{ 1, 20, 20, 40, 40 }, -30, 5 ) == Zone{ 1, 11, 25, 31, 45 }, "shift slides along the region edge" );
+    check( region.shift( Zone{ 1, 20, 20, 40, 40 }, 10, -50 ) == Zone{ 1, 30, 11, 50, 31 }, "shift clamps each axis on its own" );
+    int fx = 0, fy = 0;
+    check( region.nearestCell( 0, 0, fx, fy ) && fx == 11 && fy == 11, "nearestCell finds the allowed cell closest to a position" );
+    check( !AllowedRegion( {}, g128, 18, 2 ).nearestCell( 5, 5, fx, fy ), "nearestCell reports an empty region" );
+
+    try {
+        validateZones( { Zone{ 1, 20, 20, 40, 40 }, Zone{ 2, 20, 20, 30, 30 } }, g128, rk4Rules() );
+        check( false, "an x4 zone at the edge of its parent is rejected" );
+    } catch ( const ZoneError& err ) {
+        check( err.zone == 1, "ZoneError names the offending zone (nesting)" );
+    }
+    try {
+        validateZones( { Zone{ 1, 5, 20, 40, 40 } }, g128, rk4Rules() );
+        check( false, "a zone in the wall distance is rejected" );
+    } catch ( const ZoneError& err ) {
+        check( err.zone == 0, "ZoneError names the offending zone (wall)" );
+    }
+    try {
+        validateZones( { Zone{ 1, 20, 20, 40, 40 }, Zone{ 1, 50, 50, 50, 60 } }, g128, rk4Rules() );
+        check( false, "an empty zone is rejected" );
+    } catch ( const ZoneError& err ) {
+        check( err.zone == 1, "ZoneError names the offending zone (empty)" );
+    }
+    try {
+        validateZones( { Zone{ 3, 20, 20, 40, 40 } }, g128, rk4Rules() );
+        check( false, "an x8 zone without parents is rejected" );
+    } catch ( const ZoneError& err ) {
+        check( err.zone == 0, "ZoneError names a zone for a missing parent level" );
+    }
+}
+
 int main() {
     testParse();
     testCoordinates();
@@ -811,6 +912,7 @@ int main() {
     testPacking();
     testNumpyTables();
     testCommandLine();
+    testZoneEdit();
     std::printf( "%d checks, %d failures\n", g_checks, g_failures );
     return g_failures == 0 ? 0 : 1;
 }

@@ -78,6 +78,7 @@
  * @brief U+F05B crosshairs (point)
  */
 #define ICON_CROSSHAIRS    "\xEF\x81\x9B"
+#define ICON_ZONES         "\xEF\x89\x87"
 /**
  * @brief U+F201 chart-line (line cut)
  */
@@ -178,6 +179,9 @@ inline constexpr const char* kInteractions = "\xEE\x92\xBD"; ///< fa arrows-to-c
 inline constexpr const char* kMasses = "\xEF\x97\x8D"; ///< fa weight-hanging
 inline constexpr const char* kPolarisation = "\xEE\x92\xBC"; ///< fa arrows-split-up-and-left
 inline constexpr const char* kBoundaries = "\xEF\x97\x8B"; ///< fa vector-square
+inline constexpr const char* kZones = "\xEF\x89\x87"; ///< fa object-group
+inline constexpr const char* kGenerate = "\xEE\x8B\x8A"; ///< fa wand-magic-sparkles
+inline constexpr const char* kRestart = "\xEF\x8B\xB9"; ///< fa rotate-right
 inline constexpr const char* kNoise = "\xEF\x94\xA2"; ///< fa dice
 inline constexpr const char* kEnvelope = "\xEF\x95\x9B"; ///< fa bezier-curve
 inline constexpr const char* kPump = "\xEF\x83\xA7"; ///< fa bolt

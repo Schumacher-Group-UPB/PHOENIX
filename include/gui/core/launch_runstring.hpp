@@ -36,10 +36,11 @@ namespace PHOENIX::Gui {
 bool isStructuralFlagKey( const std::string& key );
 
 /**
- * @brief Renders one staged key/value pair as a runstring line, or nothing when the value is empty.
+ * @brief Renders one staged key/value pair as runstring lines, or nothing when the value is empty.
+ * A value of several lines (a repeatable option such as `--zone`) yields one `key line` line per value line.
  * @param[in] key [const std::string&] Structural option key, written with its leading dashes.
  * @param[in] value [const std::string&] Staged text for the option; an empty string suppresses the line.
- * @return [std::string] The "key value" line, or an empty string when @p value is empty.
+ * @return [std::string] The "key value" lines, or an empty string when @p value is empty.
  */
 std::string structuralLine( const std::string& key, const std::string& value );
 
@@ -93,7 +94,7 @@ std::string composeLaunchRunstringFromBase( const std::string& base,
  * selected system decides its own twin mode.
  * Lines whose first token names a system-specific resource cannot survive the
  * switch, because the new document may not declare them, so they are dropped and
- * the general settings are kept; `--zone` is dropped too (the zones were resolved against the old system's envelopes). `--output type`, `--output precision` and
+ * the general settings are kept; `--zone` is dropped too, from the base and from the staged values (the zones were resolved against the old system's envelopes). `--output type`, `--output precision` and
  * `--output global` are run-wide rather than system-specific and stay. The
  * staged structural edits are re-applied last so a switch honours the window.
  * @param[in] sys [const SystemParameters&] Live parameters whose general settings are kept.
@@ -106,6 +107,14 @@ std::string composeSystemSwitchRunstring( const SystemParameters& sys,
                                           const std::map<std::string, std::string>& staged );
 
 /**
+ * @brief Builds the SystemParameters a runstring describes, without the launch checks.
+ * @param[in] runstring [const std::string&] Text a launch would run.
+ * @param[out] error [std::string&] Receives why the runstring was rejected (empty runstring, library error); untouched on success.
+ * @return [std::unique_ptr<SystemParameters>] The parameters, or null when the runstring is empty or the library rejects it.
+ */
+std::unique_ptr<SystemParameters> parseLaunchParameters( const std::string& runstring, std::string& error );
+
+/**
  * @brief Split a runstring into argv-style tokens the same way readConfigFromFile()
  * does (whitespace split, '#' starts a comment, one blank separator token per
  * line so keyword blocks terminate).
@@ -115,6 +124,13 @@ std::string composeSystemSwitchRunstring( const SystemParameters& sys,
  * @return [std::vector<std::string>] Argv-style tokens, with one blank separator token per source line.
  */
 std::vector<std::string> tokenizeRunstring( const std::string& runstring );
+
+/**
+ * @brief Why the zone editors are unavailable while a system switch is staged (SetupModel::systemSwitchStaged()).
+ */
+inline constexpr const char* kZonesDroppedOnSwitch =
+    "Zones are dropped when the system is switched, because they were placed against the old system's envelopes. "
+    "Select the active system again to edit them.";
 
 /**
  * @brief The staged structural edits plus the launch options that are not parameters.
@@ -156,6 +172,15 @@ struct SetupModel {
      */
     void ensureSeeded( SystemParameters& sys ) {
         if ( !seeded ) seedFrom( sys );
+    }
+
+    /**
+     * @brief Whether the next launch switches to a different system definition (composeSystemSwitchRunstring()), which drops the staged `--zone` lines.
+     * @param[in] active_system [const std::string&] Name of the active system.
+     * @return [bool] true when a system other than the active one is staged and no project import is staged.
+     */
+    bool systemSwitchStaged( const std::string& active_system ) const {
+        return !import_staged && !selected_system.empty() && selected_system != active_system;
     }
 };
 

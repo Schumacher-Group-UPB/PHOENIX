@@ -21,6 +21,7 @@
 #include "gui/panels/matrix_cut_sample.hpp"
 #include "gui/panels/matrix_panel_window.hpp"
 #include "gui/panels/panel_manager.hpp"
+#include "gui/panels/zone_tool.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/image_overlays.hpp"
 #include "gui/widgets/mini_plot.hpp"
@@ -584,7 +585,7 @@ void handleHover( const Canvas& cv ) {
                           formatValue( y_phys, Unit::Kind::Length ).c_str(), formatValue( val, Unit::Kind::Amplitude, false ).c_str() );
         }
     } else if ( is_hovered && ctx.matrices.validIndex( p.selected )
-                && !( p.point_tool || p.line_tool || p.topology_tool ) ) {
+                && !( p.point_tool || p.line_tool || p.topology_tool || p.zone_tool ) ) {
         const auto& desc       = ctx.matrices[p.selected];
         const bool  is_complex = desc.isComplex();
 
@@ -1097,7 +1098,7 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
                              img_cursor, img_size,
                              is_hovered, is_active, in_image,
                              !( p.history_region_pick || p.topology_tool
-                                              || p.line_tool || p.point_tool ) );
+                                              || p.line_tool || p.point_tool || p.zone_tool ) );
 
     syncLinkedZoom( ctx, p, prev_zoom, prev_u, prev_v );
 
@@ -1107,6 +1108,10 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
                      is_hovered, is_active, in_image, tools_free, !p.fft_shift };
 
     drawRefinement( cv );
+    const ZoneToolView zone_view{ ctx, p, dl, img_cursor, img_p1, img_size, mouse, uv_size, is_hovered, in_image };
+    drawStagedZones( zone_view );
+    if ( tools_free && p.zone_tool && cv.fft_ok ) zoneTool( zone_view );
+    else if ( p.zone.drag != ZoneToolState::Drag::None ) cancelZoneDrag( ctx, p.zone );
     if ( !p.is_result && p.history_region_pick && in_image ) pickHistoryRegion( cv );
     if ( tools_free && p.point_tool && in_image ) pointTool( cv );
     if ( tools_free && p.line_tool && in_image ) lineTool( cv );

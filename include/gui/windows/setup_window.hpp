@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "gui/core/property_spec.hpp"
+#include "gui/core/zone_staging.hpp"
 #include "gui/windows/detail/launch_preview.hpp"
 #include "system/phoenix_project.hpp"
 
@@ -74,6 +75,36 @@ class SetupWindow {
      * @param[in,out] ctx [GuiContext&] Context owning the setup model and the active system.
      */
     void renderProjectSection( GuiContext& ctx );
+
+    /**
+     * @brief The staged refinement zones, brought up to date with the staged configuration.
+     * Shared by the Grid tab's Refinement zones section and the 2D panel's Zone tool; both edit the same staged `--zone` text
+     * (`SetupModel::staged["--zone"]`), so they cannot diverge. Cheap to call repeatedly within a frame.
+     * @param[in,out] ctx [GuiContext&] Context owning the setup model and the active system.
+     * @return [ZoneStaging&] The model, valid until the next frame's update.
+     */
+    ZoneStaging& zoneStaging( GuiContext& ctx );
+
+    /**
+     * @brief Writes a zone list into the staged `--zone` text.
+     * @param[in,out] ctx [GuiContext&] Context owning the setup model.
+     * @param[in] zones [const std::vector<Zones::Zone>&] The new staged list in priority order.
+     */
+    void stageZones( GuiContext& ctx, const std::vector<Zones::Zone>& zones );
+
+    /**
+     * @brief The restart bar of the zone editors: while a run exists, no system switch is staged and the staged zones differ from the running ones, the change summary with
+     * the "Restart with new zones" and "Discard" actions. Draws nothing otherwise.
+     * @param[in,out] ctx [GuiContext&] Context that receives the pending launch request.
+     */
+    void renderZoneRestart( GuiContext& ctx );
+
+    /**
+     * @brief Steps of the finest staged zone level per base step.
+     * @param[in,out] ctx [GuiContext&] Context owning the setup model.
+     * @return [int] `4^L` for the finest staged level `L`; 0 without staged zones or while a system switch is staged (the zones are dropped).
+     */
+    int stagedZoneSubsteps( GuiContext& ctx );
 
     /**
      * @brief Records a deferred launch request rejected at the frame boundary, so the
@@ -145,6 +176,18 @@ class SetupWindow {
      * @param[in,out] ctx [GuiContext&] Context whose active system holds the output plan.
      */
     void renderOutputFiles( GuiContext& ctx );
+    /**
+     * @brief The Refinement zones section: unit switch, zone rows with per-row validation, the auto generator, the verdict and the summary.
+     * Edits write the staged `--zone` text. While a run exists the section stays editable and shows the restart bar.
+     * @param[in,out] ctx [GuiContext&] Context owning the setup model and the active system.
+     */
+    void renderZones( GuiContext& ctx );
+    /**
+     * @brief The runstring a launch would run for the staged configuration: the imported project's, a system switch's or the live configuration's, with the staged values merged.
+     * @param[in] ctx [const GuiContext&] Context owning the setup model and the active system.
+     * @return [std::string] The composed runstring.
+     */
+    std::string composeStaged( const GuiContext& ctx ) const;
     /**
      * @brief Recomposes the launch runstring from the staged configuration.
      * The composed text refreshes the editable buffer unless the user has edited it; the text
@@ -220,6 +263,21 @@ class SetupWindow {
     std::map<std::string, std::string> phase_texts_; ///< Edit text of the output phase selection fields and the channel `at` fields, keyed by ImGui id.
 
     float launch_spinner_ = 0.f; ///< Phase accumulator for the launch-progress spinner.
+
+    ZoneStaging zone_staging_;             ///< Parse and validation of the staged zones.
+    int         zone_staging_frame_ = -1;  ///< ImGui frame in which zone_staging_ was last updated.
+    std::string zone_composed_;            ///< Composed staged runstring cached while a run exists (the live configuration is re-serialised at most once per ZoneStaging::kContextInterval).
+    double      zone_composed_time_ = -1e9; ///< Time `zone_composed_` was composed.
+    bool        zone_unit_um_ = false;     ///< The zone rectangles are edited in micrometres instead of base cells.
+    int         zone_add_level_ = 1;       ///< Level of the zone the Add button creates.
+    Zones::ZoneRequest zone_auto_ = [] {   ///< Settings of the auto generator.
+        Zones::ZoneRequest r;
+        r.form  = Zones::ZoneForm::Auto;
+        r.level = 2;
+        return r;
+    }();
+    std::vector<std::string> zone_notes_;    ///< Notes of the last generation.
+    std::vector<std::string> zone_warnings_; ///< Warnings of the last generation.
 
     LaunchPreview preview_;              ///< What the effective runstring launches, parsed by the library.
     std::string   preview_source_;       ///< Runstring `preview_` was (or is being) parsed from.

@@ -11,6 +11,7 @@
  */
 
 #include <vector>
+#include "imgui.h"
 #include "core/types.hpp"
 #include "gui/render/value_transform.hpp"
 #include "system/patch_hierarchy.hpp"
@@ -32,6 +33,18 @@ struct ZonePiece {
     long nx = 1;     ///< Cells of the level lattice along x.
     long ny = 1;     ///< Cells of the level lattice along y.
 };
+
+/**
+ * @brief Draws a dashed rectangle outline.
+ * @param[in,out] dl [ImDrawList*] Draw list.
+ * @param[in] p0 [ImVec2] Top-left corner.
+ * @param[in] p1 [ImVec2] Bottom-right corner.
+ * @param[in] col [ImU32] Line colour.
+ * @param[in] thickness [float] Line width in pixels.
+ * @param[in] dash [float] Dash length in pixels.
+ * @param[in] gap [float] Gap length in pixels.
+ */
+void addDashedRect( ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 col, float thickness, float dash, float gap );
 
 /**
  * @brief Splits every block core of the hierarchy into pieces that lie inside the domain.

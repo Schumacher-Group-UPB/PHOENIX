@@ -4,6 +4,7 @@ if(ENABLE_TESTS)
 add_executable(PHOENIX_property_spec_test
     "${PROJECT_SOURCE_DIR}/tests/gui/property_spec_test.cpp"
     "${PROJECT_SOURCE_DIR}/source/gui/core/property_spec.cpp"
+    "${PROJECT_SOURCE_DIR}/source/gui/core/launch_compose.cpp"
     ${PHOENIX_REGISTRY_TEST_SUPPORT_SOURCES}
 )
 

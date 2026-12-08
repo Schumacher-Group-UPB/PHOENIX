@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 #include "imgui.h"
+#include "misc/cpp/imgui_stdlib.h"
 #include "nfd.h"
 #include "backend/dispatcher.hpp"
 #include "backend/kernel_runtime.hpp"
@@ -552,11 +553,14 @@ void DeveloperWindow::renderStructuralTab( GuiContext& ctx ) {
             }
             if ( ImGui::TableSetColumnIndex( 2 ) ) {
                 std::string& value = staged[key];
-                char buf[256];
-                std::strncpy( buf, value.c_str(), sizeof( buf ) - 1 );
-                buf[sizeof( buf ) - 1] = '\0';
                 ImGui::SetNextItemWidth( -1.f );
-                if ( ImGui::InputText( "##staged", buf, sizeof( buf ) ) ) value = buf;
+                if ( value.find( '\n' ) != std::string::npos ) {
+                    const int   lines  = static_cast<int>( std::count( value.begin(), value.end(), '\n' ) ) + 1;
+                    const float height = ImGui::GetTextLineHeightWithSpacing() * static_cast<float>( std::min( lines, 8 ) ) + ImGui::GetStyle().FramePadding.y * 2.f;
+                    (void)ImGui::InputTextMultiline( "##staged", &value, ImVec2( -1.f, height ) );
+                } else {
+                    (void)ImGui::InputText( "##staged", &value );
+                }
                 if ( isStructuralFlagKey( key ) )
                     attachTooltip( "Flag: \"true\" emits it, anything else omits it." );
                 else

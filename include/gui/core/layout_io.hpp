@@ -57,6 +57,11 @@ struct PanelLayoutState {
     bool   show_fine_levels = true; ///< draw the refined levels over the base image.
     int    download_every  = 1;     ///< blit every N updatePanel calls.
     int    subsample_3d    = 1;     ///< 3D surface stride
+    bool   zone_tool       = false; ///< capture-only, read never written: arm the Zone tool.
+    int    zone_level      = 1;     ///< capture-only: Zone tool level.
+    int    zone_selected   = -1;    ///< capture-only: selected staged zone.
+    std::string zone_stage;         ///< capture-only: staged `--zone` text (clauses separated by newlines) written once by the Zone tool, to screenshot staged zones.
+    int    zone_drag[4]    = { -1, -1, -1, -1 }; ///< capture-only: scripted draw drag anchor and target cell (ax, ay, tx, ty); negative = none.
 };
 
 /**

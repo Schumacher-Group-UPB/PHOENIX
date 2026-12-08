@@ -8,6 +8,7 @@
 #include "gui/render/zone_view.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace PHOENIX::Gui {
 
@@ -79,6 +80,25 @@ bool levelCoreRange( const Zones::PatchHierarchy& hierarchy, const std::vector<s
                 }
     }
     return any;
+}
+
+void addDashedRect( ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 col, float thickness, float dash, float gap ) {
+    const auto line = [&]( ImVec2 a, ImVec2 b ) {
+        const float len = std::hypot( b.x - a.x, b.y - a.y );
+        if ( len <= 0.f ) return;
+        const ImVec2 d( ( b.x - a.x ) / len, ( b.y - a.y ) / len );
+        const float  period = dash + gap;
+        const int    max_dashes = 4000;
+        int          n = 0;
+        for ( float t = 0.f; t < len && n < max_dashes; t += period, ++n ) {
+            const float e = std::min( t + dash, len );
+            dl->AddLine( ImVec2( a.x + d.x * t, a.y + d.y * t ), ImVec2( a.x + d.x * e, a.y + d.y * e ), col, thickness );
+        }
+    };
+    line( p0, ImVec2( p1.x, p0.y ) );
+    line( ImVec2( p1.x, p0.y ), p1 );
+    line( p1, ImVec2( p0.x, p1.y ) );
+    line( ImVec2( p0.x, p1.y ), p0 );
 }
 
 }

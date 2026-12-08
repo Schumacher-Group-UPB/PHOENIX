@@ -20,33 +20,9 @@
 
 namespace PHOENIX::Gui {
 
-namespace {
-
-/**
- * @brief Whether a runstring line sets one of the structural parameters.
- * Staged structural values are emitted first and every matching line is then
- * dropped from the base, so the staged value replaces the configured one rather
- * than appearing twice.
- * @param[in] line [const std::string&] One runstring line, without its trailing newline.
- * @return [bool] true when the line's first token is the CLI key of a registry row flagged `structural`.
- */
-bool lineIsStructural( const std::string& line ) {
-    const auto        end = line.find_first_of( " \t\r" );
-    const std::string tok = line.substr( 0, end == std::string::npos ? line.size() : end );
-    const ParameterDescriptor* d = ParameterRegistry::findParameter( tok.c_str() );
-    return d && d->structural;
-}
-
-}
-
 bool isStructuralFlagKey( const std::string& key ) {
     (void)key;
     return false;
-}
-
-std::string structuralLine( const std::string& key, const std::string& value ) {
-    if ( value.empty() ) return {};
-    return key + " " + value + "\n";
 }
 
 std::string stagedStructuralSeed( const ParameterDescriptor& d, SystemParameters& sys ) {
@@ -73,25 +49,6 @@ std::string composeLaunchRunstring( const SystemParameters& sys,
     return composeLaunchRunstringFromBase( sys.toRunstring(), staged );
 }
 
-std::string composeLaunchRunstringFromBase( const std::string& base,
-                                            const std::map<std::string, std::string>& staged ) {
-    std::string out;
-
-    for ( const auto& d : ParameterRegistry::all() ) {
-        if ( !d.structural || !d.cli_key ) continue;
-        const auto it = staged.find( d.cli_key );
-        if ( it == staged.end() ) continue;
-        out += structuralLine( d.cli_key, it->second );
-    }
-
-    std::istringstream iss( base );
-    std::string        line;
-    while ( std::getline( iss, line ) )
-        if ( !lineIsStructural( line ) ) out += line + "\n";
-
-    return out;
-}
-
 std::string composeSystemSwitchRunstring( const SystemParameters& sys,
                                           const std::string& system_override,
                                           const std::map<std::string, std::string>& staged ) {
@@ -99,6 +56,8 @@ std::string composeSystemSwitchRunstring( const SystemParameters& sys,
                                              "--trackPoint", "--trackCut", "--matrixStats",
                                              "--trackTopology", "--trackMode", "--zone" };
 
+    std::map<std::string, std::string> kept = staged;
+    kept.erase( "--zone" );
     std::string base = "--system " + system_override + "\n";
     std::istringstream iss( sys.toRunstring() );
     std::string        line;
@@ -126,7 +85,7 @@ std::string composeSystemSwitchRunstring( const SystemParameters& sys,
         if ( !drop ) base += line + "\n";
     }
 
-    return composeLaunchRunstringFromBase( base, staged );
+    return composeLaunchRunstringFromBase( base, kept );
 }
 
 std::vector<std::string> tokenizeRunstring( const std::string& runstring ) {
@@ -144,16 +103,14 @@ std::string composeImportedRunstring( const std::string& project_runstring,
     return out;
 }
 
-LaunchCandidate prepareLaunch( const std::string& runstring ) {
-    LaunchCandidate out;
-
+std::unique_ptr<SystemParameters> parseLaunchParameters( const std::string& runstring, std::string& error ) {
     const auto tokens = tokenizeRunstring( runstring );
     bool       any_real_token = false;
     for ( const auto& t : tokens )
         if ( t != " " ) any_real_token = true;
     if ( !any_real_token ) {
-        out.errors.push_back( "The launch runstring is empty." );
-        return out;
+        error = "The launch runstring is empty.";
+        return nullptr;
     }
 
     std::vector<std::string> args;
@@ -165,14 +122,23 @@ LaunchCandidate prepareLaunch( const std::string& runstring ) {
     argv.reserve( args.size() );
     for ( auto& a : args ) argv.push_back( a.data() );
 
-    std::unique_ptr<SystemParameters> sys;
     try {
-        sys = std::make_unique<SystemParameters>( (int)argv.size(), argv.data() );
+        return std::make_unique<SystemParameters>( (int)argv.size(), argv.data() );
     } catch ( const std::exception& e ) {
-        out.errors.push_back( std::string( "Configuration rejected: " ) + e.what() );
-        return out;
+        error = std::string( "Configuration rejected: " ) + e.what();
     } catch ( ... ) {
-        out.errors.push_back( "Configuration rejected: unknown (non-std::exception)." );
+        error = "Configuration rejected: unknown (non-std::exception).";
+    }
+    return nullptr;
+}
+
+LaunchCandidate prepareLaunch( const std::string& runstring ) {
+    LaunchCandidate out;
+
+    std::string                       error;
+    std::unique_ptr<SystemParameters> sys = parseLaunchParameters( runstring, error );
+    if ( !sys ) {
+        out.errors.push_back( error );
         return out;
     }
 

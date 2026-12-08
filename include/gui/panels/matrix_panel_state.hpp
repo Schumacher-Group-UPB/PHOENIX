@@ -13,6 +13,7 @@
 #include <vector>
 #include "imgui.h"
 #include "core/types.hpp"
+#include "gui/panels/zone_tool.hpp"
 #include "gui/render/pixel_image.hpp"
 #include "gui/render/value_transform.hpp"
 #include "gui/widgets/plot_controls.hpp"
@@ -219,6 +220,9 @@ struct MatrixPanel {
     int  line_axis = 0;     ///< 0 = fixed col (vertical line), 1 = fixed row (horizontal)
 
     bool point_tool = false; ///< Point picker: hover previews the crosshair, click starts tracking it.
+
+    bool          zone_tool = false; ///< Zone tool: draw, select, move, resize and delete the staged refinement zones.
+    ZoneToolState zone;              ///< State of the Zone tool (picked level, selection, drag in progress).
 
     bool show_zones       = true; ///< View toggle "Zones": outline every refinement zone block with its level label. Only drawn while the run has zones.
     bool show_fine_levels = true; ///< View toggle "Fine levels": draw the block cores of every refined level at native resolution over the base image, on the base's colour scale.

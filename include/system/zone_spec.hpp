@@ -35,7 +35,19 @@ inline constexpr int kAtlasPad = 32;
  */
 class ZoneError : public std::runtime_error {
    public:
-    using std::runtime_error::runtime_error;
+    /**
+     * @brief Error that concerns the zone list as a whole.
+     * @param[in] message [const std::string&] User-facing message.
+     */
+    explicit ZoneError( const std::string& message ) : std::runtime_error( message ) {}
+    /**
+     * @brief Error caused by one zone of the list.
+     * @param[in] message [const std::string&] User-facing message.
+     * @param[in] zone_index [int] Index of the offending zone in the list handed to validateZones().
+     */
+    ZoneError( const std::string& message, int zone_index ) : std::runtime_error( message ), zone( zone_index ) {}
+
+    int zone = -1; ///< Index of the offending zone in the validated list, or -1 when the error concerns the list as a whole or no zone list.
 };
 
 /**

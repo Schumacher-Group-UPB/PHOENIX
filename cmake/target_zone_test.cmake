@@ -6,6 +6,7 @@ if(ENABLE_TESTS)
 add_executable(PHOENIX_zone_test
     "${PROJECT_SOURCE_DIR}/tests/system/zone_test.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/zone_spec.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/zone_edit.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/zone_runstring.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/patch_hierarchy.cpp"
     "${PROJECT_SOURCE_DIR}/source/solver/iterator/scheme_specs.cpp"

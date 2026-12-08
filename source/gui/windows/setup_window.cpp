@@ -49,6 +49,12 @@ void SetupWindow::renderCustom( GuiContext& ctx, CustomRow row, int arg ) {
         case CustomRow::GridSpacing:
         case CustomRow::GridSize:      renderGridRow( ctx, row ); break;
         case CustomRow::Boundary:      renderBoundary( ctx ); break;
+        case CustomRow::Zones:         renderZones( ctx ); break;
+        case CustomRow::ZoneSubsteps:
+            if ( const int steps = stagedZoneSubsteps( ctx ) )
+                valueRow( "Substeps per base step", std::to_string( steps ),
+                          nullptr, "Steps the finest refinement level takes per base step (4^L for the finest staged level x2^L)." );
+            break;
         case CustomRow::InitRandom:    renderInitRandom( ctx, arg ); break;
         case CustomRow::EnvelopeHint:
             callout( CalloutKind::Info,

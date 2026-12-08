@@ -261,9 +261,12 @@ PatchHierarchy::PatchHierarchy( const HierarchyConfig& config, const std::vector
     std::vector<std::vector<int>> members( std::size_t( max_level ) + 1 );
     for ( std::size_t i = 0; i < zones_.size(); ++i ) members[std::size_t( zones_[i].level )].push_back( int( i ) );
     for ( int l = 1; l <= max_level; ++l )
-        if ( members[std::size_t( l )].empty() )
+        if ( members[std::size_t( l )].empty() ) {
+            const auto above = std::find_if( zones_.begin(), zones_.end(), [&]( const Zone& z ) { return z.level > l; } );
             throw ZoneError( "There is no x" + std::to_string( 1 << l ) + " zone, but x" + std::to_string( 1 << max_level ) +
-                             " zones need one: every x2^l zone must lie inside x2^(l-1) zones." );
+                                 " zones need one: every x2^l zone must lie inside x2^(l-1) zones.",
+                             int( above - zones_.begin() ) );
+        }
 
     const auto wallMessage = [&]( const Zone& z, int l ) {
         const int s = 1 << l;
@@ -315,11 +318,11 @@ PatchHierarchy::PatchHierarchy( const HierarchyConfig& config, const std::vector
             for ( int yy = 0; yy < blk.h + 2 * ring; ++yy ) {
                 long gy = 0;
                 if ( !normalize( blk.gy0 - ring + yy, lev.ny, grid.periodic_y, gy ) )
-                    throw ZoneError( wallMessage( z, l ) );
+                    throw ZoneError( wallMessage( z, l ), blk.zone );
                 for ( int xx = 0; xx < blk.w + 2 * ring; ++xx ) {
                     long gx = 0;
                     if ( !normalize( blk.gx0 - ring + xx, lev.nx, grid.periodic_x, gx ) )
-                        throw ZoneError( wallMessage( z, l ) );
+                        throw ZoneError( wallMessage( z, l ), blk.zone );
                     const std::size_t at = std::size_t( blk.oy + yy ) * std::size_t( lev.width ) + std::size_t( xx );
                     lev.cell_gx[at] = int32_t( gx );
                     lev.cell_gy[at] = int32_t( gy );
@@ -379,7 +382,8 @@ PatchHierarchy::PatchHierarchy( const HierarchyConfig& config, const std::vector
                              " read parent cells " + where + ". The ring needs " + std::to_string( d ) + " cells of x" +
                              std::to_string( 1 << ( l - 1 ) ) + " resolution (" + std::to_string( ( d + ( 1 << ( l - 1 ) ) - 1 ) / ( 1 << ( l - 1 ) ) ) +
                              " base cells) of " + ( l == 1 ? "domain" : "parent zone" ) + " around the zone" +
-                             ( l == 1 ? " on non-periodic axes" : "; enlarge the x" + std::to_string( 1 << ( l - 1 ) ) + " zones that carry it" ) + "." );
+                             ( l == 1 ? " on non-periodic axes" : "; enlarge the x" + std::to_string( 1 << ( l - 1 ) ) + " zones that carry it" ) + ".",
+                             lev.blocks[b].zone );
         }
 
         const auto emitRestriction = [&]( int32_t dst, int bx, int by, const AtlasBlock& blk, long cgx, long cgy ) {
@@ -397,7 +401,8 @@ PatchHierarchy::PatchHierarchy( const HierarchyConfig& config, const std::vector
                     }
                     if ( !in )
                         throw ZoneError( "Zone " + describeZone( zones_[std::size_t( blk.zone )] ) + ": the " + std::to_string( taps ) + "x" +
-                                         std::to_string( taps ) + " restriction stencil leaves its atlas block; the ring is too narrow." );
+                                         std::to_string( taps ) + " restriction stencil leaves its atlas block; the ring is too narrow.",
+                                         blk.zone );
                     src[std::size_t( jy * taps + ix )] = lev.flat( sx, sy );
                 }
             lev.restrict_dst.push_back( dst );
@@ -428,7 +433,8 @@ PatchHierarchy::PatchHierarchy( const HierarchyConfig& config, const std::vector
             if ( bad_restrict[b] == 0 ) continue;
             throw ZoneError( "Nesting violated: zone " + describeZone( zones_[std::size_t( lev.blocks[b].zone )] ) + " covers " +
                              std::to_string( bad_restrict[b] ) + " cells of the x" + std::to_string( 1 << ( l - 1 ) ) +
-                             " grid that lie outside every x" + std::to_string( 1 << ( l - 1 ) ) + " zone; the restriction has nowhere to write." );
+                             " grid that lie outside every x" + std::to_string( 1 << ( l - 1 ) ) + " zone; the restriction has nowhere to write.",
+                             lev.blocks[b].zone );
         }
 
         if ( l > 1 ) {
@@ -468,7 +474,8 @@ InterpolationTable PatchHierarchy::coreInterpolation( int level ) const {
                 std::array<int32_t, 16> src{};
                 if ( !interpolationSources( config_.grid, par, pown.get(), gx, gy, src ) )
                     throw ZoneError( "Zone " + describeZone( zones_[std::size_t( blk.zone )] ) +
-                                     ": the core initialization reads parent cells outside every parent core." );
+                                     ": the core initialization reads parent cells outside every parent core.",
+                                     blk.zone );
                 table.dst.push_back( lev.flat( ox, oy ) );
                 table.src.insert( table.src.end(), src.begin(), src.end() );
                 table.type.push_back( uint8_t( ( gx & 1 ) + 2 * ( gy & 1 ) ) );
@@ -530,17 +537,22 @@ std::shared_ptr<const PatchHierarchy> validateZones( const std::vector<Zone>& zo
     if ( zones.empty() ) return nullptr;
     if ( rules.ssfm )
         throw ZoneError( "--zone is not supported with the SSFM scheme (its global FFT step cannot run on refinement zones); choose a Runge-Kutta scheme." );
-    for ( const Zone& z : zones ) {
+    for ( std::size_t zi = 0; zi < zones.size(); ++zi ) {
+        const Zone& z = zones[zi];
+        const int index = int( zi );
         const std::string who = "Zone " + describeZone( z );
-        if ( z.level < 1 || z.level > kMaxZoneLevel ) throw ZoneError( who + ": the level must lie between x2 and x" + std::to_string( 1 << kMaxZoneLevel ) + "." );
-        if ( z.x1 <= z.x0 || z.y1 <= z.y0 ) throw ZoneError( who + " is empty: the end must be larger than the start on both axes (end exclusive)." );
+        if ( z.level < 1 || z.level > kMaxZoneLevel )
+            throw ZoneError( who + ": the level must lie between x2 and x" + std::to_string( 1 << kMaxZoneLevel ) + ".", index );
+        if ( z.x1 <= z.x0 || z.y1 <= z.y0 )
+            throw ZoneError( who + " is empty: the end must be larger than the start on both axes (end exclusive).", index );
         for ( int a = 0; a < 2; ++a ) {
             const int lo = a == 0 ? z.x0 : z.y0, hi = a == 0 ? z.x1 : z.y1, n = grid.cells( a );
             const char* name = a == 0 ? "x" : "y";
             if ( grid.periodic( a ) ) {
-                if ( hi - lo > n ) throw ZoneError( who + " is longer than one period along " + name + " (" + std::to_string( n ) + " base cells)." );
+                if ( hi - lo > n )
+                    throw ZoneError( who + " is longer than one period along " + name + " (" + std::to_string( n ) + " base cells).", index );
             } else if ( lo < 0 || hi > n ) {
-                throw ZoneError( who + " leaves the domain along " + name + " (valid base cells 0.." + std::to_string( n ) + ", end exclusive)." );
+                throw ZoneError( who + " leaves the domain along " + name + " (valid base cells 0.." + std::to_string( n ) + ", end exclusive).", index );
             }
         }
     }

@@ -87,6 +87,7 @@ bool rowShown( GuiContext& ctx, const SpecRow& row, const SpecSection& section, 
         return descriptorMatches( *d, needle, section.title );
     }
     if ( row.custom == CustomRow::Results && ctx.panels.retainedResultBytes() == 0 ) return false;
+    if ( row.custom == CustomRow::ZoneSubsteps && ctx.windows.setup.stagedZoneSubsteps( ctx ) == 0 ) return false;
     if ( row.custom == CustomRow::SystemParams ) {
         const auto rows = systemRows( static_cast<SystemParamGroup>( row.arg ) );
         if ( rows.empty() ) return false;
@@ -130,9 +131,10 @@ void dtScheduleRow( GuiContext& ctx ) {
     o.span = true;
     propertyRow( "\xCE\x94t schedule", o, [&]( float w ) {
         const float bw = Layout::fieldH();
+        const float x0 = ImGui::GetCursorPosX();
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted( text.c_str() );
-        ImGui::SameLine( ImGui::GetCursorPosX() + std::max( 1.f, w - bw - ImGui::CalcTextSize( text.c_str() ).x ) );
+        ImGui::SameLine( x0 + std::max( ImGui::CalcTextSize( text.c_str() ).x + ImGui::GetStyle().ItemSpacing.x, w - bw ) );
         if ( buttonIcon( "##dtsched_open", Icon::kDtSchedule, "Open the \xCE\x94t schedule editor." ) ) ctx.windows.dt_schedule.open = true;
         return false;
     } );

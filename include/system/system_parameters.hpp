@@ -858,6 +858,35 @@ class SystemParameters {
      */
     void parseZoneClauses( int argc, char** argv );
     /**
+     * @brief The base grid the zones refine: points, size and periodicity of the current parameters.
+     * @return [Zones::GridSpec] The grid.
+     */
+    Zones::GridSpec zoneGrid() const;
+    /**
+     * @brief The scheme-dependent zone rules of the current parameters: stage count of the iterator, stencil radius, restriction kind (block mean when noise is on), SSFM refusal.
+     * @return [Zones::ZoneRules] The rules.
+     */
+    Zones::ZoneRules zoneRules() const;
+    /**
+     * @brief Resolves `cells`, `pos` and `auto` requests against the current grid and envelopes (see Zones::resolveZones()).
+     * @param[in] requests [const std::vector<Zones::ZoneRequest>&] Parsed requests.
+     * @throws Zones::ZoneError When a `pos` request has a non-positive size.
+     * @return [Zones::ZoneResolution] The zones in request order plus notes and warnings.
+     */
+    Zones::ZoneResolution resolveZoneRequests( const std::vector<Zones::ZoneRequest>& requests ) const;
+    /**
+     * @brief Validates a zone list against the current grid and rules and makes it the run's zones.
+     * Clears `zones` and `zone_hierarchy` first, so a failed call leaves the run without zones.
+     * @param[in] list [const std::vector<Zones::Zone>&] Resolved zones in priority order; empty clears the zones.
+     * @throws Zones::ZoneError When a zone rule is violated (`ZoneError::zone` names the offending zone).
+     */
+    void applyZones( const std::vector<Zones::Zone>& list );
+    /**
+     * @brief Bytes one cell of a refined level holds: every state component, current and step buffer, at the run precision.
+     * @return [double] Bytes per cell.
+     */
+    double zoneBytesPerCell() const;
+    /**
      * @brief Prints the notice that zones are experimental, plus the atlas, memory and substep summary (state memory, transfer tables).
      * Does nothing without zones. Printed for a simulation and for `--validate`.
      */

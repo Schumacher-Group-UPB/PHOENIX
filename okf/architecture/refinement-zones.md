@@ -21,6 +21,7 @@ described in [Refinement zones: runtime](refinement-zones-runtime.md).
 | --- | --- |
 | `include/system/zone_spec.hpp`, `source/system/zone_spec.cpp` | `Zone`, `GridSpec`, level coordinates, ring width, `auto` stacks (`resolveZones()`) |
 | `source/system/zone_runstring.cpp` | The `--zone` grammar: `parseZoneTokens()`, `formatZone()` |
+| `include/system/zone_edit.hpp`, `source/system/zone_edit.cpp` | Editing support for the GUI: zone text (`formatZoneLines()`, `parseZoneLines()`), physical extents, `AllowedRegion` (cells a level may occupy; fit / shift of rectangles inside it) |
 | `include/system/patch_hierarchy.hpp`, `source/system/patch_hierarchy.cpp` | `PatchHierarchy`: atlas packing, tables, nesting checks, `validateZones()` |
 | `source/system/cli/parse_zone.cpp` | `SystemParameters::parseZoneClauses()` and `reportZones()`: reads grid, scheme, noise and envelopes |
 | `include/solver/level_transfer.hpp`, `source/solver/level_transfer.cpp`, `kernels/dsl/level_transfer.dsl` | Device tables and the transfer kernel (see [runtime](refinement-zones-runtime.md)) |
@@ -81,6 +82,8 @@ local` terms (grid normalized to -1..1) are scaled to physical units.
   reach this means a level-1 zone keeps `nestingDistance` base cells from a wall (11 for RK4 / 5cell).
 * the restriction stencil (2x2 children for the block mean, 4x4 for the fourth-order kernel) must lie
   inside the atlas block of the covered cell; the ring always provides this.
+
+`ZoneError::zone` is the index of the offending zone in the validated list (-1 for errors about the whole list), so an editor can attach the message to a row. `AllowedRegion` (zone_edit.hpp) restates the nesting and wall rules as a set of base cells for the GUI (distance `ceil(nestingDistance / 2^(l-1))` base cells inside the union of the level-`l-1` zones, `nestingDistance` from non-periodic walls on level 1); the zone test pins it against `validateZones()`.
 
 The ring width is `R = 4 * k_max * stencil_radius + 2` level cells, where `k_max` is the stage count of the
 selected scheme (`SchemeSpec::maxStage()`) and `stencil_radius` the reach of the hamilton stencil (1 for

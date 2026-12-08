@@ -33,6 +33,8 @@ enum class CustomRow {
     GridSpacing,    ///< Paired dx/dy, a view over the staged points and size.
     GridSize,       ///< Paired X/Y system size (`--L`).
     Boundary,       ///< Per-axis boundary condition (`--boundary`).
+    Zones,          ///< Refinement zone editor: zone list, auto generator, validation and summary (`--zone`).
+    ZoneSubsteps,   ///< Read-only "Substeps per base step" of the staged zones; drawn only while zones are staged.
     InitRandom,     ///< Random initial state: switch, amplitude, distribution, correlation (`--initRandom`).
     EnvelopeHint,   ///< Pointer to the envelope editor and the Runstring.
     SolverScheme,   ///< Scheme, execution mode and adaptive step of the staged `--solver`.
