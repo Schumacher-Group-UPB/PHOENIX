@@ -83,9 +83,9 @@ void PHOENIX::Solver::updateKernelTime() {
             auto& slices = ta.levels[l];
             const size_t substeps = size_t( 1 ) << ( 2 * l );
             const Type::real dt_level = system.p.dt / Type::real( substeps );
-            slices.amp.ensure( *dispatcher_, osc_type, substeps * groups, "osc" );
-            slices.amp_next.ensure( *dispatcher_, osc_type, substeps * groups, "osc" );
-            uploadTemporalSlices( ta, slices, substeps, dt_level );
+            slices.amp.ensure( *dispatcher_, osc_type, size_t( kMaxBatchSteps ) * substeps * groups, "osc" );
+            slices.amp_next.ensure( *dispatcher_, osc_type, size_t( kMaxBatchSteps ) * substeps * groups, "osc" );
+            uploadTemporalSlices( ta, slices, size_t( K ) * substeps, dt_level );
         }
     }
 }

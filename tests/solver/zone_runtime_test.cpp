@@ -160,9 +160,14 @@ bool simulate( const std::string& mode, const std::filesystem::path& dir, Field&
  * @param[in] mode [const std::string&] `fused` or `sequential`.
  * @param[in] zone [const std::string&] Zone clause text, empty for none.
  * @param[in] dir [const std::filesystem::path&] Output directory.
- * @return [bool] false when the run wrote no `psi.npy`.
+ * @param[in] boundary [const std::string&] Boundary condition; a periodic axis disables plan batching.
+ * @param[in] batch [const std::string&] Words appended to the `--solver` clause after the mode (e.g. `nobatch`, `batch 4`), empty for the default.
+ * @param[in] inline_pulse [bool] true for the pulse with an `iexp` time profile, which is evaluated inline from `t` and refuses plan batching;
+ * false replaces it by a second pump with a separable `gauss` time profile (a temporal amplitude, which batches).
+ * @return [bool] false when the run wrote no `psi.npy`. The debug log is in `run.log` of @p dir.
  */
-bool runEnvelopeCase( int n, int steps, double dt, const std::string& mode, const std::string& zone, const std::filesystem::path& dir ) {
+bool runEnvelopeCase( int n, int steps, double dt, const std::string& mode, const std::string& zone, const std::filesystem::path& dir,
+                      const std::string& boundary = "periodic", const std::string& batch = "", bool inline_pulse = true ) {
     std::filesystem::remove_all( dir );
     std::filesystem::create_directories( dir );
     const char* backend = std::getenv( "PHOENIX_TEST_BACKEND" );
@@ -170,15 +175,29 @@ bool runEnvelopeCase( int n, int steps, double dt, const std::string& mode, cons
     const std::string length = std::to_string( dx * ( n - 1 ) );
     const std::string gauss = "exp(-((x-0.37)^2+(y+0.21)^2)/4)";
     const std::string cmd =
-        "\"\"" + exePath().string() + "\" -headless --cli mute --system gpscalar --N " + std::to_string( n ) + " " + std::to_string( n ) + " --L " + length + " " + length +
-        " --boundary periodic --envelope initial_state 1 add expr \"(x-0.37)*" + gauss + "\" --envelope initial_state 1 add+complex expr \"(y+0.21)*" + gauss +
+        "\"\"" + exePath().string() + "\" -headless --cli mute loglevel debug --system gpscalar --N " + std::to_string( n ) + " " + std::to_string( n ) + " --L " + length + " " + length +
+        " --boundary " + boundary + " --envelope initial_state 1 add expr \"(x-0.37)*" + gauss + "\" --envelope initial_state 1 add+complex expr \"(y+0.21)*" + gauss +
         "\" --envelope pump 3 add width 3 3 pos 0.4 -0.2 " +
-        " --envelope pulse 2e-5 add+complex width 3 3 pos 0.5 0 charge 1 time iexp 0.5 0.3 0.2 --time " + std::to_string( steps * dt ) + " step " + std::to_string( dt ) +
-        " --solver rk4 " + mode + " --precision fp64 --backend " + ( backend ? backend : "cuda" ) +
+        ( inline_pulse ? " --envelope pulse 2e-5 add+complex width 3 3 pos 0.5 0 charge 1 time iexp 0.5 0.3 0.2"
+                       : " --envelope pump 2 add width 5 5 pos 1 0 time gauss 1.5 0.8 0" ) +
+        " --time " + std::to_string( steps * dt ) + " step " + std::to_string( dt ) +
+        " --solver rk4 " + mode + " " + batch + " --precision fp64 --backend " + ( backend ? backend : "cuda" ) +
         " --process output not \"*\" --process output final psi type npy --process output final n type npy " + zone + " --path \"" + dir.string() + "\" > \"" +
         ( dir / "run.log" ).string() + "\" 2>&1\"";
     std::system( cmd.c_str() );
     return std::filesystem::exists( dir / "psi.npy" );
+}
+
+/**
+ * @brief The number of plan re-records the run logged at debug level.
+ * @param[in] dir [const std::filesystem::path&] Output directory of the run (its `run.log` is read).
+ * @return [int] The count after `Batching:` (it counts changes of the batch length, so 0 means every plan folded one step), -1 when the line is missing.
+ */
+int batchPlanChanges( const std::filesystem::path& dir ) {
+    std::ifstream in( dir / "run.log" );
+    const std::string log( ( std::istreambuf_iterator<char>( in ) ), std::istreambuf_iterator<char>() );
+    const std::size_t at = log.find( "Batching: " );
+    return at == std::string::npos ? -1 : std::atoi( log.c_str() + at + 10 );
 }
 
 /**
@@ -250,6 +269,37 @@ void testEnvelopes( const std::filesystem::path& scratch ) {
     check( error_zoned < 0.5 * error_coarse, "envelopes: the zoned base is at least twice as close to the uniform fine run as the base grid alone" );
 }
 
+/**
+ * @brief Batching case: supersteps folded into one plan give the bits of single-superstep plans.
+ * @param[in] scratch [const std::filesystem::path&] Work directory.
+ * @note Runs gpscalar with a pump with a separable time profile (a temporal amplitude on the x4 level; an inline `iexp` pulse would refuse batching) and an `auto x4`
+ * zone on a `zero` boundary (the one that lets the base path batch), 25 steps so that `batch 4` ends with a short batch, once with `nobatch`, `batch 4` and `batch 3`,
+ * in both execution modes. The debug log must show that the batched runs recorded a batch and the `nobatch` run did not. A run without output fails the case.
+ */
+void testBatching( const std::filesystem::path& scratch ) {
+    const int n = 64, steps = 25;
+    const double dt = 0.02;
+    const char* modes[2] = { "fused", "sequential" };
+    const char* batches[3] = { "nobatch", "batch 4", "batch 3" };
+    for ( const char* mode : modes ) {
+        Field base[3], atlas[3], reservoir[3];
+        for ( int i = 0; i < 3; ++i ) {
+            const std::filesystem::path dir = scratch / ( std::string( "batch_" ) + mode + "_" + std::to_string( i ) );
+            if ( !runEnvelopeCase( n, steps, dt, mode, "--zone auto x4", dir, "zero", batches[i], false ) || !readNpy( dir / "psi.npy", base[i] ) ||
+                 !readNpy( dir / "level1_psi.npy", atlas[i] ) || !readNpy( dir / "level1_n.npy", reservoir[i] ) ) {
+                check( false, std::string( "batching case: the " ) + mode + " run with '" + batches[i] + "' produced no output" );
+                return;
+            }
+            const int changes = batchPlanChanges( dir );
+            check( i == 0 ? changes == 0 : changes > 0, std::string( "batching: the " ) + mode + " run with '" + batches[i] + "' " + ( i == 0 ? "did not batch" : "batched" ) +
+                                                         " (logged plan re-records: " + std::to_string( changes ) + ")" );
+        }
+        for ( int i = 1; i < 3; ++i )
+            check( maxDiff( base[0], base[i] ) == 0.0 && maxDiff( atlas[0], atlas[i] ) == 0.0 && maxDiff( reservoir[0], reservoir[i] ) == 0.0,
+                   std::string( "batching: " ) + mode + " '" + batches[i] + "' equals nobatch bit for bit (base, atlas, reservoir atlas)" );
+    }
+}
+
 }
 
 /**
@@ -284,6 +334,7 @@ int main() {
     check( maxDiff( base[0], base[1] ) == 0.0, "fused equals sequential bit for bit on the base" );
     check( maxDiff( atlas[0], atlas[1] ) == 0.0, "fused equals sequential bit for bit on the atlas" );
     testEnvelopes( scratch );
+    testBatching( scratch );
     std::printf( g_failures ? "zone runtime test: %d check(s) FAILED\n" : "zone runtime test: all checks passed\n", g_failures );
     return g_failures ? 1 : 0;
 }

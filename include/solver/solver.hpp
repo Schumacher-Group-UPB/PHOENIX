@@ -59,8 +59,8 @@ class Solver : public PHOENIX::Bench::Sink {
      *
      * Bound by the kernels as `<slot>_amp` (at t) and `<slot>_amp_next` (at t+dt); both are
      * refilled every step by updateKernelTime(), one upload per level and kind.
-     * @note A recorded plan may hold K step-blocks; block `b` binds slice `b`, so K steps run
-     * under one submission without re-uploading between them.
+     * @note A recorded plan may hold K step-blocks (supersteps with refinement zones); block `b` binds slice `b` on the base level
+     * and slices `b * 4^l .. (b + 1) * 4^l - 1` on level `l`, so K steps run under one submission without re-uploading between them.
      */
     struct TemporalAmplitude {
         /**
@@ -349,7 +349,7 @@ class Solver : public PHOENIX::Bench::Sink {
     /**
      * @brief Records one superstep: the next finer level is filled from level @p level, @p level steps, the finer level advances four times (recursively) and is restricted back.
      * Each level-`l` step launches with scalar slot = its substep index within the base step, so a refined
-     * level that steps `4^l` times per base step uses slots `0 .. 4^l - 1`. The fill and restriction are LevelTransfer launches
+     * level that steps `4^l` times per base step uses slots `0 .. 4^l - 1`; folded supersteps of a batched plan share these slots. The fill and restriction are LevelTransfer launches
      * in the same plan. Called inside the solverSequence content lambda only, never on replay.
      * @param[in] level [int] The level to step; 0 is the base grid.
      * @param[in] substep [Type::uint32] Index of this step among the level's steps of the superstep.
@@ -686,8 +686,8 @@ class Solver : public PHOENIX::Bench::Sink {
      * the first batch_steps_ slices of each call are written. A live envelope edit that changes a
      * slot's group count sets parameters_are_dirty, since the emitted `n_<slot>` scalar changes with it.
      * The base level's amplitudes (`TemporalAmplitude::levels[0]`) are sampled at the batch's steps; a refined
-     * level `l` has `4^l` slices (no batching with zones), slice `s` holding the amplitudes at `t + s * dt_l` and `t + (s + 1) * dt_l`
-     * for its substep `s`, `dt_l = dt / 4^l`. Every level is filled on the host for all its slices and uploaded
+     * level `l` has `batch_steps_ * 4^l` slices (`kMaxBatchSteps * 4^l` allocated), slice `s` holding the amplitudes at `t + s * dt_l` and `t + (s + 1) * dt_l`,
+     * `dt_l = dt / 4^l`, so the substep `j` of the folded superstep `b` binds slice `b * 4^l + j`. Every level is filled on the host for all its slices and uploaded
      * once per kind (`amp`, `amp_next`) by uploadTemporalSlices(), not once per slice.
      */
     void updateKernelTime();
@@ -699,7 +699,7 @@ class Solver : public PHOENIX::Bench::Sink {
      * a kind whose values equal the ones already on the device (a slot with constant time dependence) is not uploaded again.
      * @param[in,out] ta [TemporalAmplitude&] Slot whose envelope is evaluated and whose scratch vectors are used.
      * @param[in,out] slices [TemporalAmplitude::Slices&] Level buffers; must already hold at least `@p count * ta.group_count` elements.
-     * @param[in] count [size_t] Number of slices: the batch length on the base, `4^l` on level `l`.
+     * @param[in] count [size_t] Number of slices: the batch length on the base, the batch length times `4^l` on level `l`.
      * @param[in] dt_slice [Type::real] Time between consecutive slices: the base step or the level's step.
      * @note Leaves `ta.envelope->temporal_envelope` at the last evaluated time, as the per-slice evaluation did.
      */

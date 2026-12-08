@@ -48,7 +48,7 @@ Initialization (`LevelTransfer::initializeFromParent()`): after the base state e
 base is not restricted at start: it keeps the user's state until the first superstep.
 
 Refused with an error naming the planned phase: a host-refreshed envelope chain (phase 5), stochastic noise, adaptive stepping,
-imaginary time, FFT filters, SSFM, a multi-subgrid base. Batching is off while levels exist. At `finalize()` every atlas is dumped as `level<l>_<name>.npy`
+imaginary time, FFT filters, SSFM, a multi-subgrid base. At `finalize()` every atlas is dumped as `level<l>_<name>.npy`
 (rings included, `[row, column]`) with `level<l>_blocks.txt` listing atlas size, ring and blocks (`zone ox oy w h gx0 gy0`).
 
 Verified by gate scripts (`gate_a.py`: base composite and every core of nlse2d x2, x2/x4/x8, two overlapping x2 with an x4 across both and a
@@ -58,13 +58,31 @@ zone wrapping the periodic edge against the NumPy reference, 8e-15 relative; `ga
 ## Step buffers of the levels
 
 A fused step reads and writes distinct buffers. The base level takes a snapshot copy of its state into the step buffer before the step (one step per superstep, so no
-ping-pong is possible there). A refined level does not copy: its `4^l` steps of one superstep are an even run, so `launchFusedRK()` uses the ping-pong of the batched base
+ping-pong is possible there; in a batched plan of `K` supersteps the base level ping-pongs across the plan like a run without zones, the transfers following the newest state, and ends the batch in `current`). A refined level does not copy: its `4^l` steps of one superstep are an even run, so `launchFusedRK()` uses the ping-pong of the batched base
 path with the step index `current_substep_` (even steps read `current` and write `buffer`, odd steps the reverse) and the newest state is in `current` again at the
 end of the superstep. Both buffers of an atlas carry the same static zero ghost ring (`uploadInitialState()`), which the step never writes. The transfers act between the
 steps of a level, so they must find the newest state: `launchFusedRK()` records where it wrote in `FusedLevelState::state_in_buffer`
 (`Dispatcher::newestStateInBuffer()`), and `LevelTransfer` reads and writes the step buffer of a level exactly when it holds the newest state (the parent's state
 before its step in `fill`, after its step in `restrictToParent`). Sequential execution and a level whose fused path is unavailable never set the flag and keep the state in `current`.
 The ping-pong changes no operation, only which buffer holds the data, so base and atlases are bit-identical to the snapshot formulation.
+
+## Batching
+
+`batch` (default auto, `batch N`, `nobatch`) acts as without zones, with the same rules and the same `kMaxBatchSteps` cap: `Solver::computeBatchSteps()` returns `K` base steps, and
+`Dispatcher::solverSequence()` records the content, here `recordSuperstep()`, `K` times in one plan with `Solver::batch_index_` = 0..K-1. One replay is `K` supersteps
+(fill, steps, restrictions for every level), which amortizes the host launch cost over `K` base steps. Everything that ends a batch for a run without zones (output and
+timeline times, `t_max`, FFT cadence, dt changes, an explicit `batch` that does not divide the interval, a periodic axis, an inline envelope, ...) ends it here, so the GUI display, the
+level display (`Solver::syncLevelDisplay()`) and the output dumps run between plans, when every state is back in `current`. A refined level's `4^l` steps per superstep are an even run, so it
+returns to `current` inside the batch as well, and its temporal-amplitude slices of the folded supersteps follow each other (`b 4^l + j`). Batching changes no operation, so base and atlases are
+bit-identical to the unbatched run.
+
+A time-dependent inline envelope (a moving term, an operator chain, a `time iexp` pulse evaluated from `t` in the kernel) refuses batching with and without zones, because every folded step would see the batch-start `t`;
+a separable temporal profile (`time gauss`, ...) is a temporal amplitude, is sliced per folded step as above, and batches.
+
+Verified by a bitwise comparison against a build that never batches zones: 33 cases x CUDA/Vulkan x fused/sequential x fp32/fp64 = 264 runs, all base and atlas arrays byte for byte equal. 16 cases must batch
+(the run asserts from the debug log that a batch was recorded and no refusal was logged): zones x2/x4/x8 with default, `batch 8`, `batch 3`, `batch 16` ending mid-batch, a time-dependent pump on x2, x4 and x8, NLSE stacks and overlaps,
+Neumann and Dirichlet walls, mid-run dumps at 0.13, 0.77 and 1.9 ps; `nobatch` must not batch and two pulse cases (inline `iexp`) must be refused. `PHOENIX_zone_runtime_test` (`testBatching()`) does the same for `nobatch`, `batch 4`, `batch 3` with a time-dependent pump on the x4 level, fused and sequential,
+and asserts from the log that the batched runs batched. A batch length that does not land exactly on `t_max` can run one step more than the unbatched run (the batch start time accumulates as `t + K dt`), with and without zones.
 
 ## Envelopes on levels
 
@@ -78,7 +96,7 @@ is `LevelAtlas::cell_gx` / `cell_gy` (wrapped on periodic axes, `-1` for an unus
 | --- | --- |
 | Cached layers (static analytic terms, formulas, file-loaded terms, forced-cached moving layers) | `Solver::fillLevelEnvelopes()` evaluates every group on the host with `Envelope::calculate()` and a cell map (`Envelope::Dimensions::cell_gx/gy`, `level`, base `grid_N_c/r`) into the level's matrices, at the current time. Analytic terms and formulas are exact at the fine coordinates; a file-loaded matrix is interpolated **bilinearly** from the base matrix (clamped at the edges). Unused atlas cells hold 0. Called once at start and again by `materializeEnvelopeMatrix()` when the adaptive detector caches a layer. |
 | Inline layers (moving terms, temporal operator chains, `compute device`) | The emitted helper `phx_env_<slot>` gets `EnvGeometry::level > 0`: it reads the global cell from the `phx_env_cells` binding (`Solver::levelEnvelopeCells()`, two `int32` per padded atlas cell, bound by `bindEnvelopeInputs()`), returns zero for an unused cell and computes the same coordinates as the host. The time is the kernel scalar `t` of the level's slot (`t + substep * dt_l`), so a moving envelope moves with the substeps. |
-| Temporal amplitudes (`<slot>_amp`, `<slot>_amp_next`) | `TemporalAmplitude::levels[l]` holds `4^l` slices, refilled by `updateKernelTime()`: slice `s` has the amplitudes at `t + s dt_l` and `t + (s+1) dt_l`; `bindEnvelopeInputs()` binds the slice of the recorded substep. `Solver::uploadTemporalSlices()` evaluates all slices of a level into one host staging array per kind and uploads it once per slot, level and kind (not once per substep); a kind whose values are bit-equal to the ones already on the device (a `time constant` envelope) is not uploaded again. |
+| Temporal amplitudes (`<slot>_amp`, `<slot>_amp_next`) | `TemporalAmplitude::levels[l]` holds `K 4^l` slices (`K` = batch length, 1 unbatched; allocated for `kMaxBatchSteps`), refilled by `updateKernelTime()`: slice `s` has the amplitudes at `t + s dt_l` and `t + (s+1) dt_l`; `bindEnvelopeInputs()` binds slice `b 4^l + j` for substep `j` of folded superstep `b`. `Solver::uploadTemporalSlices()` evaluates all slices of a level into one host staging array per kind and uploads it once per slot, level and kind (not once per substep); a kind whose values are bit-equal to the ones already on the device (a `time constant` envelope) is not uploaded again. |
 | Host-refreshed chains (`Envelope::chainNeedsHost()`) | Refused with an error naming phase 5. |
 
 Moving envelopes follow the base's rules, including the adaptive switch to cached reads. The reservoir is an ordinary state component: it is zeroed, interpolated, copied and restricted

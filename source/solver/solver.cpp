@@ -381,7 +381,6 @@ int Solver::computeBatchSteps( bool force_fixed_time_step ) {
     if ( is_adaptive_ && system.use_adaptive_timestep ) return refuse( "adaptive time stepping is on" );
     if ( !batchesFixedSteps() ) return refuse( "the solver does not fold batched steps" );
     if ( system.p.dt <= 0 ) return refuse( "the timestep is not positive" );
-    if ( !refined_levels_.empty() ) return refuse( "refined levels are active" );
     if ( system.use_imaginary_time && system.imag_time_amplitude != 0.0 ) return refuse( "imaginary-time propagation is on" );
     if ( system.evaluateStochastic() ) return refuse( "stochastic noise is enabled" );
     if ( system.benchmarkingActive() ) return refuse( "benchmarking is active" );

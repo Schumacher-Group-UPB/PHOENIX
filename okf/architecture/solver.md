@@ -285,8 +285,14 @@ container; level 0 is `Solver::matrix`, unchanged. The step verbs read it throug
 finer level is restricted back (`LevelTransfer::restrictToParent()`); depth first, `1 + 4 + 16 + 64` level steps up to x8. All
 of it, transfers included, goes into the one plan, so the CUDA graph or Vulkan command buffer is replayed once per base step, fused or
 sequential. A level-`l` launch uses scalar slot = its substep index (`0 .. 4^l - 1`), so `t = t_0 + s * dt_l` and `dt = dt_l`.
-`syncRefinedLevelTimes()` sets the levels' `t` and `dt` from level 0 before each step. Batching is refused while
-refined levels exist.
+`syncRefinedLevelTimes()` sets the levels' `t` and `dt` from level 0 before each step.
+
+Batching works with refined levels under the same rules and limits as without (`computeBatchSteps()` has no zone-specific refusal): a batch of `K` base steps records
+`K` supersteps one after another in the one plan, so one replay advances `K` base steps and every level `K * 4^l` steps. The substeps of a superstep share their
+scalar slots across the folded supersteps (only `dt`-level constants are read from them; a kernel that reads `t` or an inline envelope refuses batching anyway).
+Temporal amplitudes are sliced for the whole batch: level `l` binds slice `b * 4^l + j` for substep `j` of folded superstep `b`
+(`bindEnvelopeInputs()`), the base level slice `b`. The state of every level is back in `current` at the end of each superstep for refined levels (an even run of steps)
+and at the end of the batch for the base level (the base ping-pong parity of the batched path), so the display, output and the atlas dump, which run between plans, read `current`.
 
 The levels come from the run's `--zone` list: `Solver::initializeZoneLevels()` builds them from the packed
 hierarchy of [refinement zones](/architecture/refinement-zones-runtime.md), uploads the transfer tables, evaluates the

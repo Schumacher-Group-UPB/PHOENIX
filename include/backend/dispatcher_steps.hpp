@@ -112,15 +112,15 @@ inline LaunchShape summationLaunchShape( Type::uint32 block_size, Type::uint32 N
  * @brief Binds the bare envelope, temporal-amplitude and noise matrices a kernel references.
  * Envelope bindings are resolved once at construct time, so there is no per-launch string
  * lookup. Temporal buffers are batch-sliced: `batch_index_` is set around each content()
- * call and is 0 on the un-batched path.
+ * call and is 0 on the un-batched path. A level holds `4^level` slices per folded superstep, laid out in time order.
  * @param[in,out] m [KernelRuntime::MatrixBindings&] Receives the bindings by name.
  * @param[in,out] solver [Solver&] Solver holding the temporal amplitudes and envelope origin.
  * @param[in,out] matrix [MatrixContainer&] Matrix container holding the envelope and regen buffers.
  * @param[in] subgrid [Type::uint32] Subgrid whose device pointers are bound.
  * @param[in] stage_stride [size_t] Elements of one stage's data in the bound buffers; scales the bound extent.
  * @param[in] level [int] Refinement level whose temporal amplitude buffers are bound; 0 for the base grid.
- * @param[in] substep [Type::uint32] Index of the level step within the superstep; a refined level binds the amplitude slice of its
- * substep (the slices of a level are its `4^level` steps, with no step batching).
+ * @param[in] substep [Type::uint32] Index of the level step within the superstep; a refined level binds the amplitude slice
+ * `batch_index_ * 4^level + substep`, i.e. the slice of that step among all the steps of the batched plan.
  * @note Every `& envelope` matrix is bound under its own name, each temporal slot as
  * `<slot>_amp` / `<slot>_amp_next`, and each declared regen slot (null when inactive) so a
  * gated-off argument still resolves. A refined level also binds its cell map as `phx_env_cells`.
@@ -139,7 +139,8 @@ inline void bindEnvelopeInputs( KernelRuntime::MatrixBindings& m, Solver& solver
     }
     for ( auto& ta : solver.dev_temporal_amplitudes ) {
         Solver::TemporalAmplitude::Slices& slices = ta.levels.at( size_t( level ) );
-        const size_t off = size_t( level > 0 ? substep : solver.batch_index_ ) * ta.group_count;
+        const size_t slice = level > 0 ? ( size_t( solver.batch_index_ ) << ( 2 * level ) ) + substep : size_t( solver.batch_index_ );
+        const size_t off = slice * ta.group_count;
         m.emplace( ta.slot + "_amp",
                    DSL::SlangBuffer{ slices.amp.devicePtr( off ), ta.group_count, slices.amp.elemSize() } );
         m.emplace( ta.slot + "_amp_next",
