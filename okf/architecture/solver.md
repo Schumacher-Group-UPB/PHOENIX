@@ -183,7 +183,9 @@ mirrors: `Solver::outputMatrices()` gathers the requested region **on device**
 7. `updateKernelTime()` — push `t`, `dt`, `t_max` and the batch-sliced envelope
    amplitudes (`t` and `t+dt` per slice) as runtime parameters, no re-bake. `t` is the
    step-start time: the kernels read it when the plan replays inside `step()`, before
-   `t` advances (see [stage time](#stage-time));
+   `t` advances (see [stage time](#stage-time)). The amplitudes of a level are evaluated for
+   all its slices on the host and uploaded once per slot and kind (`uploadTemporalSlices()`),
+   and an upload equal to what the device holds is skipped;
 8. `updateEnvelopeMotion()` (adaptive move-layer caching) and
    `refreshHostEnvelopeChains()`, which re-evaluates on the host only the rare operator
    chain that can neither be factored nor inlined (see

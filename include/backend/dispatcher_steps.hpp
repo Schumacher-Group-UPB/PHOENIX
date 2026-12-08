@@ -439,7 +439,10 @@ inline void Dispatcher::commitCandidate() {
  * ping-pongs: even-numbered steps read `current` and write `buffer`, odd-numbered steps the
  * reverse, so no copy is needed. The ping-pong run must have even length for the newest state to
  * land in `current`; with an odd batch the first step takes the snapshot path and the rest
- * ping-pong. The capability gate (fixed-step plans, a tile that fits groupshared memory) is
+ * ping-pong. A refined level (an atlas with a static zero ghost ring in both buffers) always
+ * ping-pongs: its `4^level` steps per superstep are one even run indexed by `current_substep_`,
+ * and the transfers that act between its steps find the newest state through
+ * Dispatcher::newestStateInBuffer(), which this function maintains. The capability gate (fixed-step plans, a tile that fits groupshared memory) is
  * settled once and cached. The tile is re-checked whenever the guard state differs from the one
  * it was chosen or last checked under, since guards decide which state components need
  * groupshared tiles: if it no longer fits, the fit probe picks a new one (never growing it back
@@ -451,6 +454,7 @@ inline void Dispatcher::commitCandidate() {
  * @warning The fused prologue derives its tile from a linear thread id and has no
  * out-of-range early return, so the launch must be exactly blocks_c * blocks_r blocks.
  * @note Operates on the state buffers of the level being recorded (`current_level_`), through Solver::levelMatrix().
+ * Sets FusedLevelState::state_in_buffer of that level to where the step wrote.
  */
 inline bool Dispatcher::launchFusedRK( const StepPlan& plan ) {
     auto& system = solver_.system;
@@ -504,11 +508,13 @@ inline bool Dispatcher::launchFusedRK( const StepPlan& plan ) {
     const Type::uint32 subgrid = current_subgrid_;
     const size_t stage_stride = lp.subgrid_N2_with_halo;
 
-    const Type::uint32 batch = plan_batch_steps_;
-    const Type::uint32 step_in_batch = Type::uint32( solver_.batch_index_ );
+    const bool refined = current_level_ > 0;
+    const Type::uint32 batch = refined ? Type::uint32( 1 ) << ( 2 * current_level_ ) : plan_batch_steps_;
+    const Type::uint32 step_in_batch = refined ? current_substep_ : Type::uint32( solver_.batch_index_ );
     const Type::uint32 first_pingpong = batch & 1u;
     const bool snapshot = batch <= 1 || step_in_batch < first_pingpong;
     const bool write_buffer = !snapshot && ( ( step_in_batch - first_pingpong ) & 1u ) == 0;
+    fs.state_in_buffer = write_buffer;
 
     if ( snapshot ) {
         KernelRuntime::Key copy;

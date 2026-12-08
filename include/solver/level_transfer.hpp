@@ -6,9 +6,10 @@
  * launches that fill a level from its parent and restrict it back.
  *
  * The tables are those of Zones::PatchHierarchy (flat indices with the halos of the run's matrices). Every state
- * component of a level is transferred with the same tables by the `level_transfer` kernel, one launch per table
- * kind. The launches go through Dispatcher::launchInPlan(), so inside Solver::recordSuperstep() they are part of the
- * recorded plan and during setup they run eagerly.
+ * component of a level is transferred with the same tables by the `level_transfer` kernel: one launch per transfer
+ * (the fill of a level, the restriction into its parent), carrying up to kMaxTransferComponents components. The launches
+ * go through Dispatcher::launchInPlan(), so inside Solver::recordSuperstep() they are part of the recorded plan and
+ * during setup they run eagerly.
  */
 
 #include <cstddef>
@@ -43,14 +44,16 @@ class LevelTransfer {
      * @brief Fills level @p level from level `level - 1` at the parent's current state: unused cells are zeroed, ring cells interpolated
      * and the non-owner copies of core cells copied from the owner.
      * @param[in] level [int] Refined level `>= 1`.
-     * @note Launches every state component. Lands in the recording plan while one records, runs eagerly otherwise.
+     * @note Launches every state component. Lands in the recording plan while one records, runs eagerly otherwise. The states are
+     * read from and written to the buffer that holds the newest state at this point of the plan (Dispatcher::newestStateInBuffer()),
+     * because the refined levels ping-pong between their two buffers.
      */
     void fill( int level );
 
     /**
      * @brief Restricts level @p level into every atlas copy of the covered cells of level `level - 1`.
      * @param[in] level [int] Refined level `>= 1`.
-     * @note Launches every state component, like fill().
+     * @note Launches every state component and picks the newest-state buffers, like fill().
      */
     void restrictToParent( int level );
 
@@ -74,20 +77,46 @@ class LevelTransfer {
      */
     struct Table {
         TaggedDeviceBuffer dst;  ///< Destination flat indices.
-        TaggedDeviceBuffer src;  ///< Source flat indices (`taps` per entry), empty for the zero table.
-        TaggedDeviceBuffer type; ///< Weight-set index per entry (interpolation only).
+        TaggedDeviceBuffer src;  ///< Source flat indices (`taps` per entry), empty when no entry reads a source.
+        TaggedDeviceBuffer type; ///< Weight-set index per interpolated entry.
         std::size_t count = 0;   ///< Entries.
+        std::size_t zeros = 0;   ///< Fill table: leading entries that are zeroed.
+        std::size_t interps = 0; ///< Fill table: entries after the zeroed ones that are interpolated; the remaining entries are copies.
     };
 
     /**
-     * @brief The four tables of one refined level.
+     * @brief The two tables of one refined level.
      */
     struct LevelTables {
-        Table zero;        ///< Cells outside every block.
-        Table copy;        ///< Non-owner copies of core cells.
-        Table interpolate; ///< Ring cells.
+        Table fill;        ///< Cells outside every block (zero), ring cells (interpolate) and non-owner copies of core cells (copy).
         Table restriction; ///< Parent cells covered by the level.
     };
+
+    /**
+     * @brief A source and a destination state component of one transfer.
+     */
+    struct ComponentPair {
+        DeviceMatrix<Type::complex>* src; ///< Source state (the parent for a fill, the child for a restriction); a fill's copy entries read the destination itself.
+        DeviceMatrix<Type::complex>* dst; ///< Destination state.
+    };
+
+    static constexpr std::size_t kMaxTransferComponents = 4; ///< Component pairs one `level_transfer` launch carries; more components take several launches.
+    static constexpr int kInterpolationTaps = 16;            ///< Source cells per interpolated entry.
+
+    /**
+     * @brief Uploads a fill table: the zero, interpolate and copy entries joined in this order.
+     * @param[out] table [Table&] Receives the device buffers and the entry counts.
+     * @param[in] zero_dst [const std::vector<int32_t>&] Cells to zero.
+     * @param[in] interp_dst [const std::vector<int32_t>&] Cells to interpolate.
+     * @param[in] interp_src [const std::vector<int32_t>&] 16 parent indices per interpolated cell.
+     * @param[in] interp_type [const std::vector<uint8_t>&] Weight-set index per interpolated cell.
+     * @param[in] copy_dst [const std::vector<int32_t>&] Cells to copy.
+     * @param[in] copy_src [const std::vector<int32_t>&] Owner cell per copied cell.
+     * @param[in] name [const std::string&] Buffer name prefix.
+     */
+    void uploadFill( Table& table, const std::vector<int32_t>& zero_dst, const std::vector<int32_t>& interp_dst,
+                     const std::vector<int32_t>& interp_src, const std::vector<uint8_t>& interp_type, const std::vector<int32_t>& copy_dst,
+                     const std::vector<int32_t>& copy_src, const std::string& name );
 
     /**
      * @brief Uploads one table.
@@ -101,19 +130,17 @@ class LevelTransfer {
                  const std::vector<uint8_t>& type, const std::string& name );
 
     /**
-     * @brief Launches one transfer of one state component.
-     * @param[in] mode [TransferMode] Which transfer.
-     * @param[in] taps [int] Source cells per entry (0 for zero and copy).
-     * @param[in] table [Table&] The table to run.
+     * @brief Launches one transfer of all state components.
+     * @param[in] mode [TransferMode] Which transfer; a fill interpolates with kInterpolationTaps taps, a restriction with `restriction_taps_`.
+     * @param[in] table [Table&] The table to run; nothing is launched for an empty one.
      * @param[in,out] weights [TaggedDeviceBuffer&] Weights of the transfer (the interpolation or restriction set).
-     * @param[in,out] src [DeviceMatrix<Type::complex>&] Source state (the destination itself for zero and copy).
-     * @param[in] src_level [int] Level of @p src.
-     * @param[in,out] dst [DeviceMatrix<Type::complex>&] Destination state.
-     * @param[in] dst_level [int] Level of @p dst.
+     * @param[in] components [const std::vector<ComponentPair>&] The state components to transfer; more than kMaxTransferComponents take several launches.
+     * @param[in] src_level [int] Level of every source state.
+     * @param[in] dst_level [int] Level of every destination state.
      * @param[in] label [const char*] Launch label.
      */
-    void launch( TransferMode mode, int taps, Table& table, TaggedDeviceBuffer& weights, DeviceMatrix<Type::complex>& src,
-                 int src_level, DeviceMatrix<Type::complex>& dst, int dst_level, const char* label );
+    void launch( TransferMode mode, Table& table, TaggedDeviceBuffer& weights, const std::vector<ComponentPair>& components, int src_level,
+                 int dst_level, const char* label );
 
     Solver& solver_;                                          ///< Owning solver.
     std::shared_ptr<const Zones::PatchHierarchy> hierarchy_;  ///< Source of the tables.

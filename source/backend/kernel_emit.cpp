@@ -528,7 +528,11 @@ DSL::DslKernel KernelEmitter::emitUtility() {
             cfg_.block_size = 256;
             setLinearGeometry();
             cfg_.flag_defines = { { "PHOENIX_TRANSFER_MODE", std::to_string( int( key_.transfer_mode ) ) },
-                                  { "PHOENIX_TRANSFER_TAPS", std::to_string( std::max( key_.transfer_taps, 1 ) ) } };
+                                  { "PHOENIX_TRANSFER_TAPS", std::to_string( std::max( key_.transfer_taps, 1 ) ) },
+                                  { "PHOENIX_TRANSFER_ZEROS", std::to_string( key_.transfer_zeros ) },
+                                  { "PHOENIX_TRANSFER_INTERPS", std::to_string( key_.transfer_interps ) },
+                                  { "PHOENIX_TRANSFER_COMPONENTS", std::to_string( std::max( key_.components, 1 ) ) },
+                                  { "PHOENIX_TRANSFER_ENTRIES", std::to_string( key_.n / std::max( key_.components, 1 ) ) } };
             return DSL::emitKernel( kDslSource_level_transfer, cfg_.kernel_name, cfg_ );
         default: {
             setLinearGeometry();

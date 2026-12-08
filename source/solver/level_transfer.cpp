@@ -5,6 +5,7 @@
 
 #include "solver/level_transfer.hpp"
 
+#include <algorithm>
 #include <string>
 
 #include "backend/dispatcher_steps.hpp"
@@ -33,6 +34,18 @@ void uploadWeights( Solver& solver, TaggedDeviceBuffer& buffer, const std::vecto
     }
 }
 
+
+/**
+ * @brief The buffer of a state component that holds the newest state of its level at this point of the plan being recorded.
+ * @param[in,out] solver [Solver&] Solver whose dispatcher tracks the ping-pong of the fused steps.
+ * @param[in] component [const MatrixContainer::StateComponent&] State component of the level.
+ * @param[in] level [int] Refinement level of @p component.
+ * @return [DeviceMatrix<Type::complex>&] The step buffer after a fused step that wrote it, otherwise the current state.
+ */
+DeviceMatrix<Type::complex>& newest( Solver& solver, const MatrixContainer::StateComponent& component, int level ) {
+    return solver.dispatcher().newestStateInBuffer( level ) ? *component.buffer : *component.current;
+}
+
 }
 
 LevelTransfer::LevelTransfer( Solver& solver, std::shared_ptr<const Zones::PatchHierarchy> hierarchy )
@@ -50,11 +63,22 @@ LevelTransfer::LevelTransfer( Solver& solver, std::shared_ptr<const Zones::Patch
         const Zones::LevelAtlas& lev = h.levels()[l];
         const std::string tag = "transfer_l" + std::to_string( l ) + "_";
         LevelTables& t = levels_[l - 1];
-        upload( t.zero, lev.zero_dst, {}, {}, tag + "zero" );
-        upload( t.copy, lev.copy_dst, lev.copy_src, {}, tag + "copy" );
-        upload( t.interpolate, lev.interp_dst, lev.interp_src, lev.interp_type, tag + "interp" );
+        uploadFill( t.fill, lev.zero_dst, lev.interp_dst, lev.interp_src, lev.interp_type, lev.copy_dst, lev.copy_src, tag + "fill" );
         upload( t.restriction, lev.restrict_dst, lev.restrict_src, {}, tag + "restrict" );
     }
+}
+
+void LevelTransfer::uploadFill( Table& table, const std::vector<int32_t>& zero_dst, const std::vector<int32_t>& interp_dst,
+                                const std::vector<int32_t>& interp_src, const std::vector<uint8_t>& interp_type, const std::vector<int32_t>& copy_dst,
+                                const std::vector<int32_t>& copy_src, const std::string& name ) {
+    std::vector<int32_t> dst( zero_dst );
+    dst.insert( dst.end(), interp_dst.begin(), interp_dst.end() );
+    dst.insert( dst.end(), copy_dst.begin(), copy_dst.end() );
+    std::vector<int32_t> src( interp_src );
+    src.insert( src.end(), copy_src.begin(), copy_src.end() );
+    upload( table, dst, src, interp_type, name );
+    table.zeros = zero_dst.size();
+    table.interps = interp_dst.size();
 }
 
 void LevelTransfer::upload( Table& table, const std::vector<int32_t>& dst, const std::vector<int32_t>& src,
@@ -71,15 +95,9 @@ void LevelTransfer::upload( Table& table, const std::vector<int32_t>& dst, const
     if ( !type.empty() ) put( table.type, std::vector<int32_t>( type.begin(), type.end() ), "_type" );
 }
 
-void LevelTransfer::launch( TransferMode mode, int taps, Table& table, TaggedDeviceBuffer& weights, DeviceMatrix<Type::complex>& src,
-                            int src_level, DeviceMatrix<Type::complex>& dst, int dst_level, const char* label ) {
-    if ( table.count == 0 ) return;
-
-    KernelRuntime::Key key;
-    key.family = KernelRuntime::Family::LevelTransfer;
-    key.n = int( table.count );
-    key.transfer_mode = mode;
-    key.transfer_taps = taps;
+void LevelTransfer::launch( TransferMode mode, Table& table, TaggedDeviceBuffer& weights, const std::vector<ComponentPair>& components,
+                            int src_level, int dst_level, const char* label ) {
+    if ( table.count == 0 || components.empty() ) return;
 
     const size_t src_cells = solver_.levelParameters( src_level ).subgrid_N2_with_halo;
     const size_t dst_cells = solver_.levelParameters( dst_level ).subgrid_N2_with_halo;
@@ -88,37 +106,50 @@ void LevelTransfer::launch( TransferMode mode, int taps, Table& table, TaggedDev
         return DSL::SlangBuffer{ buffer.devicePtr(), count, index_bytes };
     };
 
-    KernelRuntime::MatrixBindings m;
-    m.emplace( "dst", dst.binding( dst.getDevicePtr( 0 ), dst_cells ) );
-    m.emplace( "src", src.binding( src.getDevicePtr( 0 ), mode == TransferMode::Interpolate || mode == TransferMode::Restrict ? src_cells : dst_cells ) );
-    m.emplace( "dst_idx", index( table.dst, table.count ) );
-    m.emplace( "src_idx", index( table.src.count() > 0 ? table.src : table.dst, std::max<size_t>( table.src.count(), table.count ) ) );
-    m.emplace( "type_idx", index( table.type.count() > 0 ? table.type : table.dst, table.count ) );
-    m.emplace( "weights", DSL::SlangBuffer{ weights.devicePtr(), weights.count(), weights.elemSize() } );
+    for ( size_t first = 0; first < components.size(); first += kMaxTransferComponents ) {
+        const size_t chunk = std::min( kMaxTransferComponents, components.size() - first );
 
-    solver_.dispatcher().launchInPlan( key, m, 0, defaultLaunchShape( Type::uint32( 256 ), Type::uint32( table.count ) ), label );
+        KernelRuntime::Key key;
+        key.family = KernelRuntime::Family::LevelTransfer;
+        key.n = int( table.count * chunk );
+        key.transfer_mode = mode;
+        key.transfer_taps = mode == TransferMode::Fill ? kInterpolationTaps : restriction_taps_;
+        key.transfer_zeros = int( table.zeros );
+        key.transfer_interps = int( table.interps );
+        key.components = int( chunk );
+
+        KernelRuntime::MatrixBindings m;
+        for ( size_t k = 0; k < kMaxTransferComponents; ++k ) {
+            const ComponentPair& pair = components[first + std::min( k, chunk - 1 )];
+            m.emplace( "src" + std::to_string( k ), pair.src->binding( pair.src->getDevicePtr( 0 ), src_cells ) );
+            m.emplace( "dst" + std::to_string( k ), pair.dst->binding( pair.dst->getDevicePtr( 0 ), dst_cells ) );
+        }
+        m.emplace( "dst_idx", index( table.dst, table.count ) );
+        m.emplace( "src_idx", index( table.src.count() > 0 ? table.src : table.dst, std::max<size_t>( table.src.count(), table.count ) ) );
+        m.emplace( "type_idx", index( table.type.count() > 0 ? table.type : table.dst, table.count ) );
+        m.emplace( "weights", DSL::SlangBuffer{ weights.devicePtr(), weights.count(), weights.elemSize() } );
+
+        solver_.dispatcher().launchInPlan( key, m, 0, defaultLaunchShape( Type::uint32( 256 ), Type::uint32( key.n ) ), label );
+    }
 }
 
 void LevelTransfer::fill( int level ) {
-    LevelTables& t = levels_.at( std::size_t( level ) - 1 );
+    std::vector<ComponentPair> components;
     for ( const MatrixContainer::StateComponent& c : solver_.levelMatrix( level ).components() ) {
         const MatrixContainer::StateComponent* parent = solver_.levelMatrix( level - 1 ).component( c.name );
-        if ( !parent ) continue;
-        launch( TransferMode::Zero, 0, t.zero, interpolation_weights_, *c.current, level, *c.current, level, "Level zero" );
-        launch( TransferMode::Interpolate, 16, t.interpolate, interpolation_weights_, *parent->current, level - 1, *c.current, level,
-                "Level interpolate" );
-        launch( TransferMode::Copy, 0, t.copy, interpolation_weights_, *c.current, level, *c.current, level, "Level copy" );
+        if ( parent ) components.push_back( { &newest( solver_, *parent, level - 1 ), &newest( solver_, c, level ) } );
     }
+    launch( TransferMode::Fill, levels_.at( std::size_t( level ) - 1 ).fill, interpolation_weights_, components, level - 1, level, "Level fill" );
 }
 
 void LevelTransfer::restrictToParent( int level ) {
-    LevelTables& t = levels_.at( std::size_t( level ) - 1 );
+    std::vector<ComponentPair> components;
     for ( const MatrixContainer::StateComponent& c : solver_.levelMatrix( level ).components() ) {
         const MatrixContainer::StateComponent* parent = solver_.levelMatrix( level - 1 ).component( c.name );
-        if ( !parent ) continue;
-        launch( TransferMode::Restrict, restriction_taps_, t.restriction, restriction_weights_, *c.current, level, *parent->current, level - 1,
-                "Level restrict" );
+        if ( parent ) components.push_back( { &newest( solver_, c, level ), &newest( solver_, *parent, level - 1 ) } );
     }
+    launch( TransferMode::Restrict, levels_.at( std::size_t( level ) - 1 ).restriction, restriction_weights_, components, level, level - 1,
+            "Level restrict" );
 }
 
 void LevelTransfer::initializeFromParent() {
@@ -126,13 +157,13 @@ void LevelTransfer::initializeFromParent() {
     for ( int level = 1; level < int( hierarchy_->levels().size() ); ++level ) {
         const Zones::InterpolationTable core = hierarchy_->coreInterpolation( level );
         Table table;
-        upload( table, core.dst, core.src, core.type, "transfer_l" + std::to_string( level ) + "_core" );
+        uploadFill( table, {}, core.dst, core.src, core.type, {}, {}, "transfer_l" + std::to_string( level ) + "_core" );
+        std::vector<ComponentPair> components;
         for ( const MatrixContainer::StateComponent& c : solver_.levelMatrix( level ).components() ) {
             const MatrixContainer::StateComponent* parent = solver_.levelMatrix( level - 1 ).component( c.name );
-            if ( !parent ) continue;
-            launch( TransferMode::Interpolate, 16, table, interpolation_weights_, *parent->current, level - 1, *c.current, level,
-                    "Level core init" );
+            if ( parent ) components.push_back( { &*parent->current, &*c.current } );
         }
+        launch( TransferMode::Fill, table, interpolation_weights_, components, level - 1, level, "Level core init" );
         dispatcher.synchronizeDevice();
     }
     for ( int level = 1; level < int( hierarchy_->levels().size() ); ++level ) fill( level );

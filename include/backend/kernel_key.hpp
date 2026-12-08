@@ -47,14 +47,15 @@ enum class KernelFamily {
     Gather,         ///< full grid -> compact region/point/line gather
     EnvelopeFill,   ///< device-side envelope fill: matrix = phx_env_<slot>(...)
     SpectralExtend, ///< SSFM: compact field -> reflected spectral domain, odd or even per axis
-    LevelTransfer,  ///< refinement zones: zero / copy / interpolate / restrict between level atlases, driven by index tables
+    LevelTransfer,  ///< refinement zones: fill (zero / interpolate / copy) and restrict between level atlases, driven by index tables
 };
 
 /**
- * @brief The four table-driven transfers of the level_transfer kernel.
- * @note The numeric values are the kernel's `PHOENIX_TRANSFER_MODE` and part of the codegen identity.
+ * @brief The table-driven transfers of the level_transfer kernel.
+ * @note `Fill` is one table of the three disjoint entry kinds zero, interpolate and copy (in this order); `Restrict` averages children into parents.
+ * The numeric values are the kernel's `PHOENIX_TRANSFER_MODE` and part of the codegen identity.
  */
-enum class TransferMode { Zero = 0, Copy = 1, Interpolate = 2, Restrict = 3 };
+enum class TransferMode { Fill = 0, Restrict = 1 };
 
 /**
  * @brief Element type of the buffer a utility family operates on: Complex (two reals) or
@@ -82,7 +83,7 @@ struct KernelKey {
     bool complex_dt = false;    ///< summation: -i*dt update
     bool reset = true;          ///< error only: overwrite (true) vs accumulate
     std::vector<double> weights;///< summation: Butcher coefficients
-    int components = 0; ///< Number of declared state components the kernel was emitted over. @note Part of the codegen identity: the emitted source carries every component's accessor, so two systems with different component counts cannot share a variant.
+    int components = 0; ///< Number of declared state components the kernel was emitted over. @note Part of the codegen identity: the emitted source carries every component's accessor, so two systems with different component counts cannot share a variant. LevelTransfer: the number (1..4) of component pairs one launch transfers; the launch then has `n` = table entries times components threads.
     std::string hook_target; ///< The state component a summation kernel writes. Selects the system summation-hook statements for `out(<hook_target>)` and is part of the kernel identity (plus and minus variants differ).
     KernelElem elem = KernelElem::Complex;  ///< halo / reduce element type
     KernelReduceMap map = KernelReduceMap::Sum; ///< reduce pass-1 map
@@ -99,8 +100,10 @@ struct KernelKey {
     bool halo_walls_only = false; ///< HaloSync: rewrite only the ghosts of a physical wall edge, leaving copied ghosts (periodic wrap, subgrid seams) as the stage launches evolved them. Part of the codegen identity.
     int fused_wall_edges = 0; ///< FusedRK: FusedWallEdge bits of the subgrid's edges on a physical wall (see fusedWallEdges()). Part of the codegen identity: the emitted wall fill is specific to the edge set.
 
-    TransferMode transfer_mode = TransferMode::Zero; ///< LevelTransfer: which transfer the kernel performs.
-    int transfer_taps = 0; ///< LevelTransfer: source cells per table entry (16 for interpolation, 4 or 16 for the restriction, 0 for zero and copy). Baked into the kernel body.
+    TransferMode transfer_mode = TransferMode::Fill; ///< LevelTransfer: which transfer the kernel performs.
+    int transfer_taps = 0; ///< LevelTransfer: source cells per table entry (16 for the fill's interpolation, 4 or 16 for the restriction). Baked into the kernel body.
+    int transfer_zeros = 0; ///< LevelTransfer fill: number of leading table entries that are zeroed. Baked into the kernel body.
+    int transfer_interps = 0; ///< LevelTransfer fill: number of table entries after the zeroed ones that are interpolated; the remaining entries are copies. Baked into the kernel body.
 
     std::string env_fill_slot; ///< EnvelopeFill: the slot to materialize. Part of the codegen identity (the emitted helper and body are slot-specific).
 

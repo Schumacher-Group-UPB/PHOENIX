@@ -152,6 +152,16 @@ class Dispatcher {
     }
 
     /**
+     * @brief Whether the newest state of a level's components is in their step buffer rather than in `current`, at this point of the plan being recorded.
+     * @param[in] level [int] Refinement level; 0 is the base grid.
+     * @return [bool] true after a fused step that wrote the step buffer (the ping-pong of launchFusedRK()); false before the first step, after a snapshot step, after an even run of steps, and for a level that never ran fused.
+     * @note The transfers of the refinement zones read and write the level states in the middle of a superstep, so they ask this to pick the buffer.
+     */
+    bool newestStateInBuffer( int level ) const {
+        return std::size_t( level ) < fused_levels_.size() && fused_levels_[std::size_t( level )].state_in_buffer;
+    }
+
+    /**
      * @brief Marks the recorded plan stale so the next solverSequence re-records.
      * @note Used by live reconfiguration (backend migration, GUI edits that change launch
      * geometry). Must be called on the solver thread under ScopedSolverPause, like every other
@@ -586,9 +596,10 @@ class Dispatcher {
      * back to the sequential path.
      * @note Runs on the level being recorded (`current_level_`): tile, tile guards and availability are
      * that level's own (see FusedLevelState).
-     * @note The component step buffers are bound as the kernel's stable input snapshot and the
-     * current state as its output: the emitted `in_<c>`/`out_<c>` pair must not alias, because
-     * tiled blocks overlap by the halo. The tile is chosen once and cached, and re-chosen with a
+     * @note The emitted `in_<c>`/`out_<c>` pair must not alias, because tiled blocks overlap by the
+     * halo: after a snapshot of `current` into the step buffer the kernel reads the step buffer and
+     * writes `current`; the steps of a batched plan and of a refined level instead ping-pong between
+     * the two buffers (see the definition). The tile is chosen once and cached, and re-chosen with a
      * warning when a guard change makes it exceed the shared-memory budget; an adaptive plan is
      * rejected.
      */
@@ -893,6 +904,7 @@ class Dispatcher {
         std::map<std::string, int> tile_guards; ///< The guard state (`SystemParameters::guard_defines`) the cached fused tile was last chosen or checked under. @note A different guard state changes which state components the fused kernel holds in groupshared tiles, so launchFusedRK() re-checks the tile against it.
         bool unavailable = false; ///< Set once the fused path is ruled out for this level, so launchFusedRK returns false immediately and the caller's fallback happens exactly once.
         bool no_fit_noted = false; ///< Whether the no-fit note has been printed (guards the repeat).
+        bool state_in_buffer = false; ///< Recording state: the last fused step of the level wrote its step buffer, so that buffer holds the newest state (see newestStateInBuffer()).
     };
 
     /**

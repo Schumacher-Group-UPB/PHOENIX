@@ -24,22 +24,23 @@ creates for every level `l >= 1` its `KernelParameters` (`Solver::refined_levels
 persistent device buffers. The base grid must be one subgrid; with zones the automatic subgrid layout and the autotuner's layout sweep are
 fixed to 1x1, an explicit larger layout is an error.
 
-The `level_transfer` kernel (one thread per table entry, `PHOENIX_TRANSFER_MODE` selects the table kind) performs
+The `level_transfer` kernel (one thread per table entry, `PHOENIX_TRANSFER_MODE` selects the transfer) performs
 
 | Mode | Table | Operation |
 | --- | --- | --- |
-| zero | `zero_dst` | `dst = 0` |
-| interpolate | `interp_dst/src/type` | `dst = sum_j src[16 i + j] * w[16 type + j]` |
-| copy | `copy_dst/src` | `dst = dst[src]` (same atlas) |
+| fill | `fill`: the zero, interpolate and copy entries of the level joined in this order (their cells are disjoint, a copy reads an owner cell no entry writes) | zero entries: `dst = 0`; interpolate entries: `dst = sum_j src[16 e + j] * w[16 type + j]`; copy entries: `dst = dst[src]` (same atlas) |
 | restrict | `restrict_dst/src` | `dst = sum_j src[T i + j] * w[j]` (`T = taps^2`) |
 
-with the weights in the run's real precision. Every state component of the level is transferred (one launch per table kind and component;
-empty tables launch nothing). Kernel and tables are specific to a table length (the entry count is baked), so every level compiles a few small variants.
+with the weights in the run's real precision. One launch transfers every state component of the level (`LevelTransfer::kMaxTransferComponents` = 4 component
+pairs `src<k>` / `dst<k>` per launch; one thread per (entry, component), the component picked by a select on loads and stores, so the arithmetic of each component matches the one-component kernel bit for bit; a fifth component would take a second launch).
+An empty table launches nothing. Kernel and tables are specific to a table (the entry counts and the component count are baked), so every level compiles a few small variants.
+The core initialization uses the fill kernel with a table of interpolate entries only.
 
 `Solver::recordSuperstep(level, substep)` records, for a level that has a finer one: `fill(level+1)` (zero, interpolate the ring from the parent's
 current state, copy overlaps), the step of `level`, four recursive supersteps of `level+1`, `restrictToParent(level+1)` (into every atlas copy of
 the covered parent cells). Everything goes through `Dispatcher::launchInPlan()` into the one plan (CUDA graph or Vulkan command buffer), in fused
-and sequential mode alike. The atlas is a static zero-ghost subgrid, so transfers write interior cells only; the base halo is refreshed by the plan head as
+and sequential mode alike. A superstep of level `l` therefore costs one fill launch and one restriction launch per step of its finer level, not one per
+table kind and component. The atlas is a static zero-ghost subgrid, so transfers write interior cells only; the base halo is refreshed by the plan head as
 before. This is `Hierarchy.superstep` of the NumPy reference step for step.
 
 Initialization (`LevelTransfer::initializeFromParent()`): after the base state exists, the core cells of level 1, 2, ... are interpolated from the parent
@@ -54,6 +55,17 @@ Verified by gate scripts (`gate_a.py`: base composite and every core of nlse2d x
 zone wrapping the periodic edge against the NumPy reference, 8e-15 relative; `gate_b.py`: fused equals sequential bit for bit, CUDA against Vulkan) and by
 `PHOENIX_zone_runtime_test` (fixtures from `export_runtime_fixture.py`).
 
+## Step buffers of the levels
+
+A fused step reads and writes distinct buffers. The base level takes a snapshot copy of its state into the step buffer before the step (one step per superstep, so no
+ping-pong is possible there). A refined level does not copy: its `4^l` steps of one superstep are an even run, so `launchFusedRK()` uses the ping-pong of the batched base
+path with the step index `current_substep_` (even steps read `current` and write `buffer`, odd steps the reverse) and the newest state is in `current` again at the
+end of the superstep. Both buffers of an atlas carry the same static zero ghost ring (`uploadInitialState()`), which the step never writes. The transfers act between the
+steps of a level, so they must find the newest state: `launchFusedRK()` records where it wrote in `FusedLevelState::state_in_buffer`
+(`Dispatcher::newestStateInBuffer()`), and `LevelTransfer` reads and writes the step buffer of a level exactly when it holds the newest state (the parent's state
+before its step in `fill`, after its step in `restrictToParent`). Sequential execution and a level whose fused path is unavailable never set the flag and keep the state in `current`.
+The ping-pong changes no operation, only which buffer holds the data, so base and atlases are bit-identical to the snapshot formulation.
+
 ## Envelopes on levels
 
 An envelope slot acts on the levels when the compute kernel reads it (`Solver::levelEnvelopeSlot()`: the slot has components and its name is an
@@ -66,7 +78,7 @@ is `LevelAtlas::cell_gx` / `cell_gy` (wrapped on periodic axes, `-1` for an unus
 | --- | --- |
 | Cached layers (static analytic terms, formulas, file-loaded terms, forced-cached moving layers) | `Solver::fillLevelEnvelopes()` evaluates every group on the host with `Envelope::calculate()` and a cell map (`Envelope::Dimensions::cell_gx/gy`, `level`, base `grid_N_c/r`) into the level's matrices, at the current time. Analytic terms and formulas are exact at the fine coordinates; a file-loaded matrix is interpolated **bilinearly** from the base matrix (clamped at the edges). Unused atlas cells hold 0. Called once at start and again by `materializeEnvelopeMatrix()` when the adaptive detector caches a layer. |
 | Inline layers (moving terms, temporal operator chains, `compute device`) | The emitted helper `phx_env_<slot>` gets `EnvGeometry::level > 0`: it reads the global cell from the `phx_env_cells` binding (`Solver::levelEnvelopeCells()`, two `int32` per padded atlas cell, bound by `bindEnvelopeInputs()`), returns zero for an unused cell and computes the same coordinates as the host. The time is the kernel scalar `t` of the level's slot (`t + substep * dt_l`), so a moving envelope moves with the substeps. |
-| Temporal amplitudes (`<slot>_amp`, `<slot>_amp_next`) | `TemporalAmplitude::levels[l]` holds `4^l` slices, refilled by `updateKernelTime()`: slice `s` has the amplitudes at `t + s dt_l` and `t + (s+1) dt_l`; `bindEnvelopeInputs()` binds the slice of the recorded substep. |
+| Temporal amplitudes (`<slot>_amp`, `<slot>_amp_next`) | `TemporalAmplitude::levels[l]` holds `4^l` slices, refilled by `updateKernelTime()`: slice `s` has the amplitudes at `t + s dt_l` and `t + (s+1) dt_l`; `bindEnvelopeInputs()` binds the slice of the recorded substep. `Solver::uploadTemporalSlices()` evaluates all slices of a level into one host staging array per kind and uploads it once per slot, level and kind (not once per substep); a kind whose values are bit-equal to the ones already on the device (a `time constant` envelope) is not uploaded again. |
 | Host-refreshed chains (`Envelope::chainNeedsHost()`) | Refused with an error naming phase 5. |
 
 Moving envelopes follow the base's rules, including the adaptive switch to cached reads. The reservoir is an ordinary state component: it is zeroed, interpolated, copied and restricted
@@ -93,3 +105,6 @@ Level kernels reuse the base's kernels, so the only thing that has to change per
 Host evaluation of the cached layers is the simplest way to cover formulas and files without a second device implementation; moving layers stay inline because they
 change every substep. Temporal amplitudes are sliced per substep (not interpolated from the base) because a level step samples the temporal profile at its own times.
 Tables and cell maps are uploaded once because changing zones re-uploads data and does not re-record the plan.
+The amplitudes are uploaded in bulk because on CUDA every host-to-device copy is stream-ordered behind the previous plan replay: 42 small copies per superstep left the GPU idle for
+most of the wall time. Refined levels ping-pong and fuse their transfers because every launch of these tiny
+kernels costs about a microsecond of GPU time regardless of its work.

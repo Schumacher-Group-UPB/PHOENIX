@@ -58,7 +58,7 @@ class Solver : public PHOENIX::Bench::Sink {
      * @brief One declared temporal envelope slot's amplitude vectors.
      *
      * Bound by the kernels as `<slot>_amp` (at t) and `<slot>_amp_next` (at t+dt); both are
-     * refilled every step by updateKernelTime().
+     * refilled every step by updateKernelTime(), one upload per level and kind.
      * @note A recorded plan may hold K step-blocks; block `b` binds slice `b`, so K steps run
      * under one submission without re-uploading between them.
      */
@@ -70,8 +70,12 @@ class Solver : public PHOENIX::Bench::Sink {
         struct Slices {
             PHOENIX::TaggedDeviceBuffer amp;      ///< amplitudes, sliced per step of the recorded plan
             PHOENIX::TaggedDeviceBuffer amp_next; ///< amplitudes at t + dt, sliced per step of the recorded plan
+            std::vector<Type::complex> amp_host;      ///< host copy of what `amp` holds on the device (empty until the first upload); an unchanged refill is not uploaded again
+            std::vector<Type::complex> amp_next_host; ///< host copy of what `amp_next` holds on the device, like `amp_host`
         };
         std::vector<Slices> levels = std::vector<Slices>( 1 ); ///< Amplitude buffers per refinement level, indexed by level; level 0 always exists and is the only one filled for a run without refinement.
+        std::vector<Type::complex> stage;      ///< scratch: the `amp` values of all slices of the level being filled
+        std::vector<Type::complex> stage_next; ///< scratch: the `amp_next` values of all slices of the level being filled
         std::size_t group_count = 0;          ///< elements per slice (envelope groups)
         std::string slot;                     ///< declared envelope slot name (binding key)
         Envelope* envelope = nullptr;         ///< resolved source (no per-step name lookup)
@@ -683,9 +687,23 @@ class Solver : public PHOENIX::Bench::Sink {
      * slot's group count sets parameters_are_dirty, since the emitted `n_<slot>` scalar changes with it.
      * The base level's amplitudes (`TemporalAmplitude::levels[0]`) are sampled at the batch's steps; a refined
      * level `l` has `4^l` slices (no batching with zones), slice `s` holding the amplitudes at `t + s * dt_l` and `t + (s + 1) * dt_l`
-     * for its substep `s`, `dt_l = dt / 4^l`.
+     * for its substep `s`, `dt_l = dt / 4^l`. Every level is filled on the host for all its slices and uploaded
+     * once per kind (`amp`, `amp_next`) by uploadTemporalSlices(), not once per slice.
      */
     void updateKernelTime();
+
+    /**
+     * @brief Evaluates one level's temporal amplitudes for all its slices and uploads them in bulk.
+     * Slice `s` receives the amplitudes at `t + s * @p dt_slice` (`amp`) and at `t + s * @p dt_slice + @p dt_slice` (`amp_next`),
+     * `t` being `system.p.t`. The values of all slices are staged on the host and written with one upload per kind;
+     * a kind whose values equal the ones already on the device (a slot with constant time dependence) is not uploaded again.
+     * @param[in,out] ta [TemporalAmplitude&] Slot whose envelope is evaluated and whose scratch vectors are used.
+     * @param[in,out] slices [TemporalAmplitude::Slices&] Level buffers; must already hold at least `@p count * ta.group_count` elements.
+     * @param[in] count [size_t] Number of slices: the batch length on the base, `4^l` on level `l`.
+     * @param[in] dt_slice [Type::real] Time between consecutive slices: the base step or the level's step.
+     * @note Leaves `ta.envelope->temporal_envelope` at the last evaluated time, as the per-slice evaluation did.
+     */
+    void uploadTemporalSlices( TemporalAmplitude& ta, TemporalAmplitude::Slices& slices, std::size_t count, Type::real dt_slice );
 
     /**
      * @brief End-of-run tear-down: wait for pending async I/O, write the final matrices and flush

@@ -143,7 +143,10 @@ a halo that is fixed for the whole plan, so both buffers hold the same halo
 ring) ping-pongs instead: even steps read `current` and write `buffer`, odd
 steps the reverse, with no copy. The ping-pong run has even length so the
 newest state ends in `current`; an odd batch takes the snapshot path for its
-first step and ping-pongs the rest. It returns false — once, latched in
+first step and ping-pongs the rest. A refined level always ping-pongs, its `4^level`
+steps per superstep being an even run, and `Dispatcher::newestStateInBuffer()` tells the level
+transfers which buffer holds the newest state (see
+[refinement zones runtime](refinement-zones-runtime.md#step-buffers-of-the-levels)). It returns false — once, latched in
 the level's `FusedLevelState::unavailable` — when the plan is adaptive or no tile fits
 `fusedSharedMemoryBudget()`, and the strategy falls back to the sequential path.
 

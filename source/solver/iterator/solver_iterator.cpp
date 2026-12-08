@@ -6,6 +6,7 @@
 #include <omp.h>
 
 #include <algorithm>
+#include <cstring>
 
 #include "core/types.hpp"
 #include "system/system_parameters.hpp"
@@ -13,6 +14,39 @@
 #include "solver/solver.hpp"
 #include "dsl/kernel_format.hpp"
 #include "misc/commandline_io.hpp"
+
+namespace {
+
+/**
+ * @brief Writes @p values to @p buffer unless the device already holds exactly these bits.
+ * @param[in,out] buffer [PHOENIX::TaggedDeviceBuffer&] Destination, written from element 0.
+ * @param[in,out] uploaded [std::vector<PHOENIX::Type::complex>&] Host copy of the device contents; updated after an upload.
+ * @param[in] values [const std::vector<PHOENIX::Type::complex>&] The new contents.
+ */
+void uploadIfChanged( PHOENIX::TaggedDeviceBuffer& buffer, std::vector<PHOENIX::Type::complex>& uploaded,
+                      const std::vector<PHOENIX::Type::complex>& values ) {
+    if ( uploaded.size() == values.size() && std::memcmp( uploaded.data(), values.data(), values.size() * sizeof( PHOENIX::Type::complex ) ) == 0 )
+        return;
+    buffer.fromHostComplex( values.data(), values.size(), 0 );
+    uploaded = values;
+}
+
+}
+
+void PHOENIX::Solver::uploadTemporalSlices( TemporalAmplitude& ta, TemporalAmplitude::Slices& slices, std::size_t count, Type::real dt_slice ) {
+    const std::size_t groups = ta.group_count;
+    ta.stage.resize( count * groups );
+    ta.stage_next.resize( count * groups );
+    for ( std::size_t s = 0; s < count; ++s ) {
+        const Type::real ts = system.p.t + Type::real( s ) * dt_slice;
+        ta.envelope->updateTemporal( ts );
+        std::copy( ta.envelope->temporal_envelope.begin(), ta.envelope->temporal_envelope.end(), ta.stage.begin() + std::ptrdiff_t( s * groups ) );
+        ta.envelope->updateTemporal( ts + dt_slice );
+        std::copy( ta.envelope->temporal_envelope.begin(), ta.envelope->temporal_envelope.end(), ta.stage_next.begin() + std::ptrdiff_t( s * groups ) );
+    }
+    uploadIfChanged( slices.amp, slices.amp_host, ta.stage );
+    uploadIfChanged( slices.amp_next, slices.amp_next_host, ta.stage_next );
+}
 
 void PHOENIX::Solver::updateKernelTime() {
     auto& params = dispatcher_->parameters();
@@ -44,27 +78,14 @@ void PHOENIX::Solver::updateKernelTime() {
         auto& base = ta.levels.front();
         base.amp.ensure( *dispatcher_, osc_type, size_t( kMaxBatchSteps ) * groups, "osc" );
         base.amp_next.ensure( *dispatcher_, osc_type, size_t( kMaxBatchSteps ) * groups, "osc" );
-        for ( int b = 0; b < K; ++b ) {
-            const Type::real tb = system.p.t + Type::real( b ) * system.p.dt;
-            const size_t off = size_t( b ) * groups;
-            ta.envelope->updateTemporal( tb );
-            base.amp.fromHostComplex( ta.envelope->temporal_envelope.data(), groups, off );
-            ta.envelope->updateTemporal( tb + system.p.dt );
-            base.amp_next.fromHostComplex( ta.envelope->temporal_envelope.data(), groups, off );
-        }
+        uploadTemporalSlices( ta, base, size_t( K ), system.p.dt );
         for ( std::size_t l = 1; l < ta.levels.size(); ++l ) {
             auto& slices = ta.levels[l];
             const size_t substeps = size_t( 1 ) << ( 2 * l );
             const Type::real dt_level = system.p.dt / Type::real( substeps );
             slices.amp.ensure( *dispatcher_, osc_type, substeps * groups, "osc" );
             slices.amp_next.ensure( *dispatcher_, osc_type, substeps * groups, "osc" );
-            for ( size_t s = 0; s < substeps; ++s ) {
-                const Type::real ts = system.p.t + Type::real( s ) * dt_level;
-                ta.envelope->updateTemporal( ts );
-                slices.amp.fromHostComplex( ta.envelope->temporal_envelope.data(), groups, s * groups );
-                ta.envelope->updateTemporal( ts + dt_level );
-                slices.amp_next.fromHostComplex( ta.envelope->temporal_envelope.data(), groups, s * groups );
-            }
+            uploadTemporalSlices( ta, slices, substeps, dt_level );
         }
     }
 }
