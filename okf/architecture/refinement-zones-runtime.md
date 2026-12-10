@@ -63,9 +63,9 @@ Refused with an error naming the planned phase: a host-refreshed envelope chain 
 imaginary time, FFT filters, SSFM, a multi-subgrid base. At `finalize()` every atlas is dumped as `level<l>_<name>.npy`
 (rings included, `[row, column]`) with `level<l>_blocks.txt` listing atlas size, ring and blocks (`zone ox oy w h gx0 gy0`).
 
-Verified by gate scripts (`gate_a.py`: base composite and every core of nlse2d x2, x2/x4/x8, two overlapping x2 with an x4 across both and a
+Verified by `tests/zones/` (`gate_a.py`: base composite and every core of nlse2d x2, x2/x4/x8, two overlapping x2 with an x4 across both and a
 zone wrapping the periodic edge against the NumPy reference, 8e-15 relative; `gate_b.py`: fused equals sequential bit for bit, CUDA against Vulkan) and by
-`PHOENIX_zone_runtime_test` (fixtures from `export_runtime_fixture.py`).
+`PHOENIX_zone_runtime_test` (fixtures from `tests/zones/export_runtime_fixture.py`).
 
 ## Step buffers of the levels
 
@@ -91,10 +91,10 @@ bit-identical to the unbatched run.
 A time-dependent inline envelope (a moving term, an operator chain, a `time iexp` pulse evaluated from `t` in the kernel) refuses batching with and without zones, because every folded step would see the batch-start `t`;
 a separable temporal profile (`time gauss`, ...) is a temporal amplitude, is sliced per folded step as above, and batches.
 
-Verified by a bitwise comparison against a build that never batches zones: 33 cases x CUDA/Vulkan x fused/sequential x fp32/fp64 = 264 runs, all base and atlas arrays byte for byte equal. 16 cases must batch
+Verified by `tests/zones/bitcmp.py` against a build that never batches zones: 33 cases x CUDA/Vulkan x fused/sequential x fp32/fp64 = 264 runs, all base and atlas arrays byte for byte equal. 16 cases must batch
 (the run asserts from the debug log that a batch was recorded and no refusal was logged): zones x2/x4/x8 with default, `batch 8`, `batch 3`, `batch 16` ending mid-batch, a time-dependent pump on x2, x4 and x8, NLSE stacks and overlaps,
 Neumann and Dirichlet walls, mid-run dumps at 0.13, 0.77 and 1.9 ps; `nobatch` must not batch and two pulse cases (inline `iexp`) must be refused. `PHOENIX_zone_runtime_test` (`testBatching()`) does the same for `nobatch`, `batch 4`, `batch 3` with a time-dependent pump on the x4 level, fused and sequential,
-and asserts from the log that the batched runs batched. A batch length that does not land exactly on `t_max` can run one step more than the unbatched run (the batch start time accumulates as `t + K dt`), with and without zones.
+and asserts from the log that the batched runs batched. A batch length that does not land exactly on `t_max` can run one step more than the unbatched run (the batch start time accumulates as `t + K dt`), with and without zones. Timings are in [refinement-zone benchmarks](/benchmarks/refinement-zones.md).
 
 ## Envelopes on levels
 
@@ -148,7 +148,7 @@ against `4.3e-4` without zones), and the gate enforces the stencil cases like al
 Overlapping zones give the same result as the single zone covering their union (errors agree to the printed precision), and two separated zones give a bit-identical base composite
 for either list order, i.e. for any position in the atlas.
 
-Verified by `gate_p4.py` (4 systems x 20 schemes x fused/sequential x CUDA/Vulkan, the x2/x4/x8 stack, the stencils, geometry) and `PHOENIX_zone_runtime_test` (`testSystems()`, `testRefusals()`).
+Verified by `tests/zones/gate_p4.py` (4 systems x 20 schemes x fused/sequential x CUDA/Vulkan, the x2/x4/x8 stack, the stencils, geometry) and `PHOENIX_zone_runtime_test` (`testSystems()`, `testRefusals()`).
 
 ## Display in the GUI
 
@@ -175,5 +175,5 @@ steps cannot remove and which made a zone worse than none for the fourth-order s
 (up to restriction). Random and file-loaded parts stay interpolated because they have no analytic form on a fine grid.
 Tables and cell maps are uploaded once because changing zones re-uploads data and does not re-record the plan.
 The amplitudes are uploaded in bulk because on CUDA every host-to-device copy is stream-ordered behind the previous plan replay: 42 small copies per superstep left the GPU idle for
-most of the wall time. Refined levels ping-pong and fuse their transfers because every launch of these tiny
+most of the wall time (measurements in [refinement-zone benchmarks](/benchmarks/refinement-zones.md)). Refined levels ping-pong and fuse their transfers because every launch of these tiny
 kernels costs about a microsecond of GPU time regardless of its work.

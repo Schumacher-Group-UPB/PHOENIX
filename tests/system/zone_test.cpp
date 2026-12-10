@@ -2,7 +2,7 @@
  * @file zone_test.cpp
  * @brief Tests of the refinement-zone model: `--zone` grammar and round trip, coordinates, `auto` stacks,
  * validation rules, atlas packing, transfer tables and their equality with the NumPy reference
- * (stored as fixtures).
+ * (fixtures written by tests/zones/export_tables.py).
  * @note The command-line checks run the built executable and are skipped with a notice when it is missing.
  */
 

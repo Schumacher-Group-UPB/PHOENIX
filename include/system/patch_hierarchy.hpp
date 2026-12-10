@@ -4,7 +4,7 @@
  * @file patch_hierarchy.hpp
  * @brief Atlas packing and transfer tables of the nested refinement zones (host only).
  *
- * Mirrors `Hierarchy` of the NumPy reference: all zones of one level are packed
+ * Mirrors `Hierarchy` of tests/zones/multilevel.py: all zones of one level are packed
  * into one dense atlas, one block (core plus ring) per zone, and four index tables describe how the
  * transfer kernel fills the atlas from the parent level and restricts it back.
  *

@@ -137,6 +137,31 @@ for t in bin/system/PHOENIX_*_test bin/solver/PHOENIX_*_test bin/print/PHOENIX_*
 done
 ```
 
+## Refinement-zone gates (Python)
+
+The refinement-zone feature is verified against a NumPy reference and by cross-checking
+execution paths. The scripts in `tests/zones/` run the built `bin/PHOENIX_GUI.exe` headless
+(`--exe` overrides it; scratch output goes to a temp directory, `--work` overrides it) and
+exit non-zero on failure unless noted. `multilevel.py` is the reference (`Hierarchy`: atlas
+packing, transfer tables, the nested superstep) and `coupling.py` the prolongation and restriction operators
+used by the reference and the accuracy gates; the C++ port is `PatchHierarchy`
+([zone model](/architecture/refinement-zones.md)). Needs `numpy`; `plot_vortex.py` also `matplotlib`.
+
+| Script | Checks | Expected |
+| --- | --- | --- |
+| `export_tables.py [dir]` | Writes the transfer tables of seven zone configurations to `tests/system/zone_fixtures/` for `PHOENIX_zone_test`. | Rewrites the fixtures byte for byte (`git diff` empty) unless `multilevel.py` changed. |
+| `export_runtime_fixture.py` | Runs a tiny nlse2d zone case and writes the initial state and NumPy results to `tests/solver/zone_runtime_fixtures/` for `PHOENIX_zone_runtime_test`. | Fixtures unchanged. |
+| `gate_a.py [--backend] [--mode] [--case]` | nlse2d, fp64, RK4: base composite and every core of four zone cases (single x2, x2/x4/x8 stack, overlapping x2 with an x4 across both, periodic wrap) against the reference. | `worst relative error` about 1e-14; exit 0 below 1e-10. |
+| `gate_b.py` | The same cases, fp32 and fp64: fused equals sequential bit for bit on each backend; CUDA against Vulkan. | `BIT-IDENTICAL` for fused vs sequential; CUDA vs Vulkan differs by about 1e-16 (fp64). |
+| `gate_d.py [--levels 1 2]` | Vortex with nested zones against a uniform run at the finest resolution (nlse2d, envelope-initialised levels). | Zone errors (base composite, level cores) one to two orders below the no-zone base error; printed, no exit code. |
+| `gate_f.py [--backends] [--precisions]` | gpscalar with reservoir, pump, potential and pulse envelopes on `auto x2`/`x4`: fused vs sequential, CUDA vs Vulkan, zone error below half the no-zone error. | `GATE F PASSED`. CUDA fused vs sequential may print `DIFFER` at about 1e-15 (fp64); that is accepted. |
+| `gate_p4.py --work dir [--systems] [--schemes] [--backends] [--part]` | 4 systems (gpscalar, nlse2d, gptetm, a six-component test system) x 20 fixed-step schemes x fused/sequential x CUDA/Vulkan, the x2/x4/x8 stack, the hamilton stencils and geometry (overlapping and separated zones). | `GATE P4: <n> configurations, 0 with problems`. The full matrix is large (over a thousand runs); select with `--systems nlse2d --schemes rk4 --part schemes`. |
+| `bitcmp.py --out dir [--ref dir] [--only s]` | Bit-identity of a build against a reference build: 33 cases x CUDA/Vulkan x fused/sequential x fp32/fp64, every written array (`psi.npy`, `level*_*.npy`) byte for byte; with `--ref` also asserts from the debug log which cases batched. | Run the reference executable first (`--out ref`), then the executable under test with `--ref ref`: `264 runs compared, 0 problems`. |
+| `plot_vortex.py` | Figure of the vortex run with x2/x4/x8 zones against base and uniform x8 (`vortex_zones_phoenix.png` in `--work`). | A picture; no check. |
+
+Performance of the zone path is measured with `bench/zones/` (see
+[refinement-zone benchmarks](/benchmarks/refinement-zones.md)).
+
 ## Related
 
 The Python package has its own suite under `pyphoenix/tests/`, run with

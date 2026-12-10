@@ -27,7 +27,7 @@ described in [Refinement zones: runtime](refinement-zones-runtime.md).
 | `include/solver/level_transfer.hpp`, `source/solver/level_transfer.cpp`, `kernels/dsl/level_transfer.dsl` | Device tables and the transfer kernel (see [runtime](refinement-zones-runtime.md)) |
 
 The library is free of solver, envelope and backend dependencies. The numerical scheme it encodes is the
-NumPy reference; `PHOENIX_zone_test` compares the C++
+NumPy reference `tests/zones/multilevel.py`; `PHOENIX_zone_test` compares the C++
 tables with tables exported from it.
 
 # How

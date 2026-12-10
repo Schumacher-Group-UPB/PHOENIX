@@ -3,7 +3,7 @@
  * @brief Atlas packing, transfer tables and nesting checks of the refinement zones; zone validation.
  *
  * Port of `Hierarchy._layout`, `_interp_src`, `_check` and `_tables` of
- * the NumPy reference. The dense global owner arrays of the prototype are
+ * tests/zones/multilevel.py. The dense global owner arrays of the prototype are
  * replaced by a coordinate-compressed OwnerMap so that deep levels (`N * 2^l` cells per axis) cost
  * memory only in proportion to the zones.
  */

@@ -1,13 +1,13 @@
 /**
  * @file zone_runtime_test.cpp
  * @brief Pins the refinement-zone runtime: a periodic nlse2d base with one x2 zone, run fused and sequential, must agree bit
- * for bit and must match the NumPy reference for the base composite and the zone
+ * for bit and must match the NumPy reference (tests/zones/multilevel.py) for the base composite and the zone
  * core. A second case runs gpscalar with a vortex, a pump into the reservoir and a pulse with a time profile on an
  * `auto x2` zone: fused equals sequential, the reservoir exists on the level, and the base composite is closer to a uniform run at
  * the finest resolution than the base grid alone. Phase 4 cases: gptetm (four state components), a six-component system (two transfer launches per level fill),
  * nlse2d with two further schemes, overlapping and separated zones, and the refused features (adaptive stepping, noise, imaginary time, FFT, SSFM).
  * @note Runs the built executable on a GPU (`PHOENIX_TEST_BACKEND`, default `cuda`); the fixtures in
- * tests/solver/zone_runtime_fixtures come from the NumPy reference. Skipped with a notice when the
+ * tests/solver/zone_runtime_fixtures come from tests/zones/export_runtime_fixture.py. Skipped with a notice when the
  * executable or the fixtures are missing or the run produces no output (no device).
  */
 
