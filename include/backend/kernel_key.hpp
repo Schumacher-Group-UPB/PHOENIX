@@ -54,9 +54,9 @@ enum class KernelFamily {
  * @brief The table-driven transfers of the level_transfer kernel.
  * @note `Fill` is one table of the three disjoint entry kinds zero, interpolate and copy (in this order); `Restrict` averages children into parents.
  * `Add` (`dst += src`) and `Diff` (`dst = src - dst`) act on the same cell of two matrices of one atlas, selected by a table of cells; they carry an
- * FFT filter's correction to the levels. The numeric values are the kernel's `PHOENIX_TRANSFER_MODE` and part of the codegen identity.
+ * FFT filter's correction to the levels. `Copy` (`dst[dst_idx[e]] = src[src_idx[e]]`) moves cells between two atlases of one level, from the atlas a zone change replaces into the new one. The numeric values are the kernel's `PHOENIX_TRANSFER_MODE` and part of the codegen identity.
  */
-enum class TransferMode { Fill = 0, Restrict = 1, Add = 2, Diff = 3 };
+enum class TransferMode { Fill = 0, Restrict = 1, Add = 2, Diff = 3, Copy = 4 };
 
 /**
  * @brief Element type of the buffer a utility family operates on: Complex (two reals) or

@@ -63,6 +63,40 @@ ZoneExtent zoneExtent( const GridSpec& grid, const Zone& zone );
 Zone zoneFromExtent( const GridSpec& grid, int level, const ZoneExtent& extent );
 
 /**
+ * @brief Whether a zone lies completely inside another one (periodic axes compare modulo the period).
+ * @param[in] outer [const Zone&] Candidate parent.
+ * @param[in] inner [const Zone&] Candidate child; its level is not compared.
+ * @param[in] grid [const GridSpec&] Base grid.
+ * @return [bool] true when every base cell of @p inner is a base cell of @p outer.
+ */
+bool zoneContains( const Zone& outer, const Zone& inner, const GridSpec& grid );
+
+/**
+ * @brief Rounds a physical displacement to whole base cells.
+ * @param[in] grid [const GridSpec&] Base grid.
+ * @param[in] axis [int] 0 for x, 1 for y.
+ * @param[in] distance [double] Displacement [mum].
+ * @return [int] `round(distance / dx0)`: zones move in base cells, so a drag is snapped before it is applied.
+ */
+int snapToBaseCells( const GridSpec& grid, int axis, double distance );
+
+/**
+ * @brief The zone list after moving one zone, together with the zones that lie completely inside it, by a whole number of base cells.
+ * The moved set is the zone and, recursively, every zone of the next finer level that lies completely inside a moved zone (zoneContains()), so
+ * a refined stack keeps its nesting when its coarse zone is dragged. On a periodic axis a moved range is shifted by a multiple of the period so that it starts in `[0, N)`.
+ * @param[in] zones [const std::vector<Zone>&] Current list, in priority order; the order is kept.
+ * @param[in] index [int] Index of the zone to move.
+ * @param[in] dx [int] Displacement along x in base cells.
+ * @param[in] dy [int] Displacement along y in base cells.
+ * @param[in] grid [const GridSpec&] Base grid.
+ * @param[in] rules [const ZoneRules&] Scheme-dependent rules.
+ * @throws ZoneError When @p index does not name a zone, or the moved list violates a zone rule (a collision with the domain wall, a nesting distance, a ring crossing a wall, ...):
+ * the message starts with "Cannot move zone ..." and carries the rule's message, `ZoneError::zone` names the offending zone of the moved list. Nothing is modified.
+ * @return [std::vector<Zone>] The validated list (validateZones() has accepted it); equal to @p zones for a zero displacement.
+ */
+std::vector<Zone> moveZone( const std::vector<Zone>& zones, int index, int dx, int dy, const GridSpec& grid, const ZoneRules& rules );
+
+/**
  * @brief Cells of a zone's block in its atlas: core plus ring on every side, in level cells.
  * @param[in] zone [const Zone&] Zone.
  * @param[in] ring [int] Ring width in level cells (ringWidth()).

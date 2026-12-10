@@ -419,13 +419,23 @@ void evaluateLevelInitialState( Solver& solver, int level, const Zones::LevelAtl
 
 }
 
-void Solver::initializeZoneLevels() {
-    refined_levels_.clear();
-    refined_matrices_.clear();
-    level_display_.clear();
-    level_transfer_.reset();
-    if ( !system.zone_hierarchy ) return;
+namespace {
 
+/**
+ * @brief Rebuilds a validated hierarchy with the halos the solver chose for its matrices.
+ * @param[in] solver [const Solver&] Solver whose `system.p.halo_size` is the halo of the base and of every atlas.
+ * @param[in] validated [const Zones::PatchHierarchy&] Hierarchy built by Zones::validateZones() (halos 0).
+ * @return [std::shared_ptr<const Zones::PatchHierarchy>] Hierarchy whose tables carry the flat indices of the solver's matrices.
+ */
+std::shared_ptr<const Zones::PatchHierarchy> withSolverHalos( const Solver& solver, const Zones::PatchHierarchy& validated ) {
+    Zones::HierarchyConfig config = validated.config();
+    config.base_halo = config.atlas_halo = int( solver.system.p.halo_size );
+    return std::make_shared<const Zones::PatchHierarchy>( config, validated.zones() );
+}
+
+}
+
+void Solver::checkZoneSupport() const {
     const auto refuse = [&]( const std::string& what ) {
         throw std::runtime_error( "--zone: " + what + ". Remove it or the zones." );
     };
@@ -439,10 +449,9 @@ void Solver::initializeZoneLevels() {
     if ( system.p.subgrids_columns * system.p.subgrids_rows > 1 )
         throw std::runtime_error( "--zone: the base grid must use a single subgrid (got " + std::to_string( system.p.subgrids_columns ) + "x" +
                                   std::to_string( system.p.subgrids_rows ) + "); drop the explicit subgrid layout." );
+}
 
-    Zones::HierarchyConfig config = system.zone_hierarchy->config();
-    config.base_halo = config.atlas_halo = int( system.p.halo_size );
-    const auto hierarchy = std::make_shared<const Zones::PatchHierarchy>( config, system.zone_hierarchy->zones() );
+void Solver::createZoneLevels( const std::shared_ptr<const Zones::PatchHierarchy>& hierarchy, const std::set<std::string>& envelope_initialized ) {
     const int levels = int( hierarchy->levels().size() ) - 1;
 
     refined_levels_.reserve( std::size_t( levels ) );
@@ -471,7 +480,6 @@ void Solver::initializeZoneLevels() {
     }
     syncRefinedLevelTimes();
 
-    const std::set<std::string> envelope_initialized = envelopeInitializedComponents( *this );
     for ( int l = 1; l <= levels; ++l ) {
         constructLevelMatrices( *this, levelMatrix( l ), levelParameters( l ), false, false, true );
         initializeHaloMap( l );
@@ -508,9 +516,69 @@ void Solver::initializeZoneLevels() {
         buffer.fromHost( cells.data(), cells.size() * sizeof( std::int32_t ) );
     }
     fillLevelEnvelopes();
+}
+
+void Solver::initializeZoneLevels() {
+    refined_levels_.clear();
+    refined_matrices_.clear();
+    level_display_.clear();
+    level_transfer_.reset();
+    if ( !system.zone_hierarchy ) return;
+
+    checkZoneSupport();
+    const auto hierarchy = withSolverHalos( *this, *system.zone_hierarchy );
+    const std::set<std::string> envelope_initialized = envelopeInitializedComponents( *this );
+    createZoneLevels( hierarchy, envelope_initialized );
     level_transfer_->initializeFromParent( envelope_initialized );
+    const int levels = int( hierarchy->levels().size() ) - 1;
     PHOENIX::print::info( "Refinement zones: " + std::to_string( levels ) + " refined level(s), " + std::to_string( system.zones.size() ) +
                           " zone(s); one superstep is " + std::to_string( ( std::size_t( 1 ) << ( 2 * ( levels + 1 ) ) ) / 3 ) + " level steps." );
+}
+
+void Solver::setZones( const std::vector<Zones::Zone>& list ) {
+    if ( list == system.zones ) return;
+
+    const std::shared_ptr<const Zones::PatchHierarchy> validated = Zones::validateZones( list, system.zoneGrid(), system.zoneRules() );
+    if ( validated ) checkZoneSupport();
+    const std::shared_ptr<const Zones::PatchHierarchy> hierarchy = validated ? withSolverHalos( *this, *validated ) : nullptr;
+
+    dispatcher().synchronizeDevice();
+    dispatcher().resetRefinedLevels();
+
+    auto previous_params = std::move( refined_levels_ );
+    auto previous_matrices = std::move( refined_matrices_ );
+    auto previous_transfer = std::move( level_transfer_ );
+    auto previous_cells = std::move( level_env_cells_ );
+    refined_levels_.clear();
+    refined_matrices_.clear();
+    level_transfer_.reset();
+    level_env_cells_.clear();
+    const std::size_t previous_amplitude_levels = dev_temporal_amplitudes.empty() ? 1 : dev_temporal_amplitudes.front().levels.size();
+    try {
+        if ( hierarchy ) {
+            createZoneLevels( hierarchy, {} );
+            level_transfer_->carryOver( previous_transfer ? &previous_transfer->hierarchy() : nullptr, previous_matrices );
+        } else {
+            for ( auto& ta : dev_temporal_amplitudes ) ta.levels.resize( 1 );
+        }
+    } catch ( ... ) {
+        refined_levels_ = std::move( previous_params );
+        refined_matrices_ = std::move( previous_matrices );
+        level_transfer_ = std::move( previous_transfer );
+        level_env_cells_ = std::move( previous_cells );
+        for ( auto& ta : dev_temporal_amplitudes ) ta.levels.resize( previous_amplitude_levels );
+        throw;
+    }
+
+    system.zones = list;
+    system.zone_hierarchy = validated;
+    level_display_.clear();
+    DeviceMatrixBase::state_generation.fetch_add( 1, std::memory_order_relaxed );
+    dispatcher().jit().invalidate();
+    dispatcher().invalidate();
+    PHOENIX::print::info( hierarchy ? "Refinement zones changed: " + std::to_string( list.size() ) + " zone(s), " +
+                                          std::to_string( hierarchy->levels().size() - 1 ) + " refined level(s)."
+                                    : std::string( "Refinement zones removed." ) );
 }
 
 void Solver::dumpLevels() {

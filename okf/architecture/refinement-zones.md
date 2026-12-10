@@ -21,7 +21,7 @@ described in [Refinement zones: runtime](refinement-zones-runtime.md).
 | --- | --- |
 | `include/system/zone_spec.hpp`, `source/system/zone_spec.cpp` | `Zone`, `GridSpec`, level coordinates, ring width, `auto` stacks (`resolveZones()`) |
 | `source/system/zone_runstring.cpp` | The `--zone` grammar: `parseZoneTokens()`, `formatZone()` |
-| `include/system/zone_edit.hpp`, `source/system/zone_edit.cpp` | Editing support for the GUI: zone text (`formatZoneLines()`, `parseZoneLines()`), physical extents, `AllowedRegion` (cells a level may occupy; fit / shift of rectangles inside it) |
+| `include/system/zone_edit.hpp`, `source/system/zone_edit.cpp` | Editing support for the GUI: zone text (`formatZoneLines()`, `parseZoneLines()`), physical extents, `AllowedRegion` (cells a level may occupy; fit / shift of rectangles inside it), `moveZone()` (move a zone with the zones inside it) |
 | `include/system/patch_hierarchy.hpp`, `source/system/patch_hierarchy.cpp` | `PatchHierarchy`: atlas packing, tables, nesting checks, `validateZones()` |
 | `source/system/cli/parse_zone.cpp` | `SystemParameters::parseZoneClauses()` and `reportZones()`: reads grid, scheme, noise and envelopes |
 | `include/solver/level_transfer.hpp`, `source/solver/level_transfer.cpp`, `kernels/dsl/level_transfer.dsl` | Device tables and the transfer kernel (see [runtime](refinement-zones-runtime.md)) |
@@ -155,6 +155,13 @@ the zones.
 
 `SystemParameters::parseZoneClauses()` stores the resolved list in `zones` and the hierarchy built while validating
 in `zone_hierarchy` (halos 0 until the solver chooses them), so the start-up summary does not rebuild it.
+
+## Moving a zone
+
+`moveZone( zones, i, dx, dy, grid, rules )` returns the list in which zone `i` and the zones that lie completely inside it are shifted by `(dx, dy)` base cells. The zones moved with it are found recursively:
+a zone of the next finer level that lies completely inside a moved zone (modulo the period on a periodic axis) moves too; a zone that only overlaps a moved zone, or lies inside it on a deeper level only through an unmoved zone, stays. The moved list is validated by
+`validateZones()` like any other, so a collision with a wall, a violated nesting distance or an overlap-induced gap is rejected with a `ZoneError` and nothing changes. Moves are whole base cells (`snapToBaseCells()` rounds a physical drag), so a moved zone changes table contents only.
+`PatchHierarchy::coreTransfer()` tells which core cells of a new list existed in the old one (see [changing zones during a run](refinement-zones-runtime.md#changing-zones-during-a-run)).
 
 ## Runtime
 

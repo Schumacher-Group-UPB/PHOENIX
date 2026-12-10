@@ -162,6 +162,16 @@ class Dispatcher {
     }
 
     /**
+     * @brief Forgets the fused-path state of every refined level: tile choice, availability and ping-pong position.
+     * @note Called when the refined levels are replaced (Solver::setZones()), because the new atlases have their own geometry; the new levels probe their tile again on their first fused step.
+     * The base level keeps its tile and availability, and its ping-pong position is cleared (outside a plan every state is in `current`).
+     */
+    void resetRefinedLevels() {
+        fused_levels_.resize( 1 );
+        fused_levels_[0].state_in_buffer = false;
+    }
+
+    /**
      * @brief Marks the recorded plan stale so the next solverSequence re-records.
      * @note Used by live reconfiguration (backend migration, GUI edits that change launch
      * geometry). Must be called on the solver thread under ScopedSolverPause, like every other

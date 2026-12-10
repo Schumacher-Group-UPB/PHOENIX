@@ -6,7 +6,8 @@
  * `auto x2` zone: fused equals sequential, the reservoir exists on the level, and the base composite is closer to a uniform run at
  * the finest resolution than the base grid alone. Phase 4 cases: gptetm (four state components), a six-component system (two transfer launches per level fill),
  * nlse2d with two further schemes, overlapping and separated zones, the FFT mask filter with zones (identity mask, accuracy against the filtered uniform fine run), and the refused features
- * (adaptive stepping, noise, imaginary time, SSFM).
+ * (adaptive stepping, noise, imaginary time, SSFM). Zone changes of a running simulation (timeline events with the key `--zone`): the same list, a move and its reverse, a parent moved with its child, a
+ * rejected move, a drifting packet tracked by a moving zone, removing every zone, batched / fused equality with moves.
  * @note Runs the built executable on a GPU (`PHOENIX_TEST_BACKEND`, default `cuda`); the fixtures in
  * tests/solver/zone_runtime_fixtures come from tests/zones/export_runtime_fixture.py. Skipped with a notice when the
  * executable or the fixtures are missing or the run produces no output (no device).
@@ -21,7 +22,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <algorithm>
 #include <string>
+#include <utility>
 #include <vector>
 
 #ifndef PHOENIX_TEST_EXE
@@ -672,6 +675,315 @@ void testInitialState( const std::filesystem::path& scratch ) {
     check( error_zoned < error_coarse, "initial state: with the 9cell4th stencil the zoned base is closer to the uniform fine run than the base grid alone" );
 }
 
+/**
+ * @brief One run of the zone change cases: a travelling nlse2d wave packet, optional zones and a timeline of zone changes.
+ */
+struct ChangeRun {
+    std::vector<std::string> zones;                          ///< Initial zones: the words after `--zone`, one entry per clause.
+    std::vector<std::pair<int, std::string>> changes;        ///< Zone changes: (step after which the change is applied, zone lines of the new list separated by `\n`).
+    std::string mode = "fused";                              ///< `fused` or `sequential`.
+    std::string batch;                                       ///< Words after the mode in `--solver` (`nobatch`, `batch 4`), empty for the default.
+    std::string boundary = "periodic";                       ///< Boundary condition; a periodic axis disables plan batching.
+    int steps = 100;                                         ///< Steps of `kChangeDt / factor^2` (the run ends after exactly this many).
+    int factor = 1;                                          ///< Uniform refinement: `96 factor` cells per axis, `factor^2` times the steps.
+    std::string initial_load;                                ///< Path of a matrix that replaces the packet as initial state (the packet clause is dropped).
+    std::string dump_at;                                     ///< Time in ps of an extra base dump `psi_at_<t>.npy`, empty for none.
+};
+
+constexpr int kChangeN = 96;         ///< Base cells per axis of the zone change cases (node spacing 0.5).
+constexpr double kChangeDt = 0.02;   ///< Base time step of the zone change cases.
+
+/**
+ * @brief Text of an x2 zone clause body.
+ * @param[in] level [int] Refinement level.
+ * @param[in] x0 [int] First column.
+ * @param[in] y0 [int] First row.
+ * @param[in] x1 [int] End column.
+ * @param[in] y1 [int] End row.
+ * @return [std::string] `x<2^l> cells x0 y0 x1 y1`.
+ */
+std::string zoneText( int level, int x0, int y0, int x1, int y1 ) {
+    return "x" + std::to_string( 1 << level ) + " cells " + std::to_string( x0 ) + " " + std::to_string( y0 ) + " " + std::to_string( x1 ) + " " + std::to_string( y1 );
+}
+
+/**
+ * @brief Formats a number with enough digits for a command line.
+ * @param[in] v [double] Value.
+ * @return [std::string] The value in `%.12g`.
+ */
+std::string number( double v ) {
+    char buf[40];
+    std::snprintf( buf, sizeof buf, "%.12g", v );
+    return buf;
+}
+
+/**
+ * @brief Runs one zone change case and loads the base dumps.
+ * @param[in] spec [const ChangeRun&] The run.
+ * @param[in] dir [const std::filesystem::path&] Output directory; the debug log is `run.log`, the timeline `changes.json`.
+ * @return [bool] false when the run wrote no final `psi.npy`.
+ * @note The run ends after `steps` steps (the end time lies half a step before the last one). A change at step `m` is a timeline event half a step before
+ * step `m`, which the session applies right after step `m` and which ends a plan batch there.
+ */
+bool runChangeCase( const ChangeRun& spec, const std::filesystem::path& dir ) {
+    std::filesystem::remove_all( dir );
+    std::filesystem::create_directories( dir );
+    const char* backend = std::getenv( "PHOENIX_TEST_BACKEND" );
+    const int n = kChangeN * spec.factor;
+    const double dt = kChangeDt / ( spec.factor * spec.factor );
+    const int steps = spec.steps * spec.factor * spec.factor;
+    const std::string length = number( 0.5 * kChangeN / n * ( n - 1 ) );
+    std::string timeline;
+    if ( !spec.changes.empty() ) {
+        std::string events;
+        for ( const auto& [step, lines] : spec.changes ) {
+            std::string escaped;
+            for ( char ch : lines ) escaped += ch == '\n' ? std::string( "\\n" ) : std::string( 1, ch );
+            events += std::string( events.empty() ? "" : "," ) + "{\"t\":" + number( ( step - 0.5 ) * dt ) + ",\"key\":\"--zone\",\"value\":\"" + escaped + "\",\"category\":\"parameter\"}";
+        }
+        std::ofstream( dir / "changes.json" ) << "{\"events\":[" << events << "]}";
+        timeline = " --timeline \"" + ( dir / "changes.json" ).string() + "\"";
+    }
+    std::string zones;
+    for ( const std::string& z : spec.zones ) zones += " --zone " + z;
+    const std::string initial = spec.initial_load.empty() ? " --envelope initial_state 1 add width 3 3 pos -8 -3 momenta 1.5 0.5"
+                                                          : " --envelope initial_state load \"" + spec.initial_load + "\" 1 add";
+    const std::string cmd = "\"\"" + exePath().string() + "\" -headless --cli mute loglevel debug --system nlse2d g 1 --N " + std::to_string( n ) + " " + std::to_string( n ) + " --L " +
+                            length + " " + length + " --boundary " + spec.boundary + initial + " --time " + number( ( steps - 0.5 ) * dt ) + " step " + number( dt ) + " --solver rk4 " +
+                            spec.mode + " " + spec.batch + " --precision fp64 --backend " + ( backend ? backend : "cuda" ) +
+                            " --process output not \"*\" --process output initial psi type npy --process output final psi type npy" +
+                            ( spec.dump_at.empty() ? std::string() : " --process output psi at " + spec.dump_at + " type npy" ) + zones + timeline + " --path \"" + dir.string() +
+                            "\" > \"" + ( dir / "run.log" ).string() + "\" 2>&1\"";
+    std::system( cmd.c_str() );
+    return std::filesystem::exists( dir / "psi.npy" );
+}
+
+/**
+ * @brief Whether a run's log contains a text.
+ * @param[in] dir [const std::filesystem::path&] Output directory of the run.
+ * @param[in] needle [const std::string&] Text to find in `run.log`.
+ * @return [bool] true when found.
+ */
+bool logHas( const std::filesystem::path& dir, const std::string& needle ) {
+    std::ifstream in( dir / "run.log" );
+    const std::string log( ( std::istreambuf_iterator<char>( in ) ), std::istreambuf_iterator<char>() );
+    return log.find( needle ) != std::string::npos;
+}
+
+/**
+ * @brief Centre of the density `|psi|^2` of a field, in cells.
+ * @param[in] f [const Field&] The field.
+ * @param[out] cx [double&] Centre column.
+ * @param[out] cy [double&] Centre row.
+ */
+void centroid( const Field& f, double& cx, double& cy ) {
+    double sum = 0.0, sx = 0.0, sy = 0.0;
+    for ( int r = 0; r < f.rows; ++r )
+        for ( int c = 0; c < f.cols; ++c ) {
+            const double d = std::norm( f.values[std::size_t( r ) * std::size_t( f.cols ) + std::size_t( c )] );
+            sum += d;
+            sx += d * c;
+            sy += d * r;
+        }
+    cx = sx / sum;
+    cy = sy / sum;
+}
+
+/**
+ * @brief Loads the base and level 1 dumps of a finished zone change run.
+ * @param[in] dir [const std::filesystem::path&] Output directory.
+ * @param[out] base [Field&] Final base state.
+ * @param[out] atlas [Field&] Final level 1 atlas, left empty when the run ended without zones.
+ * @return [bool] false when the base dump is unreadable.
+ */
+bool loadChange( const std::filesystem::path& dir, Field& base, Field& atlas ) {
+    atlas = Field{};
+    if ( std::filesystem::exists( dir / "level1_psi.npy" ) && !readNpy( dir / "level1_psi.npy", atlas ) ) return false;
+    return readNpy( dir / "psi.npy", base );
+}
+
+/**
+ * @brief Zone changes of a running simulation: a change to the same list, a move and its reverse, a move with a child zone, a rejected move,
+ * tracking a drifting packet, removing every zone, and fused / batched equality with changes.
+ * @param[in] scratch [const std::filesystem::path&] Work directory.
+ * @note The changes are timeline events (`--timeline`, key `--zone`), which the session hands to Solver::setZones(). Every number the case measures is printed.
+ */
+void testZoneChange( const std::filesystem::path& scratch ) {
+    const std::string big = zoneText( 1, 30, 30, 66, 66 ), big_moved = zoneText( 1, 33, 28, 69, 64 );
+    const std::filesystem::path root = scratch / "change";
+
+    for ( const char* mode : { "fused", "sequential" } ) {
+        const std::string tag = mode;
+        ChangeRun plain{ { big } };
+        plain.mode = mode;
+        ChangeRun same = plain;
+        same.changes = { { 40, big } };
+        Field base[2], atlas[2];
+        if ( !runChangeCase( plain, root / ( "same_plain_" + tag ) ) || !runChangeCase( same, root / ( "same_event_" + tag ) ) ||
+             !loadChange( root / ( "same_plain_" + tag ), base[0], atlas[0] ) || !loadChange( root / ( "same_event_" + tag ), base[1], atlas[1] ) ) {
+            check( false, "zone change: the same-list runs produced no output (" + tag + ")" );
+            continue;
+        }
+        check( maxDiff( base[0], base[1] ) == 0.0 && maxDiff( atlas[0], atlas[1] ) == 0.0 && base[0].rows > 0,
+               "zone change: setting the same zone list mid-run continues bit for bit (" + tag + ", base and atlas)" );
+        check( !logHas( root / ( "same_event_" + tag ), "Refinement zones changed" ), "zone change: the same list is not rebuilt (" + tag + ")" );
+    }
+
+    {
+        ChangeRun plain{ { big } }, moved = plain, nozone;
+        moved.changes = { { 40, big_moved }, { 41, big } };
+        Field base[3], atlas[3];
+        if ( !runChangeCase( plain, root / "move_plain" ) || !runChangeCase( moved, root / "move_back" ) || !runChangeCase( nozone, root / "move_none" ) ||
+             !loadChange( root / "move_plain", base[0], atlas[0] ) || !loadChange( root / "move_back", base[1], atlas[1] ) || !loadChange( root / "move_none", base[2], atlas[2] ) ) {
+            check( false, "zone change: the move and move-back runs produced no output" );
+        } else {
+            const double move_error = relativeL2( base[1], base[0] ), zone_effect = relativeL2( base[2], base[0] );
+            std::printf( "zone change: move by (3, -2) and back one step later: base difference to the unmoved run %.3e (the zone itself changes the base by %.3e)\n", move_error, zone_effect );
+            check( logHas( root / "move_back", "Refinement zones changed" ) && !logHas( root / "move_back", "rejected" ), "zone change: the move and its reverse were applied" );
+            check( move_error < 0.05 * zone_effect, "zone change: moving a zone and back changes the base by less than 5 percent of what the zone does" );
+            check( maxDiff( atlas[0], atlas[1] ) > 0.0 && atlas[1].rows == atlas[0].rows, "zone change: the atlas of the moved-back zone has the original layout" );
+        }
+    }
+
+    {
+        const std::string parent = zoneText( 1, 24, 24, 72, 72 ), child = zoneText( 2, 36, 36, 60, 60 );
+        ChangeRun plain{ { parent, child } }, family = plain, rejected = plain;
+        family.changes = { { 30, zoneText( 1, 27, 22, 75, 70 ) + "\n" + zoneText( 2, 39, 34, 63, 58 ) } };
+        rejected.changes = { { 30, parent + "\n" + zoneText( 2, 60, 36, 84, 60 ) } };
+        Field base[3], atlas[3];
+        if ( !runChangeCase( plain, root / "family_plain" ) || !runChangeCase( family, root / "family_moved" ) || !runChangeCase( rejected, root / "family_rejected" ) ||
+             !loadChange( root / "family_plain", base[0], atlas[0] ) || !loadChange( root / "family_moved", base[1], atlas[1] ) || !loadChange( root / "family_rejected", base[2], atlas[2] ) ) {
+            check( false, "zone change: the child zone runs produced no output" );
+        } else {
+            std::printf( "zone change: parent and child moved together: base difference to the unmoved run %.3e\n", relativeL2( base[1], base[0] ) );
+            check( logHas( root / "family_moved", "Refinement zones changed" ) && !logHas( root / "family_moved", "rejected" ), "zone change: a parent moved together with its child is applied" );
+            check( relativeL2( base[1], base[0] ) < 0.05, "zone change: the moved parent and child keep the state (base within 5 percent of the unmoved run)" );
+            check( logHas( root / "family_rejected", "zone change rejected" ), "zone change: moving the child out of its parent is rejected with an error" );
+            check( maxDiff( base[0], base[2] ) == 0.0 && maxDiff( atlas[0], atlas[2] ) == 0.0, "zone change: a rejected change leaves the run bit-identical to one without it" );
+        }
+    }
+
+    {
+        const int steps = 150, every = 5;
+        const std::string tag = "track";
+        ChangeRun coarse;
+        coarse.steps = steps;
+        ChangeRun fine = coarse;
+        fine.factor = 2;
+        Field base_coarse, base_fine, initial, ignore, atlas;
+        if ( !runChangeCase( coarse, root / ( tag + "_coarse" ) ) || !runChangeCase( fine, root / ( tag + "_fine" ) ) ||
+             !loadChange( root / ( tag + "_coarse" ), base_coarse, atlas ) || !loadChange( root / ( tag + "_fine" ), base_fine, atlas ) ||
+             !readNpy( root / ( tag + "_coarse" ) / "initial_psi.npy", initial ) ) {
+            check( false, "zone change: the tracking reference runs produced no output" );
+        } else {
+            double x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+            centroid( initial, x0, y0 );
+            centroid( base_coarse, x1, y1 );
+            const double vx = ( x1 - x0 ) / steps, vy = ( y1 - y0 ) / steps;
+            const int half = 18;
+            const auto around = [&]( int step ) {
+                const int cx = int( std::lround( x0 + vx * step ) ), cy = int( std::lround( y0 + vy * step ) );
+                return zoneText( 1, cx - half, cy - half, cx + half, cy + half );
+            };
+            ChangeRun tracked;
+            tracked.steps = steps;
+            tracked.zones = { around( 0 ) };
+            for ( int m = every; m < steps; m += every ) tracked.changes.push_back( { m, around( m ) } );
+            const int sx0 = int( std::lround( std::min( x0, x1 ) ) ) - half, sx1 = int( std::lround( std::max( x0, x1 ) ) ) + half;
+            const int sy0 = int( std::lround( std::min( y0, y1 ) ) ) - half, sy1 = int( std::lround( std::max( y0, y1 ) ) ) + half;
+            ChangeRun fixed;
+            fixed.steps = steps;
+            fixed.zones = { zoneText( 1, sx0, sy0, sx1, sy1 ) };
+            Field base_tracked, base_fixed;
+            if ( !runChangeCase( tracked, root / ( tag + "_tracked" ) ) || !runChangeCase( fixed, root / ( tag + "_fixed" ) ) ||
+                 !loadChange( root / ( tag + "_tracked" ), base_tracked, ignore ) || !loadChange( root / ( tag + "_fixed" ), base_fixed, ignore ) ) {
+                check( false, "zone change: the tracking runs produced no output" );
+            } else {
+                const Field reference = restrictO4( base_fine );
+                const double e_coarse = relativeL2( base_coarse, reference ), e_tracked = relativeL2( base_tracked, reference ), e_fixed = relativeL2( base_fixed, reference );
+                std::printf( "zone change: packet drifting %.2f x %.2f cells in %d steps, 36 x 36 zone moved every %d steps (%d moves): base error against the uniform fine run: base grid %.3e, "
+                             "moving zone %.3e, static zone %d x %d cells %.3e\n",
+                             x1 - x0, y1 - y0, steps, every, steps / every - 1, e_coarse, e_tracked, sx1 - sx0, sy1 - sy0, e_fixed );
+                check( logHas( root / ( tag + "_tracked" ), "Refinement zones changed" ) && !logHas( root / ( tag + "_tracked" ), "rejected" ), "zone change: every move of the tracking zone was applied" );
+                check( e_tracked < 0.5 * e_coarse, "zone change: the moving small zone keeps the packet at least twice as accurate as the base grid" );
+                check( e_tracked < 10.0 * e_fixed, "zone change: the moving small zone is within a factor of ten of a static zone that covers the whole path" );
+                ChangeRun every_step = tracked;
+                every_step.changes.clear();
+                for ( int m = 1; m < steps; ++m ) every_step.changes.push_back( { m, around( m ) } );
+                Field base_every;
+                if ( !runChangeCase( every_step, root / ( tag + "_every_step" ) ) || !loadChange( root / ( tag + "_every_step" ), base_every, ignore ) ) {
+                    check( false, "zone change: the move-every-step run produced no output" );
+                } else {
+                    const double e_every = relativeL2( base_every, reference );
+                    std::printf( "zone change: the same zone moved after every step (%d changes, equal lists are no-ops): base error %.3e\n", steps - 1, e_every );
+                    check( !logHas( root / ( tag + "_every_step" ), "rejected" ) && e_every < 0.5 * e_coarse, "zone change: moving the zone after every step is applied and keeps the packet at least twice as accurate as the base grid" );
+                }
+            }
+        }
+    }
+
+    {
+        const int steps = 100, removal = 40;
+        ChangeRun zoned{ { big } };
+        zoned.steps = steps;
+        zoned.dump_at = number( removal * kChangeDt );
+        ChangeRun removed = zoned;
+        removed.dump_at.clear();
+        removed.changes = { { removal, "" } };
+        Field base_zoned, base_removed, atlas;
+        if ( !runChangeCase( zoned, root / "remove_zoned" ) || !runChangeCase( removed, root / "remove_removed" ) || !loadChange( root / "remove_zoned", base_zoned, atlas ) ||
+             !loadChange( root / "remove_removed", base_removed, atlas ) ) {
+            check( false, "zone change: the removal runs produced no output" );
+        } else {
+            std::filesystem::path dumped;
+            for ( const auto& entry : std::filesystem::directory_iterator( root / "remove_zoned" ) ) {
+                const std::string name = entry.path().filename().string();
+                if ( name.rfind( "psi_at_", 0 ) == 0 && entry.path().extension() == ".npy" ) dumped = entry.path();
+            }
+            ChangeRun restart;
+            restart.steps = steps - removal;
+            restart.initial_load = dumped.generic_string();
+            Field base_restart;
+            if ( dumped.empty() || !runChangeCase( restart, root / "remove_restart" ) || !loadChange( root / "remove_restart", base_restart, atlas ) ) {
+                check( false, "zone change: no dump at the removal time or the restart produced no output" );
+            } else {
+                const double difference = maxDiff( base_removed, base_restart ), effect = maxDiff( base_zoned, base_restart );
+                std::printf( "zone change: zones removed after step %d: largest difference of the final base to a zone-free run from the dumped base state %.3e (zone effect %.3e)\n", removal,
+                             difference, effect );
+                check( logHas( root / "remove_removed", "Refinement zones removed" ), "zone change: the zones were removed" );
+                check( !std::filesystem::exists( root / "remove_removed" / "level1_psi.npy" ), "zone change: no level atlas is written after the removal" );
+                check( difference == 0.0, "zone change: after removing every zone the run equals a zone-free run from the dumped base state bit for bit" );
+            }
+        }
+    }
+
+    {
+        const std::string first = zoneText( 1, 24, 26, 64, 66 ), second = zoneText( 1, 28, 24, 68, 64 ), third = zoneText( 1, 31, 23, 71, 63 );
+        const std::string child = zoneText( 2, 36, 38, 52, 54 ), child_moved = zoneText( 2, 40, 36, 56, 52 );
+        const std::vector<std::pair<int, std::string>> moves = { { 5, second + "\n" + child_moved }, { 6, first + "\n" + child }, { 11, third + "\n" + child_moved } };
+        Field base[6], atlas[6];
+        int index = 0;
+        for ( const char* mode : { "fused", "sequential" } )
+            for ( const char* batch : { "nobatch", "batch 4", "" } ) {
+                ChangeRun run{ { first, child }, moves, mode, batch };
+                run.boundary = "zero";
+                run.steps = 20;
+                const std::filesystem::path dir = root / ( std::string( "mix_" ) + mode + "_" + std::to_string( index ) );
+                if ( !runChangeCase( run, dir ) || !loadChange( dir, base[index], atlas[index] ) ) {
+                    check( false, std::string( "zone change: the " ) + mode + " run with '" + batch + "' and moves produced no output" );
+                    return;
+                }
+                ++index;
+            }
+        check( maxDiff( base[0], base[1] ) == 0.0 && maxDiff( atlas[0], atlas[1] ) == 0.0 && maxDiff( base[0], base[2] ) == 0.0 && maxDiff( atlas[0], atlas[2] ) == 0.0,
+               "zone change: batched equals unbatched bit for bit with moves (fused; batch 4 and the default)" );
+        check( maxDiff( base[3], base[4] ) == 0.0 && maxDiff( atlas[3], atlas[4] ) == 0.0 && maxDiff( base[3], base[5] ) == 0.0 && maxDiff( atlas[3], atlas[5] ) == 0.0,
+               "zone change: batched equals unbatched bit for bit with moves (sequential)" );
+        check( maxDiff( base[0], base[3] ) == 0.0 && maxDiff( atlas[0], atlas[3] ) == 0.0, "zone change: fused equals sequential bit for bit with moves" );
+        check( batchPlanChanges( root / "mix_fused_1" ) > 0 && batchPlanChanges( root / "mix_fused_0" ) == 0, "zone change: the batch 4 run batched across the moves and nobatch did not" );
+    }
+}
+
 }
 
 /**
@@ -711,6 +1023,7 @@ int main() {
     testInitialState( scratch );
     testFft( scratch );
     testRefusals( scratch );
+    testZoneChange( scratch );
     std::printf( g_failures ? "zone runtime test: %d check(s) FAILED\n" : "zone runtime test: all checks passed\n", g_failures );
     return g_failures ? 1 : 0;
 }

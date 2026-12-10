@@ -97,10 +97,10 @@ void LevelTransfer::upload( Table& table, const std::vector<int32_t>& dst, const
 }
 
 void LevelTransfer::launch( TransferMode mode, Table& table, TaggedDeviceBuffer& weights, const std::vector<ComponentPair>& components,
-                            int src_level, int dst_level, const char* label ) {
+                            int src_level, int dst_level, const char* label, std::size_t src_cells ) {
     if ( table.count == 0 || components.empty() ) return;
 
-    const size_t src_cells = solver_.levelParameters( src_level ).subgrid_N2_with_halo;
+    if ( src_cells == 0 ) src_cells = solver_.levelParameters( src_level ).subgrid_N2_with_halo;
     const size_t dst_cells = solver_.levelParameters( dst_level ).subgrid_N2_with_halo;
     const size_t index_bytes = DSL::vectorTypeSize( DSL::VectorType::Int32 );
     const auto index = [&]( TaggedDeviceBuffer& buffer, size_t count ) {
@@ -169,6 +169,34 @@ void LevelTransfer::initializeFromParent( const std::set<std::string>& skip_comp
         dispatcher.synchronizeDevice();
     }
     for ( int level = 1; level < int( hierarchy_->levels().size() ); ++level ) fill( level, skip_components );
+    dispatcher.synchronizeDevice();
+}
+
+void LevelTransfer::carryOver( const Zones::PatchHierarchy* previous, const std::vector<std::unique_ptr<MatrixContainer>>& previous_levels ) {
+    Dispatcher& dispatcher = solver_.dispatcher();
+    for ( int level = 1; level < int( hierarchy_->levels().size() ); ++level ) {
+        const bool had_level = previous && level < int( previous->levels().size() );
+        const Zones::CoreTransfer split = hierarchy_->coreTransfer( level, previous );
+        const std::string tag = "transfer_l" + std::to_string( level ) + "_carry";
+
+        std::vector<ComponentPair> interpolated, copied;
+        for ( const MatrixContainer::StateComponent& c : solver_.levelMatrix( level ).components() ) {
+            const MatrixContainer::StateComponent* parent = solver_.levelMatrix( level - 1 ).component( c.name );
+            if ( parent ) interpolated.push_back( { &*parent->current, &*c.current } );
+            const MatrixContainer::StateComponent* before = had_level ? previous_levels.at( std::size_t( level ) - 1 )->component( c.name ) : nullptr;
+            if ( before ) copied.push_back( { &*before->current, &*c.current } );
+        }
+
+        Table fresh, kept;
+        uploadFill( fresh, {}, split.interpolate.dst, split.interpolate.src, split.interpolate.type, {}, {}, tag + "_new" );
+        upload( kept, split.copy_dst, split.copy_src, {}, tag + "_kept" );
+        launch( TransferMode::Fill, fresh, interpolation_weights_, interpolated, level - 1, level, "Zone change interpolate" );
+        launch( TransferMode::Copy, kept, interpolation_weights_, copied, level, level, "Zone change copy",
+                had_level ? std::size_t( previous->levels()[std::size_t( level )].allocatedCells() ) : 0 );
+        dispatcher.synchronizeDevice();
+    }
+    for ( int level = 1; level < int( hierarchy_->levels().size() ); ++level ) fill( level );
+    for ( int level = int( hierarchy_->levels().size() ) - 1; level >= 1; --level ) restrictToParent( level );
     dispatcher.synchronizeDevice();
 }
 

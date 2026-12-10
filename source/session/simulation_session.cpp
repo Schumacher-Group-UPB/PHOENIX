@@ -34,6 +34,7 @@
 #include "system/run_summary.hpp"
 #include "analysis/matrix_stats.hpp"
 #include "system/system_parameters.hpp"
+#include "system/zone_edit.hpp"
 
 namespace PHOENIX {
 
@@ -621,7 +622,16 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                     auto& tl = system.timeline;
                     while ( auto ev = tl.peek() ) {
                         if ( system.p.t < ev->sim_time + tl.time_offset ) break;
-                        if ( !ev->applied ) {
+                        if ( !ev->applied && ev->category == PHOENIX::EventCategory::Parameter && ev->key == "--zone" ) {
+                            try {
+                                std::lock_guard<std::mutex> lk( st.display_mutex );
+                                solver.setZones( PHOENIX::Zones::parseZoneLines( ev->value ) );
+                                PHOENIX::print::info( "ChangeTimeline: --zone applied at t = " + std::to_string( system.p.t ) );
+                            } catch ( const std::exception& ex ) {
+                                PHOENIX::print::error( std::string( "ChangeTimeline: zone change rejected, the zones stay as they are: " ) + ex.what() );
+                            }
+                            tl.markCurrentApplied();
+                        } else if ( !ev->applied ) {
                             PHOENIX::applyTimelineEvent( system, *ev );
                             tl.markCurrentApplied();
                             if ( system.disableRender ) {

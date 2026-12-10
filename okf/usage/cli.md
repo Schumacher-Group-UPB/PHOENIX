@@ -338,6 +338,9 @@ with a dt that divides them. Exact events closer than a hundredth of dt merge in
 with a warning. The mechanism is described in
 [the session](/architecture/session-and-output.md#event-timeline).
 
+A `--timeline` parameter event with the key `--zone` and the zone lines (`x2 cells 10 10 40 40`, one per line, `\n` in JSON) as value replaces the refinement zones of the running simulation
+at that time and keeps the state ([changing zones during a run](/architecture/refinement-zones-runtime.md#changing-zones-during-a-run)); an invalid list is logged as `zone change rejected` and changes nothing, an empty value removes every zone.
+
 `--path <dir>` (aliases `--workspace`, `--outputPath`) is the working folder for
 generated data; default `data`. A relative `--cli logfile` path is resolved
 against it.

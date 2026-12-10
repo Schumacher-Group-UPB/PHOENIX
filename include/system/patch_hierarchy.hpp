@@ -126,6 +126,15 @@ struct InterpolationTable {
 };
 
 /**
+ * @brief How the core cells of one level of a new hierarchy get their values when the zone set of a running simulation changes.
+ */
+struct CoreTransfer {
+    InterpolationTable interpolate; ///< Owner core cells that did not exist in the previous hierarchy: interpolated from the parent level of the new hierarchy.
+    std::vector<int32_t> copy_dst;  ///< Flat atlas indices (new hierarchy) of owner core cells that were owner core cells of the same level before.
+    std::vector<int32_t> copy_src;  ///< Flat atlas index of the same global cell in the previous hierarchy's atlas of that level, parallel to copy_dst.
+};
+
+/**
  * @brief The base grid plus the packed levels of a validated zone list.
  */
 class PatchHierarchy {
@@ -186,6 +195,20 @@ class PatchHierarchy {
      * @throws ZoneError When a core cell reads a parent cell outside every parent core.
      */
     InterpolationTable coreInterpolation( int level ) const;
+
+    /**
+     * @brief Splits the core cells of a level into the ones that keep the value they had in a previous hierarchy and the ones that are new.
+     * An owner core cell whose global cell was an owner core cell of the same level in @p previous is copied from there; every other owner core cell is
+     * interpolated from the parent level exactly like coreInterpolation(). Ring cells and non-owner copies are not covered: the fill of the level provides them.
+     * @param[in] level [int] Level `>= 1` of this hierarchy.
+     * @param[in] previous [const PatchHierarchy*] Hierarchy the running state lives in, or null (everything is interpolated).
+     * @return [CoreTransfer] The two tables; their union is the table coreInterpolation() builds.
+     * @throws std::out_of_range When @p level has no atlas.
+     * @throws std::invalid_argument When @p previous has another grid, ring or restriction.
+     * @throws ZoneError When a core cell reads a parent cell outside every parent core.
+     * @note A level that @p previous does not have is interpolated entirely. Cost: the table is the size of coreInterpolation().
+     */
+    CoreTransfer coreTransfer( int level, const PatchHierarchy* previous ) const;
 
     /**
      * @brief Bytes of the transfer tables (copy, interpolation, restriction and zero lists) of every level.

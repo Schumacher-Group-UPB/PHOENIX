@@ -31,6 +31,7 @@ The `level_transfer` kernel (one thread per table entry, `PHOENIX_TRANSFER_MODE`
 | fill | `fill`: the zero, interpolate and copy entries of the level joined in this order (their cells are disjoint, a copy reads an owner cell no entry writes) | zero entries: `dst = 0`; interpolate entries: `dst = sum_j src[16 e + j] * w[16 type + j]`; copy entries: `dst = dst[src]` (same atlas) |
 | restrict | `restrict_dst/src` | `dst = sum_j src[T i + j] * w[j]` (`T = taps^2`) |
 | add, diff | `dst_idx` (one cell index in both matrices) | `dst += src`, `dst = src - dst`: carry an FFT filter's change into the levels ([FFT mask filter](#fft-mask-filter)) |
+| copy | `dst_idx`, `src_idx` (one source per entry) | `dst = src[src_idx]` between two atlases of one level: the cells a zone change keeps ([changing zones](#changing-zones-during-a-run)) |
 
 with the weights in the run's real precision. One launch transfers every state component of the level (`LevelTransfer::kMaxTransferComponents` = 4 component
 pairs `src<k>` / `dst<k>` per launch; one thread per (entry, component), the component picked by a select on loads and stores, so the arithmetic of each component matches the one-component kernel bit for bit; a fifth component would take a second launch).
@@ -181,6 +182,58 @@ for either list order, i.e. for any position in the atlas.
 
 Verified by `tests/zones/gate_p4.py` (4 systems x 20 schemes x fused/sequential x CUDA/Vulkan, the x2/x4/x8 stack, the stencils, geometry) and `PHOENIX_zone_runtime_test` (`testSystems()`, `testRefusals()`).
 
+## Changing zones during a run
+
+`Solver::setZones( list )` replaces the zone list of a running simulation and keeps its state; `Zones::moveZone()` computes the list of "move zone `i` by `(dx, dy)` base cells with the zones inside it".
+Both are host and solver API only; a timeline event with the key `--zone` and the zone lines (the text form of `formatZoneLines()`) as value calls `setZones()` from the session loop, which is
+how a headless run (and the tests) change zones at a time. A change that fails is logged as `zone change rejected` and nothing changes.
+
+| Piece | Role |
+| --- | --- |
+| `Zones::moveZone( zones, i, dx, dy, grid, rules )` | The moved set is zone `i` plus, recursively, every zone of the next finer level that lies completely inside a moved zone (`zoneContains()`, modulo the period on periodic axes). All of them shift by the same whole number of base cells (`snapToBaseCells()` rounds a drag); a periodic range is normalized to start in `[0, N)`. The result is checked with `validateZones()`, so a collision with a wall, a violated nesting distance or a ring that crosses a wall throws a `ZoneError` ("Cannot move zone ..." plus the rule's message, `ZoneError::zone` = offending zone of the moved list). The input is never modified. |
+| `Solver::setZones( list )` | Validates (`validateZones()`, then `checkZoneSupport()`), rebuilds the levels, carries the state over, invalidates the plan. A list equal to the current one returns at once (bit-identical continuation). |
+| `LevelTransfer::carryOver()` | The state transfer below. |
+
+Threading: `setZones()` runs between plans only: on the solver thread between two `iterate()` calls, or from another thread while the solver thread is parked by `ScopedSolverPause`. It must not run concurrently with
+`iterate()`, the display and output syncs, or readers of `zoneHierarchy()` / `levelDisplayData()`. An exception leaves the simulation untouched (validation happens first; a failure while building or transferring restores the previous levels).
+
+### State transfer
+
+The new levels are built next to the old ones (`createZoneLevels()`, the code the initialization uses: parameters, containers, halo maps, cell maps, temporal-amplitude slots, `fillLevelEnvelopes()` at the current time), then per level, coarsest first
+(`PatchHierarchy::coreTransfer()`, tables built and freed one level at a time):
+
+1. an owner core cell whose global cell was an owner core cell of the same level before is copied from the old atlas (`level_transfer` mode `copy`, all state components, reservoirs included);
+2. every other owner core cell is interpolated from the new parent level with the bicubic fill interpolation (the parent is already final; level 1 reads the base);
+3. then every level is filled once (ring, overlap copies, unused cells) and restricted into its parent, finest first, so the base holds the restriction of the levels in the footprints as after a superstep.
+
+The base keeps its values everywhere else. Ring cells of the old levels are not carried over: they are interpolated from the parent anyway at the first fill of the next superstep. Envelopes are evaluated afresh on the new atlases, temporal amplitudes are
+re-uploaded by the next `updateKernelTime()` (levels that survive keep their buffers), the level display copy is dropped, the base display generation is bumped. The old level buffers are freed when the transfer is done (peak memory: old and new levels together, plus the tables of one level).
+The fused-path state of the refined levels is reset (`Dispatcher::resetRefinedLevels()`), the plan is invalidated (`Dispatcher::invalidate()`) and the kernel runtime forgets its argument lists (the matrices moved), so the next `iterate()` records a new plan. Batching state,
+the FFT correction tables (they live in the replaced `LevelTransfer`) and the FFT cadence need nothing.
+
+Removing every zone frees the levels and returns to the path of a run without zones (`recordSuperstep()` with no finer level); adding zones to a run without them interpolates every level from the base (the envelope-evaluated initial state is for `t = 0` only).
+Adding zones needs a single-subgrid base grid and none of the refused features, exactly like a run started with zones, so it is refused (with the message of the initialization) when the autotuner chose several subgrids.
+
+Invariants: unchanged cells keep their bits (copy mode is an exact copy); a translation by `d` base cells interpolates only the strip the zone newly covers; the restriction makes `base == restrict(levels)` in the footprints, which the next superstep keeps;
+fused equals sequential and batched equals unbatched with changes, because the transfer is the same sequence of launches in every mode.
+
+Cost: host work is one pass over the core cells of every level (owner lookup per cell, about the cost of the initialization tables), device work one copy and one interpolation launch per level plus a fill and a restriction, then the allocation of the new levels and a plan re-record. The `level_transfer` kernel bakes the
+table sizes, so the first change of a new shape compiles a few small variants; a pure translation by the same distance reuses them. Level step kernels are reused when the atlas size is unchanged.
+
+Verified by `PHOENIX_zone_test` (`testMoveZone()`: the move rule, rejections, the kept / new split) and `PHOENIX_zone_runtime_test` (`testZoneChange()`, CUDA and Vulkan, identical to the printed digits; nlse2d, 96 x 96, a travelling wave packet, `--timeline` events with the key `--zone`):
+
+| Case | Result |
+| --- | --- |
+| Same list mid-run | base and atlas bit-identical to the uninterrupted run, fused and sequential; no rebuild logged |
+| Move by (3, -2) after step 40, back after step 41 | base differs from the unmoved run by `3.3e-3` relative L2, while the zone itself changes the base by `1.2e-1`: the state is kept, the error is the interpolation of the strips that were uncovered for one step |
+| Parent with its child moved together | `1.0e-2` from the unmoved run; a move that takes the child out of its parent is rejected (`zone change rejected`), the run is bit-identical to one without the event |
+| Packet drifting 8.1 x 2.9 cells in 150 steps, 36 x 36 zone moved every 5 steps (29 moves) | base error against the uniform fine run `1.8e-3`, base grid alone `2.1e-1`, a static 44 x 39 zone covering the whole path `5.5e-4` |
+| The same zone moved after every step (149 changes) | `1.7e-3` |
+| Zones removed after step 40 | final base bit-identical to a zone-free run restarted from the dumped base state (the zone changes the result by `1.0e-1`) |
+| Moves at steps 5, 6, 11 with an x2 / x4 stack, zero boundary | fused equals sequential, `nobatch` equals `batch 4` equals the default, base and atlas bit for bit; the batched run batched |
+
+The moved zone loses accuracy against a static one because every uncovered strip is interpolated from the base (bicubic of the base state) instead of carrying the fine solution; the tracking error is a few times the static error, two orders below the base grid's.
+
 ## Display in the GUI
 
 The 2D matrix view shows the zones (see [GUI windows](gui-windows.md#refinement-zones-in-the-matrix-view)). The solver side is `Solver::syncLevelDisplay()`: right after
@@ -204,7 +257,7 @@ change every substep. Temporal amplitudes are sliced per substep (not interpolat
 The initial state is evaluated per level, not interpolated, because interpolating the base state carries the base's interpolation error (about `1e-3` for the vortex test state) into the levels from step 0, a floor the finer
 steps cannot remove and which made a zone worse than none for the fourth-order stencil. The same envelope code as the base gives a level cell the value the base would have at that position, so the zoned run starts from the state of the uniform fine run
 (up to restriction). Random and file-loaded parts stay interpolated because they have no analytic form on a fine grid.
-Tables and cell maps are uploaded once because changing zones re-uploads data and does not re-record the plan.
+Tables and cell maps are uploaded once per zone set; changing zones builds a new set and re-records the plan.
 The amplitudes are uploaded in bulk because on CUDA every host-to-device copy is stream-ordered behind the previous plan replay: 42 small copies per superstep left the GPU idle for
 most of the wall time (measurements in [refinement-zone benchmarks](/benchmarks/refinement-zones.md)). Refined levels ping-pong and fuse their transfers because every launch of these tiny
 kernels costs about a microsecond of GPU time regardless of its work.

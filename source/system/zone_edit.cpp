@@ -6,6 +6,7 @@
 #include "system/zone_edit.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <sstream>
 
@@ -114,6 +115,77 @@ Zone zoneFromExtent( const GridSpec& grid, int level, const ZoneExtent& extent )
     request.W = extent.w;
     request.H = extent.h;
     return resolveZones( { request }, {}, grid, 0 ).zones.front();
+}
+
+namespace {
+
+/**
+ * @brief Whether a range of one axis lies inside another range, modulo the period on a periodic axis.
+ * @param[in] lo [int] First cell of the inner range.
+ * @param[in] hi [int] One past the last cell of the inner range.
+ * @param[in] outer_lo [int] First cell of the outer range.
+ * @param[in] outer_hi [int] One past the last cell of the outer range.
+ * @param[in] n [int] Cells of the axis.
+ * @param[in] periodic [bool] Whether the axis wraps.
+ * @return [bool] true when the inner range is contained.
+ */
+bool rangeInside( int lo, int hi, int outer_lo, int outer_hi, int n, bool periodic ) {
+    if ( !periodic ) return lo >= outer_lo && hi <= outer_hi;
+    if ( outer_hi - outer_lo >= n ) return hi - lo <= n;
+    const int start = outer_lo + ( ( ( lo - outer_lo ) % n ) + n ) % n;
+    return start + ( hi - lo ) <= outer_hi;
+}
+
+}
+
+bool zoneContains( const Zone& outer, const Zone& inner, const GridSpec& grid ) {
+    return rangeInside( inner.x0, inner.x1, outer.x0, outer.x1, grid.nx, grid.periodic_x ) &&
+           rangeInside( inner.y0, inner.y1, outer.y0, outer.y1, grid.ny, grid.periodic_y );
+}
+
+int snapToBaseCells( const GridSpec& grid, int axis, double distance ) {
+    return int( std::lround( distance / cellSpacing( grid, axis, 0 ) ) );
+}
+
+std::vector<Zone> moveZone( const std::vector<Zone>& zones, int index, int dx, int dy, const GridSpec& grid, const ZoneRules& rules ) {
+    if ( index < 0 || index >= int( zones.size() ) ) throw ZoneError( "There is no zone " + std::to_string( index ) + " to move." );
+    if ( dx == 0 && dy == 0 ) return zones;
+
+    std::vector<bool> moved( zones.size(), false );
+    moved[std::size_t( index )] = true;
+    for ( bool grew = true; grew; ) {
+        grew = false;
+        for ( std::size_t p = 0; p < zones.size(); ++p ) {
+            if ( !moved[p] ) continue;
+            for ( std::size_t c = 0; c < zones.size(); ++c )
+                if ( !moved[c] && zones[c].level == zones[p].level + 1 && zoneContains( zones[p], zones[c], grid ) ) moved[c] = grew = true;
+        }
+    }
+
+    std::vector<Zone> result = zones;
+    const auto shift = [&]( int& lo, int& hi, int by, int axis ) {
+        lo += by;
+        hi += by;
+        if ( grid.periodic( axis ) ) {
+            const int n = grid.cells( axis );
+            const int wrap = ( ( lo % n ) + n ) % n - lo;
+            lo += wrap;
+            hi += wrap;
+        }
+    };
+    for ( std::size_t i = 0; i < result.size(); ++i ) {
+        if ( !moved[i] ) continue;
+        shift( result[i].x0, result[i].x1, dx, 0 );
+        shift( result[i].y0, result[i].y1, dy, 1 );
+    }
+    try {
+        validateZones( result, grid, rules );
+    } catch ( const ZoneError& e ) {
+        throw ZoneError( "Cannot move zone " + describeZone( zones[std::size_t( index )] ) + " by (" + std::to_string( dx ) + ", " + std::to_string( dy ) +
+                             ") base cells: " + e.what(),
+                         e.zone );
+    }
+    return result;
 }
 
 long zoneBlockCells( const Zone& zone, int ring ) {

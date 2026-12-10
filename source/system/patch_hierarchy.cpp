@@ -453,15 +453,31 @@ PatchHierarchy::PatchHierarchy( const HierarchyConfig& config, const std::vector
 }
 
 InterpolationTable PatchHierarchy::coreInterpolation( int level ) const {
+    return coreTransfer( level, nullptr ).interpolate;
+}
+
+CoreTransfer PatchHierarchy::coreTransfer( int level, const PatchHierarchy* previous ) const {
     if ( level < 1 || level >= int( levels_.size() ) )
-        throw std::out_of_range( "PatchHierarchy::coreInterpolation: level " + std::to_string( level ) + " has no atlas" );
+        throw std::out_of_range( "PatchHierarchy::coreTransfer: level " + std::to_string( level ) + " has no atlas" );
     const LevelAtlas& lev = levels_[std::size_t( level )];
     const LevelAtlas& par = levels_[std::size_t( level - 1 )];
     const OwnerMap own( lev, config_.ring );
     std::unique_ptr<OwnerMap> pown;
     if ( level > 1 ) pown = std::make_unique<OwnerMap>( par, config_.ring );
 
-    InterpolationTable table;
+    const LevelAtlas* before = nullptr;
+    std::unique_ptr<OwnerMap> before_owner;
+    if ( previous && level < int( previous->levels_.size() ) ) {
+        const HierarchyConfig& a = config_;
+        const HierarchyConfig& b = previous->config_;
+        if ( a.ring != b.ring || a.restriction != b.restriction || a.grid.nx != b.grid.nx || a.grid.ny != b.grid.ny ||
+             a.grid.periodic_x != b.grid.periodic_x || a.grid.periodic_y != b.grid.periodic_y )
+            throw std::invalid_argument( "PatchHierarchy::coreTransfer: the previous hierarchy has another grid, ring or restriction" );
+        before = &previous->levels_[std::size_t( level )];
+        if ( !before->blocks.empty() ) before_owner = std::make_unique<OwnerMap>( *before, previous->config_.ring );
+    }
+
+    CoreTransfer table;
     for ( const AtlasBlock& blk : lev.blocks ) {
         for ( int y = 0; y < blk.h; ++y )
             for ( int x = 0; x < blk.w; ++x ) {
@@ -471,14 +487,20 @@ InterpolationTable PatchHierarchy::coreInterpolation( int level ) const {
                 int ox = 0, oy = 0;
                 own.position( gx, gy, ox, oy );
                 if ( ox != config_.ring + x || oy != blk.oy + config_.ring + y ) continue;
+                int px = 0, py = 0;
+                if ( before_owner && before_owner->position( gx, gy, px, py ) >= 0 ) {
+                    table.copy_dst.push_back( lev.flat( ox, oy ) );
+                    table.copy_src.push_back( before->flat( px, py ) );
+                    continue;
+                }
                 std::array<int32_t, 16> src{};
                 if ( !interpolationSources( config_.grid, par, pown.get(), gx, gy, src ) )
                     throw ZoneError( "Zone " + describeZone( zones_[std::size_t( blk.zone )] ) +
                                      ": the core initialization reads parent cells outside every parent core.",
                                      blk.zone );
-                table.dst.push_back( lev.flat( ox, oy ) );
-                table.src.insert( table.src.end(), src.begin(), src.end() );
-                table.type.push_back( uint8_t( ( gx & 1 ) + 2 * ( gy & 1 ) ) );
+                table.interpolate.dst.push_back( lev.flat( ox, oy ) );
+                table.interpolate.src.insert( table.interpolate.src.end(), src.begin(), src.end() );
+                table.interpolate.type.push_back( uint8_t( ( gx & 1 ) + 2 * ( gy & 1 ) ) );
             }
     }
     return table;

@@ -137,6 +137,9 @@ for t in bin/system/PHOENIX_*_test bin/solver/PHOENIX_*_test bin/print/PHOENIX_*
 done
 ```
 
+`PHOENIX_zone_test` (`testMoveZone()`) pins the move-with-children rule, its rejections and the kept / new split of the core cells; `PHOENIX_zone_runtime_test` (`testZoneChange()`) drives zone changes through `--timeline` events
+(same list bit-identical, move and back, parent with child, rejected move, a tracked drifting packet, removal against a zone-free restart, fused / sequential / batched equality with moves).
+
 ## Refinement-zone gates (Python)
 
 The refinement-zone feature is verified against a NumPy reference and by cross-checking

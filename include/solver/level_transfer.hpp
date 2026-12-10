@@ -10,7 +10,7 @@
  * (the fill of a level, the restriction into its parent), carrying up to kMaxTransferComponents components. The launches
  * go through Dispatcher::launchInPlan(), so inside Solver::recordSuperstep() they are part of the recorded plan and
  * during setup they run eagerly. The same tables carry the change an FFT filter made on the base into every level
- * (snapshotBase(), propagateBaseChange()), between plans.
+ * (snapshotBase(), propagateBaseChange()), between plans, and the state of a zone set that replaces another one is carried over (carryOver()).
  */
 
 #include <cstddef>
@@ -27,6 +27,7 @@
 namespace PHOENIX {
 
 class Solver;
+struct MatrixContainer;
 template <typename T>
 class DeviceMatrix;
 
@@ -70,6 +71,19 @@ class LevelTransfer {
      * left as it is, so the composite is not restricted into it.
      */
     void initializeFromParent( const std::set<std::string>& skip_components = {} );
+
+    /**
+     * @brief Fills the state of every refined level of a new zone set from the state of the zone set it replaces.
+     * Per level, coarsest first: the core cells that were core cells of the same level before are copied from the previous atlas, the other core cells are
+     * interpolated from the (already final) parent level of the new hierarchy (PatchHierarchy::coreTransfer()). Then every level is filled once (ring, overlap copies,
+     * unused cells) and restricted into its parent, finest level first, so the base holds the restriction of the levels in the footprints as after a superstep.
+     * @param[in] previous [const Zones::PatchHierarchy*] Hierarchy of the state in @p previous_levels, or null when the run had no zones (every level is interpolated from the base).
+     * @param[in] previous_levels [const std::vector<std::unique_ptr<MatrixContainer>>&] Containers of the previous levels 1, 2, ...; only the state components named like the
+     * ones of the new levels are read. Ignored when @p previous is null.
+     * @note Eager and synchronous; call between plans, after the new level containers exist and Dispatcher::resetRefinedLevels() ran, so every state is in `current`.
+     * The base state is only changed by the final restriction. The tables of one level are built, used and freed one level at a time.
+     */
+    void carryOver( const Zones::PatchHierarchy* previous, const std::vector<std::unique_ptr<MatrixContainer>>& previous_levels );
 
     /**
      * @brief Copies the base state of @p components into their step buffers, the "before" of an FFT filter.
@@ -175,9 +189,10 @@ class LevelTransfer {
      * @param[in] src_level [int] Level of every source state.
      * @param[in] dst_level [int] Level of every destination state.
      * @param[in] label [const char*] Launch label.
+     * @param[in] src_cells [size_t] Allocated cells (with halo) of every source state; 0 takes them from the geometry of @p src_level. A source that is not a level of the solver (the previous atlas of a zone change) passes its size.
      */
     void launch( TransferMode mode, Table& table, TaggedDeviceBuffer& weights, const std::vector<ComponentPair>& components, int src_level,
-                 int dst_level, const char* label );
+                 int dst_level, const char* label, std::size_t src_cells = 0 );
 
     Solver& solver_;                                          ///< Owning solver.
     std::shared_ptr<const Zones::PatchHierarchy> hierarchy_;  ///< Source of the tables.

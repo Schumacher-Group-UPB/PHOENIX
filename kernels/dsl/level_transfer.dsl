@@ -18,6 +18,7 @@
 #   1 restrict  dst[dst_idx[e]] = sum_j src[src_idx[T e + j]] * weights[j]   parent cell from its children, T = taps^2 (4 or 16)
 #   2 add       dst[dst_idx[e]] = dst[dst_idx[e]] + src[dst_idx[e]]                  accumulate a correction (same cell in both atlases)
 #   3 diff      dst[dst_idx[e]] = src[dst_idx[e]] - dst[dst_idx[e]]                  the change of a state against its snapshot
+#   4 copy      dst[dst_idx[e]] = src[src_idx[e]]                                    a cell kept when the zones of a running simulation change (src: the replaced atlas)
 #
 # `PHOENIX_TRANSFER_TAPS` is the number of source cells per entry (16 for the interpolation, T for the restriction),
 # `PHOENIX_TRANSFER_COMPONENTS` (1..4) the number of component pairs `src<c>` / `dst<c>` the launch transfers. The
@@ -113,6 +114,28 @@ dst3 : complex64 | complex32 & matrix
                 if (c == 3) dst3[d] = dst3[s];
             #endif
         }
+    #elif PHOENIX_TRANSFER_MODE == 4
+        const int s = src_idx[e];
+        var v = src0[s];
+        #if PHOENIX_TRANSFER_COMPONENTS > 1
+            if (c == 1) v = src1[s];
+        #endif
+        #if PHOENIX_TRANSFER_COMPONENTS > 2
+            if (c == 2) v = src2[s];
+        #endif
+        #if PHOENIX_TRANSFER_COMPONENTS > 3
+            if (c == 3) v = src3[s];
+        #endif
+        if (c == 0) dst0[d] = v;
+        #if PHOENIX_TRANSFER_COMPONENTS > 1
+            if (c == 1) dst1[d] = v;
+        #endif
+        #if PHOENIX_TRANSFER_COMPONENTS > 2
+            if (c == 2) dst2[d] = v;
+        #endif
+        #if PHOENIX_TRANSFER_COMPONENTS > 3
+            if (c == 3) dst3[d] = v;
+        #endif
     #elif PHOENIX_TRANSFER_MODE >= 2
         var sv = src0[d];
         var dv = dst0[d];

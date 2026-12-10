@@ -309,6 +309,41 @@ class Solver : public PHOENIX::Bench::Sink {
     void initializeZoneLevels();
 
     /**
+     * @brief Replaces the refinement zones of the running simulation by a new list and keeps the state.
+     * The list is validated first (Zones::validateZones(): every zone rule, the scheme's ring and nesting distance), then the features the levels do not support are
+     * refused (checkZoneSupport()); an error leaves the simulation untouched. Then the refined levels are rebuilt for the new hierarchy (createZoneLevels(): atlases, envelopes
+     * evaluated on the new cells at the current time, cell maps, transfer tables) and every state component of every level is carried over
+     * (LevelTransfer::carryOver()): a core cell that was a core cell of the same level keeps its value, every other core cell is interpolated from the new parent level (bicubic,
+     * coarsest first), rings and overlap copies are filled, and the levels are restricted into the base, so the base holds the restriction of the levels in the footprints as after a
+     * superstep. The old level buffers are freed. Removing every zone leaves the base as it is and returns to the path of a run without zones; adding zones to a run without
+     * them interpolates the new levels from the base (the envelope-evaluated initial state is only for t = 0). The recorded plan is invalidated, the kernel runtime forgets its
+     * argument lists, and the next iterate() records the new plan; kernel variants that depend on the table sizes are compiled on first use (a pure translation of a zone away from
+     * the walls reuses the variants of the previous change of the same distance).
+     * @param[in] list [const std::vector<Zones::Zone>&] Zones in priority order; empty removes all zones. A list equal to the current one is a no-op (bit-identical continuation).
+     * @throws Zones::ZoneError When a zone rule is violated (`ZoneError::zone` names the zone of @p list).
+     * @throws std::runtime_error When the run uses a feature the levels do not support (see initializeZoneLevels()), or the base grid has several subgrids.
+     * @throws std::exception Whatever the allocation or the transfer launches throw; the previous levels are restored, so the state of the simulation is unchanged.
+     * @note Threading: only between plans, never concurrently with iterate(), the output or display syncs, or a reader of zoneHierarchy() and levelDisplayData(): call it on the
+     * solver thread between two iterate() calls while holding the display mutex (the timeline replay does), or from another thread while the solver thread is parked by ScopedSolverPause. The caller computes a
+     * moved zone list with Zones::moveZone() and passes it here. Needs a device allocation of the new levels next to the old ones (peak memory of both sets).
+     */
+    void setZones( const std::vector<Zones::Zone>& list );
+
+    /**
+     * @brief Throws when the run uses a feature refined levels do not support.
+     * @throws std::runtime_error Naming the feature (a host-refreshed envelope chain, stochastic noise, adaptive stepping, imaginary time, SSFM, several base subgrids).
+     */
+    void checkZoneSupport() const;
+
+    /**
+     * @brief Builds the refined levels of a hierarchy: parameters, matrix containers, halo maps, initial-state components evaluated on the levels' own cells, temporal-amplitude slots, the transfer tables, the cell maps and the envelopes of the levels.
+     * @param[in] hierarchy [const std::shared_ptr<const Zones::PatchHierarchy>&] Hierarchy built with the solver's halos; at least one zone.
+     * @param[in] envelope_initialized [const std::set<std::string>&] State components whose atlases start from the envelope evaluation (empty for a running state).
+     * @note Expects the refined-level members to be empty. The state components not in @p envelope_initialized are zero afterwards; the caller fills them (LevelTransfer::initializeFromParent() or LevelTransfer::carryOver()).
+     */
+    void createZoneLevels( const std::shared_ptr<const Zones::PatchHierarchy>& hierarchy, const std::set<std::string>& envelope_initialized );
+
+    /**
      * @brief Whether an envelope slot has to be evaluated on the refined levels.
      * A slot does unless its envelope is empty or it only supplies the initial state of a state component (`init envelope` /
      * `init copy`) and no kernel reads it: the initial state lives on the base and the cores are interpolated from it.

@@ -11,6 +11,7 @@ set(PHOENIX_REGISTRY_TEST_SUPPORT_SOURCES
     "${PROJECT_SOURCE_DIR}/source/system/system_values.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/parameter_registry.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/zone_edit.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/patch_hierarchy.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/zone_spec.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/zone_runstring.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/system_units.cpp"

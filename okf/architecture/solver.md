@@ -300,6 +300,10 @@ envelopes on every level (cell map `phx_env_cells`, per-substep temporal amplitu
 A host-refreshed envelope chain, noise, SSFM, adaptive stepping, imaginary time and a multi-subgrid base grid are refused with an error. The FFT mask filter runs on the base composite and `applyFFTFilter()` adds its change to every level ([FFT mask filter](/architecture/refinement-zones-runtime.md#fft-mask-filter)). At `finalize()` the atlases are written as `level<l>_<name>.npy` with
 `level<l>_blocks.txt`. The earlier developer hook `PHOENIX_DEBUG_LEVELS` is gone; a trivial zone replaces it.
 
+`Solver::setZones( list )` changes the zones of a running simulation between plans and keeps the state (see [changing zones during a run](/architecture/refinement-zones-runtime.md#changing-zones-during-a-run)): it validates, rebuilds the levels
+(`createZoneLevels()`, shared with the initialization), carries every state component over (`LevelTransfer::carryOver()`), resets the fused-path state of the refined levels and invalidates the plan. Call it on the solver thread between `iterate()` calls or under `ScopedSolverPause`;
+a `--timeline` event with the key `--zone` does that during a headless run.
+
 Every system and every fixed-step Runge-Kutta scheme runs on refined levels, in both execution modes; the support matrix and its verification are in [refinement zones runtime](/architecture/refinement-zones-runtime.md#systems-schemes-and-execution-paths).
 
 ## The threading contract with the GUI

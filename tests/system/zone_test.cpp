@@ -903,6 +903,95 @@ void testZoneEdit() {
     }
 }
 
+/**
+ * @brief Tests moving a zone with the zones inside it, the rejection of impossible moves, and the core transfer between two zone sets.
+ */
+void testMoveZone() {
+    const GridSpec wall = unitGrid( 200, false );
+    const std::vector<Zone> stack = { Zone{ 1, 40, 40, 140, 140 }, Zone{ 2, 60, 60, 100, 100 }, Zone{ 1, 150, 40, 185, 90 }, Zone{ 3, 70, 70, 90, 90 } };
+    check( zoneContains( stack[0], stack[1], wall ) && !zoneContains( stack[1], stack[0], wall ) && !zoneContains( stack[0], stack[2], wall ), "zoneContains is containment of the rectangles" );
+
+    const std::vector<Zone> moved = moveZone( stack, 0, 5, -3, wall, rk4Rules() );
+    check( moved.size() == 4 && moved[0] == Zone{ 1, 45, 37, 145, 137 } && moved[1] == Zone{ 2, 65, 57, 105, 97 }, "the zone and the x4 zone inside it move by the same offset" );
+    check( moved[3] == Zone{ 3, 75, 67, 95, 87 } && moved[2] == stack[2], "the x8 zone inside the moved x4 zone moves too; an unrelated zone stays" );
+    check( moveZone( stack, 1, 4, 4, wall, rk4Rules() )[3] == Zone{ 3, 74, 74, 94, 94 } && moveZone( stack, 1, 4, 4, wall, rk4Rules() )[0] == stack[0], "moving the x4 zone takes its x8 child and leaves its parent" );
+    check( moveZone( stack, 0, 0, 0, wall, rk4Rules() ) == stack, "a zero displacement returns the list" );
+    check( moveZone( stack, 3, -6, 2, wall, rk4Rules() )[3] == Zone{ 3, 64, 72, 84, 92 }, "a zone without children moves alone" );
+
+    expectError( "no such zone", "no zone 7", [&] { moveZone( stack, 7, 1, 0, wall, rk4Rules() ); } );
+    expectError( "into the wall", "Cannot move zone", [&] { moveZone( stack, 2, 20, 0, wall, rk4Rules() ); } );
+    expectError( "child leaves its parent", "Nesting violated", [&] { moveZone( stack, 1, 45, 0, wall, rk4Rules() ); } );
+    try {
+        moveZone( stack, 1, 45, 0, wall, rk4Rules() );
+    } catch ( const ZoneError& e ) {
+        check( e.zone == 1, "a rejected move names the offending zone of the moved list" );
+    }
+    const std::vector<Zone> seam = { Zone{ 1, 40, 40, 110, 140 }, Zone{ 2, 60, 60, 150, 100 }, Zone{ 1, 100, 40, 170, 140 } };
+    expectError( "parent away from a child it does not contain", "Nesting violated", [&] { moveZone( seam, 0, 0, 30, wall, rk4Rules() ); } );
+    check( moveZone( seam, 2, 10, 0, wall, rk4Rules() )[1] == seam[1], "a parent that only overlaps a child does not carry it" );
+
+    const GridSpec per = unitGrid( 96, true );
+    const std::vector<Zone> wrapping = { Zone{ 1, 80, 10, 110, 40 }, Zone{ 2, 90, 20, 100, 30 } };
+    check( moveZone( wrapping, 0, 20, 0, per, rk4Rules() )[0] == Zone{ 1, 4, 10, 34, 40 } && moveZone( wrapping, 0, 20, 0, per, rk4Rules() )[1] == Zone{ 2, 14, 20, 24, 30 },
+           "on a periodic axis a moved range is normalized to start inside the domain, children with it" );
+    check( moveZone( wrapping, 0, -100, 0, per, rk4Rules() )[1] == Zone{ 2, 86, 20, 96, 30 }, "a displacement larger than the period wraps" );
+    check( zoneContains( Zone{ 1, 90, 0, 110, 10 }, Zone{ 2, 2, 0, 8, 5 }, per ), "containment is modulo the period on a periodic axis" );
+    check( snapToBaseCells( unitGrid( 101, false ), 0, 3.4 ) == 3 && snapToBaseCells( unitGrid( 101, false ), 1, -3.6 ) == -4, "a drag is rounded to whole base cells" );
+
+    const GridSpec g = unitGrid( 160, false );
+    HierarchyConfig c;
+    c.grid = g;
+    c.ring = 18;
+    const std::vector<Zone> before = { Zone{ 1, 40, 40, 100, 100 }, Zone{ 2, 55, 55, 85, 85 } };
+    const std::vector<Zone> after = moveZone( before, 0, 6, 0, g, rk4Rules() );
+    const PatchHierarchy old_h( c, before ), new_h( c, after );
+    for ( int level = 1; level <= 2; ++level ) {
+        const CoreTransfer t = new_h.coreTransfer( level, &old_h );
+        const InterpolationTable all = new_h.coreInterpolation( level );
+        std::vector<int32_t> joined = t.interpolate.dst;
+        joined.insert( joined.end(), t.copy_dst.begin(), t.copy_dst.end() );
+        std::vector<int32_t> expected = all.dst;
+        std::sort( joined.begin(), joined.end() );
+        std::sort( expected.begin(), expected.end() );
+        check( joined == expected, "retained and interpolated core cells together are the owner core cells of the level (level " + std::to_string( level ) + ")" );
+        const long kept = level == 1 ? 108L * 120 : 96L * 120, fresh_cells = level == 1 ? 12L * 120 : 24L * 120;
+        check( long( t.copy_dst.size() ) == kept && t.copy_dst.size() == t.copy_src.size(), "a translation keeps the overlap of the old and new core (level " + std::to_string( level ) + ")" );
+        check( long( t.interpolate.dst.size() ) == fresh_cells, "and interpolates only the uncovered strip (level " + std::to_string( level ) + ")" );
+    }
+    const CoreTransfer shifted = new_h.coreTransfer( 1, &old_h );
+    bool same_cell = true;
+    const LevelAtlas& nl = new_h.levels()[1];
+    const LevelAtlas& ol = old_h.levels()[1];
+    for ( std::size_t i = 0; i < shifted.copy_dst.size(); ++i ) {
+        int nx = 0, ny = 0, ox = 0, oy = 0;
+        nl.unflat( shifted.copy_dst[i], nx, ny );
+        ol.unflat( shifted.copy_src[i], ox, oy );
+        const std::size_t a = std::size_t( ny ) * std::size_t( nl.width ) + std::size_t( nx ), b = std::size_t( oy ) * std::size_t( ol.width ) + std::size_t( ox );
+        same_cell = same_cell && nl.cell_gx[a] == ol.cell_gx[b] && nl.cell_gy[a] == ol.cell_gy[b];
+    }
+    check( same_cell, "every kept cell is copied from the cell with the same global index" );
+
+    const std::vector<Zone> grown = { Zone{ 1, 36, 40, 106, 100 }, Zone{ 2, 55, 55, 85, 85 } };
+    const PatchHierarchy grown_h( c, grown );
+    const CoreTransfer partial = grown_h.coreTransfer( 1, &old_h );
+    check( long( partial.interpolate.dst.size() ) == 20L * 120 && long( partial.copy_dst.size() ) == 120L * 120, "a grown zone interpolates only the new strips (20 x 120 cells) and keeps the rest" );
+    check( grown_h.coreTransfer( 2, &old_h ).interpolate.dst.empty(), "an unchanged level interpolates nothing" );
+    const CoreTransfer fresh = new_h.coreTransfer( 1, nullptr );
+    check( fresh.copy_dst.empty() && fresh.interpolate.dst.size() == new_h.coreInterpolation( 1 ).dst.size(), "without a previous hierarchy everything is interpolated" );
+    const PatchHierarchy one_level( c, { Zone{ 1, 40, 40, 100, 100 } } );
+    check( new_h.coreTransfer( 2, &one_level ).copy_dst.empty() && !new_h.coreTransfer( 2, &one_level ).interpolate.dst.empty(), "a level the previous hierarchy lacks is interpolated entirely" );
+    HierarchyConfig other = c;
+    other.ring = 26;
+    bool refused = false;
+    const PatchHierarchy wider( other, { Zone{ 1, 40, 40, 100, 100 } } );
+    try {
+        new_h.coreTransfer( 1, &wider );
+    } catch ( const std::invalid_argument& ) {
+        refused = true;
+    }
+    check( refused, "a previous hierarchy with another ring is refused" );
+}
+
 int main() {
     testParse();
     testCoordinates();
@@ -913,6 +1002,7 @@ int main() {
     testNumpyTables();
     testCommandLine();
     testZoneEdit();
+    testMoveZone();
     std::printf( "%d checks, %d failures\n", g_checks, g_failures );
     return g_failures == 0 ? 0 : 1;
 }
