@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <string>
+#include <utility>
 
 #include "backend/dispatcher_steps.hpp"
 #include "solver/solver.hpp"
@@ -113,7 +114,7 @@ void LevelTransfer::launch( TransferMode mode, Table& table, TaggedDeviceBuffer&
         key.family = KernelRuntime::Family::LevelTransfer;
         key.n = int( table.count * chunk );
         key.transfer_mode = mode;
-        key.transfer_taps = mode == TransferMode::Fill ? kInterpolationTaps : restriction_taps_;
+        key.transfer_taps = mode == TransferMode::Fill ? kInterpolationTaps : mode == TransferMode::Restrict ? restriction_taps_ : 1;
         key.transfer_zeros = int( table.zeros );
         key.transfer_interps = int( table.interps );
         key.components = int( chunk );
@@ -169,6 +170,67 @@ void LevelTransfer::initializeFromParent( const std::set<std::string>& skip_comp
     }
     for ( int level = 1; level < int( hierarchy_->levels().size() ); ++level ) fill( level, skip_components );
     dispatcher.synchronizeDevice();
+}
+
+void LevelTransfer::ensureCorrectionTables() {
+    if ( !corrections_.empty() ) return;
+    corrections_.resize( levels_.size() );
+    for ( int level = 1; level < int( hierarchy_->levels().size() ); ++level ) {
+        const Zones::LevelAtlas& lev = hierarchy_->levels()[std::size_t( level )];
+        Zones::InterpolationTable cells = hierarchy_->coreInterpolation( level );
+        cells.dst.insert( cells.dst.end(), lev.interp_dst.begin(), lev.interp_dst.end() );
+        cells.src.insert( cells.src.end(), lev.interp_src.begin(), lev.interp_src.end() );
+        cells.type.insert( cells.type.end(), lev.interp_type.begin(), lev.interp_type.end() );
+        const std::string tag = "transfer_l" + std::to_string( level ) + "_correct";
+        CorrectionTables& t = corrections_[std::size_t( level ) - 1];
+        uploadFill( t.cells, {}, cells.dst, cells.src, cells.type, {}, {}, tag );
+        uploadFill( t.copies, {}, {}, {}, {}, lev.copy_dst, lev.copy_src, tag + "_copies" );
+        if ( level == 1 ) {
+            std::sort( cells.src.begin(), cells.src.end() );
+            cells.src.erase( std::unique( cells.src.begin(), cells.src.end() ), cells.src.end() );
+            upload( base_cells_, cells.src, {}, {}, "transfer_base_cells" );
+        }
+    }
+}
+
+void LevelTransfer::snapshotBase( const std::vector<std::string>& components ) {
+    const MatrixContainer& base = solver_.levelMatrix( 0 );
+    const size_t cells = solver_.levelParameters( 0 ).subgrid_N2_with_halo;
+    KernelRuntime::Key copy;
+    copy.family = KernelRuntime::Family::BandwidthProbe;
+    copy.elem = KernelRuntime::Elem::Complex;
+    copy.n = int( cells );
+    for ( const std::string& name : components ) {
+        const MatrixContainer::StateComponent* c = base.component( name );
+        if ( !c ) continue;
+        KernelRuntime::MatrixBindings m;
+        m.emplace( "in", c->current->binding( c->current->getDevicePtr( 0 ), cells ) );
+        m.emplace( "out", c->buffer->binding( c->buffer->getDevicePtr( 0 ), cells ) );
+        solver_.dispatcher().launchInPlan( copy, m, 0, defaultLaunchShape( solver_.system.block_size, Type::uint32( cells ) ), "FFT snapshot" );
+    }
+    solver_.dispatcher().synchronizeDevice();
+}
+
+void LevelTransfer::propagateBaseChange( const std::vector<std::string>& components ) {
+    ensureCorrectionTables();
+    const auto pairs = [&]( int src_level, bool src_buffer, int dst_level, bool dst_buffer ) {
+        std::vector<ComponentPair> out;
+        for ( const std::string& name : components ) {
+            const MatrixContainer::StateComponent* s = solver_.levelMatrix( src_level ).component( name );
+            const MatrixContainer::StateComponent* d = solver_.levelMatrix( dst_level ).component( name );
+            if ( s && d ) out.push_back( { src_buffer ? s->buffer : s->current, dst_buffer ? d->buffer : d->current } );
+        }
+        return out;
+    };
+
+    launch( TransferMode::Diff, base_cells_, interpolation_weights_, pairs( 0, false, 0, true ), 0, 0, "FFT base change" );
+    for ( int level = 1; level < int( hierarchy_->levels().size() ); ++level ) {
+        CorrectionTables& t = corrections_[std::size_t( level ) - 1];
+        launch( TransferMode::Fill, t.cells, interpolation_weights_, pairs( level - 1, true, level, true ), level - 1, level, "FFT level change" );
+        launch( TransferMode::Add, t.cells, interpolation_weights_, pairs( level, true, level, false ), level, level, "FFT level add" );
+        launch( TransferMode::Fill, t.copies, interpolation_weights_, pairs( level, false, level, false ), level, level, "FFT level copies" );
+    }
+    solver_.dispatcher().synchronizeDevice();
 }
 
 }

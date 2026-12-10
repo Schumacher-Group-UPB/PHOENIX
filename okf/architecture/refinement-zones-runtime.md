@@ -30,6 +30,7 @@ The `level_transfer` kernel (one thread per table entry, `PHOENIX_TRANSFER_MODE`
 | --- | --- | --- |
 | fill | `fill`: the zero, interpolate and copy entries of the level joined in this order (their cells are disjoint, a copy reads an owner cell no entry writes) | zero entries: `dst = 0`; interpolate entries: `dst = sum_j src[16 e + j] * w[16 type + j]`; copy entries: `dst = dst[src]` (same atlas) |
 | restrict | `restrict_dst/src` | `dst = sum_j src[T i + j] * w[j]` (`T = taps^2`) |
+| add, diff | `dst_idx` (one cell index in both matrices) | `dst += src`, `dst = src - dst`: carry an FFT filter's change into the levels ([FFT mask filter](#fft-mask-filter)) |
 
 with the weights in the run's real precision. One launch transfers every state component of the level (`LevelTransfer::kMaxTransferComponents` = 4 component
 pairs `src<k>` / `dst<k>` per launch; one thread per (entry, component), the component picked by a select on loads and stores, so the arithmetic of each component matches the one-component kernel bit for bit; a fifth component would take a second launch).
@@ -59,8 +60,8 @@ state (cores bicubic, ring and copies by the fill) when
 * one of its init envelopes has a file-loaded term: a file is known on the base grid only, and the level evaluation would resample it bilinearly, which is worse than the bicubic interpolation;
 * no envelope feeds it (the state is zero anyway).
 
-Refused with an error naming the planned phase: a host-refreshed envelope chain (phase 5), stochastic noise, adaptive stepping,
-imaginary time, FFT filters, SSFM, a multi-subgrid base. At `finalize()` every atlas is dumped as `level<l>_<name>.npy`
+Refused with an error naming the feature: a host-refreshed envelope chain, stochastic noise, adaptive stepping,
+imaginary time, SSFM, a multi-subgrid base. At `finalize()` every atlas is dumped as `level<l>_<name>.npy`
 (rings included, `[row, column]`) with `level<l>_blocks.txt` listing atlas size, ring and blocks (`zone ox oy w h gx0 gy0`).
 
 Verified by `tests/zones/` (`gate_a.py`: base composite and every core of nlse2d x2, x2/x4/x8, two overlapping x2 with an x4 across both and a
@@ -96,6 +97,35 @@ Verified by `tests/zones/bitcmp.py` against a build that never batches zones: 33
 Neumann and Dirichlet walls, mid-run dumps at 0.13, 0.77 and 1.9 ps; `nobatch` must not batch and two pulse cases (inline `iexp`) must be refused. `PHOENIX_zone_runtime_test` (`testBatching()`) does the same for `nobatch`, `batch 4`, `batch 3` with a time-dependent pump on the x4 level, fused and sequential,
 and asserts from the log that the batched runs batched. A batch length that does not land exactly on `t_max` can run one step more than the unbatched run (the batch start time accumulates as `t + K dt`), with and without zones. Timings are in [refinement-zone benchmarks](/benchmarks/refinement-zones.md).
 
+## FFT mask filter
+
+`--fft [every X] [once]` with an `& fft mask` slot (see [solver](solver.md)) works with zones. The FFT only exists for the periodic base grid (the level atlases are local and have no
+periodic structure), so `Solver::applyFFTFilter()` filters the base composite exactly as without zones and then carries the change it made into the levels. Per filtered component
+(a component with `& fft` but no mask is only transformed for display and changes nothing, so there is nothing to carry) it runs, between plans, when every state is in `current` and the step buffers are free:
+
+1. `LevelTransfer::snapshotBase()` copies the base state into the base step buffer.
+2. The unchanged filter (forward FFT, mask kernel, inverse FFT) rewrites the base `current`.
+3. `LevelTransfer::propagateBaseChange()`: a `diff` launch turns the base step buffer into `delta_0 = filtered - snapshot` on the base cells the level 1 interpolation reads. Then for every level `l = 1, 2, ...`, coarsest first:
+   `delta_l = I(delta_{l-1})` into the step buffer of level `l` (the `fill` mode, interpolating from the step buffer of level `l - 1`, over the core cells and the ring cells), `psi_l += delta_l` (the `add` mode over the same cells), and the
+   non-owner copies of core cells (overlapping zones) are refreshed from their owners with the `fill` copy entries.
+
+`I` is the interpolation the fill already uses (bicubic by child parity), so the correction of a level is exactly the interpolation of the change of its parent. Recursing on the correction added to the parent
+(not on the parent's filtered state minus a snapshot of it) needs no snapshot of any level: the step buffers of the levels are dead between supersteps and hold the deltas. A ring cell reads only parent core cells (the nesting rule), so `delta_{l-1}`
+is only ever read where it was written. The tables are the fill's ring entries joined with the core interpolation entries of the level (`PatchHierarchy::coreInterpolation()`), plus the copy entries, and
+are built on the first filter application (they cost about 69 bytes per core cell, the memory of the core interpolation table) and kept; a run without zones or without `--fft` builds nothing and runs nothing new.
+
+The base is left as filtered and is not restricted afterwards. `restrict(I(delta))` equals `delta` only up to the restriction error of the resolved modes, so restricting would perturb the exactly filtered base (the result "as without zones")
+by a small amount, while skipping it costs nothing: the next superstep fills the level 1 ring from the filtered base and ends with a restriction that makes base and levels consistent again in the footprints. All steps are the same operations in
+fused and sequential mode, so the result is deterministic and fused equals sequential.
+
+Limitation: the filter acts on wavenumbers the base grid carries. Modes above the base Nyquist frequency, which only exist on the finer levels, are not filtered inside the zones (`delta_0` has no such content). A mask that cuts below the base
+Nyquist (the usual case: a low pass that removes numerical noise or high-`k` content) is represented fully; a mask whose purpose is to cut the fine content of a zone is not. The mask is a function of the base k-grid
+(`x = dx (m + 1/2)` for the mode index `m` in the formula coordinates); a uniform run at the zone resolution reproduces the same cut when its mask is the same function of `m`.
+
+Batching: the cadence ends a batch as without zones, and the filter runs between plans like the output, so batched and unbatched runs filter the same states.
+
+Verified by `tests/zones/gate_fft.py` and `PHOENIX_zone_runtime_test` (`testFft()`): an all-ones mask equals the run without `--fft` to `1.3e-15` (x2) / `3.2e-15` (x2/x4/x8 stack) relative to the largest modulus on both backends, fused and sequential; a narrow Gaussian low pass (`exp(-r^2/100)` of the mode index, once) gives a zoned base composite `0.16` (x2) / `0.18` (x2/x4 stack) times the error of the filtered base grid against the filtered uniform fine run at the same physical cut (`9e-4` against `5.7e-3`; the zoned run without the filter is `0.18` off), the wide mask `0.011` (x2) / `0.12` (stack), and the narrow mask changes the zone core by `21` percent of its maximum, so the filter does act inside the zones; fused equals sequential bit for bit on Vulkan and to `2e-15` on CUDA (gpscalar, as without the filter), CUDA equals Vulkan to `3e-15`; `batch 4`, `batch 3` and the default equal `nobatch` byte for byte with cadences `every 3`, `every 7 once` and `every 4` (36 runs, both backends and execution modes). A ps cadence lands on the step where a float comparison first holds, which can differ between a batched and an unbatched run with and without zones, so batching is asserted with iteration cadences.
+
 ## Envelopes on levels
 
 An envelope slot acts on the levels when the compute kernel reads it (`Solver::levelEnvelopeSlot()`: the slot has components and its name is an
@@ -109,7 +139,7 @@ is `LevelAtlas::cell_gx` / `cell_gy` (wrapped on periodic axes, `-1` for an unus
 | Cached layers (static analytic terms, formulas, file-loaded terms, forced-cached moving layers) | `Solver::fillLevelEnvelopes()` evaluates every group on the host with `Envelope::calculate()` and a cell map (`Envelope::Dimensions::cell_gx/gy`, `level`, base `grid_N_c/r`) into the level's matrices, at the current time. Analytic terms and formulas are exact at the fine coordinates; a file-loaded matrix is interpolated **bilinearly** from the base matrix (clamped at the edges). Unused atlas cells hold 0. Called once at start and again by `materializeEnvelopeMatrix()` when the adaptive detector caches a layer. |
 | Inline layers (moving terms, temporal operator chains, `compute device`) | The emitted helper `phx_env_<slot>` gets `EnvGeometry::level > 0`: it reads the global cell from the `phx_env_cells` binding (`Solver::levelEnvelopeCells()`, two `int32` per padded atlas cell, bound by `bindEnvelopeInputs()`), returns zero for an unused cell and computes the same coordinates as the host. The time is the kernel scalar `t` of the level's slot (`t + substep * dt_l`), so a moving envelope moves with the substeps. |
 | Temporal amplitudes (`<slot>_amp`, `<slot>_amp_next`) | `TemporalAmplitude::levels[l]` holds `K 4^l` slices (`K` = batch length, 1 unbatched; allocated for `kMaxBatchSteps`), refilled by `updateKernelTime()`: slice `s` has the amplitudes at `t + s dt_l` and `t + (s+1) dt_l`; `bindEnvelopeInputs()` binds slice `b 4^l + j` for substep `j` of folded superstep `b`. `Solver::uploadTemporalSlices()` evaluates all slices of a level into one host staging array per kind and uploads it once per slot, level and kind (not once per substep); a kind whose values are bit-equal to the ones already on the device (a `time constant` envelope) is not uploaded again. |
-| Host-refreshed chains (`Envelope::chainNeedsHost()`) | Refused with an error naming phase 5. |
+| Host-refreshed chains (`Envelope::chainNeedsHost()`) | Refused with an error naming the feature. |
 
 Moving envelopes follow the base's rules, including the adaptive switch to cached reads. The reservoir is an ordinary state component: it is zeroed, interpolated, copied and restricted
 with `psi`, so a pump into it works on levels (gate F, test `PHOENIX_zone_runtime_test`).
@@ -127,7 +157,8 @@ zones, deterministic, fixed step:
 | Stencils | `hamilton 5cell`, `9cell`, `9cell4th` (the radius enters the ring) |
 | Paths | fused and sequential, CUDA and Vulkan, batched and unbatched, fp32 and fp64 |
 | Time | a piecewise `--time ... at <T> step <DT>` schedule, moving envelopes (`move linear` ...), `time` profiles |
-| Refused | stochastic noise, adaptive stepping (`adaptive`), imaginary time, FFT filters, a host-refreshed envelope chain, a multi-subgrid base (all "planned for refinement phase 5"); SSFM (never: its global FFT step cannot run on an atlas) |
+| FFT filter | `--fft` with an `& fft mask` slot, once or at any cadence ([FFT mask filter](#fft-mask-filter)); modes above the base Nyquist are not filtered inside zones |
+| Refused | stochastic noise, adaptive stepping (`adaptive`), imaginary time, a host-refreshed envelope chain, a multi-subgrid base, SSFM (its global FFT step cannot run on an atlas) |
 
 Before this was verified, `gptetm` and non-RK4 schemes were untested, not refused. The level transfer carries four components per launch
 (`LevelTransfer::kMaxTransferComponents`); a system with more state components takes `ceil(n / 4)` launches per fill and per restriction, the chunks

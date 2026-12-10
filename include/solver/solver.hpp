@@ -301,8 +301,9 @@ class Solver : public PHOENIX::Bench::Sink {
      * The base state is not changed.
      * Every envelope slot that acts on the levels (levelEnvelopeSlot()) is evaluated on every level (fillLevelEnvelopes()) and the cell map
      * the inline envelope helpers read is uploaded.
-     * @throws std::runtime_error When the run uses a feature the levels do not support yet (a host-refreshed envelope chain, stochastic noise,
-     * adaptive stepping, imaginary time, FFT filters or SSFM, several base subgrids); the message names the phase that adds it.
+     * @throws std::runtime_error When the run uses a feature the levels do not support (a host-refreshed envelope chain, stochastic noise,
+     * adaptive stepping, imaginary time, SSFM, several base subgrids); the message names the feature. An FFT mask filter is supported: applyFFTFilter()
+     * filters the base and carries the change into the levels.
      * @note No-op without zones. Called once from initialize(), after the base matrices and their initial state exist.
      */
     void initializeZoneLevels();
@@ -728,6 +729,9 @@ class Solver : public PHOENIX::Bench::Sink {
      * @param[in] apply_mask [bool] false performs the visualization transform only and leaves the
      * wavefunctions untouched.
      * @note The forward transform always runs: the fft matrices are also the GUI's k-space display.
+     * With refinement zones the filter acts on the base composite only (the level atlases are local and not periodic); the change it made
+     * to every masked component is then added to the refined levels (LevelTransfer::snapshotBase(), LevelTransfer::propagateBaseChange()).
+     * Spectral content above the base Nyquist frequency inside a zone is not filtered.
      */
     void applyFFTFilter( bool apply_mask = true );
 

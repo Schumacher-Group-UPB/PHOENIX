@@ -204,8 +204,8 @@ the base output is the composite (the restriction of every zone is written into 
 at the end as `level<l>_<name>.npy` plus `level<l>_blocks.txt` (block offsets; patch output is a later phase).
 Zones are written back by `toRunstring()` as `cells` entries. The GUI edits them in Properties > Grid > Refinement zones and with the Zone tool of the 2D panel ([GUI windows](/architecture/gui-windows.md#editing-refinement-zones)).
 
-Zones work with every system (`gpscalar`, `nlse2d`, `gptetm`, custom `.system` files with any number of state components) and every fixed-step Runge-Kutta scheme (the embedded pairs run as fixed step), fused or sequential, on CUDA and Vulkan; a larger scheme needs a larger wall distance (see the rules below). Not supported on zones yet, and refused at start with an error naming the phase: stochastic noise, adaptive time stepping,
-imaginary time, FFT filters, SSFM and an envelope chain re-evaluated on the host every step (phase 5). The base grid runs as a
+Zones work with every system (`gpscalar`, `nlse2d`, `gptetm`, custom `.system` files with any number of state components) and every fixed-step Runge-Kutta scheme (the embedded pairs run as fixed step), fused or sequential, on CUDA and Vulkan; a larger scheme needs a larger wall distance (see the rules below). Not supported with zones, and refused at start with an error naming the feature: stochastic noise, adaptive time stepping,
+imaginary time, SSFM and an envelope chain re-evaluated on the host every step. The `--fft` mask filter works with zones (see `--fft` below). The base grid runs as a
 single subgrid. The level cells start from the initial-state envelopes evaluated on the level's own cells; a component seeded with `--initRandom` or fed by a file-loaded envelope term is interpolated from the base (bicubic, coarsest level first) instead. The base is left as it is.
 
 * `cells`: base cells, end exclusive; `x` is the column (first `--N` value), `y` the row. On a periodic
@@ -417,7 +417,7 @@ GUI Snapshot Compare window uses.
 | `--seed <n>` | Seed of the noise RNG. |
 | `--initRandom <amp> [<seed>\|random] [gauss\|uniform\|perlin] [corr <len>]` | Noise added to the initial state. Off unless given. The distribution defaults to `gauss` (std-dev `amp`); `uniform` draws each channel from `[-amp, +amp]`. Without an amplitude, 0.01 is used. |
 | `--noise <gauss\|random\|perlin> [corr <len>] [engine <philox\|curand>]` | Noise distribution, correlation length and RNG engine (`curand` is CUDA-only). |
-| `--fft [every <X[unit]>] [once]` | Apply the `& fft mask` filter at that cadence (`it` by default, `ps` or `walltime`); `once` applies it a single time. |
+| `--fft [every <X[unit]>] [once]` | Apply the `& fft mask` filter at that cadence (`it` by default, `ps` or `walltime`); `once` applies it a single time. With `--zone` the mask filters the periodic base composite as usual and the change it made is added to the refined levels, so modes below the base Nyquist frequency are filtered inside the zones too; modes above it stay unfiltered there ([how](/architecture/refinement-zones-runtime.md#fft-mask-filter)). |
 | `--autotune [off\|on\|force] [blocks <b> ...] [warmup <n>] [reps <n>] [path <dir>]` | Sweep block size and subgrid layout once per device and cache the winner. |
 | `--cli [...]` | Verbosity, progress style, colour, cadence and log file. |
 | `--filehandler [threads <n>] [lru <size>]` | Matrix read pool and history-frame cache budget. |

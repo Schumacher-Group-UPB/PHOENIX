@@ -198,7 +198,7 @@ mirrors: `Solver::outputMatrices()` gathers the requested region **on device**
 11. imaginary-time renormalization when `imag_time_amplitude != 0`;
 12. `system.iteration += batch_steps_`;
 13. the FFT filter cadence (`--fft every <X>` in iterations, ps or walltime), with
-    the `once` latch;
+    the `once` latch (with refinement zones the filter's change on the base is then added to the refined levels);
 14. `benchFlush()`;
 15. one `state_generation` increment.
 
@@ -297,7 +297,7 @@ and at the end of the batch for the base level (the base ping-pong parity of the
 The levels come from the run's `--zone` list: `Solver::initializeZoneLevels()` builds them from the packed
 hierarchy of [refinement zones](/architecture/refinement-zones-runtime.md), uploads the transfer tables, evaluates the
 envelopes on every level (cell map `phx_env_cells`, per-substep temporal amplitudes) and initializes the cores from the base state.
-A host-refreshed envelope chain, noise, FFT, SSFM, adaptive stepping, imaginary time and a multi-subgrid base grid are refused with an error. At `finalize()` the atlases are written as `level<l>_<name>.npy` with
+A host-refreshed envelope chain, noise, SSFM, adaptive stepping, imaginary time and a multi-subgrid base grid are refused with an error. The FFT mask filter runs on the base composite and `applyFFTFilter()` adds its change to every level ([FFT mask filter](/architecture/refinement-zones-runtime.md#fft-mask-filter)). At `finalize()` the atlases are written as `level<l>_<name>.npy` with
 `level<l>_blocks.txt`. The earlier developer hook `PHOENIX_DEBUG_LEVELS` is gone; a trivial zone replaces it.
 
 Every system and every fixed-step Runge-Kutta scheme runs on refined levels, in both execution modes; the support matrix and its verification are in [refinement zones runtime](/architecture/refinement-zones-runtime.md#systems-schemes-and-execution-paths).

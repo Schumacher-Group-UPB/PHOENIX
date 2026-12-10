@@ -4,14 +4,22 @@
  */
 
 #include <string>
+#include <vector>
 
 #include "core/types.hpp"
 #include "system/system_parameters.hpp"
+#include "solver/level_transfer.hpp"
 #include "solver/solver.hpp"
 
 void PHOENIX::Solver::applyFFTFilter( bool apply_mask ) {
     const size_t full = size_t( system.p.N_c ) * system.p.N_r;
     const LaunchShape shape = getLaunchParameters( system.p.N_c, system.p.N_r );
+
+    std::vector<std::string> masked;
+    if ( level_transfer_ && apply_mask )
+        for ( const MatrixContainer::StateComponent& c : matrix.components() )
+            if ( c.has_fft && c.fft_mask ) masked.push_back( c.name );
+    if ( !masked.empty() ) level_transfer_->snapshotBase( masked );
 
     for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
         if ( !c.has_fft ) continue;
@@ -38,4 +46,6 @@ void PHOENIX::Solver::applyFFTFilter( bool apply_mask ) {
         fft_->transform_2d( c.fft->devicePtr(), c.current->fullMatrixPointer(), system.p.N_r, system.p.N_c, FFTDirection::inverse );
         c.current->toSubgrids();
     }
+
+    if ( !masked.empty() ) level_transfer_->propagateBaseChange( masked );
 }

@@ -5,7 +5,8 @@
  * core. A second case runs gpscalar with a vortex, a pump into the reservoir and a pulse with a time profile on an
  * `auto x2` zone: fused equals sequential, the reservoir exists on the level, and the base composite is closer to a uniform run at
  * the finest resolution than the base grid alone. Phase 4 cases: gptetm (four state components), a six-component system (two transfer launches per level fill),
- * nlse2d with two further schemes, overlapping and separated zones, and the refused features (adaptive stepping, noise, imaginary time, FFT, SSFM).
+ * nlse2d with two further schemes, overlapping and separated zones, the FFT mask filter with zones (identity mask, accuracy against the filtered uniform fine run), and the refused features
+ * (adaptive stepping, noise, imaginary time, SSFM).
  * @note Runs the built executable on a GPU (`PHOENIX_TEST_BACKEND`, default `cuda`); the fixtures in
  * tests/solver/zone_runtime_fixtures come from tests/zones/export_runtime_fixture.py. Skipped with a notice when the
  * executable or the fixtures are missing or the run produces no output (no device).
@@ -419,10 +420,83 @@ bool atlasesPresent( const SystemCase& c, const std::filesystem::path& dir ) {
 }
 
 /**
+ * @brief Runs gpscalar with a vortex initial state and an FFT mask filter on the periodic base.
+ * @param[in] n [int] Cells per axis; the node spacing is `0.5 * 96 / n`, so every grid has the period of the 96-cell base.
+ * @param[in] steps [int] Number of steps of `dt`.
+ * @param[in] dt [double] Time step.
+ * @param[in] mode [const std::string&] `fused` or `sequential`.
+ * @param[in] zone [const std::string&] Zone clause text, empty for none.
+ * @param[in] fft [const std::string&] The `--envelope fft_mask ...` and `--fft ...` words, empty for no filter.
+ * @param[in] dir [const std::filesystem::path&] Output directory.
+ * @return [bool] false when the run wrote no `psi.npy`.
+ */
+bool runFftCase( int n, int steps, double dt, const std::string& mode, const std::string& zone, const std::string& fft, const std::filesystem::path& dir ) {
+    std::filesystem::remove_all( dir );
+    std::filesystem::create_directories( dir );
+    const char* backend = std::getenv( "PHOENIX_TEST_BACKEND" );
+    const std::string length = std::to_string( 0.5 * 96.0 / n * ( n - 1 ) );
+    const std::string gauss = "exp(-((x-0.37)^2+(y+0.21)^2)/4)";
+    const std::string cmd = "\"\"" + exePath().string() + "\" -headless --cli mute --system gpscalar --N " + std::to_string( n ) + " " + std::to_string( n ) + " --L " + length + " " +
+                            length + " --boundary periodic --envelope initial_state 1 add expr \"(x-0.37)*" + gauss + "\" --envelope initial_state 1 add+complex expr \"(y+0.21)*" +
+                            gauss + "\" --time " + std::to_string( steps * dt ) + " step " + std::to_string( dt ) + " --solver rk4 " + mode + " --precision fp64 --backend " +
+                            ( backend ? backend : "cuda" ) + " --process output not \"*\" --process output final psi type npy " + fft + " " + zone + " --path \"" + dir.string() +
+                            "\" > \"" + ( dir / "run.log" ).string() + "\" 2>&1\"";
+    std::system( cmd.c_str() );
+    return std::filesystem::exists( dir / "psi.npy" );
+}
+
+/**
+ * @brief The FFT mask filter with an x2 zone: an all-ones mask changes nothing, the narrow low pass is carried into the zone.
+ * @param[in] scratch [const std::filesystem::path&] Work directory.
+ * @note Identity: an all-ones mask (`every 5`) gives the base and the atlas of the run without `--fft` to round-off (`1e-12` relative to the largest modulus), fused and sequential.
+ * Accuracy: a Gaussian low pass `exp(-r^2 / 100)` of the mode index (a cut well below the base Nyquist), applied once after 10 steps. The mask of the uniform run at twice the
+ * resolution (192 cells, same period, `dt / 4`, cadence 40) is the same function of the mode index, so it cuts the same physical wavenumbers. The zoned base composite must be
+ * at least twice as close to that run (restricted to the base) as the base grid filtered without zones, and the filter must change the zone core visibly (a zone that ignored the
+ * filter would keep the unfiltered core). Fused and sequential agree bit for bit with the filter. A run without output fails the case.
+ */
+void testFft( const std::filesystem::path& scratch ) {
+    const std::string zone = "--zone x2 cells 28 28 68 68";
+    const std::string ones = "--envelope fft_mask 1 add expr \"1\" --fft every 5";
+    const std::string narrow = "--envelope fft_mask 1 add expr \"exp(-(x^2+y^2)/100)\" --fft every 10 once";
+    const std::string narrow_fine = "--envelope fft_mask 1 add expr \"exp(-((2*x)^2+(2*y)^2)/100)\" --fft every 40 once";
+    const char* modes[2] = { "fused", "sequential" };
+    Field plain[2], identity[2], filtered[2], atlas_plain, atlas_filtered;
+    for ( int i = 0; i < 2; ++i ) {
+        const std::string tag = std::string( "fft_" ) + modes[i];
+        if ( !runFftCase( 96, 20, 0.02, modes[i], zone, "", scratch / ( tag + "_plain" ) ) || !runFftCase( 96, 20, 0.02, modes[i], zone, ones, scratch / ( tag + "_ones" ) ) ||
+             !runFftCase( 96, 20, 0.02, modes[i], zone, narrow, scratch / ( tag + "_narrow" ) ) || !readNpy( scratch / ( tag + "_plain" ) / "psi.npy", plain[i] ) ||
+             !readNpy( scratch / ( tag + "_ones" ) / "psi.npy", identity[i] ) || !readNpy( scratch / ( tag + "_narrow" ) / "psi.npy", filtered[i] ) ) {
+            check( false, std::string( "fft case: the " ) + modes[i] + " runs produced no output" );
+            return;
+        }
+        Field atlas_ones;
+        const bool read = readNpy( scratch / ( tag + "_plain" ) / "level1_psi.npy", atlas_plain ) && readNpy( scratch / ( tag + "_ones" ) / "level1_psi.npy", atlas_ones ) &&
+                          readNpy( scratch / ( tag + "_narrow" ) / "level1_psi.npy", atlas_filtered );
+        check( read, std::string( "fft case: " ) + modes[i] + " atlases written" );
+        if ( !read ) return;
+        check( maxDiff( plain[i], identity[i] ) < kTolerance * maxModulus( plain[i] ) && maxDiff( atlas_plain, atlas_ones ) < kTolerance * maxModulus( atlas_plain ),
+               std::string( "fft: an all-ones mask leaves the " ) + modes[i] + " zoned run unchanged to round-off" );
+    }
+    check( maxDiff( filtered[0], filtered[1] ) == 0.0, "fft: fused equals sequential bit for bit on the filtered base" );
+
+    Field fine, base_only;
+    if ( !runFftCase( 192, 80, 0.005, "fused", "", narrow_fine, scratch / "fft_fine" ) || !readNpy( scratch / "fft_fine" / "psi.npy", fine ) ||
+         !runFftCase( 96, 20, 0.02, "fused", "", narrow, scratch / "fft_base" ) || !readNpy( scratch / "fft_base" / "psi.npy", base_only ) ) {
+        check( false, "fft case: the uniform runs produced no output" );
+        return;
+    }
+    const Field reference = restrictO4( fine );
+    const double error_base = relativeL2( base_only, reference ), error_zoned = relativeL2( filtered[0], reference );
+    std::printf( "fft case: base error against the filtered uniform fine run: no zones %.3e, zones %.3e\n", error_base, error_zoned );
+    check( error_zoned < 0.5 * error_base, "fft: the filtered zoned base is at least twice as close to the filtered uniform fine run as the filtered base grid alone" );
+    check( maxDiff( atlas_plain, atlas_filtered ) > 1e-3 * maxModulus( atlas_plain ), "fft: the filter changes the zone core" );
+}
+
+/**
  * @brief Refused combinations: a run with zones and a feature the zones do not support must stop with an error naming `--zone`.
  * @param[in] scratch [const std::filesystem::path&] Work directory.
- * @note Adaptive stepping, stochastic noise, imaginary time, an FFT filter and the SSFM scheme, each on a gpscalar run with one x2 zone: the run writes no output and its
- * log names the feature. These are the refusals of refinement phase 5 (SSFM: permanent).
+ * @note Adaptive stepping, stochastic noise, imaginary time and the SSFM scheme, each on a gpscalar run with one x2 zone: the run writes no output and its
+ * log names the feature.
  */
 void testRefusals( const std::filesystem::path& scratch ) {
     struct Refusal {
@@ -434,7 +508,6 @@ void testRefusals( const std::filesystem::path& scratch ) {
     const Refusal cases[] = { { "adaptive", "gpscalar", "--solver dp45 adaptive", "adaptive time stepping" },
                               { "noise", "gpscalar stochastic_amplitude 0.1", "", "stochastic noise" },
                               { "imaginary time", "gpscalar", "--imagTime 1.0", "imaginary time" },
-                              { "fft", "gpscalar", "--fft 0.05", "FFT filters" },
                               { "ssfm", "gpscalar", "--solver ssfm", "SSFM" } };
     const char* backend = std::getenv( "PHOENIX_TEST_BACKEND" );
     for ( const Refusal& c : cases ) {
@@ -636,6 +709,7 @@ int main() {
     testBatching( scratch );
     testSystems( scratch );
     testInitialState( scratch );
+    testFft( scratch );
     testRefusals( scratch );
     std::printf( g_failures ? "zone runtime test: %d check(s) FAILED\n" : "zone runtime test: all checks passed\n", g_failures );
     return g_failures ? 1 : 0;

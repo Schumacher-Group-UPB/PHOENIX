@@ -426,16 +426,16 @@ void Solver::initializeZoneLevels() {
     level_transfer_.reset();
     if ( !system.zone_hierarchy ) return;
 
-    const auto refuse = [&]( const std::string& what, const char* phase ) {
-        throw std::runtime_error( "--zone: " + what + " (planned for " + phase + "). Remove it or the zones." );
+    const auto refuse = [&]( const std::string& what ) {
+        throw std::runtime_error( "--zone: " + what + ". Remove it or the zones." );
     };
     for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() )
         if ( levelEnvelopeSlot( s ) && s.envelope->chainNeedsHost() )
-            refuse( "the envelope '" + s.name + "' is re-evaluated on the host every step (its time dependence does not factor out and a file-loaded or formula component prevents device compute); refined levels do not support that yet", "refinement phase 5" );
-    if ( system.evaluateStochastic() ) refuse( "refined levels do not support stochastic noise yet", "refinement phase 5" );
-    if ( system.use_adaptive_timestep ) refuse( "refined levels do not support adaptive time stepping yet", "refinement phase 5" );
-    if ( system.use_imaginary_time && system.imag_time_amplitude != 0.0 ) refuse( "refined levels do not support imaginary time yet", "refinement phase 5" );
-    if ( system.fftScheduled() || system.iterator == "SSFM" ) refuse( "refined levels do not support FFT filters or the SSFM scheme", "refinement phase 5" );
+            refuse( "the envelope '" + s.name + "' is re-evaluated on the host every step (its time dependence does not factor out and a file-loaded or formula component prevents device compute); refined levels do not support that" );
+    if ( system.evaluateStochastic() ) refuse( "refined levels do not support stochastic noise" );
+    if ( system.use_adaptive_timestep ) refuse( "refined levels do not support adaptive time stepping" );
+    if ( system.use_imaginary_time && system.imag_time_amplitude != 0.0 ) refuse( "refined levels do not support imaginary time" );
+    if ( system.iterator == "SSFM" ) refuse( "refined levels do not support the SSFM scheme (its global FFT step cannot run on a level atlas)" );
     if ( system.p.subgrids_columns * system.p.subgrids_rows > 1 )
         throw std::runtime_error( "--zone: the base grid must use a single subgrid (got " + std::to_string( system.p.subgrids_columns ) + "x" +
                                   std::to_string( system.p.subgrids_rows ) + "); drop the explicit subgrid layout." );
