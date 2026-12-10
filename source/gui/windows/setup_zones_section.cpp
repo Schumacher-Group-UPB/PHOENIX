@@ -92,8 +92,10 @@ void SetupWindow::stageZones( GuiContext& ctx, const std::vector<Zones::Zone>& z
     ctx.setup.staged["--zone"] = Zones::formatZoneLines( zones );
 }
 
-bool SetupWindow::commitZones( GuiContext& ctx, const std::vector<Zones::Zone>& zones ) {
+bool SetupWindow::commitZones( GuiContext& ctx, const std::vector<Zones::Zone>& requested ) {
     zone_apply_error_.clear();
+    const bool live = ctx.mode == AppMode::Running && ctx.hasSolver();
+    const std::vector<Zones::Zone> zones = SystemParameters::mergeZones( requested, live ? ctx.system().zoneGrid() : zoneStaging( ctx ).grid() );
     if ( ctx.mode != AppMode::Running || !ctx.hasSolver() ) {
         stageZones( ctx, zones );
         return true;

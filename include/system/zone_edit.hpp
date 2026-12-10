@@ -72,6 +72,17 @@ Zone zoneFromExtent( const GridSpec& grid, int level, const ZoneExtent& extent )
 bool zoneContains( const Zone& outer, const Zone& inner, const GridSpec& grid );
 
 /**
+ * @brief Removes every zone that lies completely inside another zone of the same level.
+ * A refinement of a factor inside a zone of the same factor changes nothing, so the inner zone is absorbed by the outer one (zoneContains(), periodic axes compare
+ * modulo the period). Of exactly equal zones the first is kept; the others keep their order. Partially overlapping zones, zones of different levels and empty zones
+ * (left to validateZones() to reject) are untouched.
+ * @param[in] zones [const std::vector<Zone>&] Zone list in priority order.
+ * @param[in] grid [const GridSpec&] Base grid.
+ * @return [std::vector<Zone>] The remaining zones in their original order; equal to @p zones when nothing is absorbed or the grid is empty.
+ */
+std::vector<Zone> mergeContainedZones( const std::vector<Zone>& zones, const GridSpec& grid );
+
+/**
  * @brief Rounds a physical displacement to whole base cells.
  * @param[in] grid [const GridSpec&] Base grid.
  * @param[in] axis [int] 0 for x, 1 for y.
@@ -83,7 +94,7 @@ int snapToBaseCells( const GridSpec& grid, int axis, double distance );
 /**
  * @brief The zone list after moving one zone, together with the zones that lie completely inside it, by a whole number of base cells.
  * The moved set is the zone and, recursively, every zone of the next finer level that lies completely inside a moved zone (zoneContains()), so
- * a refined stack keeps its nesting when its coarse zone is dragged. On a periodic axis a moved range is shifted by a multiple of the period so that it starts in `[0, N)`.
+ * a refined stack keeps its nesting when its coarse zone is dragged. A moved zone that ends up inside another zone of its level is absorbed (mergeContainedZones()). On a periodic axis a moved range is shifted by a multiple of the period so that it starts in `[0, N)`.
  * @param[in] zones [const std::vector<Zone>&] Current list, in priority order; the order is kept.
  * @param[in] index [int] Index of the zone to move.
  * @param[in] dx [int] Displacement along x in base cells.
@@ -92,7 +103,7 @@ int snapToBaseCells( const GridSpec& grid, int axis, double distance );
  * @param[in] rules [const ZoneRules&] Scheme-dependent rules.
  * @throws ZoneError When @p index does not name a zone, or the moved list violates a zone rule (a collision with the domain wall, a nesting distance, a ring crossing a wall, ...):
  * the message starts with "Cannot move zone ..." and carries the rule's message, `ZoneError::zone` names the offending zone of the moved list. Nothing is modified.
- * @return [std::vector<Zone>] The validated list (validateZones() has accepted it); equal to @p zones for a zero displacement.
+ * @return [std::vector<Zone>] The merged, validated list (validateZones() has accepted it); equal to @p zones for a zero displacement.
  */
 std::vector<Zone> moveZone( const std::vector<Zone>& zones, int index, int dx, int dy, const GridSpec& grid, const ZoneRules& rules );
 

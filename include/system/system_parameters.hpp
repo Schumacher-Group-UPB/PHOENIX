@@ -882,6 +882,14 @@ class SystemParameters {
      */
     void applyZones( const std::vector<Zones::Zone>& list );
     /**
+     * @brief Merges the zones that lie inside a zone of the same level (Zones::mergeContainedZones()) and prints one info line naming the number of absorbed zones when any was.
+     * The one entry through which a requested zone list becomes the run's list: the command line, Solver::setZones() and the GUI commit all call it.
+     * @param[in] list [const std::vector<Zones::Zone>&] Requested zones in priority order.
+     * @param[in] grid [const Zones::GridSpec&] Base grid the zones refer to.
+     * @return [std::vector<Zones::Zone>] The merged list.
+     */
+    static std::vector<Zones::Zone> mergeZones( const std::vector<Zones::Zone>& list, const Zones::GridSpec& grid );
+    /**
      * @brief Bytes one cell of a refined level holds: every state component, current and step buffer, at the run precision.
      * @return [double] Bytes per cell.
      */

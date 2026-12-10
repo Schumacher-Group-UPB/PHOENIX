@@ -18,6 +18,7 @@
 #include "system/definition/kernel_binding.hpp"
 #include "system/cli_clause_helpers.hpp"
 #include "system/patch_hierarchy.hpp"
+#include "system/zone_edit.hpp"
 #include "system/system_parameters.hpp"
 
 namespace PHOENIX {
@@ -85,7 +86,7 @@ void SystemParameters::parseZoneClauses( int argc, char** argv ) {
     const Zones::ZoneResolution resolved = resolveZoneRequests( requests );
     for ( const std::string& n : resolved.notes ) print::info( n );
     for ( const std::string& w : resolved.warnings ) print::warn( w );
-    applyZones( resolved.zones );
+    applyZones( mergeZones( resolved.zones, zoneGrid() ) );
 }
 
 Zones::GridSpec SystemParameters::zoneGrid() const {
@@ -114,6 +115,13 @@ Zones::ZoneRules SystemParameters::zoneRules() const {
 Zones::ZoneResolution SystemParameters::resolveZoneRequests( const std::vector<Zones::ZoneRequest>& requests ) const {
     const Zones::ZoneRules rules = zoneRules();
     return Zones::resolveZones( requests, envelopeFootprints( *this ), zoneGrid(), Zones::ringWidth( rules.k_max, rules.stencil_radius ) );
+}
+
+std::vector<Zones::Zone> SystemParameters::mergeZones( const std::vector<Zones::Zone>& list, const Zones::GridSpec& grid ) {
+    std::vector<Zones::Zone> merged = Zones::mergeContainedZones( list, grid );
+    if ( merged.size() != list.size() )
+        print::info( "Refinement zones: " + std::to_string( list.size() - merged.size() ) + " zone(s) lie inside a zone of the same factor and were merged into it." );
+    return merged;
 }
 
 void SystemParameters::applyZones( const std::vector<Zones::Zone>& list ) {

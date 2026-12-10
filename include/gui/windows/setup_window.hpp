@@ -94,15 +94,16 @@ class SetupWindow {
 
     /**
      * @brief Makes a zone list the zones of the simulation: applied to the running simulation while one runs, staged for the launch otherwise.
+     * Zones that lie completely inside a zone of the same level are merged into it first (Zones::mergeContainedZones(), one info line), so the staged list is the merged one.
      * While a run exists the solver is parked (ScopedSolverPause), the display mutex is held, Solver::setZones() replaces the zones and keeps the state, and the change is recorded
      * in the timeline as a `--zone` event at the parked time, all before the solver resumes. On success the staged text becomes the running zones, so nothing is left staged.
      * A list equal to the running one changes nothing. A rejected list (Zones::ZoneError) changes nothing and is reported as a notification. A run that cannot change its zones
      * (unsupported feature, several subgrids) or a solver that does not park in time is reported the same way and the list stays staged, so the restart bar offers to launch with it.
      * @param[in,out] ctx [GuiContext&] Context owning the run, the staged values, the timeline recorder and the notifications.
-     * @param[in] zones [const std::vector<Zones::Zone>&] The new zone list in priority order.
+     * @param[in] requested [const std::vector<Zones::Zone>&] The new zone list in priority order.
      * @return [bool] false when the running simulation refused the list.
      */
-    bool commitZones( GuiContext& ctx, const std::vector<Zones::Zone>& zones );
+    bool commitZones( GuiContext& ctx, const std::vector<Zones::Zone>& requested );
 
     /**
      * @brief The restart bar of the zone editors: while a run exists, no system switch is staged and the staged zones differ from the running ones (a list the running simulation

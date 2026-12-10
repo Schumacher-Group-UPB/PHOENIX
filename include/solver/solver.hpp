@@ -310,7 +310,7 @@ class Solver : public PHOENIX::Bench::Sink {
 
     /**
      * @brief Replaces the refinement zones of the running simulation by a new list and keeps the state.
-     * The list is validated first (Zones::validateZones(): every zone rule, the scheme's ring and nesting distance), then the features the levels do not support are
+     * The list is merged first (Zones::mergeContainedZones(): a zone inside a zone of the same level is absorbed, one info line says how many), then validated (Zones::validateZones(): every zone rule, the scheme's ring and nesting distance), then the features the levels do not support are
      * refused (checkZoneSupport()); an error leaves the simulation untouched. Then the refined levels are rebuilt for the new hierarchy (createZoneLevels(): atlases, envelopes
      * evaluated on the new cells at the current time, cell maps, transfer tables) and every state component of every level is carried over
      * (LevelTransfer::carryOver()): a core cell that was a core cell of the same level keeps its value, every other core cell is interpolated from the new parent level (bicubic,
@@ -319,15 +319,15 @@ class Solver : public PHOENIX::Bench::Sink {
      * them interpolates the new levels from the base (the envelope-evaluated initial state is only for t = 0). The recorded plan is invalidated, the kernel runtime forgets its
      * argument lists, and the next iterate() records the new plan; kernel variants that depend on the table sizes are compiled on first use (a pure translation of a zone away from
      * the walls reuses the variants of the previous change of the same distance).
-     * @param[in] list [const std::vector<Zones::Zone>&] Zones in priority order; empty removes all zones. A list equal to the current one is a no-op (bit-identical continuation).
-     * @throws Zones::ZoneError When a zone rule is violated (`ZoneError::zone` names the zone of @p list).
+     * @param[in] requested [const std::vector<Zones::Zone>&] Zones in priority order; empty removes all zones. A list whose merged form equals the current one is a no-op (bit-identical continuation).
+     * @throws Zones::ZoneError When a zone rule is violated (`ZoneError::zone` names the zone of the merged list).
      * @throws std::runtime_error When the run uses a feature the levels do not support (see initializeZoneLevels()), or the base grid has several subgrids.
      * @throws std::exception Whatever the allocation or the transfer launches throw; the previous levels are restored, so the state of the simulation is unchanged.
      * @note Threading: only between plans, never concurrently with iterate(), the output or display syncs, or a reader of zoneHierarchy() and levelDisplayData(): call it on the
      * solver thread between two iterate() calls while holding the display mutex (the timeline replay does), or from another thread while the solver thread is parked by ScopedSolverPause. The caller computes a
      * moved zone list with Zones::moveZone() and passes it here. Needs a device allocation of the new levels next to the old ones (peak memory of both sets).
      */
-    void setZones( const std::vector<Zones::Zone>& list );
+    void setZones( const std::vector<Zones::Zone>& requested );
 
     /**
      * @brief Throws when the run uses a feature refined levels do not support.

@@ -46,6 +46,13 @@ tables with tables exported from it.
 reproducible), in the order of the list. The order matters: on overlapping zones of one level the first
 zone owns a shared cell.
 
+A zone that lies completely inside another zone of the **same level** is redundant (the same factor inside the same factor adds no resolution) and is merged into the larger one:
+`mergeContainedZones( zones, grid )` (`zone_edit.hpp`) drops it (`zoneContains()`, modulo the period on a periodic axis), keeps the first of exactly equal zones and the order of the rest, and
+leaves partially overlapping zones, zones of other levels (finer zones inside the merged zone stay, they are still inside the surviving zone) and empty zones (rejected by `validateZones()`) alone. Every
+entry of a requested list goes through it before validation: the command line (`parseZoneClauses()`, so also the zones an `auto` stack resolves to), `Solver::setZones()` (so a `--timeline` `--zone` event and the
+GUI), `moveZone()`, and the GUI commit (`SetupWindow::commitZones()`); `SystemParameters::mergeZones()` does the merge and prints one info line naming the number of absorbed zones. The stored list, the staged GUI text
+and the timeline record are the merged list.
+
 ### `auto` stacks
 
 Every envelope term with a position and a width (pulse, pump, potential, initial state; any slot) gets a
@@ -159,7 +166,7 @@ in `zone_hierarchy` (halos 0 until the solver chooses them), so the start-up sum
 ## Moving a zone
 
 `moveZone( zones, i, dx, dy, grid, rules )` returns the list in which zone `i` and the zones that lie completely inside it are shifted by `(dx, dy)` base cells. The zones moved with it are found recursively:
-a zone of the next finer level that lies completely inside a moved zone (modulo the period on a periodic axis) moves too; a zone that only overlaps a moved zone, or lies inside it on a deeper level only through an unmoved zone, stays. The moved list is validated by
+a zone of the next finer level that lies completely inside a moved zone (modulo the period on a periodic axis) moves too; a zone that only overlaps a moved zone, or lies inside it on a deeper level only through an unmoved zone, stays. The moved list is merged (a zone moved into a zone of its level is absorbed) and validated by
 `validateZones()` like any other, so a collision with a wall, a violated nesting distance or an overlap-induced gap is rejected with a `ZoneError` and nothing changes. Moves are whole base cells (`snapToBaseCells()` rounds a physical drag), so a moved zone changes table contents only.
 `PatchHierarchy::coreTransfer()` tells which core cells of a new list existed in the old one (see [changing zones during a run](refinement-zones-runtime.md#changing-zones-during-a-run)).
 

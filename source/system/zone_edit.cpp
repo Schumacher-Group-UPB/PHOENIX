@@ -143,6 +143,21 @@ bool zoneContains( const Zone& outer, const Zone& inner, const GridSpec& grid ) 
            rangeInside( inner.y0, inner.y1, outer.y0, outer.y1, grid.ny, grid.periodic_y );
 }
 
+std::vector<Zone> mergeContainedZones( const std::vector<Zone>& zones, const GridSpec& grid ) {
+    const auto nonEmpty = []( const Zone& z ) { return z.x1 > z.x0 && z.y1 > z.y0; };
+    if ( grid.nx <= 0 || grid.ny <= 0 ) return zones;
+    std::vector<Zone> kept;
+    for ( std::size_t i = 0; i < zones.size(); ++i ) {
+        bool absorbed = false;
+        for ( std::size_t j = 0; j < zones.size() && !absorbed; ++j ) {
+            if ( j == i || zones[j].level != zones[i].level || !nonEmpty( zones[i] ) || !nonEmpty( zones[j] ) || !zoneContains( zones[j], zones[i], grid ) ) continue;
+            absorbed = j < i || !zoneContains( zones[i], zones[j], grid );
+        }
+        if ( !absorbed ) kept.push_back( zones[i] );
+    }
+    return kept;
+}
+
 int snapToBaseCells( const GridSpec& grid, int axis, double distance ) {
     return int( std::lround( distance / cellSpacing( grid, axis, 0 ) ) );
 }
@@ -178,6 +193,7 @@ std::vector<Zone> moveZone( const std::vector<Zone>& zones, int index, int dx, i
         shift( result[i].x0, result[i].x1, dx, 0 );
         shift( result[i].y0, result[i].y1, dy, 1 );
     }
+    result = mergeContainedZones( result, grid );
     try {
         validateZones( result, grid, rules );
     } catch ( const ZoneError& e ) {

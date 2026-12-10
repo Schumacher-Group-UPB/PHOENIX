@@ -52,6 +52,10 @@ static void testMovePlan() {
     const Gui::ZoneMovePlan alone = Gui::planZoneMove( stack, 1, 4, 4, grid, rules );
     CHECK( alone.ok() && alone.zones[0] == stack[0] && alone.zones[1] == Z( 2, 64, 64, 104, 104 ), "a child moves without its parent" );
 
+    const std::vector<Zone> pair = { Z( 1, 40, 40, 100, 100 ), Z( 1, 110, 40, 140, 100 ) };
+    const Gui::ZoneMovePlan absorbed = Gui::planZoneMove( pair, 1, -40, 0, grid, rules );
+    CHECK( absorbed.ok() && absorbed.zones.size() == 1 && absorbed.zones[0] == pair[0], "a zone dragged into a zone of its level is absorbed" );
+
     const Gui::ZoneMovePlan wall = Gui::planZoneMove( stack, 2, 20, 0, grid, rules );
     CHECK( !wall.ok() && wall.zones.empty(), "a move into the wall is rejected with an empty list" );
     CHECK( wall.error.rfind( "Cannot move zone", 0 ) == 0, "the rejection carries the library message" );

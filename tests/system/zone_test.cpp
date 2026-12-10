@@ -992,6 +992,44 @@ void testMoveZone() {
     check( refused, "a previous hierarchy with another ring is refused" );
 }
 
+/**
+ * @brief Tests mergeContainedZones(): contained and equal zones are absorbed, everything else is untouched, the order is kept, and moveZone() merges.
+ */
+void testMergeContained() {
+    const GridSpec wall = unitGrid( 200, false );
+    const GridSpec ring = unitGrid( 64, true );
+    using List = std::vector<Zone>;
+
+    const List inside = { Zone{ 1, 40, 40, 140, 140 }, Zone{ 1, 60, 60, 100, 100 }, Zone{ 1, 150, 40, 185, 90 } };
+    check( mergeContainedZones( inside, wall ) == List{ inside[0], inside[2] }, "an x2 inside an x2 is absorbed, the others keep their order" );
+    const List outer_last = { Zone{ 1, 60, 60, 100, 100 }, Zone{ 1, 150, 40, 185, 90 }, Zone{ 1, 40, 40, 140, 140 } };
+    check( mergeContainedZones( outer_last, wall ) == List{ outer_last[1], outer_last[2] }, "the absorbed zone goes whichever side of its container it stands" );
+    check( mergeContainedZones( { Zone{ 1, 40, 40, 140, 140 }, Zone{ 1, 40, 40, 140, 140 }, Zone{ 1, 40, 40, 140, 140 } }, wall ) == List{ Zone{ 1, 40, 40, 140, 140 } },
+           "equal duplicates keep one" );
+    check( mergeContainedZones( { Zone{ 1, 40, 40, 140, 140 }, Zone{ 1, 60, 60, 100, 100 }, Zone{ 1, 62, 62, 80, 80 } }, wall ) == List{ Zone{ 1, 40, 40, 140, 140 } },
+           "a chain of contained zones collapses into the outermost" );
+
+    const List partial = { Zone{ 1, 40, 40, 100, 100 }, Zone{ 1, 80, 80, 140, 140 } };
+    check( mergeContainedZones( partial, wall ) == partial, "partial overlap is untouched" );
+    const List edge = { Zone{ 1, 40, 40, 140, 140 }, Zone{ 1, 40, 40, 141, 100 } };
+    check( mergeContainedZones( edge, wall ) == edge, "a zone sticking out by one cell is not contained" );
+    const List levels = { Zone{ 1, 40, 40, 140, 140 }, Zone{ 2, 60, 60, 100, 100 }, Zone{ 3, 70, 70, 90, 90 } };
+    check( mergeContainedZones( levels, wall ) == levels, "zones of other levels inside a zone stay (finer children kept)" );
+    check( mergeContainedZones( {}, wall ).empty(), "an empty list stays empty" );
+    const List broken = { Zone{ 1, 40, 40, 140, 140 }, Zone{ 1, 60, 60, 60, 100 } };
+    check( mergeContainedZones( broken, wall ) == broken, "an empty zone is left for validateZones() to reject" );
+
+    const List crossing = { Zone{ 1, 56, 10, 64, 30 }, Zone{ 1, 60, 12, 68, 20 } };
+    check( mergeContainedZones( crossing, ring ) == crossing, "periodic: a zone that only partly overlaps is not absorbed" );
+    check( mergeContainedZones( { Zone{ 1, 56, 10, 72, 30 }, Zone{ 1, 0, 12, 4, 20 }, Zone{ 1, 60, 12, 68, 20 } }, ring ) == List{ Zone{ 1, 56, 10, 72, 30 } },
+           "periodic: containment is modulo the period (cells 0..4 are cells 64..68)" );
+
+    const GridSpec big = unitGrid( 200, false );
+    const List stack = { Zone{ 1, 40, 40, 100, 100 }, Zone{ 1, 110, 40, 140, 100 }, Zone{ 2, 60, 60, 80, 80 } };
+    const List slid  = moveZone( stack, 1, -40, 0, big, rk4Rules() );
+    check( slid.size() == 2 && slid[0] == stack[0] && slid[1] == stack[2], "moveZone: a zone moved into a zone of its level is absorbed; the finer child stays" );
+}
+
 int main() {
     testParse();
     testCoordinates();
@@ -1003,6 +1041,7 @@ int main() {
     testCommandLine();
     testZoneEdit();
     testMoveZone();
+    testMergeContained();
     std::printf( "%d checks, %d failures\n", g_checks, g_failures );
     return g_failures == 0 ? 0 : 1;
 }

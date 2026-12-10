@@ -535,7 +535,8 @@ void Solver::initializeZoneLevels() {
                           " zone(s); one superstep is " + std::to_string( ( std::size_t( 1 ) << ( 2 * ( levels + 1 ) ) ) / 3 ) + " level steps." );
 }
 
-void Solver::setZones( const std::vector<Zones::Zone>& list ) {
+void Solver::setZones( const std::vector<Zones::Zone>& requested ) {
+    const std::vector<Zones::Zone> list = SystemParameters::mergeZones( requested, system.zoneGrid() );
     if ( list == system.zones ) return;
 
     const std::shared_ptr<const Zones::PatchHierarchy> validated = Zones::validateZones( list, system.zoneGrid(), system.zoneRules() );
