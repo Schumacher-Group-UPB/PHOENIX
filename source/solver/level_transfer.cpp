@@ -133,11 +133,11 @@ void LevelTransfer::launch( TransferMode mode, Table& table, TaggedDeviceBuffer&
     }
 }
 
-void LevelTransfer::fill( int level ) {
+void LevelTransfer::fill( int level, const std::set<std::string>& skip_components ) {
     std::vector<ComponentPair> components;
     for ( const MatrixContainer::StateComponent& c : solver_.levelMatrix( level ).components() ) {
         const MatrixContainer::StateComponent* parent = solver_.levelMatrix( level - 1 ).component( c.name );
-        if ( parent ) components.push_back( { &newest( solver_, *parent, level - 1 ), &newest( solver_, c, level ) } );
+        if ( parent && !skip_components.count( c.name ) ) components.push_back( { &newest( solver_, *parent, level - 1 ), &newest( solver_, c, level ) } );
     }
     launch( TransferMode::Fill, levels_.at( std::size_t( level ) - 1 ).fill, interpolation_weights_, components, level - 1, level, "Level fill" );
 }
@@ -152,21 +152,22 @@ void LevelTransfer::restrictToParent( int level ) {
             "Level restrict" );
 }
 
-void LevelTransfer::initializeFromParent() {
+void LevelTransfer::initializeFromParent( const std::set<std::string>& skip_components ) {
     Dispatcher& dispatcher = solver_.dispatcher();
     for ( int level = 1; level < int( hierarchy_->levels().size() ); ++level ) {
-        const Zones::InterpolationTable core = hierarchy_->coreInterpolation( level );
-        Table table;
-        uploadFill( table, {}, core.dst, core.src, core.type, {}, {}, "transfer_l" + std::to_string( level ) + "_core" );
         std::vector<ComponentPair> components;
         for ( const MatrixContainer::StateComponent& c : solver_.levelMatrix( level ).components() ) {
             const MatrixContainer::StateComponent* parent = solver_.levelMatrix( level - 1 ).component( c.name );
-            if ( parent ) components.push_back( { &*parent->current, &*c.current } );
+            if ( parent && !skip_components.count( c.name ) ) components.push_back( { &*parent->current, &*c.current } );
         }
+        if ( components.empty() ) continue;
+        const Zones::InterpolationTable core = hierarchy_->coreInterpolation( level );
+        Table table;
+        uploadFill( table, {}, core.dst, core.src, core.type, {}, {}, "transfer_l" + std::to_string( level ) + "_core" );
         launch( TransferMode::Fill, table, interpolation_weights_, components, level - 1, level, "Level core init" );
         dispatcher.synchronizeDevice();
     }
-    for ( int level = 1; level < int( hierarchy_->levels().size() ); ++level ) fill( level );
+    for ( int level = 1; level < int( hierarchy_->levels().size() ); ++level ) fill( level, skip_components );
     dispatcher.synchronizeDevice();
 }
 

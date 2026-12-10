@@ -11,6 +11,7 @@
  * executable or the fixtures are missing or the run produces no output (no device).
  */
 
+#include <cctype>
 #include <cmath>
 #include <complex>
 #include <cstdint>
@@ -532,6 +533,72 @@ void testSystems( const std::filesystem::path& scratch ) {
     check( maxDiff( far_a[0], far_b[0] ) == 0.0, "geometry: two separated zones give the same base in either list order (atlas position is irrelevant)" );
 }
 
+/**
+ * @brief Initial state of the levels: an envelope-fed component starts from the envelope evaluated on the level's own cells.
+ * @param[in] scratch [const std::filesystem::path&] Work directory.
+ * @note nlse2d with a formula initial state and one x2 zone, run for a single step of 1e-13 (the solver needs one step): the dumped level-1 core must equal the formula at the level cell positions to within 1e-10 (the step changes it by about 1e-12; the bicubic interpolation error of the base state is about 1e-3).
+ * Then gpscalar with the `9cell4th` stencil, where the base error sits at the floor the interpolated initial state used to impose: the zoned base must be
+ * closer to the uniform fine run than the base grid alone. A run without output fails the case.
+ */
+void testInitialState( const std::filesystem::path& scratch ) {
+    const std::filesystem::path dir = scratch / "init_state";
+    std::filesystem::remove_all( dir );
+    std::filesystem::create_directories( dir );
+    const char* backend = std::getenv( "PHOENIX_TEST_BACKEND" );
+    const std::string cmd = "\"\"" + exePath().string() + "\" -headless --cli mute --system nlse2d g 1 --N 40 40 --L 19.5 19.5 --boundary periodic" +
+                            " --envelope initial_state 1 add expr \"exp(-((x-0.37)^2+(y+0.21)^2)/4)\" --time 1e-13 step 1e-13 --solver rk4 fused --precision fp64 --backend " +
+                            ( backend ? backend : "cuda" ) + " --process output not \"*\" --process output final psi type npy --zone x2 cells 10 10 28 28 --path \"" +
+                            dir.string() + "\" > \"" + ( dir / "run.log" ).string() + "\" 2>&1\"";
+    std::system( cmd.c_str() );
+    Field atlas;
+    int gx0 = 0, gy0 = 0;
+    {
+        std::ifstream blocks( dir / "level1_blocks.txt" );
+        std::string line;
+        while ( std::getline( blocks, line ) )
+            if ( !line.empty() && std::isdigit( static_cast<unsigned char>( line[0] ) ) ) {
+                int zone, ox, oy, w, h;
+                std::sscanf( line.c_str(), "%d %d %d %d %d %d %d", &zone, &ox, &oy, &w, &h, &gx0, &gy0 );
+            }
+    }
+    if ( !readNpy( dir / "level1_psi.npy", atlas ) ) {
+        check( false, "initial state: the zero-time run produced no level atlas" );
+        return;
+    }
+    const double dx = 0.5, half = 0.5 * 19.5;
+    const auto envelope = [&]( int column, int row ) {
+        const double x = -half - 0.5 * dx + ( gx0 - kRing + column + 0.5 ) * 0.5 * dx, y = -half - 0.5 * dx + ( gy0 - kRing + row + 0.5 ) * 0.5 * dx;
+        return std::exp( -( ( x - 0.37 ) * ( x - 0.37 ) + ( y + 0.21 ) * ( y + 0.21 ) ) / 4.0 );
+    };
+    const int block = 2 * kZoneCells + 2 * kRing;
+    double worst = 0.0;
+    for ( int row = 0; row < atlas.rows; ++row )
+        for ( int column = 0; column < atlas.cols; ++column ) {
+            const bool core = column >= kRing && column < kRing + 2 * kZoneCells && row >= kRing && row < kRing + 2 * kZoneCells;
+            const bool padding = column >= block || row >= block;
+            if ( !core && !padding ) continue;
+            worst = std::fmax( worst, std::abs( atlas.values[std::size_t( row ) * std::size_t( atlas.cols ) + std::size_t( column )] - ( core ? envelope( column, row ) : 0.0 ) ) );
+        }
+    std::printf( "initial state: largest core deviation from the envelope at the level cell positions %.2e\n", worst );
+    check( worst < 1e-10, "initial state: every level core cell equals the envelope at its own position and the unused padding is zero" );
+
+    const std::string gauss = "exp(-((x-0.37)^2+(y+0.21)^2)/4)";
+    const SystemCase gps{ "gpscalar",
+                          " --envelope initial_state 1 add expr \"(x-0.37)*" + gauss + "\" --envelope initial_state 1 add+complex expr \"(y+0.21)*" + gauss + "\"",
+                          { "psi" } };
+    const std::string scheme = "rk4 hamilton 9cell4th";
+    std::vector<Field> zoned, coarse, fine;
+    if ( !runSystemCase( gps, scheme, "fused", "--zone x2 cells 28 28 68 68", 1, scratch / "init_9cell4th" / "zoned", zoned ) ||
+         !runSystemCase( gps, scheme, "fused", "", 1, scratch / "init_9cell4th" / "coarse", coarse ) ||
+         !runSystemCase( gps, scheme, "fused", "", 2, scratch / "init_9cell4th" / "fine", fine ) ) {
+        check( false, "initial state: a 9cell4th run produced no output" );
+        return;
+    }
+    const double error_coarse = errorAgainstFine( coarse, fine ), error_zoned = errorAgainstFine( zoned, fine );
+    std::printf( "9cell4th gpscalar: base error against the uniform fine run: no zones %.3e, zones %.3e\n", error_coarse, error_zoned );
+    check( error_zoned < error_coarse, "initial state: with the 9cell4th stencil the zoned base is closer to the uniform fine run than the base grid alone" );
+}
+
 }
 
 /**
@@ -568,6 +635,7 @@ int main() {
     testEnvelopes( scratch );
     testBatching( scratch );
     testSystems( scratch );
+    testInitialState( scratch );
     testRefusals( scratch );
     std::printf( g_failures ? "zone runtime test: %d check(s) FAILED\n" : "zone runtime test: all checks passed\n", g_failures );
     return g_failures ? 1 : 0;

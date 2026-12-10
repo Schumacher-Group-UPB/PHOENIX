@@ -15,6 +15,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <set>
+#include <string>
 #include <vector>
 
 #include "backend/kernel_key.hpp"
@@ -44,11 +46,12 @@ class LevelTransfer {
      * @brief Fills level @p level from level `level - 1` at the parent's current state: unused cells are zeroed, ring cells interpolated
      * and the non-owner copies of core cells copied from the owner.
      * @param[in] level [int] Refined level `>= 1`.
-     * @note Launches every state component. Lands in the recording plan while one records, runs eagerly otherwise. The states are
+     * @param[in] skip_components [const std::set<std::string>&] State components left out of the fill (initialization only).
+     * @note Launches every other state component. Lands in the recording plan while one records, runs eagerly otherwise. The states are
      * read from and written to the buffer that holds the newest state at this point of the plan (Dispatcher::newestStateInBuffer()),
      * because the refined levels ping-pong between their two buffers.
      */
-    void fill( int level );
+    void fill( int level, const std::set<std::string>& skip_components = {} );
 
     /**
      * @brief Restricts level @p level into every atlas copy of the covered cells of level `level - 1`.
@@ -60,10 +63,12 @@ class LevelTransfer {
     /**
      * @brief Initializes every refined level from the base state: the core cells of each level are interpolated from the
      * parent, coarsest level first, then every level is filled once.
+     * @param[in] skip_components [const std::set<std::string>&] State components whose atlases already hold their initial state
+     * (evaluated on the level's own cells); they are neither core-interpolated nor filled.
      * @note Eager. Builds the large core-interpolation table of one level at a time and frees it afterwards. The base state is
      * left as it is, so the composite is not restricted into it.
      */
-    void initializeFromParent();
+    void initializeFromParent( const std::set<std::string>& skip_components = {} );
 
     /**
      * @brief The hierarchy the tables were built from.

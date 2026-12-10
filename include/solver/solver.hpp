@@ -295,8 +295,10 @@ class Solver : public PHOENIX::Bench::Sink {
      * @brief Creates the refined levels of the run's refinement zones and initializes them from the base state.
      * The zone hierarchy parsed from `--zone` is rebuilt with the halos the solver chose. Level `l` gets one
      * zero-boundary atlas (`atlas.width x atlas.height` cells, one subgrid) with `dx_l = dx_0 / 2^l` and `dt_l = dt_0 / 4^l`, its
-     * own matrix container and halo map. The transfer tables are uploaded (LevelTransfer), every level core is interpolated from its
-     * parent, coarsest first, and every level is filled once. The base state is not changed.
+     * own matrix container and halo map. A state component fed by initial-state envelopes starts from the envelope sum evaluated on
+     * the level's own cells (rings included); every other component (random `--initRandom` seeding, file-loaded terms, no envelope) has
+     * its level cores interpolated from the parent, coarsest first, and is filled once (LevelTransfer::initializeFromParent()).
+     * The base state is not changed.
      * Every envelope slot that acts on the levels (levelEnvelopeSlot()) is evaluated on every level (fillLevelEnvelopes()) and the cell map
      * the inline envelope helpers read is uploaded.
      * @throws std::runtime_error When the run uses a feature the levels do not support yet (a host-refreshed envelope chain, stochastic noise,

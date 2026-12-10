@@ -206,7 +206,7 @@ Zones are written back by `toRunstring()` as `cells` entries. The GUI edits them
 
 Zones work with every system (`gpscalar`, `nlse2d`, `gptetm`, custom `.system` files with any number of state components) and every fixed-step Runge-Kutta scheme (the embedded pairs run as fixed step), fused or sequential, on CUDA and Vulkan; a larger scheme needs a larger wall distance (see the rules below). Not supported on zones yet, and refused at start with an error naming the phase: stochastic noise, adaptive time stepping,
 imaginary time, FFT filters, SSFM and an envelope chain re-evaluated on the host every step (phase 5). The base grid runs as a
-single subgrid. The zone cores are interpolated from the base initial state at start (bicubic, coarsest level first) and the base is left as it is.
+single subgrid. The level cells start from the initial-state envelopes evaluated on the level's own cells; a component seeded with `--initRandom` or fed by a file-loaded envelope term is interpolated from the base (bicubic, coarsest level first) instead. The base is left as it is.
 
 * `cells`: base cells, end exclusive; `x` is the column (first `--N` value), `y` the row. On a periodic
   axis a range may start below 0 or end above `N` and wraps over the edge.

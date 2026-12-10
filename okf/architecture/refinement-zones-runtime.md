@@ -43,9 +43,21 @@ and sequential mode alike. A superstep of level `l` therefore costs one fill lau
 table kind and component. The atlas is a static zero-ghost subgrid, so transfers write interior cells only; the base halo is refreshed by the plan head as
 before. This is `Hierarchy.superstep` of the NumPy reference step for step.
 
-Initialization (`LevelTransfer::initializeFromParent()`): after the base state exists, the core cells of level 1, 2, ... are interpolated from the parent
-(`PatchHierarchy::coreInterpolation()`, a table built on demand because it has an entry per core cell), then every level is filled once. Like `Hierarchy.set_base`, the
-base is not restricted at start: it keeps the user's state until the first superstep.
+Initialization: after the base state exists, a state component whose initial state comes from envelopes (see below) is evaluated on every cell of every level, and every
+other component is interpolated: the core cells of level 1, 2, ... from the parent (`LevelTransfer::initializeFromParent()`, `PatchHierarchy::coreInterpolation()`, a table built on demand
+because it has an entry per core cell, not built when no component needs it), then every level is filled once. Like `Hierarchy.set_base`, the base is not restricted at start: it keeps the
+user's state until the first superstep.
+
+### Initial state
+
+`Solver::initializeZoneLevels()` evaluates the same envelope sums that build the base's initial state (`uploadEnvelopeSlot()`: registry order, the first envelope of a component replaces,
+later ones add, no temporal profile) with the level's cell map (`evaluateLevelInitialState()`, the machinery of `fillLevelEnvelopes()`) into the level's initial-condition host vector. Every used
+atlas cell, ring included, then holds the analytic value at its own position, an unused cell zero, and the atlas is uploaded like any other initial state. Such a component is excluded from the core
+interpolation and the first fill (`initializeFromParent( skip_components )`); the first superstep refills the ring from the parent as always. A component keeps the interpolation of the base
+state (cores bicubic, ring and copies by the fill) when
+* `--initRandom` is on: the base value is the envelope plus noise that exists on the base grid only, and splitting the two parts is not worth the complexity, so the whole component is interpolated;
+* one of its init envelopes has a file-loaded term: a file is known on the base grid only, and the level evaluation would resample it bilinearly, which is worse than the bicubic interpolation;
+* no envelope feeds it (the state is zero anyway).
 
 Refused with an error naming the planned phase: a host-refreshed envelope chain (phase 5), stochastic noise, adaptive stepping,
 imaginary time, FFT filters, SSFM, a multi-subgrid base. At `finalize()` every atlas is dumped as `level<l>_<name>.npy`
@@ -128,9 +140,10 @@ configurations per backend the largest fused / sequential difference is `3.3e-15
 without zones but not with them, or that exceeds `1e-12`. CUDA and Vulkan agree to `4.2e-15`.
 
 Accuracy is measured against a uniform run at the zone resolution (node-aligned: `N f` nodes, `L_f = dx_0 (N f - 1) / f`, `dt / f^2`, restricted to the base with the fourth-order kernel):
-the zoned base error is 0.26 to 0.51 of the base grid's error for every system and scheme at x2, and 0.22 to 0.26 for the x2/x4/x8 stack. The error does not fall below about `1e-3` (for the
-vortex test state) because the zone cores start from the **bicubic interpolation** of the base initial state and not from the envelope evaluated on the fine grid: with the fourth-order stencil
-`9cell4th`, whose base error is already near that floor, a zone at x2 makes the result worse for `gpscalar` and `gptetm` (`gpscalar`: zoned error 1.0e-3 against 4.3e-4 without zones); the gate reports these stencil cases without enforcing them.
+the zoned base error is `1e-8` to `1e-3` of the base grid's error at x2 (`nlse2d` about `2e-8`, `gpscalar` `6e-5` to `5e-4`, `gptetm` and the six-component system about `1e-3`; the vortex test state, an
+analytic initial state evaluated on every level) and 0.03 to 0.13 for the x2/x4/x8 stack. The residual of the multi-component systems is the pump, potential and pulse terms, which are not smooth on the fine grid like the initial state. With the
+fourth-order stencil `9cell4th`, whose base error (`4.3e-4` for `gpscalar`) used to be below the error floor of an interpolated initial state, a zone at x2 now improves every system (`gpscalar`: zoned error `2.0e-7`
+against `4.3e-4` without zones), and the gate enforces the stencil cases like all others. A state seeded with `--initRandom` or from a file term is interpolated from the base and keeps the interpolation error of the base state.
 
 Overlapping zones give the same result as the single zone covering their union (errors agree to the printed precision), and two separated zones give a bit-identical base composite
 for either list order, i.e. for any position in the atlas.
@@ -157,6 +170,9 @@ Level kernels reuse the base's kernels, so the only thing that has to change per
 (`phx_env_cells`) keeps one generated helper per level shape and lets the same coordinates serve the host evaluation, so cached and inline layers cannot disagree.
 Host evaluation of the cached layers is the simplest way to cover formulas and files without a second device implementation; moving layers stay inline because they
 change every substep. Temporal amplitudes are sliced per substep (not interpolated from the base) because a level step samples the temporal profile at its own times.
+The initial state is evaluated per level, not interpolated, because interpolating the base state carries the base's interpolation error (about `1e-3` for the vortex test state) into the levels from step 0, a floor the finer
+steps cannot remove and which made a zone worse than none for the fourth-order stencil. The same envelope code as the base gives a level cell the value the base would have at that position, so the zoned run starts from the state of the uniform fine run
+(up to restriction). Random and file-loaded parts stay interpolated because they have no analytic form on a fine grid.
 Tables and cell maps are uploaded once because changing zones re-uploads data and does not re-record the plan.
 The amplitudes are uploaded in bulk because on CUDA every host-to-device copy is stream-ordered behind the previous plan replay: 42 small copies per superstep left the GPU idle for
 most of the wall time. Refined levels ping-pong and fuse their transfers because every launch of these tiny

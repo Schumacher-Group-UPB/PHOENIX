@@ -347,6 +347,78 @@ void Solver::fillLevelEnvelopes( const std::string& slot_name ) {
     }
 }
 
+namespace {
+
+/**
+ * @brief Names of the state components whose initial state is the evaluation of envelopes.
+ * A component qualifies when at least one envelope slot feeds it (`& init envelope` / `& init copy`), no term of those envelopes is
+ * file-loaded (a file is only known on the base grid) and the base state is not seeded with `--initRandom`, which adds noise to the
+ * envelope values that exists on the base grid only.
+ * @param[in] solver [const Solver&] Solver whose registry, envelopes and run settings are read.
+ * @return [std::set<std::string>] Qualifying state component names; every other component keeps the interpolation of the base state.
+ */
+std::set<std::string> envelopeInitializedComponents( const Solver& solver ) {
+    std::set<std::string> names;
+    const auto& system = solver.system;
+    if ( system.randomly_initialize_system ) return names;
+    std::set<std::string> excluded;
+    for ( const System::EnvelopeSlot& slot : system.envelope_registry.slots() ) {
+        if ( !slot.envelope || slot.envelope->size() == 0 ) continue;
+        const bool from_file = std::any_of( slot.envelope->load_path.begin(), slot.envelope->load_path.end(),
+                                            []( const std::string& path ) { return !path.empty(); } );
+        for ( const MatrixContainer::StateComponent& c : solver.matrix.components() ) {
+            const System::MatrixSlot* ms = solver.matrix.registry().slot( c.name );
+            if ( !c.initial || !ms ) continue;
+            for ( const System::InitLayer& l : ms->init )
+                if ( ( l.kind == System::InitKind::Envelope || l.kind == System::InitKind::Copy ) && l.arg == slot.matrix ) {
+                    names.insert( c.name );
+                    if ( from_file ) excluded.insert( c.name );
+                    break;
+                }
+        }
+    }
+    for ( const std::string& name : excluded ) names.erase( name );
+    return names;
+}
+
+/**
+ * @brief Evaluates the initial-state envelopes of the given components on every cell of a refined level.
+ * The same envelope sums as the base (uploadEnvelopeSlot(): registry order, the first envelope of a component replaces, the following
+ * ones add, temporal profiles not applied) are evaluated with the level's cell map, so every used cell, ring included, holds the
+ * analytic value at its own position and an unused cell holds zero.
+ * @param[in,out] solver [Solver&] Solver whose level container receives the values in its initial-condition host vectors.
+ * @param[in] level [int] Refined level `>= 1`.
+ * @param[in] atlas [const Zones::LevelAtlas&] Atlas of the level (size and cell map).
+ * @param[in] components [const std::set<std::string>&] Components to evaluate, see envelopeInitializedComponents().
+ */
+void evaluateLevelInitialState( Solver& solver, int level, const Zones::LevelAtlas& atlas, const std::set<std::string>& components ) {
+    auto& system = solver.system;
+    Envelope::Dimensions dim{ Type::uint32( atlas.width ), Type::uint32( atlas.height ), system.p.L_x, system.p.L_y, system.p.dx, system.p.dy };
+    dim.cell_gx = atlas.cell_gx.data();
+    dim.cell_gy = atlas.cell_gy.data();
+    dim.level = level;
+    dim.grid_N_c = system.p.N_c;
+    dim.grid_N_r = system.p.N_r;
+
+    std::set<std::string> cleared;
+    for ( const System::EnvelopeSlot& slot : system.envelope_registry.slots() ) {
+        if ( !slot.envelope || slot.envelope->size() == 0 ) continue;
+        for ( const MatrixContainer::StateComponent& c : solver.levelMatrix( level ).components() ) {
+            if ( !components.count( c.name ) ) continue;
+            const System::MatrixSlot* ms = solver.matrix.registry().slot( c.name );
+            if ( !ms ) continue;
+            const bool fed = std::any_of( ms->init.begin(), ms->init.end(), [&]( const System::InitLayer& l ) {
+                return ( l.kind == System::InitKind::Envelope || l.kind == System::InitKind::Copy ) && l.arg == slot.matrix;
+            } );
+            if ( !fed ) continue;
+            slot.envelope->calculate( system.filehandler, c.initial->data(), Envelope::AllGroups, dim, 0.0,
+                                      cleared.insert( c.name ).second, 0.0, false );
+        }
+    }
+}
+
+}
+
 void Solver::initializeZoneLevels() {
     refined_levels_.clear();
     refined_matrices_.clear();
@@ -399,9 +471,11 @@ void Solver::initializeZoneLevels() {
     }
     syncRefinedLevelTimes();
 
+    const std::set<std::string> envelope_initialized = envelopeInitializedComponents( *this );
     for ( int l = 1; l <= levels; ++l ) {
         constructLevelMatrices( *this, levelMatrix( l ), levelParameters( l ), false, false, true );
         initializeHaloMap( l );
+        evaluateLevelInitialState( *this, l, hierarchy->levels()[std::size_t( l )], envelope_initialized );
         uploadInitialState( *this, l );
     }
 
@@ -434,7 +508,7 @@ void Solver::initializeZoneLevels() {
         buffer.fromHost( cells.data(), cells.size() * sizeof( std::int32_t ) );
     }
     fillLevelEnvelopes();
-    level_transfer_->initializeFromParent();
+    level_transfer_->initializeFromParent( envelope_initialized );
     PHOENIX::print::info( "Refinement zones: " + std::to_string( levels ) + " refined level(s), " + std::to_string( system.zones.size() ) +
                           " zone(s); one superstep is " + std::to_string( ( std::size_t( 1 ) << ( 2 * ( levels + 1 ) ) ) / 3 ) + " level steps." );
 }
