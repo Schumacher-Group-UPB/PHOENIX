@@ -1,6 +1,6 @@
 /**
  * @file matrix_panel_zone_tool.cpp
- * @brief The Zone tool of the 2D matrix panel: staged zone outlines, allowed-region highlight, draw / select / move / resize / delete.
+ * @brief The Zone tool of the 2D matrix panel: staged zone outlines, allowed-region highlight, draw / select / move / resize / delete with a dashed drag preview and the commit on release.
  */
 
 #ifdef SFML_RENDER
@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <exception>
 #include <vector>
 
 #include "gui/core/gui_context.hpp"
@@ -202,6 +203,20 @@ void drawLabel( const Geometry& g, ImVec2 a, const char* text, ImU32 col ) {
     g.v.dl->AddText( tp, col, text );
 }
 
+/**
+ * @brief Applies a planned zone move, or reports why it is rejected.
+ * @param[in,out] ctx [GuiContext&] GUI context owning the zones and the notifications.
+ * @param[in] plan [const ZoneMovePlan&] The planned move.
+ * @return [bool] true when the moved list was applied.
+ */
+bool commitMovePlan( GuiContext& ctx, const ZoneMovePlan& plan ) {
+    if ( !plan.ok() ) {
+        ctx.notifications.push( NotificationLevel::Warning, "Refinement zones", plan.error );
+        return false;
+    }
+    return ctx.windows.setup.commitZones( ctx, plan.zones );
+}
+
 }
 
 void selectZone( ZoneToolState& state, const std::vector<Zones::Zone>& list, int index ) {
@@ -249,8 +264,8 @@ bool deleteSelectedZone( GuiContext& ctx, ZoneToolState& state ) {
     syncZoneSelection( state, list );
     if ( state.selected < 0 || state.selected >= (int)list.size() ) return false;
     list.erase( list.begin() + state.selected );
+    if ( !ctx.windows.setup.commitZones( ctx, list ) ) return false;
     selectZone( state, list, -1 );
-    ctx.windows.setup.stageZones( ctx, list );
     return true;
 }
 
@@ -289,11 +304,24 @@ void zoneTool( const ZoneToolView& v ) {
         return;
     }
 
-    if ( !st.script_stage.empty() ) {
-        ctx.setup.staged["--zone"] = std::move( st.script_stage );
+    const bool scripted_stage = !st.script_stage.empty();
+    if ( scripted_stage ) {
+        if ( st.script_commit ) {
+            try {
+                ctx.windows.setup.commitZones( ctx, Zones::parseZoneLines( st.script_stage ) );
+            } catch ( const std::exception& e ) {
+                ctx.notifications.push( NotificationLevel::Warning, "Refinement zones", e.what() );
+            }
+        } else {
+            ctx.setup.staged["--zone"] = st.script_stage;
+        }
         st.script_stage.clear();
     }
     ZoneStaging&                     zs   = ctx.windows.setup.zoneStaging( ctx );
+    if ( !scripted_stage && st.script_move_index >= 0 ) {
+        commitMovePlan( ctx, planZoneMove( zs.zones(), st.script_move_index, st.script_move_dx, st.script_move_dy, ctx.system().zoneGrid(), ctx.system().zoneRules() ) );
+        st.script_move_index = -1;
+    }
     const std::vector<Zones::Zone>&  list = zs.zones();
     const Geometry                   g{ v, zs.grid().nx, zs.grid().ny };
     st.level = std::clamp( st.level, 1, 3 );
@@ -324,10 +352,13 @@ void zoneTool( const ZoneToolView& v ) {
                 selectZone( st, list, hit );
                 if ( editable( list[(std::size_t)hit], g ) ) {
                     st.drag    = ZoneToolState::Drag::Move;
-                    st.start   = list[(std::size_t)hit];
-                    st.grab_x  = cx;
-                    st.grab_y  = cy;
-                    st.preview = st.start;
+                    st.start     = list[(std::size_t)hit];
+                    st.grab_x    = cx;
+                    st.grab_y    = cy;
+                    st.preview   = st.start;
+                    st.move_dx   = 0;
+                    st.move_dy   = 0;
+                    st.move_plan = ZoneMovePlan{ list, {} };
                 }
             } else {
                 selectZone( st, list, -1 );
@@ -347,9 +378,16 @@ void zoneTool( const ZoneToolView& v ) {
                 st.preview = region.fit( st.start, std::min( st.start.x0, cx ), std::min( st.start.y0, cy ), std::max( st.start.x0, cx ) + 1,
                                          std::max( st.start.y0, cy ) + 1 );
                 break;
-            case ZoneToolState::Drag::Move:
-                st.preview = region.shift( st.start, cx - st.grab_x, cy - st.grab_y );
+            case ZoneToolState::Drag::Move: {
+                const int dx = cx - st.grab_x, dy = cy - st.grab_y;
+                if ( dx != st.move_dx || dy != st.move_dy ) {
+                    st.move_dx   = dx;
+                    st.move_dy   = dy;
+                    st.move_plan = planZoneMove( list, st.selected, dx, dy, ctx.system().zoneGrid(), ctx.system().zoneRules() );
+                }
+                st.preview = Zones::Zone{ st.start.level, st.start.x0 + dx, st.start.y0 + dy, st.start.x1 + dx, st.start.y1 + dy };
                 break;
+            }
             case ZoneToolState::Drag::Resize:
                 st.preview = region.fit( st.start, ( st.edges & 1 ) ? g.nearestEdgeX( m.x ) : st.start.x0, ( st.edges & 4 ) ? g.nearestEdgeY( m.y ) : st.start.y0,
                                          ( st.edges & 2 ) ? g.nearestEdgeX( m.x ) : st.start.x1, ( st.edges & 8 ) ? g.nearestEdgeY( m.y ) : st.start.y1 );
@@ -364,13 +402,14 @@ void zoneTool( const ZoneToolView& v ) {
             if ( st.drag == ZoneToolState::Drag::Create ) {
                 if ( travelled ) {
                     next.push_back( st.preview );
-                    selectZone( st, next, (int)next.size() - 1 );
-                    ctx.windows.setup.stageZones( ctx, next );
+                    if ( ctx.windows.setup.commitZones( ctx, next ) ) selectZone( st, next, (int)next.size() - 1 );
                 }
+            } else if ( st.drag == ZoneToolState::Drag::Move ) {
+                if ( st.selected >= 0 && ( st.move_dx != 0 || st.move_dy != 0 ) && commitMovePlan( ctx, st.move_plan ) )
+                    selectZone( st, st.move_plan.zones, st.selected );
             } else if ( st.selected >= 0 && st.preview != st.start ) {
                 next[(std::size_t)st.selected] = st.preview;
-                selectZone( st, next, st.selected );
-                ctx.windows.setup.stageZones( ctx, next );
+                if ( ctx.windows.setup.commitZones( ctx, next ) ) selectZone( st, next, st.selected );
             }
             cancelZoneDrag( ctx, st );
         }
@@ -388,14 +427,26 @@ void zoneTool( const ZoneToolView& v ) {
         }
     }
     if ( st.drag != ZoneToolState::Drag::None ) {
+        const bool rejected = st.drag == ZoneToolState::Drag::Move && !st.move_plan.ok();
+        const auto outline  = [&]( const Zones::Zone& z, ImU32 col ) {
+            ImVec2 a, b;
+            g.rect( z, a, b );
+            addDashedRect( dl, a, b, Theme::overlayU32( Theme::Overlay::GuideEdge, 0.9f ), 3.f, 7.f, 5.f );
+            addDashedRect( dl, a, b, col, 1.5f, 7.f, 5.f );
+        };
+        if ( st.drag == ZoneToolState::Drag::Move && !rejected ) {
+            for ( std::size_t i = 0; i < st.move_plan.zones.size() && i < list.size(); ++i )
+                if ( st.move_plan.zones[i] != list[i] ) outline( st.move_plan.zones[i], levelColor( st.move_plan.zones[i].level ) );
+        } else {
+            outline( st.preview, rejected ? Theme::overlayU32( Theme::Overlay::Positive ) : levelColor( st.level ) );
+        }
         ImVec2 a, b;
         g.rect( st.preview, a, b );
-        dl->AddRectFilled( a, b, levelColor( st.level, 0.22f ) );
-        dl->AddRect( a, b, Theme::overlayU32( Theme::Overlay::GuideEdge, 0.9f ), 0.f, 0, 4.f );
-        dl->AddRect( a, b, levelColor( st.level ), 0.f, 0, 2.f );
         char label[64];
-        std::snprintf( label, sizeof label, "x%d  %d x %d cells", 1 << st.level, st.preview.x1 - st.preview.x0, st.preview.y1 - st.preview.y0 );
-        drawLabel( g, a, label, levelColor( st.level ) );
+        if ( rejected ) std::snprintf( label, sizeof label, "x%d  cannot move here", 1 << st.preview.level );
+        else            std::snprintf( label, sizeof label, "x%d  %d x %d cells", 1 << st.preview.level, st.preview.x1 - st.preview.x0, st.preview.y1 - st.preview.y0 );
+        drawLabel( g, a, label, levelColor( st.preview.level ) );
+        if ( rejected ) showTooltipf( "%s", st.move_plan.error.c_str() );
     }
     dl->PopClipRect();
 

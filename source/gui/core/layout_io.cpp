@@ -150,6 +150,9 @@ void from_json( const nlohmann::json& j, PanelLayoutState& s ) {
     s.zone_stage        = j.value( "zone_stage", std::string() );
     if ( j.contains( "zone_drag" ) && j["zone_drag"].is_array() && j["zone_drag"].size() == 4 )
         for ( int i = 0; i < 4; ++i ) s.zone_drag[i] = j["zone_drag"][i].get<int>();
+    s.zone_commit = j.value( "zone_commit", false );
+    if ( j.contains( "zone_move" ) && j["zone_move"].is_array() && j["zone_move"].size() == 3 )
+        for ( int i = 0; i < 3; ++i ) s.zone_move[i] = j["zone_move"][i].get<int>();
 }
 
 /**
@@ -315,6 +318,10 @@ void applyPanelLayoutState( MatrixPanel& p, const PanelLayoutState& s ) {
     p.zone.level        = std::clamp( s.zone_level, 1, 3 );
     p.zone.selected     = s.zone_selected;
     p.zone.script_stage = s.zone_stage;
+    p.zone.script_commit = s.zone_commit;
+    p.zone.script_move_index = s.zone_move[0];
+    p.zone.script_move_dx    = s.zone_move[1];
+    p.zone.script_move_dy    = s.zone_move[2];
     if ( s.zone_drag[0] >= 0 && s.zone_drag[1] >= 0 && s.zone_drag[2] >= 0 && s.zone_drag[3] >= 0 ) {
         p.zone.scripted = true;
         p.zone.drag     = ZoneToolState::Drag::Create;

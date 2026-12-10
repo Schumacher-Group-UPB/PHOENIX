@@ -62,6 +62,8 @@ struct PanelLayoutState {
     int    zone_selected   = -1;    ///< capture-only: selected staged zone.
     std::string zone_stage;         ///< capture-only: staged `--zone` text (clauses separated by newlines) written once by the Zone tool, to screenshot staged zones.
     int    zone_drag[4]    = { -1, -1, -1, -1 }; ///< capture-only: scripted draw drag anchor and target cell (ax, ay, tx, ty); negative = none.
+    bool   zone_commit     = false; ///< capture-only: apply `zone_stage` to the running simulation (SetupWindow::commitZones()) instead of staging it.
+    int    zone_move[3]    = { -1, 0, 0 }; ///< capture-only: move zone `zone_move[0]` by `(zone_move[1], zone_move[2])` base cells through the live apply path, once, the frame after any `zone_stage`; negative index = none.
 };
 
 /**

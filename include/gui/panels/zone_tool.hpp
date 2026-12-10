@@ -6,13 +6,16 @@
  * @file zone_tool.hpp
  * @brief The 2D matrix panel's Zone tool: draw, select, move, resize and delete the staged refinement zones on the image.
  *
- * The tool edits the staged zone list that the Properties section edits too (SetupWindow::zoneStaging()), so the two views
- * cannot diverge. Rectangles snap to base cells and are clamped to the region Zones::AllowedRegion allows for the picked level.
- * Staged zones that do not run yet are outlined dashed; running zones keep the solid outlines of the refinement overlay.
+ * The tool edits the zone list that the Properties section edits too (SetupWindow::zoneStaging()), so the two views
+ * cannot diverge. Rectangles snap to base cells; created and resized zones are clamped to the region Zones::AllowedRegion allows for the picked level.
+ * A drag only shows a dashed preview outline; the change is made on the mouse release by SetupWindow::commitZones(), which applies it to the running
+ * simulation and keeps its state. A moved zone takes the finer zones completely inside it along (planZoneMove()); an impossible move is rejected with a notification.
+ * Staged zones that the running simulation did not take are outlined dashed; running zones keep the solid outlines of the refinement overlay.
  */
 
 #include <string>
 
+#include "gui/core/zone_staging.hpp"
 #include "imgui.h"
 #include "system/zone_spec.hpp"
 
@@ -38,12 +41,19 @@ struct ZoneToolState {
     int        grab_x = 0;       ///< Column under the pointer when a Move began.
     int        grab_y = 0;       ///< Row under the pointer when a Move began.
     int        edges = 0;        ///< Resize: bit 0 first column edge, 1 end column edge, 2 first row edge, 3 end row edge.
-    Zones::Zone preview;         ///< The clamped rectangle the drag would commit.
+    Zones::Zone preview;         ///< The rectangle the drag would commit (Move: the dragged zone shifted by the pointer displacement, unclamped).
+    ZoneMovePlan move_plan;      ///< Move: the list the release would apply, or why the move is rejected; follows the displacement `(move_dx, move_dy)`.
+    int        move_dx = 0;      ///< Move: displacement in base cells `move_plan` was computed for.
+    int        move_dy = 0;      ///< Move: displacement in base cells `move_plan` was computed for.
     ImVec2     press{ 0.f, 0.f }; ///< Pointer position at the press that began the drag.
     bool       scripted = false; ///< Capture hook: a Create drag from `start` to the cell `(target_x, target_y)` that follows no pointer and is never committed.
     int        target_x = 0;     ///< Scripted drag: column of the pointer.
     int        target_y = 0;     ///< Scripted drag: row of the pointer.
     std::string script_stage;    ///< Capture hook: staged `--zone` text written into the setup model by the first zoneTool() call that runs, then cleared.
+    bool       script_commit = false; ///< Capture hook: `script_stage` is applied through SetupWindow::commitZones() instead of being staged.
+    int        script_move_index = -1; ///< Capture hook: index of the zone the first zoneTool() call after `script_stage` moves through the live apply path, or -1.
+    int        script_move_dx = 0; ///< Capture hook: displacement of that move along x in base cells.
+    int        script_move_dy = 0; ///< Capture hook: displacement of that move along y in base cells.
 };
 
 /**
@@ -102,7 +112,7 @@ bool zoneToolAvailable( GuiContext& ctx, const MatrixPanel& p, const char*& why 
 void drawStagedZones( const ZoneToolView& view );
 
 /**
- * @brief Runs the Zone tool for one frame: pointer input, the highlighted allowed region, the drag preview and the commit to the staged list.
+ * @brief Runs the Zone tool for one frame: pointer input, the highlighted allowed region, the dashed drag preview and, on the mouse release, the commit through SetupWindow::commitZones().
  * Must be called while the tool is armed and the panel is live; cancels a drag in progress and does nothing when the tool is unavailable. Press on a zone of the picked level selects it and starts a move, press on its
  * edges or corners starts a resize, press elsewhere starts a new zone, the Delete key removes the selection.
  * @param[in] view [const ZoneToolView&] Frame geometry.
@@ -110,8 +120,8 @@ void drawStagedZones( const ZoneToolView& view );
 void zoneTool( const ZoneToolView& view );
 
 /**
- * @brief Removes the selected zone of a panel from the staged list.
- * @param[in,out] ctx [GuiContext&] GUI context owning the staged list.
+ * @brief Removes the selected zone of a panel, from the running simulation while one runs (SetupWindow::commitZones()).
+ * @param[in,out] ctx [GuiContext&] GUI context owning the zone list.
  * @param[in,out] state [ZoneToolState&] Tool state whose selection is removed and cleared.
  * @return [bool] true when a zone was removed.
  */

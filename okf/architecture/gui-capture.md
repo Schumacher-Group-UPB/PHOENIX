@@ -106,7 +106,7 @@ SFML writes `imgui.ini` there. Stage-dependent windows are opened with `open`: `
 editor on that target (for example `Envelope Editor:pulse`, so its component table is populated), `Mode Reference` and
 `Time Evolution FFT` are on-demand windows. Properties is captured in the real mode, so an idle run shows the launch content of the Run tab.
 
-Capture-only panel keys: a panel layout (`default.layout`, `panels` array) may carry `zone_tool` (arm the Zone tool), `zone_level`, `zone_selected` and `zone_stage` (staged `--zone` text, clauses separated by newlines, written once into the setup model by the first frame the armed tool runs on a live panel, to show staged-versus-running zones and validation errors) and `zone_drag` (`[ax, ay, tx, ty]`: a scripted draw drag from base cell `(ax, ay)` to `(tx, ty)` that is never committed). They are read, never written, and exist to screenshot the tool without a pointer.
+Capture-only panel keys: a panel layout (`default.layout`, `panels` array) may carry `zone_tool` (arm the Zone tool), `zone_level`, `zone_selected` and `zone_stage` (staged `--zone` text, clauses separated by newlines, written once into the setup model by the first frame the armed tool runs on a live panel, to show staged-versus-running zones and validation errors) and `zone_drag` (`[ax, ay, tx, ty]`: a scripted draw drag from base cell `(ax, ay)` to `(tx, ty)` that is never committed), `zone_commit` (apply `zone_stage` to the running simulation through `SetupWindow::commitZones()` instead of staging it) and `zone_move` (`[index, dx, dy]`: move that zone through the same live path once, in the first frame after any `zone_stage`). They are read, never written, and exist to screenshot the tool without a pointer.
 
 # Why
 

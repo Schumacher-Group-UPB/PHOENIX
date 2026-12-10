@@ -194,6 +194,8 @@ how a headless run (and the tests) change zones at a time. A change that fails i
 | `Solver::setZones( list )` | Validates (`validateZones()`, then `checkZoneSupport()`), rebuilds the levels, carries the state over, invalidates the plan. A list equal to the current one returns at once (bit-identical continuation). |
 | `LevelTransfer::carryOver()` | The state transfer below. |
 
+The GUI calls it through `SetupWindow::commitZones()` ([GUI windows](gui-windows.md#editing-refinement-zones)): a zone dragged or edited in Properties is applied on release or when the edit is committed, `moveZone()` computes the move, the state is kept, the change is recorded as a `--zone` timeline event and a refusal is shown to the user.
+
 Threading: `setZones()` runs between plans only: on the solver thread between two `iterate()` calls, or from another thread while the solver thread is parked by `ScopedSolverPause`. It must not run concurrently with
 `iterate()`, the display and output syncs, or readers of `zoneHierarchy()` / `levelDisplayData()`. An exception leaves the simulation untouched (validation happens first; a failure while building or transferring restores the previous levels).
 

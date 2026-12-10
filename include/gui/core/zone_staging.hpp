@@ -12,6 +12,7 @@
  * the command line runs) against the configuration the staged runstring describes: staged grid, boundaries, solver and envelopes.
  */
 
+#include <exception>
 #include <memory>
 #include <string>
 #include <vector>
@@ -37,6 +38,41 @@ inline int resolveZoneSelection( const std::vector<Zones::Zone>& list, int hint,
     for ( std::size_t i = 0; i < list.size(); ++i )
         if ( list[i] == remembered ) return static_cast<int>( i );
     return -1;
+}
+
+/**
+ * @brief Outcome of moving one zone: the new list, or why the move is impossible.
+ */
+struct ZoneMovePlan {
+    std::vector<Zones::Zone> zones; ///< The validated list after the move; empty when the move is rejected.
+    std::string              error; ///< The rule that rejects the move; empty when it is possible.
+
+    /**
+     * @brief Whether the move is possible.
+     * @return [bool] true when `zones` holds the moved list.
+     */
+    bool ok() const { return error.empty(); }
+};
+
+/**
+ * @brief Computes the zone list after moving a zone and the finer zones completely inside it (Zones::moveZone()), without throwing.
+ * @param[in] list [const std::vector<Zones::Zone>&] The zone list.
+ * @param[in] index [int] Index of the zone the user drags.
+ * @param[in] dx [int] Displacement along x in base cells.
+ * @param[in] dy [int] Displacement along y in base cells.
+ * @param[in] grid [const Zones::GridSpec&] Base grid.
+ * @param[in] rules [const Zones::ZoneRules&] Scheme-dependent rules.
+ * @return [ZoneMovePlan] The moved list, or the library's rejection message (`Cannot move zone ...`) with an empty list.
+ */
+inline ZoneMovePlan planZoneMove( const std::vector<Zones::Zone>& list, int index, int dx, int dy, const Zones::GridSpec& grid, const Zones::ZoneRules& rules ) {
+    ZoneMovePlan plan;
+    try {
+        plan.zones = Zones::moveZone( list, index, dx, dy, grid, rules );
+    } catch ( const std::exception& e ) {
+        plan.error = e.what();
+        if ( plan.error.empty() ) plan.error = "The zone cannot be moved.";
+    }
+    return plan;
 }
 
 /**

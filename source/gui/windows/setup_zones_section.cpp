@@ -19,11 +19,13 @@
 #include "gui/core/icons.hpp"
 #include "gui/core/launch_runstring.hpp"
 #include "gui/core/layout_tokens.hpp"
+#include "gui/core/solver_control.hpp"
 #include "gui/core/theme_palette.hpp"
 #include "gui/widgets/controls.hpp"
 #include "gui/widgets/kit.hpp"
 #include "gui/widgets/value_format.hpp"
 #include "gui/windows/detail/property_rows.hpp"
+#include "solver/solver.hpp"
 #include "system/system_parameters.hpp"
 
 namespace PHOENIX::Gui {
@@ -90,14 +92,59 @@ void SetupWindow::stageZones( GuiContext& ctx, const std::vector<Zones::Zone>& z
     ctx.setup.staged["--zone"] = Zones::formatZoneLines( zones );
 }
 
+bool SetupWindow::commitZones( GuiContext& ctx, const std::vector<Zones::Zone>& zones ) {
+    zone_apply_error_.clear();
+    if ( ctx.mode != AppMode::Running || !ctx.hasSolver() ) {
+        stageZones( ctx, zones );
+        return true;
+    }
+    if ( ctx.system().zones == zones ) {
+        stageZones( ctx, zones );
+        return true;
+    }
+
+    std::string error;
+    bool        refused = false;
+    {
+        ScopedSolverPause pause( ctx.solver_ctl );
+        if ( !pause.confirmed() ) {
+            error   = "The solver could not be paused in time.";
+            refused = true;
+        } else {
+            const auto display = ctx.solver_ctl.displayLock();
+            try {
+                ctx.solver().setZones( zones );
+                ctx.timeline_recorder.record( EventCategory::Parameter, "--zone", Zones::formatZoneLines( ctx.system().zones ), ctx.system().iteration, ctx.system().p.t );
+            } catch ( const Zones::ZoneError& e ) {
+                error = e.what();
+            } catch ( const std::exception& e ) {
+                error   = e.what();
+                refused = true;
+            }
+        }
+    }
+    if ( error.empty() ) {
+        stageZones( ctx, ctx.system().zones );
+        return true;
+    }
+    zone_apply_error_ = error;
+    if ( refused ) {
+        stageZones( ctx, zones );
+        error += " The zones are staged; restart to apply them.";
+    }
+    ctx.notifications.push( NotificationLevel::Warning, "Refinement zones", error );
+    return !refused;
+}
+
 int SetupWindow::stagedZoneSubsteps( GuiContext& ctx ) {
     return ctx.setup.systemSwitchStaged( ctx.system().system_name ) ? 0 : zoneStaging( ctx ).substeps();
 }
 
 void SetupWindow::renderZoneRestart( GuiContext& ctx ) {
-    if ( ctx.mode != AppMode::Running || ctx.setup.systemSwitchStaged( ctx.system().system_name ) ) return;
+    if ( ctx.mode != AppMode::Running || zone_live_pending_ || ctx.setup.systemSwitchStaged( ctx.system().system_name ) ) return;
     ZoneStaging& zs = zoneStaging( ctx );
     if ( !zs.contextOk() || !zs.differsFromRunning() ) return;
+    if ( !zone_apply_error_.empty() ) callout( CalloutKind::Warning, zone_apply_error_.c_str() );
 
     int added = 0, removed = 0;
     for ( const Zones::Zone& z : zs.zones() )
@@ -116,7 +163,7 @@ void SetupWindow::renderZoneRestart( GuiContext& ctx ) {
     {
         ScopedUiFont f( UiFont::Small );
         ImGui::PushStyleColor( ImGuiCol_Text, Theme::textDim() );
-        ImGui::TextUnformatted( "Dashed outlines show the staged zones. They apply after a restart." );
+        ImGui::TextUnformatted( "The running simulation did not take these zones. Dashed outlines show them; they apply after a restart." );
         ImGui::PopStyleColor();
     }
     {
@@ -131,8 +178,10 @@ void SetupWindow::renderZoneRestart( GuiContext& ctx ) {
     else if ( ImGui::IsItemHovered() )
         tooltipRich( "Restart with new zones", "Stops this run and launches a new one with the staged zones. The run starts again from its initial state; panels and results of this run are kept as results." );
     ImGui::SameLine();
-    if ( buttonSecondary( ( std::string( Icon::kDiscard ) + "  Discard##zone_discard" ).c_str() ) )
+    if ( buttonSecondary( ( std::string( Icon::kDiscard ) + "  Discard##zone_discard" ).c_str() ) ) {
         ctx.setup.staged["--zone"] = Zones::formatZoneLines( ctx.system().zones );
+        zone_apply_error_.clear();
+    }
     ImGui::EndChild();
     ImGui::PopStyleVar( 2 );
     ImGui::PopStyleColor( 2 );
@@ -158,9 +207,15 @@ void SetupWindow::renderZones( GuiContext& ctx ) {
     bool                           changed = false;
     int                            erase   = -1;
 
+    if ( zone_live_pending_ && running && !ImGui::IsAnyItemActive() ) {
+        zone_live_pending_ = false;
+        commitZones( ctx, zs.zones() );
+    }
     renderZoneRestart( ctx );
-    callout( CalloutKind::Info, "Experimental. A zone is a rectangle of the grid computed at x2, x4, x8 resolution with substeps. "
-                                "A zone needs zones of the next coarser level around it." );
+    callout( CalloutKind::Info, running ? "Experimental. A zone is a rectangle of the grid computed at x2, x4, x8 resolution with substeps. "
+                                          "A zone needs zones of the next coarser level around it. Edits apply to the running simulation, which keeps its state."
+                                        : "Experimental. A zone is a rectangle of the grid computed at x2, x4, x8 resolution with substeps. "
+                                          "A zone needs zones of the next coarser level around it." );
 
     propertyRow( "Rectangles in", { nullptr, RowState::Normal, "Edit the rectangles in base cells (end exclusive) or as centre and size in micrometres, snapped outward to base cells." },
                  [&]( float w ) {
@@ -322,7 +377,10 @@ void SetupWindow::renderZones( GuiContext& ctx ) {
         list.erase( list.begin() + erase );
         changed = true;
     }
-    if ( changed ) stageZones( ctx, list );
+    if ( changed ) {
+        stageZones( ctx, list );
+        zone_live_pending_ = running;
+    }
 }
 
 }

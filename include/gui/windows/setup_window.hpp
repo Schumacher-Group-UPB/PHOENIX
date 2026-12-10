@@ -93,8 +93,20 @@ class SetupWindow {
     void stageZones( GuiContext& ctx, const std::vector<Zones::Zone>& zones );
 
     /**
-     * @brief The restart bar of the zone editors: while a run exists, no system switch is staged and the staged zones differ from the running ones, the change summary with
-     * the "Restart with new zones" and "Discard" actions. Draws nothing otherwise.
+     * @brief Makes a zone list the zones of the simulation: applied to the running simulation while one runs, staged for the launch otherwise.
+     * While a run exists the solver is parked (ScopedSolverPause), the display mutex is held, Solver::setZones() replaces the zones and keeps the state, and the change is recorded
+     * in the timeline as a `--zone` event at the parked time, all before the solver resumes. On success the staged text becomes the running zones, so nothing is left staged.
+     * A list equal to the running one changes nothing. A rejected list (Zones::ZoneError) changes nothing and is reported as a notification. A run that cannot change its zones
+     * (unsupported feature, several subgrids) or a solver that does not park in time is reported the same way and the list stays staged, so the restart bar offers to launch with it.
+     * @param[in,out] ctx [GuiContext&] Context owning the run, the staged values, the timeline recorder and the notifications.
+     * @param[in] zones [const std::vector<Zones::Zone>&] The new zone list in priority order.
+     * @return [bool] false when the running simulation refused the list.
+     */
+    bool commitZones( GuiContext& ctx, const std::vector<Zones::Zone>& zones );
+
+    /**
+     * @brief The restart bar of the zone editors: while a run exists, no system switch is staged and the staged zones differ from the running ones (a list the running simulation
+     * refused), the reason, the change summary and the "Restart with new zones" and "Discard" actions. Draws nothing otherwise, nor while a list edit waits to be applied.
      * @param[in,out] ctx [GuiContext&] Context that receives the pending launch request.
      */
     void renderZoneRestart( GuiContext& ctx );
@@ -178,7 +190,8 @@ class SetupWindow {
     void renderOutputFiles( GuiContext& ctx );
     /**
      * @brief The Refinement zones section: unit switch, zone rows with per-row validation, the auto generator, the verdict and the summary.
-     * Edits write the staged `--zone` text. While a run exists the section stays editable and shows the restart bar.
+     * Edits write the staged `--zone` text. While a run exists the edits are applied to the running simulation through commitZones() once no widget is active, and the
+     * restart bar is shown only for a list the run refused.
      * @param[in,out] ctx [GuiContext&] Context owning the setup model and the active system.
      */
     void renderZones( GuiContext& ctx );
@@ -276,6 +289,8 @@ class SetupWindow {
         r.level = 2;
         return r;
     }();
+    bool        zone_live_pending_ = false; ///< A zone list edit is staged and is applied to the running simulation once no field is being edited.
+    std::string zone_apply_error_;         ///< Why the running simulation refused the last committed list; empty after a success or a discard.
     std::vector<std::string> zone_notes_;    ///< Notes of the last generation.
     std::vector<std::string> zone_warnings_; ///< Warnings of the last generation.
 
