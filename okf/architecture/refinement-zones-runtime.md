@@ -102,6 +102,41 @@ is `LevelAtlas::cell_gx` / `cell_gy` (wrapped on periodic axes, `-1` for an unus
 Moving envelopes follow the base's rules, including the adaptive switch to cached reads. The reservoir is an ordinary state component: it is zeroed, interpolated, copied and restricted
 with `psi`, so a pump into it works on levels (gate F, test `PHOENIX_zone_runtime_test`).
 
+## Systems, schemes and execution paths
+
+Nothing in the level runtime is specific to a system or a scheme: a level owns the same `MatrixContainer` as the base (state components, stage buffers, `rk_error`),
+the transfers act on every `& state` component by name, and the kernel, its stage plan and the stage count come from the scheme spec. The support matrix, all with
+zones, deterministic, fixed step:
+
+| | Supported |
+| --- | --- |
+| Systems | `gpscalar` (`psi`, with the reservoir `n` when pumped), `nlse2d` (`psi`), `gptetm` (`psi_plus`, `psi_minus`, with `n_plus`, `n_minus` when pumped; the TE/TM mixed derivative reads the diagonal neighbours, inside the ring), any `.system` file with any number of state components |
+| Schemes | every Runge-Kutta scheme: `RK4`, `RK3`, `SSPRK3`, `Heun2`, `Heun3`, `MP`, `Ralston`, `Ralston3`, `Ralston4`, `Rule38`, `HW`, `Newton`, `Nystroem`, and the embedded pairs `BoSha`, `CashKarp`, `DP45`, `DP85`, `Fehlberg2`, `Fehlberg5`, `NSRK78` run as fixed-step schemes. The stage count sets the ring and the wall / nesting distance (`4 * stages * radius + 2` level cells), so `DP85` needs 27 and `NSRK78` 29 base cells of clearance from a wall |
+| Stencils | `hamilton 5cell`, `9cell`, `9cell4th` (the radius enters the ring) |
+| Paths | fused and sequential, CUDA and Vulkan, batched and unbatched, fp32 and fp64 |
+| Time | a piecewise `--time ... at <T> step <DT>` schedule, moving envelopes (`move linear` ...), `time` profiles |
+| Refused | stochastic noise, adaptive stepping (`adaptive`), imaginary time, FFT filters, a host-refreshed envelope chain, a multi-subgrid base (all "planned for refinement phase 5"); SSFM (never: its global FFT step cannot run on an atlas) |
+
+Before this was verified, `gptetm` and non-RK4 schemes were untested, not refused. The level transfer carries four components per launch
+(`LevelTransfer::kMaxTransferComponents`); a system with more state components takes `ceil(n / 4)` launches per fill and per restriction, the chunks
+being independent per component. No built-in system has more than four components, so the loop is exercised by the test system
+`tests/solver/zone_runtime_fixtures/multicomp.system` (three coupled NLSE components and three local reservoirs, six components, two launches per transfer).
+
+Fused and sequential execution give the same bits for `nlse2d` (20 of 20 schemes on both backends) and for most schemes of `multicomp`; `gpscalar` on CUDA (17 of 20 schemes, the potential term)
+and `gptetm` on Vulkan (17 of 20) differ in the last bits, exactly as the same runs do without zones (`1e-16` relative to the largest modulus, up to `1e-15` with zones). Over the 92 gate
+configurations per backend the largest fused / sequential difference is `3.3e-15` (CUDA) and `4.2e-15` (Vulkan), reached by the 64-substep x8 stacks; the gate fails a pair that is bit-identical
+without zones but not with them, or that exceeds `1e-12`. CUDA and Vulkan agree to `4.2e-15`.
+
+Accuracy is measured against a uniform run at the zone resolution (node-aligned: `N f` nodes, `L_f = dx_0 (N f - 1) / f`, `dt / f^2`, restricted to the base with the fourth-order kernel):
+the zoned base error is 0.26 to 0.51 of the base grid's error for every system and scheme at x2, and 0.22 to 0.26 for the x2/x4/x8 stack. The error does not fall below about `1e-3` (for the
+vortex test state) because the zone cores start from the **bicubic interpolation** of the base initial state and not from the envelope evaluated on the fine grid: with the fourth-order stencil
+`9cell4th`, whose base error is already near that floor, a zone at x2 makes the result worse for `gpscalar` and `gptetm` (`gpscalar`: zoned error 1.0e-3 against 4.3e-4 without zones); the gate reports these stencil cases without enforcing them.
+
+Overlapping zones give the same result as the single zone covering their union (errors agree to the printed precision), and two separated zones give a bit-identical base composite
+for either list order, i.e. for any position in the atlas.
+
+Verified by `gate_p4.py` (4 systems x 20 schemes x fused/sequential x CUDA/Vulkan, the x2/x4/x8 stack, the stencils, geometry) and `PHOENIX_zone_runtime_test` (`testSystems()`, `testRefusals()`).
+
 ## Display in the GUI
 
 The 2D matrix view shows the zones (see [GUI windows](gui-windows.md#refinement-zones-in-the-matrix-view)). The solver side is `Solver::syncLevelDisplay()`: right after

@@ -300,6 +300,8 @@ envelopes on every level (cell map `phx_env_cells`, per-substep temporal amplitu
 A host-refreshed envelope chain, noise, FFT, SSFM, adaptive stepping, imaginary time and a multi-subgrid base grid are refused with an error. At `finalize()` the atlases are written as `level<l>_<name>.npy` with
 `level<l>_blocks.txt`. The earlier developer hook `PHOENIX_DEBUG_LEVELS` is gone; a trivial zone replaces it.
 
+Every system and every fixed-step Runge-Kutta scheme runs on refined levels, in both execution modes; the support matrix and its verification are in [refinement zones runtime](/architecture/refinement-zones-runtime.md#systems-schemes-and-execution-paths).
+
 ## The threading contract with the GUI
 
 The solver runs on its own thread (`SimulationSession::solverThreadFunc`). The GUI

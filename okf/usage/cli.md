@@ -204,7 +204,7 @@ the base output is the composite (the restriction of every zone is written into 
 at the end as `level<l>_<name>.npy` plus `level<l>_blocks.txt` (block offsets; patch output is a later phase).
 Zones are written back by `toRunstring()` as `cells` entries. The GUI edits them in Properties > Grid > Refinement zones and with the Zone tool of the 2D panel ([GUI windows](/architecture/gui-windows.md#editing-refinement-zones)).
 
-Not supported on zones yet, and refused at start with an error naming the phase: stochastic noise, adaptive time stepping,
+Zones work with every system (`gpscalar`, `nlse2d`, `gptetm`, custom `.system` files with any number of state components) and every fixed-step Runge-Kutta scheme (the embedded pairs run as fixed step), fused or sequential, on CUDA and Vulkan; a larger scheme needs a larger wall distance (see the rules below). Not supported on zones yet, and refused at start with an error naming the phase: stochastic noise, adaptive time stepping,
 imaginary time, FFT filters, SSFM and an envelope chain re-evaluated on the host every step (phase 5). The base grid runs as a
 single subgrid. The zone cores are interpolated from the base initial state at start (bicubic, coarsest level first) and the base is left as it is.
 
