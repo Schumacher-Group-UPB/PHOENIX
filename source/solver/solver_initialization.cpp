@@ -187,8 +187,8 @@ void Solver::initializeEnvelopeOrigins() {
     for ( Type::uint32 s = 0; s < S; ++s ) {
         const Type::uint32 gr = s / system.p.subgrids_columns;
         const Type::uint32 gc = s % system.p.subgrids_columns;
-        origins[std::size_t( s ) * 2 + 0] = std::int32_t( gr * system.p.subgrid_N_r );
-        origins[std::size_t( s ) * 2 + 1] = std::int32_t( gc * system.p.subgrid_N_c );
+        origins[std::size_t( s ) * 2 + 0] = std::int32_t( gc * system.p.subgrid_N_c );
+        origins[std::size_t( s ) * 2 + 1] = std::int32_t( gr * system.p.subgrid_N_r );
     }
     env_origin.construct( dispatcher(), DSL::VectorType::Int32, origins.size(), "env_origin",
                           BufferPersistence::PersistentDevice );

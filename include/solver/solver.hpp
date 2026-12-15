@@ -86,6 +86,7 @@ class Solver : public PHOENIX::Bench::Sink {
 
     /**
      * @brief Build env_origin from the final subgrid geometry (once, in initialize).
+     * Subgrid `s = row * columns + column` stores its origin as (column offset, row offset) in grid cells, the order the helper reads as (`ox`, `oy`).
      * The generated helper subtracts the halo and the origin to recover a global coordinate, so one
      * compiled kernel serves every subgrid and a graph replay stays correct.
      */
