@@ -276,6 +276,8 @@ which the GUI sets each frame from `PanelManager::wantsLevelData()` (a visible, 
 read from `Solver::zoneHierarchy()` (immutable while the run lives). Only state components have level data; envelope matrices (pump, potential) show the base only.
 Each copy carries the display mirror serial of its refresh and `levelDisplayData()` hands it out only for that serial, so levels older than the base mirror (Fine levels was off for some refreshes) are never shown or sampled; switching Fine levels on at a standstill shows the levels from the next refresh on.
 
+Everything else reads the base grid, which holds the composite: point, cut and topology trackers, kymographs, matrix statistics, spectra and the 3D view. A cut or a kymograph therefore keeps one uniform spacing, so its FFT and window options work as without zones; the fine data is available through the 2D view and the patch files.
+
 ## `--zone auto` options
 
 `auto x<2^l>` takes `core <f>`, `margin <cells>`, `min <cells>` and `max <cells>` (see [refinement zones](refinement-zones.md#auto-stacks)). They only change the

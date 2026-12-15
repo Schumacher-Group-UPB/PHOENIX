@@ -40,7 +40,8 @@ std::string envelopeRealType( VectorType elem );
  * @param[in] with_cache [bool] When true the helper takes the cached matrix as a
  *        `StructuredBuffer` parameter and returns `cache[idx]` for cached layers.
  * @note For `geo.level > 0` the helper takes the `phx_env_cells` buffer as its last parameter and ignores the origin
- *       arguments (see EnvGeometry).
+ *       arguments (see EnvGeometry). For `geo.level == 0` a decoded node beyond the grid on a periodic axis
+ *       (`geo.periodic_x`, `geo.periodic_y`) is wrapped into `[0, N)` before the coordinate is formed.
  * @param[in] filter [EnvLayerFilter] Which layers to emit; the device fill kernel asks for CachedOnly.
  * @return [std::string] The Slang source of the helper, or empty when the slot has no layers.
  */

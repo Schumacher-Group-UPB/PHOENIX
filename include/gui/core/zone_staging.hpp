@@ -41,6 +41,19 @@ inline int resolveZoneSelection( const std::vector<Zones::Zone>& list, int hint,
 }
 
 /**
+ * @brief Finds the zone that holds a moved zone after the same-level merge may have absorbed it.
+ * @param[in] list [const std::vector<Zones::Zone>&] The list after the move (Zones::moveZone()).
+ * @param[in] moved [const Zones::Zone&] The moved zone at its new position.
+ * @param[in] grid [const Zones::GridSpec&] Base grid.
+ * @return [int] The first index of a zone of the same level that contains `moved` (the moved zone itself unless it was absorbed), else -1.
+ */
+inline int findZoneHolding( const std::vector<Zones::Zone>& list, const Zones::Zone& moved, const Zones::GridSpec& grid ) {
+    for ( std::size_t i = 0; i < list.size(); ++i )
+        if ( list[i].level == moved.level && Zones::zoneContains( list[i], moved, grid ) ) return static_cast<int>( i );
+    return -1;
+}
+
+/**
  * @brief Outcome of moving one zone: the new list, or why the move is impossible.
  */
 struct ZoneMovePlan {

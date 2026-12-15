@@ -268,6 +268,8 @@ DSL::EnvGeometry KernelEmitter::envelopeGeometry() const {
     eg.dy = grid.dy;
     eg.N_c = int( grid.N_c );
     eg.N_r = int( grid.N_r );
+    eg.periodic_x = grid.periodic_boundary_x;
+    eg.periodic_y = grid.periodic_boundary_y;
     eg.level = key_.level;
     eg.halo = cfg_.geometry.halo;
     eg.row_offset = cfg_.geometry.row_offset;

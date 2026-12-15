@@ -332,6 +332,7 @@ class Solver : public PHOENIX::Bench::Sink {
     /**
      * @brief Throws when the run uses a feature refined levels do not support.
      * @throws std::runtime_error Naming the feature (a host-refreshed envelope chain, stochastic noise, adaptive stepping, imaginary time, SSFM, several base subgrids).
+     *         The several-subgrids message says whether the layout was given with `--solver ... subgrid` (drop it) or chosen by the autotuner (start with the zones or force `subgrid 1 1`).
      */
     void checkZoneSupport() const;
 

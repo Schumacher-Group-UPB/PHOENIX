@@ -406,7 +406,7 @@ void zoneTool( const ZoneToolView& v ) {
                 }
             } else if ( st.drag == ZoneToolState::Drag::Move ) {
                 if ( st.selected >= 0 && ( st.move_dx != 0 || st.move_dy != 0 ) && commitMovePlan( ctx, st.move_plan ) )
-                    selectZone( st, st.move_plan.zones, st.selected );
+                    selectZone( st, st.move_plan.zones, findZoneHolding( st.move_plan.zones, st.preview, ctx.system().zoneGrid() ) );
             } else if ( st.selected >= 0 && st.preview != st.start ) {
                 next[(std::size_t)st.selected] = st.preview;
                 if ( ctx.windows.setup.commitZones( ctx, next ) ) selectZone( st, next, st.selected );

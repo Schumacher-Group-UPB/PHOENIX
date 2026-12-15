@@ -446,9 +446,12 @@ void Solver::checkZoneSupport() const {
     if ( system.use_adaptive_timestep ) refuse( "refined levels do not support adaptive time stepping" );
     if ( system.use_imaginary_time && system.imag_time_amplitude != 0.0 ) refuse( "refined levels do not support imaginary time" );
     if ( system.iterator == "SSFM" ) refuse( "refined levels do not support the SSFM scheme (its global FFT step cannot run on a level atlas)" );
-    if ( system.p.subgrids_columns * system.p.subgrids_rows > 1 )
-        throw std::runtime_error( "--zone: the base grid must use a single subgrid (got " + std::to_string( system.p.subgrids_columns ) + "x" +
-                                  std::to_string( system.p.subgrids_rows ) + "); drop the explicit subgrid layout." );
+    if ( system.p.subgrids_columns * system.p.subgrids_rows > 1 ) {
+        const std::string layout = std::to_string( system.p.subgrids_columns ) + "x" + std::to_string( system.p.subgrids_rows );
+        throw std::runtime_error( system.subgrids_explicit
+            ? "--zone: the base grid must use a single subgrid (got " + layout + "); drop the explicit subgrid layout."
+            : "--zone: the autotuner split the base grid into " + layout + " subgrids; start the run with the zones or add `subgrid 1 1` to `--solver` (for example `--solver rk4 subgrid 1 1`)." );
+    }
 }
 
 void Solver::createZoneLevels( const std::shared_ptr<const Zones::PatchHierarchy>& hierarchy, const std::set<std::string>& envelope_initialized ) {

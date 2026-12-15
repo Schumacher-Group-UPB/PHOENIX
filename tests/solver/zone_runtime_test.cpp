@@ -499,7 +499,7 @@ void testFft( const std::filesystem::path& scratch ) {
 /**
  * @brief Refused combinations: a run with zones and a feature the zones do not support must stop with an error naming `--zone`.
  * @param[in] scratch [const std::filesystem::path&] Work directory.
- * @note Adaptive stepping, stochastic noise, imaginary time and the SSFM scheme, each on a gpscalar run with one x2 zone: the run writes no output and its
+ * @note Adaptive stepping, stochastic noise, imaginary time, the SSFM scheme and an explicit subgrid layout, each on a gpscalar run with one x2 zone: the run writes no output and its
  * log names the feature.
  */
 void testRefusals( const std::filesystem::path& scratch ) {
@@ -512,7 +512,8 @@ void testRefusals( const std::filesystem::path& scratch ) {
     const Refusal cases[] = { { "adaptive", "gpscalar", "--solver dp45 adaptive", "adaptive time stepping" },
                               { "noise", "gpscalar stochastic_amplitude 0.1", "", "stochastic noise" },
                               { "imaginary time", "gpscalar", "--imagTime 1.0", "imaginary time" },
-                              { "ssfm", "gpscalar", "--solver ssfm", "SSFM" } };
+                              { "ssfm", "gpscalar", "--solver ssfm", "SSFM" },
+                              { "subgrids", "gpscalar", "--solver rk4 subgrid 2 2", "drop the explicit subgrid layout" } };
     const char* backend = std::getenv( "PHOENIX_TEST_BACKEND" );
     for ( const Refusal& c : cases ) {
         const std::filesystem::path dir = scratch / ( std::string( "refuse_" ) + c.name );

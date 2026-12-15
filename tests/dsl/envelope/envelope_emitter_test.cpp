@@ -122,6 +122,23 @@ static void testHelperText() {
     CHECK( has( cf, "return v;" ), "complex slot returns the value" );
 }
 
+/** @brief Checks that a periodic axis wraps the decoded halo node into the grid and a wall axis does not. */
+static void testPeriodicWrap() {
+    std::printf( "-- unit: periodic seam --\n" );
+    EnvGeometry g = makeGeo();
+    const std::string wall = emitEnvelopeFunction( makeSpec(), g, VectorType::Float64 );
+    CHECK( has( wall, "const int gxi = ox + pc - 1;" ) && has( wall, "const int gyi = oy + pr - 1;" ), "no wrap without periodic axes" );
+
+    g.periodic_x = true;
+    const std::string px = emitEnvelopeFunction( makeSpec(), g, VectorType::Float64 );
+    CHECK( has( px, "const int gxi = (((ox + pc - 1) % 40) + 40) % 40;" ), "a periodic column wraps into [0, N_c)" );
+    CHECK( has( px, "const int gyi = oy + pr - 1;" ), "the wall row stays unwrapped" );
+
+    g.periodic_y = true;
+    const std::string pxy = emitEnvelopeFunction( makeSpec(), g, VectorType::Float64 );
+    CHECK( has( pxy, "const int gyi = (((oy + pr - 1) % 40) + 40) % 40;" ), "a periodic row wraps into [0, N_r)" );
+}
+
 /** @brief Checks the body rewrite, the input and scalar surgery, and that only a bare code reference to the slot is rejected. */
 static void testInjection() {
     std::printf( "-- unit: body rewrite + input surgery --\n" );
@@ -441,6 +458,7 @@ int main() {
         testCustomMoveHelper();
         testHybrid();
         testInjection();
+        testPeriodicWrap();
         testEmitKernelInlineAndCached();
         testBehaviourChain();
         testTemporalChain();

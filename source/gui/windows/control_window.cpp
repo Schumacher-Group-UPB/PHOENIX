@@ -29,6 +29,7 @@
 #include "gui/widgets/mini_plot.hpp"
 #include "gui/widgets/value_format.hpp"
 #include "gui/windows/detail/property_rows.hpp"
+#include "gui/windows/overview_window.hpp"
 #include "gui/windows/window_registry.hpp"
 #include "gui/core/layout_tokens.hpp"
 
@@ -65,7 +66,7 @@ void ControlWindow::renderState( GuiContext& ctx ) {
                                      ImGui::GetColorU32( Theme::accentDeep() ) );
     ImGui::Dummy( ImVec2( w, Layout::px( 36.f ) ) );
 
-    const char* state = !ctx.hasSolver() ? "Idle" : ctx.solver_ctl.paused() ? "Paused" : "Running";
+    const char* state = runStateLabel( runState( ctx ) );
     const TimeScale progress_scale = timeScaleFor( std::max( std::fabs( (double)sys.p.t ), std::fabs( (double)sys.t_max ) ) );
     valueRow( "t / t_max",
               formatTimeIn( (double)sys.p.t, progress_scale, false ) + " / " + formatTimeIn( (double)sys.t_max, progress_scale, false ),

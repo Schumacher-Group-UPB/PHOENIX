@@ -451,8 +451,14 @@ std::string emitEnvelopeFunction( const EnvSlotSpec& slot, const EnvGeometry& ge
     } else {
         o << "    const int pr = cell / " << geo.row_offset << ";\n";
         o << "    const int pc = cell - pr * " << geo.row_offset << ";\n";
-        o << "    const int gxi = ox + pc - " << geo.halo << ";\n";
-        o << "    const int gyi = oy + pr - " << geo.halo << ";\n";
+        const auto wrapped = []( const std::string& origin, const std::string& pos, int n, bool periodic, int halo ) {
+            const std::string raw = origin + " + " + pos + " - " + std::to_string( halo );
+            if ( !periodic ) return raw;
+            const std::string size = std::to_string( n );
+            return "(((" + raw + ") % " + size + ") + " + size + ") % " + size;
+        };
+        o << "    const int gxi = " << wrapped( "ox", "pc", geo.N_c, geo.periodic_x, geo.halo ) << ";\n";
+        o << "    const int gyi = " << wrapped( "oy", "pr", geo.N_r, geo.periodic_y, geo.halo ) << ";\n";
         o << "    const " << R << " col = " << R << "(gxi);\n";
         o << "    const " << R << " row = " << R << "(gyi);\n";
     }

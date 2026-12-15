@@ -141,8 +141,8 @@ class KernelEmitter {
 
     /**
      * @brief Builds the envelope geometry from the geometry already in the emit configuration.
-     * @return [DSL::EnvGeometry] The domain size and grid size of the base grid, the halo and stage stride of the kernel's level and the
-     * level itself, as the envelope helpers bake them.
+     * @return [DSL::EnvGeometry] The domain size and grid size of the base grid, the halo and stage stride of the kernel's level, the
+     * level itself and the periodic axes of the base grid, as the envelope helpers bake them.
      */
     DSL::EnvGeometry envelopeGeometry() const;
 

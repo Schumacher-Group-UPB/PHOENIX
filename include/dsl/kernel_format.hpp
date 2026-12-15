@@ -348,6 +348,7 @@ struct EnvGeometry {
     int N_c = 0, N_r = 0;                  ///< FULL grid.
     int halo = 0, row_offset = 1, stage_stride = 1; ///< Halo width, padded row width and padded matrix stage size used to decode a linear index.
     int level = 0;                         ///< Refinement level of the kernel; 0 decodes the linear index into base node coordinates.
+    bool periodic_x = false, periodic_y = false; ///< Periodic base-grid axes; a level-0 index beyond the grid on such an axis (halo cell of a tile or stage) evaluates at the wrapped node, like the periodic image the cached matrix holds.
 };
 
 /**

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# GUI UX baseline: runs scenarios S1-S8 with `--screenshot ... full hidden exit`.
-# Usage: tools/gui_ux_scenarios.sh [-o <shots dir>] [S1 S2 ...]   (default: all, into shots/baseline)
+# GUI UX baseline: runs scenarios S1-S8 (okf/architecture/gui-capture.md) with `--screenshot ... full hidden exit`.
+# Usage: tools/gui_ux_scenarios.sh [-o <shots dir>] [S1 S2 ...]   (default: all, into $TMPDIR/gui_ux_shots/baseline)
 # env: SHOTS_DIR (same as -o), RUN_DIR (run outputs and console logs)
 set -u
 root="$(cd "$(dirname "$0")/.." && pwd)"
 exe="$root/bin/PHOENIX_GUI.exe"
-shots="${SHOTS_DIR:-$root/output/gui_ux_shots/baseline}"
+shots="${SHOTS_DIR:-${TMPDIR:-/tmp}/gui_ux_shots/baseline}"
 if [ "${1:-}" = "-o" ]; then shots="$2"; shift 2; fi
 runs="${RUN_DIR:-${TMPDIR:-/tmp}/gui_ux_runs}"
 [ -x "$exe" ] || { echo "missing $exe" >&2; exit 2; }

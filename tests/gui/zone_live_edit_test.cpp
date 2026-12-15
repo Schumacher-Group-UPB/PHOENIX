@@ -56,6 +56,11 @@ static void testMovePlan() {
     const Gui::ZoneMovePlan absorbed = Gui::planZoneMove( pair, 1, -40, 0, grid, rules );
     CHECK( absorbed.ok() && absorbed.zones.size() == 1 && absorbed.zones[0] == pair[0], "a zone dragged into a zone of its level is absorbed" );
 
+    CHECK( Gui::findZoneHolding( absorbed.zones, Z( 1, 70, 40, 100, 100 ), grid ) == 0, "the absorbing zone holds the zone dragged into it" );
+    CHECK( Gui::findZoneHolding( moved.zones, Z( 1, 45, 37, 145, 137 ), grid ) == 0, "a moved zone that stays is found at its own index" );
+    CHECK( Gui::findZoneHolding( moved.zones, Z( 1, 150, 40, 185, 90 ), grid ) == 2, "a zone of the list is found at its index" );
+    CHECK( Gui::findZoneHolding( moved.zones, Z( 3, 45, 37, 145, 137 ), grid ) == -1, "no zone of another level holds it" );
+
     const Gui::ZoneMovePlan wall = Gui::planZoneMove( stack, 2, 20, 0, grid, rules );
     CHECK( !wall.ok() && wall.zones.empty(), "a move into the wall is rejected with an empty list" );
     CHECK( wall.error.rfind( "Cannot move zone", 0 ) == 0, "the rejection carries the library message" );
