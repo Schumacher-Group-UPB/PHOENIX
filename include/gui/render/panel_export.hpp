@@ -37,9 +37,9 @@ struct CaptureResult {
  *
  * imgui-SFML registers a separate ImGui, ImPlot and ImPlot3D context per OS window,
  * which is what lets a subwindow be re-rendered into an isolated surface. This owns
- * one such surface — a small hidden real sf::RenderWindow used only as the context
- * host — plus a reusable sf::RenderTexture, and renders a dispatch-table window into
- * it by re-submitting that window's render lambda.
+ * one such surface — a hidden real sf::RenderWindow used only as the context host,
+ * created on the first capture — plus a reusable sf::RenderTexture, and renders a
+ * dispatch-table window into it by re-submitting that window's render lambda.
  * A window rendered here must not interleave with the main surface's frame, so
  * captureWindow() switches the ImGui, ImPlot and ImPlot3D contexts and may only be
  * called at the GUI's post-frame boundary, where no frame is open on any surface. It
@@ -78,7 +78,7 @@ class PanelExporter {
      * (remembered per window id, so a tab never inherits the previous tab's growth) with its scroll
      * reset and its position forced to the canvas origin (a window's own first-use position would otherwise win), then drawn until its size and content size are unchanged for two frames, at least
      * three and at most twelve: tab selection, plot fitting and available-region sizing each need a
-     * frame to propagate. While it still scrolls it is enlarged by ImGuiWindow::ScrollMax and settled
+     * frame to propagate. The hidden capture surface is created on the first call (see ensureSurface()). While it still scrolls it is enlarged by ImGuiWindow::ScrollMax and settled
      * again, up to three rounds, never beyond the canvas. The mouse is parked off-canvas so no hover
      * state is drawn. The RenderTexture is resized while the offscreen context is current, otherwise
      * it belongs to the main context and the draw never lands in it. imgui-SFML draws into the FBO
@@ -93,7 +93,7 @@ class PanelExporter {
                                  const std::function<void( GuiContext& )>& render );
 
     /**
-     * @brief Destroys the offscreen surface; idempotent.
+     * @brief Destroys the offscreen surface and, on Windows, its native host window; idempotent.
      *
      * Must be called before the main surface is destroyed, since it restores the main
      * context: from GuiApp's teardown right after PopoutManager::shutdown().
@@ -103,30 +103,35 @@ class PanelExporter {
     void shutdown();
 
     /**
-     * @brief Creates the offscreen surface eagerly, e.g. once at GUI init.
-     *
-     * Keeps the small hidden host window from being created, and briefly shown, at
-     * the moment of a capture.
-     */
-    void ensureCreated();
-
-    /**
-     * @brief Hide a native SFML window (no portable SFML API for this).
-     * On Windows getNativeHandle() is already the HWND, so hiding it keeps the host window off the
-     * screen and the taskbar; elsewhere there is no portable hidden window and it is parked far
-     * off-screen instead.
-     * @param[in,out] w [sf::Window&] Native window to hide.
+     * @brief Keep the main window out of sight for a hidden screenshot run.
+     * On Windows it is hidden (ShowWindow SW_HIDE). Elsewhere it is parked far off-screen rather than
+     * unmapped, so it stays mapped and its back buffer stays readable for the whole-window PNG fallback.
+     * @param[in,out] w [sf::Window&] Main window.
      */
     static void hideWindow( sf::Window& w );
 
    private:
     /**
-     * @brief Creates the hidden capture surface once, with its OS window hidden.
+     * @brief Creates the hidden capture surface once, on the first capture.
+     * Runs inside captureWindow(), i.e. at the frame boundary where no ImGui frame is open on any
+     * surface, so creating a GL context and an ImGui-SFML context here cannot disturb a frame in
+     * progress; captureWindow() restores the main surface afterwards. On Windows the surface adopts
+     * a native child of a never-shown top-level window, so it never appears; elsewhere SFML creates
+     * it and it is hidden with sf::Window::setVisible(false) right after creation, before the
+     * contexts are set up and before any event is pumped. Exception-safe: the surface is only kept once
+     * create() returned; if it throws, the main surface is made current again, the host window is
+     * destroyed and the exception propagates, so the next capture retries from scratch.
      */
     void ensureSurface();
+
+    /**
+     * @brief Destroys the Windows host window (its never-shown parent and with it the child) and clears host_; no-op elsewhere or when none exists.
+     */
+    void destroyHost();
     ImGuiSurface&                 main_;      ///< main surface, restored after every capture.
     ColormapStore&                colormaps_; ///< palette store registered into the offscreen contexts.
-    std::unique_ptr<ImGuiSurface> offscreen_; ///< hidden host surface, or null until ensureCreated().
+    std::unique_ptr<ImGuiSurface> offscreen_; ///< hidden host surface, or null until the first capture.
+    sf::WindowHandle              host_{};    ///< Windows: the native child window adopted by offscreen_; shutdown() destroys its never-shown parent and with it the child. Null elsewhere.
     sf::RenderTexture             target_;    ///< reusable offscreen render target.
     std::unordered_map<std::string, sf::Vector2f> baseline_; ///< Size each window id took on its first captured frame, restored before every later capture of that id.
 };

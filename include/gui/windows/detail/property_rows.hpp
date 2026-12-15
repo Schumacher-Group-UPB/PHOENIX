@@ -44,6 +44,7 @@ void valueRow( const char* label, const std::string& value, const char* unit = n
  * to the staged configuration; while running a runtime-updatable value is committed live (or staged, with
  * the amber dot, in staged mode) and every other value is Locked with "Applies at next launch". Fields whose
  * feature is off (the noise seed, the perlin correlation, the imaginary-time amplitude) are Disabled with the reason.
+ * A drag cancelled with Escape goes through ParameterEditor::cancel(), so it leaves no timeline event or staged edit.
  * @param[in,out] ctx [GuiContext&] GUI context supplying the parameters and the editor.
  * @param[in] d [const ParameterDescriptor&] Descriptor to edit.
  * @return [bool] true when the value changed this frame.

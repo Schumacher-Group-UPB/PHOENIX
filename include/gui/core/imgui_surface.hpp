@@ -49,9 +49,13 @@ struct ImGuiSurface {
      * @param[in] ini_filename [const char*] Ini file to persist to, or nullptr for popouts: a popout
      *        hosts one fullscreen window, so there is nothing to persist.
      * @param[in] vsync [bool] Enable vertical sync; otherwise a framerate limit.
+     * @param[in] host [sf::WindowHandle] Existing native window to adopt instead of creating one (see
+     *        RenderWindow::create()), or a null handle.
+     * @param[in] hidden [bool] Hide the OS window right after it is created, before the contexts are set up.
      */
     void create( unsigned width, unsigned height, const char* title, ColormapStore& colormaps,
-                 bool docking, const char* ini_filename, bool vsync = true );
+                 bool docking, const char* ini_filename, bool vsync = true, sf::WindowHandle host = {},
+                 bool hidden = false );
 
     /**
      * @brief Make this surface's ImGui/ImPlot/ImPlot3D contexts current, together.

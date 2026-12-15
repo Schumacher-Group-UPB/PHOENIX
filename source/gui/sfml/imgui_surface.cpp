@@ -19,8 +19,9 @@
 namespace PHOENIX::Gui {
 
 void ImGuiSurface::create( unsigned width, unsigned height, const char* title, ColormapStore& colormaps,
-                           bool docking, const char* ini_filename, bool vsync ) {
-    rw.create( width, height, title, vsync );
+                           bool docking, const char* ini_filename, bool vsync, sf::WindowHandle host,
+                           bool hidden ) {
+    rw.create( width, height, title, vsync, host, hidden );
 
     (void)ImGui::SFML::Init( rw.window );
     imgui = ImGui::GetCurrentContext();

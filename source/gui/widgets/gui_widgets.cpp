@@ -81,30 +81,19 @@ bool keepsPlainInput( const PHOENIX::ParameterDescriptor& d ) {
 }
 
 /**
- * @brief Starting drag speed for a value: 1% of its leading digit per pixel.
- * @param[in] v [double] Current parameter value.
- * @return [float] Drag speed in value units per pixel; a floor of 1e-12 stands in for a zero value.
- */
-float magnitudeDragSpeed( double v ) {
-    const double m = std::fabs( v ) > 1e-12 ? std::fabs( v ) : 1e-12;
-    return (float)( std::pow( 10.0, std::floor( std::log10( m ) ) ) * 0.01 );
-}
-
-/**
- * @brief Per-parameter starting drag speed, before the shared acceleration ramp.
- * Explicit descriptor step first, then a finite declared span, then the live value's order of
- * magnitude, so sub-unit parameters do not jump.
+ * @brief Per-parameter fallback drag step, which the drag uses only while the value at the press is zero
+ * (otherwise it moves by 1 % of that value per pixel).
+ * Explicit descriptor step first, then 0.2 % of a finite declared span, else zero (the drag's own 0.01 default).
  * @param[in] d [const PHOENIX::ParameterDescriptor&] Parameter descriptor supplying `step`, `min` and `max`.
- * @param[in] v [double] Current parameter value.
- * @return [float] Drag speed in value units per pixel.
+ * @return [float] Step in value units per pixel, or zero for the default.
  */
-float paramDragSpeed( const PHOENIX::ParameterDescriptor& d, double v ) {
+float paramDragSpeed( const PHOENIX::ParameterDescriptor& d ) {
     if ( d.step > 0 ) return (float)d.step;
     if ( d.min && d.max ) {
         const double span = (double)*d.max - (double)*d.min;
         if ( std::isfinite( span ) && span > 0.0 ) return (float)( span * 0.002 );
     }
-    return magnitudeDragSpeed( v );
+    return 0.f;
 }
 
 /**
@@ -212,7 +201,7 @@ bool cadenceValueField( const char* id, PHOENIX::Cadence& c, bool active, PHOENI
     } else {
         double       v    = (double)c.value;
         const double minv = (double)dt_ps > 0.0 ? (double)dt_ps : 0.0;
-        if ( dragOrEditDouble( ( "##val" + base ).c_str(), &v, magnitudeDragSpeed( v ), minv,
+        if ( dragOrEditDouble( ( "##val" + base ).c_str(), &v, 0.f, minv,
                                std::numeric_limits<double>::max(), "%.6g" ) ) {
             c.value = (Type::real)v;
             changed = true;
@@ -360,7 +349,7 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
             } else {
                 const bool bounded = d.min && d.max;
                 ImGui::SetNextItemWidth( -1.f );
-                edited = dragOrEditDouble( id.c_str(), &v, paramDragSpeed( d, v ),
+                edited = dragOrEditDouble( id.c_str(), &v, paramDragSpeed( d ),
                                            bounded ? (double)*d.min : 0.0,
                                            bounded ? (double)*d.max : 0.0, "%.6g" );
             }

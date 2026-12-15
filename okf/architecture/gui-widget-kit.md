@@ -28,7 +28,8 @@ share its styling. The Developer tab **Widgets** shows every element in every st
   tooltip "Applies at next launch. Stop the run to change it.") or Disabled (dimmed, ban glyph). `RowOpts` adds the
   unit, a description, a `why` line (the tooltip's "why disabled / how to enable") and `span` for controls that
   cover value and unit. `CompactRows` is an RAII scope that switches rows to the narrow metrics of a sidebar.
-* **Fields.** `numberField()` (drag, click to type, clamped, optional typed-unit parsing), `intField()`,
+* **Fields.** `numberField()` (drag, click to type, increment arrows, clamped, optional typed-unit parsing; see
+  [Number fields](#number-fields)), `intField()`,
   `pairField()` (X/Y with a link toggle that mirrors an edit to the other axis) and `choice()` (a segmented bar for up
   to three options, otherwise a dropdown) and `comboBegin( id, preview, width, fit_preview )`, the same dropdown with
   custom items (Selectable rows, greyed entries; close with `ImGui::EndCombo()`): a framed field with a chevron instead
@@ -49,7 +50,45 @@ share its styling. The Developer tab **Widgets** shows every element in every st
   `propertyRow()`; use them inside `addSidebarSection()` bodies (see
   [GUI windows](/architecture/gui-windows.md#editor-frame-and-settings-sidebar)).
 
+## Number fields
+
+`numberField()` and `intField()` drag through `dragOrEditDouble()` / `dragOrEditInt()`
+(`source/gui/widgets/plot_controls.cpp`, shared with `dragOrEditFloat()` by one template), and the value math is the
+pure `include/gui/widgets/drag_step.hpp` (`dragValue()`, `nudgeValue()`, pinned by `tests/gui/drag_step_test.cpp`).
+
+* **Drag.** The value at the press `v0` is kept for the whole drag, and every frame the value is recomputed from
+  `v0`, the horizontal travel `dx` from the press point and the modifiers held now, never accumulated: plain
+  `v0 + dx * 1 % |v0|` (a constant per-pixel step, so one drag grows linearly; larger changes take repeated drags).
+  Integer fields move at least 0.05 per pixel and round. When `v0` is zero the caller's step (`NumberOpts::speed`,
+  the registry `step`) is used per pixel, else 0.01.
+* **Modifiers**, evaluated live with snap steps of 40 design pixels (`Layout::px`, so they follow the UI scale):
+  Shift a tenth of the step; Ctrl integer multiples of `v0` (`v0 + k v0`, k = round(dx / 40 px): v0, 2 v0, 0, -v0;
+  the fallback step as the unit when `v0` is zero); Alt decades (`v0 * 10^k`, sign kept, nothing for zero). Ctrl wins
+  over Alt, Alt over Shift. Ctrl held at the press opens text editing (ImGui's Ctrl+click).
+* **Escape** while dragging restores `v0` exactly and ends the drag. The field takes ImGui ownership of the key
+  while the drag runs, which keeps ImGui's own Escape handling (keyboard navigation, off in PHOENIX) from also acting
+  on it; PHOENIX binds no Escape shortcut of its own. The field returns true when the restore changed the value, and
+  `dragCancelled()` reports the cancel for that frame in any case. `paramRow()` routes every cancel, also one where the
+  value was dragged back to `v0` first, through `ParameterEditor::cancel()`, which re-applies `v0` if needed and drops
+  the drag's coalesced timeline event (`TimelineRecorder::cancelGesture()`, which removes only the event that gesture
+  appended), or resets the staged entry, so a cancelled drag leaves no change behind. `paramRow()` ends the gesture
+  whenever no item is active, in every mode.
+* **Bounds.** A field is unbounded when `min >= max` (equal, or reversed as in ImGui); `paramRow()` passes a
+  one-sided registry range (only `min`, such as `--threads`) with the type's limit on the open side.
+* **Typing.** A click without moving or a double-click edits the text, clamped to the bounds; `ImGui::DragScalar`
+  draws the field and handles typing but is passed `ImGuiSliderFlags_ReadOnly`, so its own drag never moves the value.
+* **Arrows.** While the field is hovered, chevrons at its left and right edges (inside the frame, in the dimmed text
+  colour, the hovered one in the text colour) step it once per click: integers by 1, other values by 1 % of the
+  current value (the zero fallback above), clamped. The hit zones are submitted before the field, so a click on an
+  arrow neither starts a drag nor enters text editing, and the change returns like any other edit. The typed-unit
+  (`parse`) field has them too; they are not submitted while the field is being dragged or typed in, but until the
+  text field is focused a click at its edges hits an arrow instead of placing the caret there.
+
 # Why
+
+A drag that depends only on the press value and the current mouse position has no per-frame drift, so modifier
+switches mid-drag and Escape are exact. A per-frame step proportional to the current value made one drag grow
+exponentially (0.1 could reach 1e125).
 
 A single kit keeps every window on one set of metrics and states, so a Locked or Staged value looks the same in the
 Properties column and in a sidebar, and a restyle changes one file.

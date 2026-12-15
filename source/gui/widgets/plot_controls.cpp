@@ -18,6 +18,7 @@
 #include <iterator>
 #include <limits>
 #include <system_error>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -29,6 +30,7 @@
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/theme_palette.hpp"
 #include "gui/widgets/controls.hpp"
+#include "gui/widgets/drag_step.hpp"
 #include "gui/core/layout_tokens.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 
@@ -41,27 +43,92 @@ constexpr int kMinMaxDiv2        = 16; ///< floor for the ÷2 button
 
 constexpr float kComponentPadX = 6.f; ///< Horizontal text padding of a component segment in pixels.
 
+constexpr float kDragSnapPx = 40.f; ///< Mouse travel per Ctrl (multiples) or Alt (decades) snap step, in design pixels.
+
 /**
- * @brief "drag to change · double-click to edit" tooltip attached to every dragOrEdit* widget.
+ * @brief Usage tooltip attached to every dragOrEdit* widget.
  */
 void attachDragTooltip() {
-    attachTooltip( "drag to change (hold Shift for fine) \xc2\xb7 double-click to edit" );
+    attachTooltip( "drag to change \xc2\xb7 Shift fine \xc2\xb7 Ctrl multiples \xc2\xb7 Alt \xc3\x97" "10 steps \xc2\xb7 "
+                   "Esc cancels \xc2\xb7 double-click to edit" );
 }
 
 /**
- * @brief Progressive drag sensitivity multiplier for the dragOrEdit* widgets.
- * ImGui charges a fixed speed per pixel, which makes small parameters jump and large ones crawl, so
- * the speed is scaled by the distance travelled from the press point: 1x for a nudge, up to ~100x
- * for a long sweep, and a tenth of that while Shift is held. Returns 1 when not dragging.
- * @return [float] Scale factor, at least 1 when not holding Shift; 1 while no drag is in progress.
+ * @brief The drag in progress: which field, and its value at the press.
+ * Only one item can be active at a time, so one record serves every dragOrEdit* field.
  */
-float dragSensitivityScale() {
-    if ( !ImGui::IsMouseDown( ImGuiMouseButton_Left ) ) return 1.0f;
-    const float travel = std::fabs( ImGui::GetMouseDragDelta( ImGuiMouseButton_Left ).x );
-    float       scale  = 1.0f + ( travel / 50.0f ) * ( travel / 50.0f );
-    if ( scale > 100.0f ) scale = 100.0f;
-    if ( ImGui::GetIO().KeyShift ) scale *= 0.1f;
-    return scale;
+struct DragSession {
+    ImGuiID id              = 0;   ///< Field being dragged; 0 when none was started.
+    double  v0              = 0.0; ///< Value at the press, restored exactly by Escape.
+    ImGuiID cancelled_id    = 0;   ///< Field whose drag Escape cancelled last.
+    int     cancelled_frame = -1;  ///< ImGui frame count of that cancel.
+};
+
+/**
+ * @brief The process-wide drag record.
+ * @return [DragSession&] Function-local static record.
+ */
+DragSession& dragSession() {
+    static DragSession s_session;
+    return s_session;
+}
+
+/**
+ * @brief Shared drag-or-edit field for float, double and int.
+ *
+ * ImGui::DragScalar draws the field and handles click or double-click to type (clamped to the bounds),
+ * but is told the value is read-only, so it never accumulates mouse deltas itself. Instead the value at
+ * the press is remembered, and while the drag runs the value is set to dragValue() of that press value,
+ * the horizontal travel from the press point and the modifiers held this frame (Shift fine, Ctrl
+ * multiples, Alt decades, 40 design pixels per snap step), before the field is drawn. Escape owns the key
+ * while the drag runs, restores the press value exactly and ends the drag; the field then returns true
+ * when that differs from the value it was given, so a caller that applied the drag live applies the
+ * restore too.
+ * @tparam T Value type: float, double or int.
+ * @param[in] label [const char*] Field label, optionally with a "##id" suffix.
+ * @param[in] type [ImGuiDataType] ImGui data type matching @p T.
+ * @param[in,out] v [T*] Edited value.
+ * @param[in] fallback [float] Step used when the press value is zero; zero selects 0.01.
+ * @param[in] lo [const T*] Lower bound, or nullptr when unbounded.
+ * @param[in] hi [const T*] Upper bound, or nullptr when unbounded.
+ * @param[in] fmt [const char*] printf-style display format.
+ * @return [bool] True when the value changed this frame.
+ */
+template <class T>
+bool dragField( const char* label, ImGuiDataType type, T* v, float fallback, const T* lo, const T* hi,
+                const char* fmt ) {
+    constexpr bool integer = std::is_integral_v<T>;
+    ImGuiContext&  g       = *ImGui::GetCurrentContext();
+    const ImGuiID  id      = ImGui::GetID( label );
+    DragSession&   s       = dragSession();
+    const T        entry   = *v;
+
+    bool dragging  = s.id == id && g.ActiveId == id && !ImGui::TempInputIsActive( id );
+    bool cancelled = false;
+    if ( dragging && ImGui::IsKeyPressed( ImGuiKey_Escape, ImGuiInputFlags_None, id ) ) {
+        *v = (T)s.v0;
+        ImGui::ClearActiveID();
+        s.id              = 0;
+        s.cancelled_id    = id;
+        s.cancelled_frame = ImGui::GetFrameCount();
+        dragging  = false;
+        cancelled = true;
+    } else if ( dragging && ImGui::IsMouseDragPastThreshold( ImGuiMouseButton_Left, g.IO.MouseDragThreshold * 0.5f ) ) {
+        const DragModifiers mods{ g.IO.KeyShift, g.IO.KeyCtrl, g.IO.KeyAlt };
+        const double        dx = g.IO.MousePos.x - g.IO.MouseClickedPos[ImGuiMouseButton_Left].x;
+        *v = (T)dragValue( s.v0, dx, fallback, integer, mods, Layout::px( kDragSnapPx ),
+                           lo ? (double)*lo : (double)std::numeric_limits<T>::lowest(),
+                           hi ? (double)*hi : (double)std::numeric_limits<T>::max() );
+    }
+
+    const bool typed = ImGui::DragScalar( label, type, v, 0.f, lo, hi, fmt,
+                                          ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_ReadOnly );
+    if ( ImGui::IsItemActivated() && !ImGui::TempInputIsActive( id ) ) s = { id, (double)*v };
+    if ( g.ActiveId == id && !ImGui::TempInputIsActive( id ) ) ImGui::SetKeyOwner( ImGuiKey_Escape, id );
+    const bool dragged = dragging && *v != entry;
+    if ( dragged ) ImGui::MarkItemEdited( id );
+    attachDragTooltip();
+    return typed || dragged || ( cancelled && *v != entry );
 }
 
 }
@@ -428,39 +495,29 @@ void toolbarSeparator( const char* next_label ) {
     row.placed = true;
 }
 
+bool dragCancelled() {
+    const DragSession& s = dragSession();
+    return s.cancelled_frame == ImGui::GetFrameCount() && s.cancelled_id == ImGui::GetItemID();
+}
+
 bool dragOrEditFloat( const char* label, float* v, float speed, float min, float max,
                       const char* fmt ) {
-    if ( speed == 0.f ) speed = std::max( std::fabs( *v ), 1.f ) * 0.01f;
-    speed *= dragSensitivityScale();
-    const float lo = ( min == max ) ? -std::numeric_limits<float>::max() : min;
-    const float hi = ( min == max ) ?  std::numeric_limits<float>::max() : max;
-    const bool changed = ImGui::DragFloat( label, v, speed, lo, hi, fmt,
-                                           ImGuiSliderFlags_AlwaysClamp );
-    attachDragTooltip();
-    return changed;
+    const bool bounded = min < max;
+    return dragField<float>( label, ImGuiDataType_Float, v, speed, bounded ? &min : nullptr,
+                             bounded ? &max : nullptr, fmt );
 }
 
 bool dragOrEditDouble( const char* label, double* v, float speed, double min, double max,
                        const char* fmt ) {
-    if ( speed == 0.f ) speed = (float)( std::max( std::fabs( *v ), 1.0 ) * 0.01 );
-    speed *= dragSensitivityScale();
-    const bool changed = ImGui::DragScalar( label, ImGuiDataType_Double, v, speed,
-                                            ( min == max ) ? nullptr : &min,
-                                            ( min == max ) ? nullptr : &max,
-                                            fmt, ImGuiSliderFlags_AlwaysClamp );
-    attachDragTooltip();
-    return changed;
+    const bool bounded = min < max;
+    return dragField<double>( label, ImGuiDataType_Double, v, speed, bounded ? &min : nullptr,
+                              bounded ? &max : nullptr, fmt );
 }
 
 bool dragOrEditInt( const char* label, int* v, float speed, int min, int max, const char* fmt ) {
-    if ( speed == 0.f ) speed = (float)std::max( std::abs( *v ), 1 ) * 0.01f;
-    speed *= dragSensitivityScale();
-    const int lo = ( min == max ) ? std::numeric_limits<int>::min() : min;
-    const int hi = ( min == max ) ? std::numeric_limits<int>::max() : max;
-    const bool changed = ImGui::DragInt( label, v, speed, lo, hi, fmt,
-                                         ImGuiSliderFlags_AlwaysClamp );
-    attachDragTooltip();
-    return changed;
+    const bool bounded = min < max;
+    return dragField<int>( label, ImGuiDataType_S32, v, speed, bounded ? &min : nullptr,
+                           bounded ? &max : nullptr, fmt );
 }
 
 bool tableFloatRow( const char* label, const char* id, float& v, const char* fmt ) {

@@ -7,6 +7,7 @@
  * @brief Writes GUI-driven change events into the run's ChangeTimeline.
  */
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include "system/change_timeline.hpp"
@@ -57,6 +58,7 @@ class TimelineRecorder {
     bool          gesture_active_ = false; ///< True while coalescing a drag/typed edit.
     std::string   gesture_key_;            ///< Key of the gesture's event.
     EventCategory gesture_cat_ = EventCategory::Parameter; ///< Category of the gesture.
+    std::size_t   gesture_index_ = 0;      ///< Index in the timeline of the event the gesture appended.
 
     /**
      * @brief Non-copyable: aliasing one recorder's state would silently split the
@@ -136,6 +138,7 @@ class TimelineRecorder {
             back.applied   = true;
         } else {
             timeline->record( cat, key, value, iter, t, 0, true );
+            gesture_index_ = timeline->events.size() - 1;
         }
         gesture_active_ = true;
         gesture_key_    = key;
@@ -148,6 +151,22 @@ class TimelineRecorder {
      */
     void endGesture( const std::string& key ) {
         if ( gesture_active_ && gesture_key_ == key ) gesture_active_ = false;
+    }
+
+    /**
+     * @brief Drop the event of an in-progress gesture for @p key and end it, for a cancelled edit.
+     *
+     * Only the event this gesture appended is removed, and only while it is still the last event with
+     * the gesture's key and category: any other record() or gesture in between ends this gesture first,
+     * and then nothing is removed. No-op when no gesture for @p key is active.
+     * @param[in] key [const std::string&] Key of the gesture to cancel.
+     */
+    void cancelGesture( const std::string& key ) {
+        if ( !gesture_active_ || gesture_key_ != key ) return;
+        gesture_active_ = false;
+        if ( !timeline || timeline->events.empty() || timeline->events.size() - 1 != gesture_index_ ) return;
+        const TimelineEvent& back = timeline->events.back();
+        if ( back.key == key && back.category == gesture_cat_ ) timeline->events.pop_back();
     }
 };
 

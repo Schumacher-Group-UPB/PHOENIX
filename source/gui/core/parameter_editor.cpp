@@ -44,6 +44,20 @@ void ParameterEditor::propose( GuiContext& ctx, const ParameterDescriptor& d, co
     pending_[keyOf( d )] = v;
 }
 
+void ParameterEditor::cancel( GuiContext& ctx, const ParameterDescriptor& d, const ParamValue& v ) {
+    if ( ctx.paramEditContext() == ParamEditContext::Setup ) {
+        if ( d.set ) d.set( ctx.system(), v );
+        return;
+    }
+    if ( live ) {
+        if ( !d.get || !( d.get( ctx.system() ) == v ) ) commit( ctx, d, v, true );
+        ctx.timeline_recorder.cancelGesture( keyOf( d ) );
+        return;
+    }
+    if ( d.get && d.get( ctx.system() ) == v ) pending_.erase( keyOf( d ) );
+    else                                       pending_[keyOf( d )] = v;
+}
+
 void ParameterEditor::commit( GuiContext& ctx, const ParameterDescriptor& d, const ParamValue& v, bool coalesce ) {
     auto&                  sys      = ctx.system();
     const ParamEditContext edit_ctx = ctx.paramEditContext();

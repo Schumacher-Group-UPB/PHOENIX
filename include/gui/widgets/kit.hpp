@@ -125,15 +125,18 @@ void subSectionEnd();
  * @brief Options of a number field.
  */
 struct NumberOpts {
-    double      min   = 0.0;           ///< Lower bound; ignored when equal to max.
-    double      max   = 0.0;           ///< Upper bound; ignored when equal to min.
-    float       speed = 0.f;           ///< Drag speed; 0 selects a speed proportional to the value.
+    double      min   = 0.0;           ///< Lower bound; the field is unbounded when min >= max.
+    double      max   = 0.0;           ///< Upper bound; the field is unbounded when min >= max.
+    float       speed = 0.f;           ///< Per-pixel drag step and arrow step used only while the value is zero (otherwise both are 1 % of the value); 0 selects 0.01.
     const char* fmt   = "%.6g";        ///< printf format of the displayed value.
     std::function<bool( const std::string&, double& )> parse; ///< Optional typed-unit parser; when set the field is a text field whose text is parsed on commit (for example SystemParameters::parseQuantityIn).
 };
 
 /**
  * @brief Number field: drag to change, click or double-click to type, bounds clamped, centred text.
+ * Dragging follows dragOrEditDouble(): 1 % of the value at the press per pixel, Shift fine, Ctrl multiples,
+ * Alt decades, Escape restores the press value. While hovered, arrows at the frame's left and right edges
+ * step the value down or up by 1 % of the current value per click (the typed-unit field has them too).
  * @param[in] id [const char*] ImGui id (without visible label).
  * @param[in,out] v [double&] Value.
  * @param[in] width [float] Field width in pixels; 0 keeps the current item width.
@@ -143,12 +146,13 @@ struct NumberOpts {
 bool numberField( const char* id, double& v, float width, const NumberOpts& opts = {} );
 
 /**
- * @brief Integer number field with the same behaviour as numberField().
+ * @brief Integer number field with the same behaviour as numberField() (drag, Escape, hover arrows); the
+ * arrows step by 1 and the drag moves at least 0.05 per pixel.
  * @param[in] id [const char*] ImGui id.
  * @param[in,out] v [int&] Value.
  * @param[in] width [float] Field width in pixels.
- * @param[in] min [int] Lower bound; ignored when equal to max.
- * @param[in] max [int] Upper bound; ignored when equal to min.
+ * @param[in] min [int] Lower bound; the field is unbounded when min >= max.
+ * @param[in] max [int] Upper bound; the field is unbounded when min >= max.
  * @return [bool] true when the value changed.
  */
 bool intField( const char* id, int& v, float width, int min = 0, int max = 0 );

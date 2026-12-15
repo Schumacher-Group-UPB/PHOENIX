@@ -47,6 +47,18 @@ class ParameterEditor {
     void propose( GuiContext& ctx, const ParameterDescriptor& d, const ParamValue& v, bool coalesce = false );
 
     /**
+     * @brief Routes the restore of a cancelled drag so that it nets to no change.
+     * Called whenever the drag was cancelled, also when the value already equals the press value.
+     * Setup: the press value is written. Live: the press value is committed unless it is already applied,
+     * and the drag's coalesced timeline event is dropped instead of being overwritten. Staged: the staged
+     * entry is set back to the press value, or removed when that equals the applied value.
+     * @param[in,out] ctx [GuiContext&] GUI context supplying the parameters, solver, edit context and timeline.
+     * @param[in] d [const ParameterDescriptor&] Descriptor of the edited parameter.
+     * @param[in] v [const ParamValue&] Value at the press of the cancelled drag.
+     */
+    void cancel( GuiContext& ctx, const ParameterDescriptor& d, const ParamValue& v );
+
+    /**
      * @brief Applies one value to the staged configuration (Setup) or the live solver (running).
      * Setup simply writes the value. While running, the solver is paused around the write, dirty marking is
      * debounced so a drag collapses into one re-bake, the RNG engine switch rebuilds the device RNG from the

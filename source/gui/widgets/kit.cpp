@@ -11,6 +11,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <unordered_map>
 #include <vector>
 
@@ -22,6 +23,7 @@
 #include "gui/core/layout_tokens.hpp"
 #include "gui/core/theme_palette.hpp"
 #include "gui/widgets/controls.hpp"
+#include "gui/widgets/drag_step.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/plot_controls.hpp"
 
@@ -80,6 +82,72 @@ void drawChevron( ImDrawList* dl, ImVec2 c, bool open, ImU32 color ) {
     } else {
         dl->AddLine( ImVec2( c.x - b, c.y - a ), ImVec2( c.x + b, c.y ), color, 1.7f );
         dl->AddLine( ImVec2( c.x + b, c.y ), ImVec2( c.x - b, c.y + a ), color, 1.7f );
+    }
+}
+
+/**
+ * @brief Increment arrows of one number field, laid over the edges of its frame.
+ */
+struct StepArrows {
+    ImRect dec;             ///< Left (decrement) hit zone.
+    ImRect inc;             ///< Right (increment) hit zone.
+    bool   live    = false; ///< Whether the zones were submitted this frame.
+    int    hovered = 0;     ///< -1 or +1 for the arrow under the mouse or held, 0 for none.
+    int    clicked = 0;     ///< -1 or +1 for the arrow clicked this frame, 0 for none.
+};
+
+/**
+ * @brief Submits the increment-arrow hit zones of the number field about to be drawn with @p id.
+ *
+ * Must run before the field: the zones are items submitted first over the frame's left and right
+ * edges, so they win the hover there and a press on an arrow neither starts a drag nor enters text
+ * mode. They take no layout space; the item width set for the field is re-applied because ItemAdd()
+ * consumes it. Nothing is submitted while the field itself is active (dragging or typing), so a
+ * click at the edge of a text field still places the caret.
+ * @param[in] id [const char*] ImGui id of the field.
+ * @return [StepArrows] Zones, hover and click state.
+ */
+StepArrows stepArrowsBegin( const char* id ) {
+    StepArrows    a;
+    const ImGuiID fid = ImGui::GetID( id );
+    if ( ImGui::GetActiveID() == fid ) return a;
+    const float  w  = ImGui::CalcItemWidth();
+    const ImVec2 p  = ImGui::GetCursorScreenPos();
+    const float  h  = ImGui::GetFrameHeight();
+    const float  aw = std::min( Layout::px( 16.f ), w / 3.f );
+    a.dec  = ImRect( p, ImVec2( p.x + aw, p.y + h ) );
+    a.inc  = ImRect( ImVec2( p.x + w - aw, p.y ), ImVec2( p.x + w, p.y + h ) );
+    a.live = true;
+    ImGui::PushID( id );
+    for ( const int dir : { -1, 1 } ) {
+        const ImRect& bb  = dir < 0 ? a.dec : a.inc;
+        const ImGuiID aid = ImGui::GetID( dir < 0 ? "##dec" : "##inc" );
+        if ( !ImGui::ItemAdd( bb, aid, nullptr, ImGuiItemFlags_NoNav ) ) continue;
+        bool hov = false, held = false;
+        if ( ImGui::ButtonBehavior( bb, aid, &hov, &held ) ) a.clicked = dir;
+        if ( hov || held ) a.hovered = dir;
+    }
+    ImGui::PopID();
+    ImGui::SetNextItemWidth( w );
+    return a;
+}
+
+/**
+ * @brief Draws the increment arrows over the field just submitted, while it or an arrow is hovered.
+ * Chevrons in the dimmed text colour, the hovered one in the text colour; nothing while the field is active.
+ * @param[in] a [const StepArrows&] State returned by stepArrowsBegin() for this field.
+ */
+void stepArrowsDraw( const StepArrows& a ) {
+    if ( !a.live || ImGui::IsItemActive() || ( !a.hovered && !ImGui::IsItemHovered() ) ) return;
+    ImDrawList*  dl = ImGui::GetWindowDrawList();
+    const float  t  = Layout::px( 3.f ), r = Layout::px( 4.f );
+    for ( const int dir : { -1, 1 } ) {
+        const ImRect& bb = dir < 0 ? a.dec : a.inc;
+        const ImVec2  c  = bb.GetCenter();
+        const ImU32   cl = col( a.hovered == dir ? Theme::text() : Theme::withAlpha( Theme::textDim(), 0.7f ) );
+        const float   tip = c.x + dir * t * 0.5f, back = c.x - dir * t * 0.5f;
+        dl->AddLine( ImVec2( back, c.y - r ), ImVec2( tip, c.y ), cl, 1.7f );
+        dl->AddLine( ImVec2( tip, c.y ), ImVec2( back, c.y + r ), cl, 1.7f );
     }
 }
 
@@ -301,32 +369,54 @@ void subSectionEnd() {
 
 bool numberField( const char* id, double& v, float width, const NumberOpts& o ) {
     if ( width > 0.f ) ImGui::SetNextItemWidth( width );
-    if ( !o.parse )
-        return dragOrEditDouble( id, &v, o.speed, o.min, o.max, o.fmt );
-
-    static std::unordered_map<ImGuiID, std::string> texts;
-    const ImGuiID key = ImGui::GetID( id );
-    std::string&  txt = texts[key];
-    if ( ImGui::GetActiveID() != key ) {
-        char buf[64];
-        std::snprintf( buf, sizeof( buf ), o.fmt, v );
-        txt = buf;
-    }
-    ImGui::InputText( id, &txt, ImGuiInputTextFlags_AutoSelectAll );
-    bool changed = false;
-    if ( ImGui::IsItemDeactivatedAfterEdit() ) {
-        double parsed = v;
-        if ( o.parse( txt, parsed ) && parsed != v ) {
-            v       = parsed;
-            changed = true;
+    const StepArrows arrows  = stepArrowsBegin( id );
+    bool             changed = false;
+    if ( !o.parse ) {
+        changed = dragOrEditDouble( id, &v, o.speed, o.min, o.max, o.fmt );
+    } else {
+        static std::unordered_map<ImGuiID, std::string> texts;
+        const ImGuiID key = ImGui::GetID( id );
+        std::string&  txt = texts[key];
+        if ( ImGui::GetActiveID() != key ) {
+            char buf[64];
+            std::snprintf( buf, sizeof( buf ), o.fmt, v );
+            txt = buf;
         }
+        ImGui::InputText( id, &txt, ImGuiInputTextFlags_AutoSelectAll );
+        if ( ImGui::IsItemDeactivatedAfterEdit() ) {
+            double parsed = v;
+            if ( o.parse( txt, parsed ) && parsed != v ) {
+                v       = parsed;
+                changed = true;
+            }
+        }
+    }
+    stepArrowsDraw( arrows );
+    if ( arrows.clicked ) {
+        const bool   bounded = o.min < o.max;
+        const double next    = nudgeValue( v, arrows.clicked, o.speed, false,
+                                           bounded ? o.min : -std::numeric_limits<double>::max(),
+                                           bounded ? o.max : std::numeric_limits<double>::max() );
+        changed |= next != v;
+        v = next;
     }
     return changed;
 }
 
 bool intField( const char* id, int& v, float width, int min, int max ) {
     if ( width > 0.f ) ImGui::SetNextItemWidth( width );
-    return dragOrEditInt( id, &v, 0.f, min, max, "%d" );
+    const StepArrows arrows  = stepArrowsBegin( id );
+    bool             changed = dragOrEditInt( id, &v, 0.f, min, max, "%d" );
+    stepArrowsDraw( arrows );
+    if ( arrows.clicked ) {
+        const bool bounded = min < max;
+        const int  next    = (int)nudgeValue( v, arrows.clicked, 0.0, true,
+                                              bounded ? min : std::numeric_limits<int>::min(),
+                                              bounded ? max : std::numeric_limits<int>::max() );
+        changed |= next != v;
+        v = next;
+    }
+    return changed;
 }
 
 bool pairField( const char* id, double& x, double& y, bool& linked, float width, const NumberOpts& o ) {

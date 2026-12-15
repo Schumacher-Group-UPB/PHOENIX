@@ -36,6 +36,15 @@ mode (the Run tab shows the Launch section when idle and the run state while a r
 selected with `open "Workbench: <name>"` (default: the Run workbench).
 `open "Replace Editor: <type>"` replaces the first matrix view in place by an editor of that type (the type switcher's request) and `open "Move Editor: <workbench>"` moves it to a workbench (`new`: a new one), the requests behind the header and the drag-and-drop.
 
+The offscreen frames are drawn by a separate ImGui, ImPlot and ImPlot3D context set that `PanelExporter` creates
+on the first capture (nothing is created at start-up), inside `captureWindow()` at the frame boundary where no frame is
+open on any surface, and keeps until shutdown. imgui-SFML ties a context to an OS window, so the set needs a host
+window, which is never shown: SFML shows every window it creates or adopts, so on Windows it adopts a native child of
+a top-level tool window that is never shown (a child of a hidden parent does not appear, not even in the taskbar);
+elsewhere SFML creates it and `setVisible(false)` hides it right after creation, before the contexts are set up. The frames render into an `sf::RenderTexture`, never into that window. `hidden` keeps the main
+window out of sight differently: hidden on Windows, parked far off-screen elsewhere, so it stays mapped and the
+whole-window fallback can still read its back buffer.
+
 A capture never trusts a window's default size. The canvas is the GPU's maximum
 texture size capped at 4096 px. Each window starts from the size it took on its
 first capture, with scroll reset, and is drawn until its size and content size

@@ -287,74 +287,79 @@ void toolbarSeparator( const char* next_label = nullptr );
                                        bool pane_below = false );
 
 /**
- * @brief Drag-or-edit float field; a zero @p speed picks max(|*v|, 1) * 0.01.
- * Unbounded uses the widest representable range rather than (0,0)+AlwaysClamp, which
- * vendored ImGui folds into ClampZeroRange and would lock the value at 0.
+ * @brief Drag-or-edit float field: drag to change, click or double-click to type.
+ * The drag is a function of the value at the press, never accumulated per frame: each pixel of
+ * horizontal travel moves it by 1 % of that press value, constant for the whole
+ * drag. Shift makes the step ten times finer; Ctrl snaps to integer multiples of the press value and
+ * Alt to the press value times a power of ten, one step per 40 design pixels. Escape restores the
+ * press value exactly and ends the drag. Larger changes come from repeated drags. Bounds clamp the
+ * drag and the typed value; @p min >= @p max (equal or, as in ImGui, reversed) means unbounded. See dragValue() for the exact rules.
  * @param[in] label [const char*] Field label, optionally with a "##id" suffix.
  * @param[in,out] v [float*] Edited value.
- * @param[in] speed [float] Drag speed in value units per pixel; zero selects max(|*v|, 1) * 0.01.
+ * @param[in] speed [float] Per-pixel step used only when the press value is zero; zero selects 0.01.
  * @param[in] min [float] Lower bound.
  * @param[in] max [float] Upper bound.
  * @param[in] fmt [const char*] printf-style display format.
- * @return [bool] True when the value changed.
- * @p speed = 0.f picks max(|*v|, 1) * 0.01 for the starting speed, so amplitudes drag
- * sensibly regardless of magnitude. @p min == @p max means unbounded. The per-pixel
- * step ramps up with total mouse travel while dragging, and Shift divides it by ten
- * for precise edits.
+ * @return [bool] True when the value changed this frame, including the restore on Escape.
  * @note Do NOT convert fields where dragging is meaningless or dangerous: text and
  * path fields, structural values (grid size --N, system size --L, --solver subgrid),
  * anything the parameter registry marks structural or requires_restart, and seeds or
  * combo-backed integers.
- * @note @p min == @p max means unbounded.
  */
 [[nodiscard]] bool dragOrEditFloat ( const char* label, float*  v, float speed, float  min, float  max,
                                      const char* fmt = "%.4f" );
 /**
- * @brief Drag-or-edit double field; a zero @p speed picks max(|*v|, 1) * 0.01.
- * Unbounded uses the widest representable range rather than (0,0)+AlwaysClamp, which
- * vendored ImGui folds into ClampZeroRange and would lock the value at 0.
+ * @brief Drag-or-edit double field: drag to change, click or double-click to type.
+ * The drag is a function of the value at the press, never accumulated per frame: each pixel of
+ * horizontal travel moves it by 1 % of that press value, constant for the whole
+ * drag. Shift makes the step ten times finer; Ctrl snaps to integer multiples of the press value and
+ * Alt to the press value times a power of ten, one step per 40 design pixels. Escape restores the
+ * press value exactly and ends the drag. Larger changes come from repeated drags. Bounds clamp the
+ * drag and the typed value; @p min >= @p max (equal or, as in ImGui, reversed) means unbounded. See dragValue() for the exact rules.
  * @param[in] label [const char*] Field label, optionally with a "##id" suffix.
  * @param[in,out] v [double*] Edited value.
- * @param[in] speed [float] Drag speed in value units per pixel; zero selects max(|*v|, 1) * 0.01.
+ * @param[in] speed [float] Per-pixel step used only when the press value is zero; zero selects 0.01.
  * @param[in] min [double] Lower bound.
  * @param[in] max [double] Upper bound.
  * @param[in] fmt [const char*] printf-style display format.
- * @return [bool] True when the value changed.
- * @p speed = 0.f picks max(|*v|, 1) * 0.01 for the starting speed, so amplitudes drag
- * sensibly regardless of magnitude. @p min == @p max means unbounded. The per-pixel
- * step ramps up with total mouse travel while dragging, and Shift divides it by ten
- * for precise edits.
+ * @return [bool] True when the value changed this frame, including the restore on Escape.
  * @note Do NOT convert fields where dragging is meaningless or dangerous: text and
  * path fields, structural values (grid size --N, system size --L, --solver subgrid),
  * anything the parameter registry marks structural or requires_restart, and seeds or
  * combo-backed integers.
- * @note @p min == @p max means unbounded.
  */
 [[nodiscard]] bool dragOrEditDouble( const char* label, double* v, float speed, double min, double max,
                                      const char* fmt = "%.4f" );
 /**
- * @brief Drag-or-edit int field; a zero @p speed picks max(|*v|, 1) * 0.01.
- * Unbounded uses the widest representable range rather than (0,0)+AlwaysClamp, which
- * vendored ImGui folds into ClampZeroRange and would lock the value at 0.
+ * @brief Drag-or-edit int field: drag to change, click or double-click to type.
+ * The drag is a function of the value at the press, never accumulated per frame: each pixel of
+ * horizontal travel moves it by 1 % of that press value, at least 0.05 so small integers still move, constant for the whole
+ * drag. Shift makes the step ten times finer; Ctrl snaps to integer multiples of the press value and
+ * Alt to the press value times a power of ten, one step per 40 design pixels. Escape restores the
+ * press value exactly and ends the drag. Larger changes come from repeated drags. Bounds clamp the
+ * drag and the typed value; @p min >= @p max (equal or, as in ImGui, reversed) means unbounded. See dragValue() for the exact rules.
  * @param[in] label [const char*] Field label, optionally with a "##id" suffix.
  * @param[in,out] v [int*] Edited value.
- * @param[in] speed [float] Drag speed in value units per pixel; zero selects max(|*v|, 1) * 0.01.
+ * @param[in] speed [float] Per-pixel step used only when the press value is zero; zero selects 0.01.
  * @param[in] min [int] Lower bound.
  * @param[in] max [int] Upper bound.
  * @param[in] fmt [const char*] printf-style display format.
- * @return [bool] True when the value changed.
- * @p speed = 0.f picks max(|*v|, 1) * 0.01 for the starting speed, so amplitudes drag
- * sensibly regardless of magnitude. @p min == @p max means unbounded. The per-pixel
- * step ramps up with total mouse travel while dragging, and Shift divides it by ten
- * for precise edits.
+ * @return [bool] True when the value changed this frame, including the restore on Escape.
  * @note Do NOT convert fields where dragging is meaningless or dangerous: text and
  * path fields, structural values (grid size --N, system size --L, --solver subgrid),
  * anything the parameter registry marks structural or requires_restart, and seeds or
  * combo-backed integers.
- * @note @p min == @p max means unbounded.
  */
 [[nodiscard]] bool dragOrEditInt   ( const char* label, int*    v, float speed, int    min, int    max,
                                      const char* fmt = "%d" );
+
+/**
+ * @brief Whether the last submitted dragOrEdit* field had its drag cancelled with Escape this frame.
+ * The field already restored the press value and returned true; a caller that coalesces a drag
+ * into one recorded change uses this to drop that change instead of recording the restore.
+ * @return [bool] True only in the frame of the cancel and only for the last submitted item.
+ */
+[[nodiscard]] bool dragCancelled();
 
 /**
  * @brief Emit ONE two-column table row: the label in column 0, a full-width field in

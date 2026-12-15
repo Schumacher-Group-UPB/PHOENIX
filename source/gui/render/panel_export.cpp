@@ -48,6 +48,37 @@ bool scrolls( const ImGuiWindow& w ) {
 
 constexpr float    kOffCanvas       = -1000.f; ///< Mouse position that keeps every item un-hovered.
 
+#ifdef _WIN32
+/**
+ * @brief Creates the never-shown native window that hosts the capture surface's GL and ImGui contexts.
+ * SFML shows every window it creates or adopts (WS_VISIBLE, then ShowWindow), so a window of its own
+ * flashes on screen before it can be hidden. The host is instead a child of a top-level tool window
+ * that is never shown: SFML may show the child, but a child of a hidden parent never appears, not even
+ * in the taskbar. Destroying the parent destroys the child.
+ * @return [HWND] The child window SFML adopts, or null when creation failed.
+ */
+HWND createHiddenHost() {
+    static const wchar_t* const kClass = L"PHOENIXCaptureHost";
+    static const bool registered = [] {
+        WNDCLASSW wc{};
+        wc.style         = CS_OWNDC;
+        wc.lpfnWndProc   = DefWindowProcW;
+        wc.hInstance     = GetModuleHandleW( nullptr );
+        wc.lpszClassName = kClass;
+        return RegisterClassW( &wc ) != 0;
+    }();
+    if ( !registered ) return nullptr;
+    const HINSTANCE instance = GetModuleHandleW( nullptr );
+    const HWND      parent   = CreateWindowExW( WS_EX_TOOLWINDOW, kClass, L"PHOENIX (capture)", WS_POPUP, 0, 0, 800, 600,
+                                                nullptr, nullptr, instance, nullptr );
+    if ( !parent ) return nullptr;
+    const HWND child = CreateWindowExW( 0, kClass, L"", WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN, 0, 0, 800, 600,
+                                        parent, nullptr, instance, nullptr );
+    if ( !child ) ::DestroyWindow( parent );
+    return child;
+}
+#endif
+
 }
 
 PanelExporter::PanelExporter( ImGuiSurface& main_surface, ColormapStore& colormaps )
@@ -58,11 +89,19 @@ PanelExporter::~PanelExporter() {
 }
 
 void PanelExporter::shutdown() {
-    if ( !offscreen_ )
-        return;
-    main_.makeCurrent();
-    offscreen_->destroy();
-    offscreen_.reset();
+    if ( offscreen_ ) {
+        main_.makeCurrent();
+        offscreen_->destroy();
+        offscreen_.reset();
+    }
+    destroyHost();
+}
+
+void PanelExporter::destroyHost() {
+#ifdef _WIN32
+    if ( host_ ) ::DestroyWindow( ::GetParent( host_ ) );
+#endif
+    host_ = {};
 }
 
 void PanelExporter::hideWindow( sf::Window& w ) {
@@ -74,16 +113,22 @@ void PanelExporter::hideWindow( sf::Window& w ) {
 #endif
 }
 
-void PanelExporter::ensureCreated() {
-    ensureSurface();
-}
-
 void PanelExporter::ensureSurface() {
     if ( offscreen_ )
         return;
-    offscreen_            = std::make_unique<ImGuiSurface>();
-    offscreen_->create( 800, 600, "PHOENIX (capture)", colormaps_, false, nullptr, false );
-    hideWindow( offscreen_->rw.window );
+#ifdef _WIN32
+    host_ = createHiddenHost();
+#endif
+    auto surface = std::make_unique<ImGuiSurface>();
+    try {
+        surface->create( 800, 600, "PHOENIX (capture)", colormaps_, false, nullptr, false, host_, true );
+    } catch ( ... ) {
+        surface.reset();
+        main_.makeCurrent();
+        destroyHost();
+        throw;
+    }
+    offscreen_ = std::move( surface );
 }
 
 CaptureResult PanelExporter::captureWindow( GuiContext& ctx, const std::string& window_id,

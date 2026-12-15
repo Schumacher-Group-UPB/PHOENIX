@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <limits>
 #include <optional>
 #include <map>
 #include <sstream>
@@ -26,6 +27,7 @@
 #include "gui/core/solver_control.hpp"
 #include "gui/core/theme_palette.hpp"
 #include "gui/widgets/controls.hpp"
+#include "gui/widgets/plot_controls.hpp"
 #include "gui/widgets/value_format.hpp"
 #include "gui/core/layout_tokens.hpp"
 #include "gui/windows/window_registry.hpp"
@@ -222,7 +224,8 @@ bool paramRow( GuiContext& ctx, const ParameterDescriptor& d ) {
     o.why   = off;
 
     const ParamValue cur = held ? *held : ( d.get ? d.get( sys ) : ParamValue{ 0 } );
-    bool             changed = false;
+    bool             changed   = false;
+    bool             cancelled = false;
     std::optional<ParamValue> next;
 
     const auto control = [&]( float w ) {
@@ -232,15 +235,14 @@ bool paramRow( GuiContext& ctx, const ParameterDescriptor& d ) {
         } else if ( d.type == ParamType::Real ) {
             double v = std::holds_alternative<Type::real>( cur ) ? (double)std::get<Type::real>( cur ) : 0.0;
             NumberOpts n;
-            if ( d.min && d.max ) {
-                n.min = (double)*d.min;
-                n.max = (double)*d.max;
-            } else if ( d.min ) {
-                n.min = (double)*d.min;
-                n.max = 1e300;
+            if ( d.min || d.max ) {
+                n.min = d.min ? (double)*d.min : -std::numeric_limits<double>::max();
+                n.max = d.max ? (double)*d.max : std::numeric_limits<double>::max();
             }
             n.speed = (float)d.step;
-            if ( numberField( "##v", v, w, n ) ) next = ParamValue{ (Type::real)v };
+            const bool edited = numberField( "##v", v, w, n );
+            cancelled         = dragCancelled();
+            if ( edited || cancelled ) next = ParamValue{ (Type::real)v };
         } else if ( d.type == ParamType::Int ) {
             const std::vector<std::string> opts = splitChoices( d.choices );
             int v = std::holds_alternative<int>( cur ) ? std::get<int>( cur ) : 0;
@@ -249,7 +251,11 @@ bool paramRow( GuiContext& ctx, const ParameterDescriptor& d ) {
                 if ( stringChoice( opts, text, w ) )
                     next = ParamValue{ (int)( std::find( opts.begin(), opts.end(), text ) - opts.begin() ) };
             } else {
-                if ( intField( "##v", v, w, d.min ? (int)*d.min : 0, d.max ? (int)*d.max : 0 ) ) next = ParamValue{ v };
+                const int  lo     = d.min ? (int)*d.min : std::numeric_limits<int>::min();
+                const int  hi     = d.max ? (int)*d.max : std::numeric_limits<int>::max();
+                const bool edited = intField( "##v", v, w, lo, hi );
+                cancelled         = dragCancelled();
+                if ( edited || cancelled ) next = ParamValue{ v };
             }
         } else {
             std::string v = std::holds_alternative<std::string>( cur ) ? std::get<std::string>( cur ) : std::string();
@@ -296,10 +302,11 @@ bool paramRow( GuiContext& ctx, const ParameterDescriptor& d ) {
     }
 
     if ( next ) {
-        editor.propose( ctx, d, *next, ImGui::IsMouseDown( 0 ) );
+        if ( cancelled ) editor.cancel( ctx, d, *next );
+        else             editor.propose( ctx, d, *next, ImGui::IsMouseDown( 0 ) );
         changed = true;
     }
-    if ( running && !ImGui::IsAnyItemActive() ) ctx.timeline_recorder.endGesture( key );
+    if ( !ImGui::IsAnyItemActive() ) ctx.timeline_recorder.endGesture( key );
     return changed;
 }
 

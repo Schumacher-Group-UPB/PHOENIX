@@ -81,12 +81,45 @@ static void testDiscreteRecordAndReplay() {
 }
 
 /**
- * @brief Runs both recorder cases and returns non-zero on any failed check.
+ * @brief Pins that a cancelled drag leaves no event, and that cancelling only touches its own active gesture.
+ */
+static void testCancelledDragLeavesNoEvent() {
+    std::printf( "-- unit: cancelled drag --\n" );
+    ChangeTimeline tl;
+    Gui::TimelineRecorder rec( tl );
+    rec.recording = true;
+
+    rec.record( EventCategory::Parameter, "--tmax", "100", 0, 0.0 );
+    rec.beginOrContinueGesture( EventCategory::Parameter, "--tstep", "0.2", 1, 0.0 );
+    rec.beginOrContinueGesture( EventCategory::Parameter, "--tstep", "0.1", 2, 0.0 );
+    rec.cancelGesture( "--tstep" );
+    rec.endGesture( "--tstep" );
+    CHECK( tl.eventCount() == 1 && tl.events[0].key == "--tmax", "a cancelled drag drops its event and keeps the earlier one" );
+
+    rec.cancelGesture( "--tmax" );
+    CHECK( tl.eventCount() == 1, "cancelling without an active gesture removes nothing" );
+
+    rec.beginOrContinueGesture( EventCategory::Parameter, "--tstep", "0.3", 3, 0.0 );
+    rec.cancelGesture( "--tmax" );
+    CHECK( tl.eventCount() == 2, "cancelling another key keeps the active gesture's event" );
+    rec.endGesture( "--tstep" );
+    rec.cancelGesture( "--tstep" );
+    CHECK( tl.eventCount() == 2, "an ended gesture cannot be cancelled" );
+
+    rec.beginOrContinueGesture( EventCategory::Parameter, "--tstep", "0.5", 4, 0.0 );
+    tl.record( EventCategory::Parameter, "--tstep", "0.6", 5, 0.0 );
+    rec.cancelGesture( "--tstep" );
+    CHECK( tl.eventCount() == 4 && tl.events.back().value == "0.6", "cancelling never pops an event the gesture did not append" );
+}
+
+/**
+ * @brief Runs the recorder cases and returns non-zero on any failed check.
   * @return [int] 0 when every check passed, 1 otherwise.
  */
 int main() {
     testDragCoalescesToOneEvent();
     testDiscreteRecordAndReplay();
+    testCancelledDragLeavesNoEvent();
     std::printf( "\n%d/%d checks passed.\n", g_checks - g_failures, g_checks );
     return g_failures == 0 ? 0 : 1;
 }

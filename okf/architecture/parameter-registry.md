@@ -56,7 +56,7 @@ vector.
 | `system_scoped` | Set through `--system <name> <p> <v>`, never as a top-level flag |
 | `is_flag`, `multi_value` | No value token / consumes a keyword block |
 | `cli_arg` | Whether the row is reachable from argv and listed in `--help` |
-| `min`, `max`, `step`, `choices` | Validation bound, drag sensitivity, enum combo |
+| `min`, `max`, `step`, `choices` | Validation bound, drag step for a zero value, enum combo |
 | `unit`, `unit_dim` | Displayed unit and the `PHOENIX::Units::Dim` used to scale a value |
 | `kernel_member` | Read-only annotation naming the raw `KernelParameters` field a snapshot captures |
 | `arg_signature`, `unit`, `details`, `examples`, `sub_rows` | Documentation columns |
@@ -239,8 +239,9 @@ inline bool editableIn( const ParameterDescriptor& d, ParamEditContext c ) {
 The Properties window lays the registry out through the declarative spec in
 `include/gui/core/property_spec.hpp`: a row names a registry key (`paramRow()` in
 `source/gui/windows/properties_rows.cpp` takes the label, unit, range and tooltip from the descriptor and
-renders a widget per `type`: a segmented bar or dropdown for `choices`, a drag whose per-pixel
-sensitivity is `step`, a switch for a bool) or a custom widget. Edits go through
+renders a widget per `type`: a segmented bar or dropdown for `choices`, a number field, a switch for a bool) or a
+custom widget. A number field drags by 1 % of the value at the press per pixel; `step` is only the per-pixel step
+while that value is zero (see [the widget kit](/architecture/gui-widget-kit.md#number-fields)). Edits go through
 `ParameterEditor` (`include/gui/core/parameter_editor.hpp`), which writes the same `d.set(sys, v)`: directly before a
 launch, live (timeline-recorded) or staged while running. The "Revert to default" action replays the captured
 `d.get(sys)` values. `tests/gui/property_spec_test.cpp` fails when a GUI-editable key (`isGuiEditable()`) is in no

@@ -63,8 +63,8 @@ bool floatRow( const char* label, float& v, const char* unit = nullptr, const Nu
  * @brief Row with a label and an integer field.
  * @param[in] label [const char*] Row label.
  * @param[in,out] v [int&] Value.
- * @param[in] min [int] Lower bound; ignored when equal to max.
- * @param[in] max [int] Upper bound; ignored when equal to min.
+ * @param[in] min [int] Lower bound; the range is unbounded unless min < max.
+ * @param[in] max [int] Upper bound; the range is unbounded unless min < max.
  * @param[in] unit [const char*] Unit text, or nullptr.
  * @param[in] desc [const char*] Tooltip description, or nullptr.
  * @return [bool] true when the value changed.

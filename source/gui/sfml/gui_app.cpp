@@ -46,8 +46,6 @@ void GuiApp::init() {
     guiAppearance().scale = (float)session_->system().ui_scale;
     guiAppearance().mode  = session_->system().gui_theme == "light" ? ThemeMode::Light : ThemeMode::Dark;
     surface_.create( 1920, 1080, "PHOENIX", colormaps_, true, "imgui.ini" );
-    exporter_.ensureCreated();
-    surface_.makeCurrent();
 
     cli_shot_ = session_->system().screenshot;
     if ( cli_shot_.hidden )
