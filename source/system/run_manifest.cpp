@@ -14,6 +14,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <ctime>
 #include <filesystem>
@@ -128,6 +129,7 @@ bool writeRunManifest( const SystemParameters& system, const Solver* solver,
         nlohmann::json matrices = nlohmann::json::array();
         nlohmann::json scalars  = nlohmann::json::array();
         nlohmann::json analysis = nlohmann::json::array();
+        nlohmann::json patches  = nlohmann::json::array();
         bool history = system.do_output_history_matrix;
 
         if ( final ) {
@@ -146,6 +148,15 @@ bool writeRunManifest( const SystemParameters& system, const Solver* solver,
                     if ( entry.is_regular_file( ec ) ) analysis.push_back( entry.path().filename().string() );
                 }
             }
+            if ( !system.zones.empty() ) {
+                const std::filesystem::path root( base );
+                for ( const auto& entry : std::filesystem::recursive_directory_iterator( root, ec ) ) {
+                    const std::string file = entry.path().filename().string();
+                    if ( entry.is_regular_file( ec ) && file.find( ".patches." ) != std::string::npos )
+                        patches.push_back( entry.path().lexically_relative( root ).generic_string() );
+                }
+                std::sort( patches.begin(), patches.end() );
+            }
         }
 
         doc["outputs"] = { { "matrices", matrices },
@@ -153,6 +164,14 @@ bool writeRunManifest( const SystemParameters& system, const Solver* solver,
                            { "analysis", analysis },
                            { "history", history },
                            { "matrices_dir", history ? ( "matrices/" + system.filehandler.matricesBatch() ) : std::string() } };
+
+        if ( !system.zones.empty() ) {
+            nlohmann::json zones = nlohmann::json::array();
+            for ( const Zones::Zone& z : system.zones )
+                zones.push_back( { { "level", z.level }, { "x0", z.x0 }, { "y0", z.y0 }, { "x1", z.x1 }, { "y1", z.y1 } } );
+            doc["zones"] = zones;
+            doc["outputs"]["patches"] = patches;
+        }
 
         if ( final && summary ) doc["summary"] = summaryJson( *summary );
 

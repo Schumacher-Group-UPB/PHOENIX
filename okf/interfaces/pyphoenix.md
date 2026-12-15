@@ -214,6 +214,17 @@ px.save_matrix(potential, "potential.npy")   # array -> file PHOENIX can read
 psi = px.load_matrix("results/psi.npy")      # .npy / .ash / legacy .txt
 ```
 
+```python
+patches = px.load_patches("results/psi.patches.npz")   # zones of a run with --zone
+patches.t, patches.level(2)[0].data                    # time, core of the first x4 zone
+field = patches.sample(x, y)                           # finest patch value on a plotting grid, NaN outside
+```
+
+`load_patches` reads the patch file of a zoned run (`.npz`, or `.patches.txt` from a direct text run) as a `Patches` object: `t` and a tuple of `Patch` entries
+(`level`, `zone`, `factor`, `base_rect`, `cell_origin`, `x_origin`/`y_origin`, `dx`/`dy`, `data` of shape `(h, w)`, coordinates `x`, `y`). `sample( x, y )` composes the patches onto
+the physical grid `x` (columns) by `y` (rows), taking the nearest cell of the finest patch that contains each point. The layout is in
+[output files](/usage/output-files.md#refinement-zone-patch-files).
+
 `save_matrix` writes `.npy` only. `load_matrix` accepts all three containers, and
 `MATRIX_SUFFIXES` lists them. Files are row-major `float64` / `complex128` with
 shape `(N_r, N_c)`; see [output files](/usage/output-files.md) for the format

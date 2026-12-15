@@ -169,11 +169,24 @@ void PHOENIX::FileHandler::queueRealMatrix( Type::host_vector<Type::real> matrix
     queueCondition.notify_all();
 }
 
+void PHOENIX::FileHandler::queuePatches( Output::PatchSet set, const std::string& name, const std::string& format, int precision ) {
+    const std::size_t bytes = set.bytes();
+    {
+        std::unique_lock<std::mutex> lock( queueMutex );
+        queueSpaceCondition.wait( lock, [this] { return stopWorker || matrixQueue.empty() || pendingBytes < kMaxPendingBytes; } );
+        matrixQueue.emplace( PatchQueueItem{ std::move( set ), name, format, precision } );
+        pendingBytes += bytes;
+    }
+    queueCondition.notify_all();
+}
+
 void PHOENIX::FileHandler::processQueue() {
     while ( true ) {
         PHOENIX::FileHandler::QueueItem<Type::complex> complexItem;
         PHOENIX::FileHandler::QueueItem<Type::real> realItem;
+        PHOENIX::FileHandler::PatchQueueItem patchItem;
         bool          isComplex = false;
+        bool          isPatch   = false;
         std::size_t   itemBytes = 0;
         {
             std::unique_lock<std::mutex> lock( queueMutex );
@@ -184,7 +197,11 @@ void PHOENIX::FileHandler::processQueue() {
                 return;
             }
 
-            if ( std::holds_alternative<PHOENIX::FileHandler::QueueItem<Type::complex>>( matrixQueue.front() ) ) {
+            if ( std::holds_alternative<PHOENIX::FileHandler::PatchQueueItem>( matrixQueue.front() ) ) {
+                patchItem = std::move( std::get<PHOENIX::FileHandler::PatchQueueItem>( matrixQueue.front() ) );
+                itemBytes = patchItem.set.bytes();
+                isPatch   = true;
+            } else if ( std::holds_alternative<PHOENIX::FileHandler::QueueItem<Type::complex>>( matrixQueue.front() ) ) {
                 complexItem = std::move( std::get<PHOENIX::FileHandler::QueueItem<Type::complex>>( matrixQueue.front() ) );
                 itemBytes   = complexItem.matrix.size() * sizeof( Type::complex );
                 isComplex   = true;
@@ -196,7 +213,9 @@ void PHOENIX::FileHandler::processQueue() {
             ++inflight;
         }
 
-        if ( isComplex ) {
+        if ( isPatch ) {
+            outputPatchesToFile( patchItem.set, patchItem.name, patchItem.format, patchItem.precision );
+        } else if ( isComplex ) {
             outputMatrixToFile( complexItem.matrix.data(), complexItem.start_c, complexItem.end_c, complexItem.start_r, complexItem.end_r, complexItem.N_c, complexItem.N_r, complexItem.increment, complexItem.header, complexItem.fpath, complexItem.format, complexItem.precision );
         } else {
             outputMatrixToFile( realItem.matrix.data(), realItem.start_c, realItem.end_c, realItem.start_r, realItem.end_r, realItem.N_c, realItem.N_r, realItem.increment, realItem.header, realItem.fpath, realItem.format, realItem.precision );
@@ -524,6 +543,34 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, const T
     outputMatrixToFile( buffer, 0, N_c, 0, N_r, N_c, N_r, 1.0, header, out, name );
 }
 
+void PHOENIX::FileHandler::outputPatchesToFile( const Output::PatchSet& set, const std::string& name, const std::string& format, int precision ) {
+    if ( set.blocks.empty() ) return;
+    const std::string fmt_name = format.empty() ? outputFiletype : format;
+    Output::MatrixFormat fmt = Output::MatrixFormat::Txt;
+    Output::parseFormatToken( fmt_name, fmt );
+    const bool        binary = fmt != Output::MatrixFormat::Txt;
+    const std::string patch_name = name + ".patches";
+    const std::string extension  = binary ? "npz" : "txt";
+
+    const std::vector<char> bytes = binary ? Output::serializePatchesNpz( set )
+                                           : Output::serializePatchesText( set, precision >= 0 ? precision : fileout_precision );
+    if ( bytes.empty() ) {
+        recordFailure( patch_name, "patch archive exceeds the classic ZIP limits (4 GiB, 65535 members)" );
+        return;
+    }
+    auto&                       entry = entryFor( patch_name );
+    std::lock_guard<std::mutex> lock( entry.mutex );
+    if ( !entry.stream.is_open() ) openEntry( entry, patch_name, extension );
+    if ( !entry.stream.is_open() ) return;
+    entry.stream.write( bytes.data(), (std::streamsize)bytes.size() );
+    if ( !entry.stream ) {
+        recordFailure( patch_name, "write failed" );
+        entry.stream.clear();
+    }
+    entry.stream.close();
+    if ( entry.stream.fail() ) recordFailure( patch_name, "close failed" );
+}
+
 std::vector<std::vector<PHOENIX::Type::real>> PHOENIX::FileHandler::loadListFromFile( const std::string& path, const std::string& name ) {
     std::vector<std::vector<Type::real>> data;
     std::ifstream filein;
@@ -674,7 +721,7 @@ void PHOENIX::FileHandler::openEntry( OutputFile& entry, const std::string& name
         }
     }
     std::ios::openmode mode = std::ios::out | std::ios::trunc;
-    if ( filetype == "npy" || filetype == "ash" ) mode |= std::ios::binary;
+    if ( filetype == "npy" || filetype == "ash" || filetype == "npz" ) mode |= std::ios::binary;
     entry.stream.clear();
     entry.stream.open( path, mode );
     if ( !entry.stream.is_open() )

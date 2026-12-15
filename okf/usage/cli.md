@@ -201,7 +201,7 @@ repeatable and **experimental**: the zones are simulated, envelopes (pump, pulse
 the cell centres of every level (a file-loaded envelope is interpolated bilinearly from its base matrix) and the reservoir is refined with the
 wavefunction. A run with zones prints the atlas, memory (state and transfer tables) and substep summary, also under `--validate`;
 the base output is the composite (the restriction of every zone is written into it) and each level's atlas is dumped
-at the end as `level<l>_<name>.npy` plus `level<l>_blocks.txt` (block offsets; patch output is a later phase).
+at the end as `level<l>_<name>.npy` plus `level<l>_blocks.txt` (block offsets). Next to every state matrix written in full the zone cores are written as `<name>.patches.npz` (`.patches.txt` for `txt` output); see [patch files](/usage/output-files.md#refinement-zone-patch-files).
 Zones are written back by `toRunstring()` as `cells` entries. The GUI edits them in Properties > Grid > Refinement zones and with the Zone tool of the 2D panel ([GUI windows](/architecture/gui-windows.md#editing-refinement-zones)).
 
 Zones work with every system (`gpscalar`, `nlse2d`, `gptetm`, custom `.system` files with any number of state components) and every fixed-step Runge-Kutta scheme (the embedded pairs run as fixed step), fused or sequential, on CUDA and Vulkan; a larger scheme needs a larger wall distance (see the rules below). Not supported with zones, and refused at start with an error naming the feature: stochastic noise, adaptive time stepping,

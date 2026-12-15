@@ -25,7 +25,8 @@ namespace RunManifest {
  * scalar and output lists empty.
  * @param[in] dir [const std::string&] Output directory that receives the manifest file.
  * @param[in] final [bool] false writes the init identity; true writes the finish state after the
- * outputs exist.
+ * outputs exist. A run with refinement zones also records the zone list (`zones`) and, in the final manifest, the
+ * patch files found in the output directory (`outputs.patches`).
  * @param[in] summary [const RunSummary*] End-of-run figures written as the `summary` object of the final manifest; ignored for the init identity and when null.
  * @return [bool] false on an unwritable path; the write is best-effort and non-fatal.
  */

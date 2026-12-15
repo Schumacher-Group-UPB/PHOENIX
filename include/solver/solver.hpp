@@ -373,9 +373,23 @@ class Solver : public PHOENIX::Bench::Sink {
     /**
      * @brief Writes every refined level's atlas to the run's output path as `level<l>_<name>.npy` (the whole atlas, rings included)
      * and the block layout as `level<l>_blocks.txt`.
-     * @note Debug output until the patch output of a later phase; no-op without refined levels.
+     * @note Whole-atlas dump of the final state for inspection and tests; the zone cores of every written matrix are
+     * written by queueZonePatches(). No-op without refined levels.
      */
     void dumpLevels();
+
+    /**
+     * @brief Queues the patch file of one state matrix: the core of every zone of every refined level.
+     * The cores come from the current state of the refined levels, so the call belongs between plans, where
+     * every state is back in `current`. The file is `<file_name>.patches.npz` for the binary formats and
+     * `<file_name>.patches.txt` for text (FileHandler::outputPatchesToFile()), next to the matrix file `file_name`.
+     * @param[in] matrix_name [const std::string&] Declared name of the state matrix.
+     * @param[in] file_name [const std::string&] Name of the matrix file without extension, including prefix and suffix.
+     * @param[in] format [const std::string&] Matrix container format token; empty selects the global output filetype.
+     * @param[in] precision [int] Significant digits for text output; negative selects the global precision.
+     * @note No-op without refined levels or when the refined levels hold no component @p matrix_name.
+     */
+    void queueZonePatches( const std::string& matrix_name, const std::string& file_name, const std::string& format, int precision );
 
     /**
      * @brief Sets t and dt of every refined level from the base level, for the superstep about to be recorded or replayed.
@@ -681,6 +695,9 @@ class Solver : public PHOENIX::Bench::Sink {
      * @param[in] prefix [const std::string&] Prepended to each file name.
      * @param[in] keys [const std::vector<std::string>*] Selection override; nullptr uses the run's runtime output keys.
      * @param[in] rule [const OutputRule*] Per-output rule supplying format, precision and cadence overrides; nullptr uses the run-global settings.
+     * @note The text header's `LX`/`LY` are the extent of the written window between its first and last sample, `(samples - 1) * spacing`, the same convention as the initial matrices (`L = (N - 1) dx`).
+     * @note A run with refinement zones also writes the zone patch file of every written state matrix (queueZonePatches()), but only for a window
+     * that covers the whole grid with strides of 1; a sub-window or subsampled output writes no patches.
      * @warning getFullMatrix(true) gathers through the shared static full-grid staging buffer, so two
      * matrices must never be gathered concurrently. Output is deliberately single-threaded here;
      * parallelising it would need one staging buffer per worker.
@@ -698,7 +715,8 @@ class Solver : public PHOENIX::Bench::Sink {
      * State components are written from their initial-condition host vector rather than from device
      * storage, so the dump reflects the declared `& init` layers. An input matrix is skipped when its
      * only init layer is a constant, and an input envelope matrix is written per group with the
-     * envelope's oscillator header when it has one. Formats fall back from the per-output rule to the
+     * envelope's oscillator header when it has one. A run with refinement zones writes the zone patch file of
+     * every state component next to its `initial_<name>` file (queueZonePatches()). Formats fall back from the per-output rule to the
      * legacy block to the run-global settings, and the slot count is reported so an empty selection is
      * visible.
      */

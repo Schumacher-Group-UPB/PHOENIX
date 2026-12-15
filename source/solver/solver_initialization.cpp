@@ -605,6 +605,50 @@ void Solver::dumpLevels() {
     }
 }
 
+void Solver::queueZonePatches( const std::string& matrix_name, const std::string& file_name, const std::string& format, int precision ) {
+    if ( !level_transfer_ ) return;
+    const Zones::PatchHierarchy& hierarchy = level_transfer_->hierarchy();
+    const int ring = hierarchy.config().ring;
+    Output::PatchSet set;
+    set.t = system.p.t;
+    for ( std::size_t i = 0; i < refined_levels_.size(); ++i ) {
+        const SystemParameters::KernelParameters& lp = refined_levels_[i];
+        const Zones::LevelAtlas& atlas = hierarchy.levels()[i + 1];
+        MatrixContainer& m = *refined_matrices_[i];
+        const MatrixContainer::StateComponent* component = nullptr;
+        for ( const MatrixContainer::StateComponent& c : m.components() )
+            if ( c.name == matrix_name ) component = &c;
+        if ( !component ) continue;
+        const Type::host_vector<Type::complex> buffer = component->current->extractRegion( 0, 0, lp.N_c, lp.N_r, 1, 1, 0 );
+        const double factor = double( 1L << atlas.level );
+        for ( const Zones::AtlasBlock& b : atlas.blocks ) {
+            const Zones::Zone& zone = hierarchy.zones()[std::size_t( b.zone )];
+            Output::PatchBlock block;
+            block.level = atlas.level;
+            block.zone = b.zone;
+            block.bx0 = zone.x0;
+            block.by0 = zone.y0;
+            block.bx1 = zone.x1;
+            block.by1 = zone.y1;
+            block.gx0 = b.gx0;
+            block.gy0 = b.gy0;
+            block.w = std::size_t( b.w );
+            block.h = std::size_t( b.h );
+            block.dx = atlas.dx;
+            block.dy = atlas.dy;
+            block.x_origin = -0.5 * system.p.L_x + ( ( double( b.gx0 ) + 0.5 ) / factor - 0.5 ) * system.p.dx;
+            block.y_origin = -0.5 * system.p.L_y + ( ( double( b.gy0 ) + 0.5 ) / factor - 0.5 ) * system.p.dy;
+            block.data.reserve( block.w * block.h );
+            for ( int r = 0; r < b.h; ++r ) {
+                const Type::complex* row = buffer.data() + std::size_t( b.oy + ring + r ) * std::size_t( lp.N_c ) + std::size_t( b.ox + ring );
+                block.data.insert( block.data.end(), row, row + b.w );
+            }
+            set.blocks.push_back( std::move( block ) );
+        }
+    }
+    filehandler.queuePatches( std::move( set ), file_name, format, precision );
+}
+
 namespace {
 
 /**

@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "misc/matrix_io.hpp"
+#include "misc/patch_io.hpp"
 
 using namespace PHOENIX;
 using namespace PHOENIX::Output;
@@ -259,6 +260,63 @@ static void testPrecisionRoundTrip() {
 }
 
 /**
+ * @brief Builds a one-zone patch set (level 1, 3 x 2 core) for the patch serialiser cases.
+ * @return [PatchSet] The set.
+ */
+static PatchSet makePatchSet() {
+    PatchSet set;
+    set.t = 1.5;
+    PatchBlock b;
+    b.level = 1;
+    b.zone = 3;
+    b.bx0 = 2;
+    b.by0 = 4;
+    b.bx1 = 5;
+    b.by1 = 6;
+    b.gx0 = -4;
+    b.gy0 = 8;
+    b.w = 3;
+    b.h = 2;
+    b.dx = 0.25;
+    b.dy = 0.25;
+    b.x_origin = -1.125;
+    b.y_origin = 0.875;
+    b.data = { { 1, 0.5 }, { 2, 0.25 }, { 3, 0.125 }, { 4, -1 }, { 5, -2 }, { 6, -3 } };
+    set.blocks.push_back( b );
+    return set;
+}
+
+/**
+ * @brief Pins the patch serialisers: the CRC-32 check value, the NPZ archive structure and the text header and blocks.
+ */
+static void testPatches() {
+    std::printf( "-- unit: zone patch serialisers --\n" );
+    const char check[] = "123456789";
+    CHECK( detail::crc32( check, 9 ) == 0xCBF43926u, "crc32 check value" );
+
+    const PatchSet set = makePatchSet();
+    const std::vector<char> npz = serializePatchesNpz( set );
+    const auto le32 = [&]( std::size_t at ) {
+        return std::uint32_t( std::uint8_t( npz[at] ) ) | std::uint32_t( std::uint8_t( npz[at + 1] ) ) << 8
+             | std::uint32_t( std::uint8_t( npz[at + 2] ) ) << 16 | std::uint32_t( std::uint8_t( npz[at + 3] ) ) << 24;
+    };
+    CHECK( le32( 0 ) == 0x04034b50u, "npz starts with a local header" );
+    const std::size_t eocd = npz.size() - 22;
+    CHECK( le32( eocd ) == 0x06054b50u, "npz ends with the end-of-central-directory record" );
+    CHECK( std::uint8_t( npz[eocd + 10] ) == 3, "npz holds meta, t and one zone" );
+    CHECK( le32( le32( eocd + 16 ) ) == 0x02014b50u, "central directory offset points at a central header" );
+    const std::string name = "level1_zone3.npy";
+    CHECK( std::string( npz.begin(), npz.end() ).find( name ) != std::string::npos, "zone member is named level<l>_zone<k>.npy" );
+
+    const std::vector<char> txt = serializePatchesText( set, -1 );
+    const std::string text( txt.begin(), txt.end() );
+    CHECK( text.rfind( "# SIZE 3 2 LX 0.5 LY 0.25 DX 0.25 DY 0.25 TIME 1.5 LEVEL 1 ZONE 3 BX0 2 BY0 4 BX1 5 BY1 6 GX0 -4 GY0 8 XORIGIN -1.125 YORIGIN 0.875 :: PHOENIX_ MATRIX\n", 0 ) == 0,
+           "text header carries the zone metadata and L = (n - 1) d" );
+    CHECK( text.find( "1 2 3 \n4 5 6 \n" ) != std::string::npos, "text real block" );
+    CHECK( text.find( "0.5 0.25 0.125 \n-1 -2 -3 \n" ) != std::string::npos, "text imaginary block" );
+}
+
+/**
  * @brief Runs every matrix I/O case and returns non-zero on any failed check.
   * @return [int] 0 when every check passed, 1 otherwise.
  */
@@ -271,6 +329,7 @@ int main() {
     testFastSerializers();
     testBinaryTextEquivalence();
     testPrecisionRoundTrip();
+    testPatches();
 
     std::printf( "\n%d checks, %d failures\n", g_checks, g_failures );
     if ( g_failures == 0 ) std::printf( "ALL MATRIX IO CHECKS PASSED\n" );

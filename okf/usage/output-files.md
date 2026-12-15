@@ -112,6 +112,11 @@ subsamples the two axes independently (`interval n` is an alias for
 | `npy` | `.npy` | NumPy v1.0 array, `f8` or `c16`, C order. |
 | `ash` | `.ash` | Byte-identical to `.npy` except for the magic `\x93PHOENIX`, so it is never mistaken for a `.npy`. |
 
+The `LX`/`LY` of a text header are the extent of the written grid, `(samples - 1) * spacing`, the same
+`L = (N - 1) dx` as the run's `--L` (`DX`/`DY` is the spacing between written samples). A windowed or subsampled
+frame therefore carries the extent of its own window (`zone`, `downsample`), and a full-grid frame the run's `L`. Before this
+convention was applied everywhere, history, interval and `at` frames wrote `samples * spacing` (one spacing too much, e.g. `LX 40.1` for `--L 40`).
+
 MATLAB `.mat` is deliberately not supported. `--process output type` selects the matrix
 format; `.txt` also carries the geometry in its header (`LX ... LY ... DX ... DY
 ... TIME ...`). Without an explicit `--process output type`, the default is `txt` for a
@@ -126,6 +131,38 @@ An FFT spectrum written to disk is **shifted**: DC is at the centre of the array
 matching the FFT-space header (`LX -1 ...`) and every display. The in-memory
 buffer stays in native FFT order. The FFT child slot (`psi_fft`, ...) is written
 only while a transform is scheduled.
+
+## Refinement-zone patch files
+
+A run with `--zone` writes the cores of its zones next to every state matrix it writes **in full** (whole grid, no `zone` window,
+no `downsample`): the initial state (`initial_<name>`), interval, history and `at` frames and the final state. The matrix file itself is the
+composite on the base grid as before; the patch file adds the zones at their own resolution. A windowed or subsampled output writes no patch file.
+Runs without zones write none.
+
+| Matrix format | Patch file |
+| --- | --- |
+| `npy`, `ash` | `<matrix>.patches.npz`, an uncompressed NumPy archive |
+| `txt` | `<matrix>.patches.txt` |
+
+`<matrix>` is the matrix file's name without extension (`psi`, `initial_psi`, `matrices/batch_000/psi_1.500000`). A text file honours `precision`.
+Each zone of each refined level contributes its whole core (not the ring); two zones of one level that overlap each hold the cells of the overlap
+twice, with the values the exchange between them keeps equal. Cell `(r, c)` of a core at level `l` (resolution factor `2^l`, `dx_l = dx / 2^l`) lies at
+`x = x_origin + c * dx_l`, `y = y_origin + r * dy_l`, where `x_origin = -L_x/2 + ((gx0 + 0.5) / 2^l - 0.5) * dx` and `gx0` is the level cell of the core's first column
+(negative for a zone that wraps a periodic edge; the coordinates are then outside `[-L/2, L/2]`).
+
+NPZ members (`.npy` arrays, the matrices in the run's complex type):
+
+| Member | Content |
+| --- | --- |
+| `meta` | `float64`, shape `[zones, 14]`, one row per zone in zone-list order; columns `level, zone, bx0, by0, bx1, by1, gx0, gy0, w, h, x_origin, y_origin, dx, dy` (`bx0..by1`: the zone's base-cell rectangle, end exclusive) |
+| `t` | `float64`, shape `[1, 1]`: simulation time [ps] |
+| `level<l>_zone<k>` | the core of zone `k` (index in the zone list) at level `l`, shape `[h, w]` (row, column) |
+
+The text file is one PHOENIX text matrix per zone, concatenated, with the header
+`# SIZE <w> <h> LX .. LY .. DX .. DY .. TIME .. LEVEL .. ZONE .. BX0 .. BY0 .. BX1 .. BY1 .. GX0 .. GY0 .. XORIGIN .. YORIGIN .. :: PHOENIX_ MATRIX`
+(`LX`/`LY` per the convention above, geometry at full precision) followed by the real and the imaginary block. `pyphoenix.load_patches()`
+reads both. The `manifest.json` of a zoned run lists the zones and the patch files. `level<l>_<name>.npy` and `level<l>_blocks.txt` (the whole atlases, rings included, written once at the end)
+remain a debug dump.
 
 ## Tables
 
@@ -205,7 +242,8 @@ never fails the run) unless output is disabled. It records:
 | `runstring` | The canonical run string of the resolved configuration. |
 | `system` | Name and a hash of the system text. |
 | `summary` | Final manifest only: `outcome` (`completed`/`stopped`/`failed`), `t_ps` (reached, end), `dt_ps`, `iterations`, `wall_s` (preparation, steady), `steady` (sim ps, iterations, ms per iteration, ps per s), `memory_mb` (peak device and host) and `matrices` (per matrix: peak, mean, Re and Im range). The GUI Run Summary window shows the same figures (`RunSummary` in `system/run_summary.hpp`). |
-| `outputs` | `matrices` (names of the declared `& output` matrices), `scalars` (column names), `analysis` (file names), `history` flag, `matrices_dir`. |
+| `outputs` | `matrices` (names of the declared `& output` matrices), `scalars` (column names), `analysis` (file names), `history` flag, `matrices_dir`; with zones also `patches` (paths of the [patch files](#refinement-zone-patch-files) relative to the run folder, final manifest only). |
+| `zones` | Only with `--zone`: the zone list, `{level, x0, y0, x1, y1}` in base cells. |
 
 pyphoenix reads this file to match a finished run against the argument list it
 was launched with. See [pyphoenix](/interfaces/pyphoenix.md).

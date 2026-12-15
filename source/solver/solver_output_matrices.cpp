@@ -153,8 +153,10 @@ void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::ui
         const Type::uint32 out_h = ( cy1 > cy0 ) ? ( cy1 - cy0 + inc_y - 1 ) / inc_y : 0u;
         if ( out_w == 0 || out_h == 0 ) continue;
         const PHOENIX::FileHandler::Header header_information(
-            out_w * system.p.dx * inc_x, out_h * system.p.dy * inc_y,
+            ( out_w - 1 ) * system.p.dx * inc_x, ( out_h - 1 ) * system.p.dy * inc_y,
             system.p.dx * inc_x, system.p.dy * inc_y, system.p.t );
+
+        const bool whole_grid = cx0 == 0 && cx1 == system.p.N_c && cy0 == 0 && cy1 == system.p.N_r && inc_x == 1 && inc_y == 1;
 
         if ( h.complex_mat ) {
             const Type::uint32 groups = h.complex_mat->matrixCount();
@@ -163,6 +165,7 @@ void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::ui
                 Type::host_vector<Type::complex> buffer = h.complex_mat->extractRegion( cx0, cy0, out_w, out_h, inc_x, inc_y, g );
                 if ( buffer.empty() ) continue;
                 filehandler.queueComplexMatrix( std::move( buffer ), 0, out_w, 0, out_h, out_w, out_h, 1, header_information, name, item_format, item_precision );
+                if ( g == 0 && whole_grid ) queueZonePatches( slot.name, name, item_format, item_precision );
             }
         } else if ( h.real_mat ) {
             const Type::uint32 groups = h.real_mat->matrixCount();
@@ -207,6 +210,7 @@ void PHOENIX::Solver::outputInitialMatrices() {
         if ( h.state && h.initial_host ) {
             Type::host_vector<Type::complex> buffer = *h.initial_host;
             system.filehandler.outputMatrixToFile( buffer.data(), 0, system.p.N_c, 0, system.p.N_r, system.p.N_c, system.p.N_r, 1u, header_information, "initial_" + key, item_format, item_precision );
+            queueZonePatches( slot.name, "initial_" + key, item_format, item_precision );
             continue;
         }
 

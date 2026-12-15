@@ -27,6 +27,7 @@
 #include <complex>
 #include <variant>
 #include "core/types.hpp"
+#include "misc/patch_io.hpp"
 
 namespace PHOENIX {
 
@@ -167,6 +168,16 @@ class FileHandler {
         std::string fpath;           ///< Destination path.
         std::string format;           ///< Per-output format (empty = global outputFiletype).
         int          precision = -1; ///< Per-output text precision (-1 = global).
+    };
+
+    /**
+     * @brief One queued asynchronous patch-file write.
+     */
+    struct PatchQueueItem {
+        Output::PatchSet set;  ///< Cores and metadata to write.
+        std::string      name; ///< Output name without the `.patches` suffix and extension.
+        std::string      format; ///< Per-output format (empty = global outputFiletype).
+        int              precision = -1; ///< Per-output text precision (-1 = global).
     };
 
     /**
@@ -464,6 +475,16 @@ class FileHandler {
     void outputMatrixToFile( const Type::real* buffer, const Type::uint32 N_c, const Type::uint32 N_r, const Header& header, std::ofstream& out, const std::string& name );
 
     /**
+     * @brief Writes the refinement-zone patch cores of one matrix next to its matrix file.
+     * @param[in] set [const Output::PatchSet&] Zone cores and metadata.
+     * @param[in] name [const std::string&] Name of the matrix file without extension; the patch file is `<name>.patches.npz` for the binary formats (`npy`, `ash`) and `<name>.patches.txt` for `txt`.
+     * @param[in] format [const std::string&] Matrix container format token; empty selects the global output filetype.
+     * @param[in] precision [int] Significant digits for text output; negative selects the global precision.
+     * @note An empty set writes nothing. A binary set beyond the classic ZIP limits (4 GiB, 65535 members) writes no file and is reported as a failure, like matrix write failures.
+     */
+    void outputPatchesToFile( const Output::PatchSet& set, const std::string& name, const std::string& format = std::string(), int precision = -1 );
+
+    /**
      * @brief Load a multi-column list of reals from `path`.
      * @param[in] path [const std::string&] Text file with whitespace-separated columns; lines starting with `#` are skipped.
      * @param[in] name [const std::string&] Purpose of the file, used in log messages.
@@ -551,6 +572,14 @@ class FileHandler {
      * @param[in] precision [int] Significant digits for text output; negative selects the global precision.
      */
     void queueRealMatrix( Type::host_vector<Type::real> matrix, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out, const std::string& format = std::string(), int precision = -1 );
+    /**
+     * @brief Queues a patch-file write, blocking while the queue is full.
+     * @param[in] set [Output::PatchSet] Zone cores and metadata, moved into the queue.
+     * @param[in] name [const std::string&] Name of the matrix file without extension (see outputPatchesToFile()).
+     * @param[in] format [const std::string&] Matrix container format token; empty selects the global output filetype.
+     * @param[in] precision [int] Significant digits for text output; negative selects the global precision.
+     */
+    void queuePatches( Output::PatchSet set, const std::string& name, const std::string& format = std::string(), int precision = -1 );
     
     private:
     static constexpr std::size_t kMaxPendingBytes = 1ull << 30; ///< Queue depth bound in bytes: producers block once this much pending write is outstanding, but one item is never blocked by its own size.
@@ -561,7 +590,7 @@ class FileHandler {
     mutable std::set<std::string> reportedWriteFailures; ///< Log each failing file once.
     std::atomic<bool>  writeFailed_{ false }; ///< Set by recordFailure(); read lock-free.
 
-    std::queue<std::variant<QueueItem<Type::complex>, QueueItem<Type::real>>> matrixQueue; ///< Pending writes.
+    std::queue<std::variant<QueueItem<Type::complex>, QueueItem<Type::real>, PatchQueueItem>> matrixQueue; ///< Pending writes.
     std::size_t pendingBytes = 0;             ///< Approximate bytes held by matrixQueue.
     std::size_t inflight = 0; ///< Items popped by a worker but not yet written. @note waitForCompletion() must wait for these too: an empty queue only means everything was handed to a worker, not that the files are on disk.
     std::mutex queueMutex;                    ///< Guards matrixQueue/pendingBytes/inflight.

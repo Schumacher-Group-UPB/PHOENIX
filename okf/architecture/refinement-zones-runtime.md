@@ -65,6 +65,16 @@ Refused with an error naming the feature: a host-refreshed envelope chain, stoch
 imaginary time, SSFM, a multi-subgrid base. At `finalize()` every atlas is dumped as `level<l>_<name>.npy`
 (rings included, `[row, column]`) with `level<l>_blocks.txt` listing atlas size, ring and blocks (`zone ox oy w h gx0 gy0`).
 
+### Output
+
+The base output is the composite. Next to every state matrix written in full the solver also writes the zone cores at their own resolution:
+`Solver::queueZonePatches()` reads the current state of every refined level (between plans, when every state is back in `current`), cuts the core of every block
+out of the atlas (`PatchBlock`: level, zone, base rectangle, level-cell origin, size, spacing, physical origin) and hands the `PatchSet` to `FileHandler::queuePatches()`, the write queue of the matrices;
+`FileHandler::outputPatchesToFile()` serialises it with `Output::serializePatchesNpz()` or `serializePatchesText()` (`misc/patch_io.hpp`; an NPZ is a stored ZIP of `.npy` members with a CRC-32) to `<matrix>.patches.npz` or `<matrix>.patches.txt`.
+The hook sits in `outputMatrices()` (interval, history, `at`, final, GUI) and `outputInitialMatrices()`, so the output plan's format and precision apply; only whole-grid, stride-1 windows write patches, since a sub-window has no
+well-defined zone cores. Layout and units: [output files](/usage/output-files.md#refinement-zone-patch-files); the run manifest lists the files and the zones. A run without zones takes none of these branches.
+`dumpLevels()` still writes the whole atlases once at the end (`level<l>_<name>.npy`, `level<l>_blocks.txt`), which the gates compare the patches against. Not written yet: patches in snapshots, `.phoenix` archives and resume files.
+
 Verified by `tests/zones/` (`gate_a.py`: base composite and every core of nlse2d x2, x2/x4/x8, two overlapping x2 with an x4 across both and a
 zone wrapping the periodic edge against the NumPy reference, 8e-15 relative; `gate_b.py`: fused equals sequential bit for bit, CUDA against Vulkan) and by
 `PHOENIX_zone_runtime_test` (fixtures from `tests/zones/export_runtime_fixture.py`).
