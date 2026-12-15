@@ -32,6 +32,7 @@ inline constexpr const char* kPanels        = "panels.json"; ///< Member holding
 inline constexpr const char* kSystemDef     = "system.definition"; ///< Member holding the embedded system definition.
 inline constexpr const char* kMatricesDir   = "matrices/"; ///< Directory prefix of the state matrices.
 inline constexpr const char* kSnapshotsDir  = "snapshots/"; ///< Directory prefix of the snapshot members.
+inline constexpr const char* kPatchesDir    = "patches/"; ///< Directory prefix of the refined-level core members.
 
 /**
  * @brief Manifest token naming a save profile.
@@ -98,7 +99,36 @@ bool readMatrixMember( const PhoenixArchive& archive, const std::string& member,
                        const std::string& name, Output::MatrixFormat fmt, PhoenixMatrix& m, std::string& err );
 
 /**
- * @brief Reads a snapshot's `snapshots/<id>.json` and its matrices.
+ * @brief Archive member name of the refined-level cores of a logical matrix under `dir`.
+ * @param[in] dir [const char*] Directory prefix, including the trailing slash.
+ * @param[in] name [const std::string&] Logical matrix name.
+ * @return [std::string] `dir + name + ".patches.npz"`.
+ */
+std::string patchesMemberName( const char* dir, const std::string& name );
+
+/**
+ * @brief Encodes refined-level cores as a patch NPZ and writes them as one member.
+ * @param[in,out] archive [PhoenixArchive&] Archive opened for writing.
+ * @param[in] member [const std::string&] Member path inside the archive.
+ * @param[in] set [const Output::PatchSet&] Cores to write.
+ * @param[in,out] err [std::string&] Receives the failure message.
+ * @return [bool] True on success; false when the cores do not fit a classic ZIP member or the write fails.
+ */
+bool writePatchesMember( PhoenixArchive& archive, const std::string& member, const Output::PatchSet& set, std::string& err );
+
+/**
+ * @brief Reads and decodes one refined-level core member.
+ * @param[in] archive [const PhoenixArchive&] Archive opened for reading.
+ * @param[in] member [const std::string&] Member path inside the archive.
+ * @param[in] name [const std::string&] Logical matrix name stored on @p patches.
+ * @param[in,out] patches [PhoenixPatches&] Receives the name and the cores.
+ * @param[in,out] err [std::string&] Receives the failure message.
+ * @return [bool] True on success.
+ */
+bool readPatchesMember( const PhoenixArchive& archive, const std::string& member, const std::string& name, PhoenixPatches& patches, std::string& err );
+
+/**
+ * @brief Reads a snapshot's `snapshots/<id>.json` and its matrices and level cores.
  * @param[in] archive [const PhoenixArchive&] Archive opened for reading.
  * @param[in] id [const std::string&] Snapshot identifier.
  * @param[in] fmt [Output::MatrixFormat] Container the snapshot matrices are encoded in.

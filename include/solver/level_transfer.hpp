@@ -56,6 +56,12 @@ class LevelTransfer {
     void fill( int level, const std::set<std::string>& skip_components = {} );
 
     /**
+     * @brief Fills every refined level once, coarsest first: unused cells are zeroed, ring cells interpolated from the parent and the non-owner copies of core cells copied from the owner.
+     * @note Eager and synchronous; call between plans. The owner core cells of every level and the base state are read as they are, so a caller that uploaded new cores gets consistent rings and overlap copies. The base is not changed.
+     */
+    void fillLevels();
+
+    /**
      * @brief Restricts level @p level into every atlas copy of the covered cells of level `level - 1`.
      * @param[in] level [int] Refined level `>= 1`.
      * @note Launches every state component and picks the newest-state buffers, like fill().

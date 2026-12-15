@@ -68,6 +68,7 @@ nlohmann::json manifestToJson( const PhoenixManifest& m ) {
         { "config_runstring", "present" },
         { "state", m.has_state ? "present" : "absent" },
         { "matrices", m.matrices },
+        { "patches", m.patches },
         { "provenance", m.has_provenance ? "present" : "absent" },
         { "timeline", m.has_timeline ? "present" : "absent" },
         { "layout", m.has_layout ? "present" : "absent" },
@@ -112,6 +113,8 @@ PhoenixManifest manifestFromJson( const nlohmann::json& j ) {
         const auto& mb = j["members"];
         if ( mb.contains( "matrices" ) && mb["matrices"].is_array() )
             m.matrices = mb["matrices"].get<std::vector<std::string>>();
+        if ( mb.contains( "patches" ) && mb["patches"].is_array() )
+            m.patches = mb["patches"].get<std::vector<std::string>>();
         if ( mb.contains( "snapshots" ) && mb["snapshots"].is_array() )
             m.snapshots = mb["snapshots"].get<std::vector<std::string>>();
         m.has_state    = mb.value( "state", std::string( "absent" ) ) == "present";

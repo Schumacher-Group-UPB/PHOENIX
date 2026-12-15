@@ -26,6 +26,7 @@
 #include "system/parameter_registry.hpp"
 #include "system/definition/active_system.hpp"
 #include "system/phoenix_project.hpp"
+#include "system/zone_edit.hpp"
 #include "system/envelope_runstring.hpp"
 #include <nlohmann/json.hpp>
 
@@ -132,6 +133,8 @@ PhoenixSnapshot toPhoenixSnapshot( const SnapshotManager::Snapshot& s ) {
     ph.envelopes  = s.envelopes;
     ph.params_json = kernelParamsToJson( s.params, s.system_values );
     for ( const auto& [name, v] : s.states ) addSnapshotMatrix( ph, name, v, s.N_c, s.N_r );
+    ph.zones = Zones::formatZoneLines( s.zones );
+    for ( const auto& [name, set] : s.levels ) ph.patches.push_back( PhoenixPatches{ name, set } );
     return ph;
 }
 
@@ -146,6 +149,12 @@ SnapshotManager::Snapshot fromPhoenixSnapshot( const PhoenixSnapshot& ph ) {
     applyKernelParamsFromJson( s.params, s.system_values, ph.params_json );
     for ( const auto& m : ph.matrices )
         if ( m.is_complex ) s.states[m.name] = m.complex_data;
+    try {
+        s.zones = Zones::parseZoneLines( ph.zones );
+    } catch ( const std::exception& e ) {
+        PHOENIX::print::warn( "Snapshot '" + ph.label + "': unreadable refinement zones, taken as none: " + e.what() );
+    }
+    for ( const auto& p : ph.patches ) s.levels[p.name] = p.set;
     return s;
 }
 
@@ -196,6 +205,19 @@ void writeSnapshotFile( const std::string& path, const Type::host_vector<Type::c
 void removeSnapshotFiles( const SnapshotManager::Snapshot& s ) {
     for ( const auto& [name, path] : s.state_paths )
         if ( !path.empty() ) std::filesystem::remove( path );
+    for ( const auto& [name, path] : s.level_paths )
+        if ( !path.empty() ) std::filesystem::remove( path );
+}
+
+/**
+ * @brief Patch file of one component's level cores.
+ * @param[in] dir [const std::string&] Snapshot directory.
+ * @param[in] label [const std::string&] Snapshot label.
+ * @param[in] component [const std::string&] State-component name.
+ * @return [std::string] `<dir>/snap_<label>_<component>.patches.npz`.
+ */
+std::string snapshotLevelPath( const std::string& dir, const std::string& label, const std::string& component ) {
+    return dir + "/" + snapshotStem( label, component ) + ".patches.npz";
 }
 
 }
@@ -203,6 +225,7 @@ void removeSnapshotFiles( const SnapshotManager::Snapshot& s ) {
 std::map<std::string, std::string> SnapshotManager::saveAsync(
         const std::string& dir, const std::string& label,
         std::map<std::string, Type::host_vector<Type::complex>> data,
+        std::map<std::string, Output::PatchSet> levels,
         Type::uint32 N_c, Type::uint32 N_r, const FileHandler::Header& header ) {
     std::map<std::string, std::string> paths;
     for ( const auto& [name, v] : data ) {
@@ -218,6 +241,12 @@ std::map<std::string, std::string> SnapshotManager::saveAsync(
         for ( const auto& [name, v] : data ) {
             const auto it = paths.find( name );
             if ( it != paths.end() && !v.empty() ) writeSnapshotFile( it->second, v, N_c, N_r, header );
+        }
+        for ( const auto& [name, set] : levels ) {
+            const std::string path = snapshotLevelPath( dir, label, name );
+            std::string error;
+            if ( !PHOENIX::Output::writeWholeFile( path, PHOENIX::Output::MatrixFormat::Npy, PHOENIX::Output::serializePatchesNpz( set ), error ) )
+                PHOENIX::print::error( "Unable to write snapshot file '" + path + "': " + error );
         }
     } ) );
     return paths;
@@ -247,6 +276,8 @@ SnapshotManager::Snapshot SnapshotManager::capture( Solver& solver, SnapshotStor
     }
     s.params = sys.kernel_parameters;
     s.system_values = captureSystemValues( sys );
+    s.zones  = sys.zones;
+    s.levels = solver.captureLevelCores();
     return s;
 }
 
@@ -262,11 +293,16 @@ void SnapshotManager::add( Snapshot s, const SystemParameters& sys ) {
 
     if ( s.storage == SnapshotStorage::Disk || s.storage == SnapshotStorage::Both ) {
         std::filesystem::create_directories( sys.filehandler.outputPath + "snapshots" );
-        s.state_paths = saveAsync( sys.filehandler.outputPath + "snapshots", s.label, s.states,
+        const std::string dir = sys.filehandler.outputPath + "snapshots";
+        s.state_paths = saveAsync( dir, s.label, s.states, s.levels,
                                    s.N_c, s.N_r,
                                    FileHandler::Header( sys.p.L_x, sys.p.L_y, sys.p.dx, sys.p.dy, s.time, 0, 0, 0 ) );
+        for ( const auto& [name, set] : s.levels ) s.level_paths[name] = snapshotLevelPath( dir, s.label, name );
     }
-    if ( s.storage == SnapshotStorage::Disk ) s.states.clear();
+    if ( s.storage == SnapshotStorage::Disk ) {
+        s.states.clear();
+        s.levels.clear();
+    }
 
     snapshots.push_back( std::move( s ) );
     selected = (int)snapshots.size() - 1;
@@ -306,8 +342,10 @@ void SnapshotManager::drainIncoming( const SystemParameters& sys ) {
 
 std::size_t SnapshotManager::storedBytes() const {
     std::size_t total = 0;
-    for ( const auto& s : snapshots )
+    for ( const auto& s : snapshots ) {
         for ( const auto& [name, v] : s.states ) total += v.size() * sizeof( Type::complex );
+        for ( const auto& [name, set] : s.levels ) total += set.bytes();
+    }
     return total;
 }
 
@@ -352,6 +390,13 @@ void SnapshotManager::restoreSelected( Solver& solver, int reset_flags ) {
 
     loadToRam( solver, s );
 
+    try {
+        solver.setZones( s.zones );
+    } catch ( const std::exception& e ) {
+        PHOENIX::print::error( "Cannot restore snapshot '" + s.label + "': its refinement zones cannot be set up: " + e.what() );
+        return;
+    }
+
     const bool do_params    = ( reset_flags & PHOENIX::SystemParameters::ResetParams ) != 0;
     const bool do_envelopes = ( reset_flags & PHOENIX::SystemParameters::ResetEnvelopes ) != 0;
 
@@ -395,6 +440,18 @@ void SnapshotManager::restoreSelected( Solver& solver, int reset_flags ) {
         c.current->setFromHost( it->second );
         if ( c.buffer ) c.buffer->setFromHost( it->second );
     }
+    if ( solver.zoneHierarchy() ) {
+        try {
+            if ( s.levels.empty() ) {
+                PHOENIX::print::info( "Snapshot '" + s.label + "' holds no refinement-level cores; the levels are interpolated from its base state." );
+                solver.reinterpolateLevels();
+            } else
+                solver.applyLevelCores( s.levels );
+        } catch ( const std::exception& e ) {
+            PHOENIX::print::error( "Cannot restore the refinement levels of snapshot '" + s.label + "': " + e.what() );
+            return;
+        }
+    }
     sys.p.t = s.time;
     PHOENIX::print::info( "Restored snapshot: " + s.label );
 }
@@ -408,6 +465,15 @@ void SnapshotManager::restoreInitial( Solver& solver, int reset_flags ) {
     const bool do_envelopes = reset_flags & PHOENIX::SystemParameters::ResetEnvelopes;
 
     if ( !do_matrices && !do_params && !do_envelopes ) return;
+
+    if ( do_matrices ) {
+        try {
+            solver.setZones( solver.initialZones() );
+        } catch ( const std::exception& e ) {
+            PHOENIX::print::error( "Cannot reset to the initial refinement zones: " + std::string( e.what() ) );
+            return;
+        }
+    }
 
     if ( do_params || do_envelopes )
         sys.resetSimulationState( reset_flags & ( PHOENIX::SystemParameters::ResetParams | PHOENIX::SystemParameters::ResetEnvelopes ) );
@@ -433,6 +499,11 @@ void SnapshotManager::restoreInitial( Solver& solver, int reset_flags ) {
             c.current->setFromHost( *c.initial );
             c.buffer->setFromHost( *c.initial );
         }
+        try {
+            solver.restoreInitialLevels();
+        } catch ( const std::exception& e ) {
+            PHOENIX::print::error( "Cannot reset the refinement levels: " + std::string( e.what() ) );
+        }
     }
 
     sys.p.t = 0.0;
@@ -450,6 +521,16 @@ void SnapshotManager::loadToRam( Solver& solver, Snapshot& s ) {
         return;
     if ( !s.states.empty() )
         return;
+
+    for ( const auto& [name, path] : s.level_paths ) {
+        std::vector<char> bytes;
+        PHOENIX::Output::PatchSet set;
+        std::string error;
+        if ( PHOENIX::Output::readWholeFile( path, bytes, error ) && PHOENIX::Output::parsePatchesNpz( bytes, set, error ) )
+            s.levels[name] = std::move( set );
+        else
+            PHOENIX::print::error( "Unable to read snapshot file '" + path + "': " + error );
+    }
 
     auto& fh   = solver.system.filehandler;
     const auto N = (size_t)solver.system.p.N_c * solver.system.p.N_r;

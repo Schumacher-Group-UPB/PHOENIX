@@ -7,7 +7,8 @@
  * the finest resolution than the base grid alone. Phase 4 cases: gptetm (four state components), a six-component system (two transfer launches per level fill),
  * nlse2d with two further schemes, overlapping and separated zones, the FFT mask filter with zones (identity mask, accuracy against the filtered uniform fine run), and the refused features
  * (adaptive stepping, noise, imaginary time, SSFM). Zone changes of a running simulation (timeline events with the key `--zone`): the same list, a move and its reverse, a parent moved with its child, a
- * rejected move, a drifting packet tracked by a moving zone, removing every zone, batched / fused equality with moves.
+ * rejected move, a drifting packet tracked by a moving zone, removing every zone, batched / fused equality with moves. Resume from a `.phoenix` project (`--project import`): bit-identical continuation with level cores,
+ * refusal under other zones, interpolated fallback without cores.
  * @note Runs the built executable on a GPU (`PHOENIX_TEST_BACKEND`, default `cuda`); the fixtures in
  * tests/solver/zone_runtime_fixtures come from tests/zones/export_runtime_fixture.py. Skipped with a notice when the
  * executable or the fixtures are missing or the run produces no output (no device).
@@ -984,6 +985,76 @@ void testZoneChange( const std::filesystem::path& scratch ) {
     }
 }
 
+
+/**
+ * @brief Runs the zone-resume base command: the travelling nlse2d packet of the change cases on one x2 zone, writing the final base, the level atlas and the patch file.
+ * @param[in] dir [const std::filesystem::path&] Output directory (created, emptied first); the log is `run.log`.
+ * @param[in] words [const std::string&] Words appended to the command (`--time ... step ...`, `--project ...`, extra `--zone` clauses).
+ * @param[in] with_zone [bool] false drops the `--zone` clause of the base command.
+ * @return [int] The exit code of the run.
+ */
+int runResumeCase( const std::filesystem::path& dir, const std::string& words, bool with_zone = true ) {
+    std::filesystem::remove_all( dir );
+    std::filesystem::create_directories( dir );
+    const char* backend = std::getenv( "PHOENIX_TEST_BACKEND" );
+    const std::string cmd = "\"\"" + exePath().string() + "\" -headless --cli mute loglevel debug --system nlse2d g 1 --N 96 96 --L 47.5 47.5 --boundary periodic" +
+                            " --envelope initial_state 1 add width 3 3 pos -8 -3 momenta 1.5 0.5 --solver rk4 fused --precision fp64 --backend " + ( backend ? backend : "cuda" ) +
+                            " --process output not \"*\" --process output final psi type npy" + ( with_zone ? " --zone " + zoneText( 1, 30, 30, 66, 66 ) : std::string() ) + " " + words +
+                            " --path \"" + dir.string() + "\" > \"" + ( dir / "run.log" ).string() + "\" 2>&1\"";
+    return std::system( cmd.c_str() );
+}
+
+/**
+ * @brief Whether two files have the same bytes.
+ * @param[in] a [const std::filesystem::path&] First file.
+ * @param[in] b [const std::filesystem::path&] Second file.
+ * @return [bool] true when both exist and are identical.
+ */
+bool sameBytes( const std::filesystem::path& a, const std::filesystem::path& b ) {
+    std::ifstream fa( a, std::ios::binary ), fb( b, std::ios::binary );
+    if ( !fa || !fb ) return false;
+    return std::vector<char>( ( std::istreambuf_iterator<char>( fa ) ), std::istreambuf_iterator<char>() ) ==
+           std::vector<char>( ( std::istreambuf_iterator<char>( fb ) ), std::istreambuf_iterator<char>() );
+}
+
+/**
+ * @brief Resume of a run with refinement zones from a `.phoenix` project (`--project import`): the projects carry the level cores in the patch format.
+ * @param[in] scratch [const std::filesystem::path&] Work directory.
+ * @note Run A is 40 steps; run B is 20 steps and exports a project; run C resumes it for the other 20. The base, the whole level atlas (rings included) and the patch file of C must equal those of A
+ * bit for bit: the project stores the base and the cores as exact fp64 text and the levels are rebuilt from the cores (Solver::applyLevelCores()). A project saved without zones resumed into a zoned run falls
+ * back to levels interpolated from the restored base and says so, and a project resumed under other zones than its cores belong to is refused before the run starts.
+ */
+void testResume( const std::filesystem::path& scratch ) {
+    const std::filesystem::path root = scratch / "resume";
+    const std::string whole = "--time " + number( 39.5 * kChangeDt ) + " step " + number( kChangeDt );
+    const std::string half = "--time " + number( 19.5 * kChangeDt ) + " step " + number( kChangeDt );
+    const std::filesystem::path project = root / "b" / "b.phoenix";
+
+    runResumeCase( root / "a", whole );
+    runResumeCase( root / "b", half + " --project export \"" + project.string() + "\"" );
+    if ( !std::filesystem::exists( root / "a" / "psi.npy" ) || !std::filesystem::exists( project ) ) {
+        check( false, "resume: the uninterrupted run or the project export produced no output" );
+        return;
+    }
+    runResumeCase( root / "c", "--project import \"" + project.string() + "\" " + whole, false );
+    check( sameBytes( root / "a" / "psi.npy", root / "c" / "psi.npy" ), "resume: the base of the resumed run equals the uninterrupted run bit for bit" );
+    check( sameBytes( root / "a" / "level1_psi.npy", root / "c" / "level1_psi.npy" ), "resume: the level atlas (rings included) equals the uninterrupted run bit for bit" );
+    check( sameBytes( root / "a" / "psi.patches.npz", root / "c" / "psi.patches.npz" ), "resume: the patch file equals the uninterrupted run bit for bit" );
+    check( !logHas( root / "c", "interpolated from the restored base" ), "resume: a project with level cores is not interpolated" );
+
+    const int refused = runResumeCase( root / "mismatch", "--project import \"" + project.string() + "\" " + whole + " --zone " + zoneText( 1, 70, 70, 90, 90 ), false );
+    check( refused != 0 && !std::filesystem::exists( root / "mismatch" / "psi.npy" ) && logHas( root / "mismatch", "other refinement zones than the run's" ),
+           "resume: a project resumed under other zones than its cores belong to is refused with a message" );
+
+    const std::filesystem::path plain = root / "plain" / "plain.phoenix";
+    runResumeCase( root / "plain", half + " --project export \"" + plain.string() + "\"", false );
+    runResumeCase( root / "fallback", "--project import \"" + plain.string() + "\" " + whole + " --zone " + zoneText( 1, 30, 30, 66, 66 ), false );
+    Field base, atlas;
+    check( logHas( root / "fallback", "holds no refinement-zone level cores; the levels are interpolated from the restored base" ) && loadChange( root / "fallback", base, atlas ) && atlas.rows > 0 &&
+               maxModulus( base ) > 0.0,
+           "resume: a project without level cores resumes into a zoned run with levels interpolated from the base and says so" );
+}
+
 }
 
 /**
@@ -1024,6 +1095,7 @@ int main() {
     testFft( scratch );
     testRefusals( scratch );
     testZoneChange( scratch );
+    testResume( scratch );
     std::printf( g_failures ? "zone runtime test: %d check(s) FAILED\n" : "zone runtime test: all checks passed\n", g_failures );
     return g_failures ? 1 : 0;
 }

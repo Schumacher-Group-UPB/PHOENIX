@@ -45,7 +45,7 @@ on each backend the build enables. Binaries land in `bin/<group>/` under
 | `PHOENIX_filehandler_test` | The asynchronous matrix writer and its failure reporting — in particular that a failed write can never leave a 0-byte file with a zero exit code. |
 | `PHOENIX_cli_help_test` | The command-line help: unknown-flag rejection, every registry example and the QUICK START parsed by the built executable (`--test-parse-only`), Markdown field counts, JSON keys, no-match output. |
 | `PHOENIX_screenshot_directive_test` | The `--screenshot` clause grammar: defaults, `after` forms, `windows` lists, block termination and malformed keywords. |
-| `PHOENIX_phoenix_project_test` | The `.phoenix` project container: save/load round-trips for every profile and matrix container, the manifest checklist, the embedded system text and its hash, and schema rejection. |
+| `PHOENIX_phoenix_project_test` | The `.phoenix` project container: save/load round-trips for every profile and matrix container, the manifest checklist, the embedded system text and its hash, the refinement-zone level cores and zone list of projects and snapshots (patch NPZ reader), and schema rejection. |
 | `PHOENIX_timeline_recorder_test` | GUI timeline gesture coalescing (one event per slider drag) and the replay cursor. |
 | `PHOENIX_property_spec_test` | The Properties window spec (`include/gui/core/property_spec.hpp`) against the parameter registry of gpscalar, gptetm and nlse2d: every GUI-editable key is in exactly one row or in the hidden list, every key the spec names exists, the system-parameter groups. |
 
@@ -139,6 +139,7 @@ done
 
 `PHOENIX_zone_test` (`testMoveZone()`) pins the move-with-children rule, its rejections and the kept / new split of the core cells; `PHOENIX_zone_runtime_test` (`testZoneChange()`) drives zone changes through `--timeline` events
 (same list bit-identical, move and back, parent with child, rejected move, a tracked drifting packet, removal against a zone-free restart, fused / sequential / batched equality with moves).
+`PHOENIX_zone_runtime_test` (`testResume()`) resumes a zoned run from its `.phoenix` project: 40 steps equal 20 steps, export, 20 resumed steps byte for byte (base, level atlas with rings, patch file), a resume under other zones is refused, a project without level cores falls back to interpolated levels with a warning; `PHOENIX_phoenix_project_test` (`testPatches()`) pins the patch NPZ reader and the level cores and zone list of projects and project snapshots.
 
 ## Refinement-zone gates (Python)
 

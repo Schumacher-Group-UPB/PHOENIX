@@ -13,6 +13,8 @@
  *  - `t`: float64 array `[1, 1]`, the simulation time;
  *  - `level<l>_zone<k>`: the zone's core, shape `[h, w]` (row, column), in the run's complex element type.
  *
+ * The NPZ container is also read back (parsePatchesNpz()); `.phoenix` projects and disk snapshots store it.
+ *
  * Text: per zone `# SIZE <w> <h> LX .. LY .. DX .. DY .. TIME .. LEVEL .. ZONE .. BX0 .. BY0 .. BX1 .. BY1 .. GX0 .. GY0 .. XORIGIN .. YORIGIN .. :: PHOENIX_ MATRIX`
  * followed by the real block and the imaginary block of the core.
  */
@@ -171,6 +173,49 @@ inline std::vector<char> zipStore( const std::vector<std::pair<std::string, std:
     return out;
 }
 
+/**
+ * @brief Reads a little-endian integer.
+ * @param[in] bytes [const std::vector<char>&] Buffer.
+ * @param[in] offset [std::size_t] Position of the first byte; the caller guarantees `offset + width <= bytes.size()`.
+ * @param[in] width [int] Width in bytes (2 or 4).
+ * @return [std::uint32_t] The value.
+ */
+inline std::uint32_t readLE( const std::vector<char>& bytes, std::size_t offset, int width ) {
+    std::uint32_t value = 0;
+    for ( int i = 0; i < width; ++i ) value |= std::uint32_t( static_cast<std::uint8_t>( bytes[offset + std::size_t( i )] ) ) << ( 8 * i );
+    return value;
+}
+
+/**
+ * @brief Reads the members of a stored (uncompressed) ZIP archive, as zipStore() writes it.
+ * @param[in] archive [const std::vector<char>&] Archive bytes.
+ * @param[out] members [std::vector<std::pair<std::string, std::vector<char>>>&] Member name and content, in archive order.
+ * @return [bool] false when the archive is truncated, has no central directory, or holds a compressed member. The CRC is not verified.
+ */
+inline bool zipReadStored( const std::vector<char>& archive, std::vector<std::pair<std::string, std::vector<char>>>& members ) {
+    members.clear();
+    if ( archive.size() < 22 ) return false;
+    std::size_t end = archive.size() - 22;
+    while ( readLE( archive, end, 4 ) != 0x06054b50u ) {
+        if ( end == 0 ) return false;
+        --end;
+    }
+    const std::size_t count = readLE( archive, end + 10, 2 );
+    std::size_t at = readLE( archive, end + 16, 4 );
+    for ( std::size_t i = 0; i < count; ++i ) {
+        if ( at + 46 > archive.size() || readLE( archive, at, 4 ) != 0x02014b50u ) return false;
+        const std::uint32_t method = readLE( archive, at + 10, 2 ), size = readLE( archive, at + 20, 4 ), local = readLE( archive, at + 42, 4 );
+        const std::size_t name_len = readLE( archive, at + 28, 2 ), extra_len = readLE( archive, at + 30, 2 ), comment_len = readLE( archive, at + 32, 2 );
+        if ( method != 0 || at + 46 + name_len > archive.size() || std::size_t( local ) + 30 > archive.size() ) return false;
+        const std::size_t data = std::size_t( local ) + 30 + readLE( archive, local + 26, 2 ) + readLE( archive, local + 28, 2 );
+        if ( data + size > archive.size() ) return false;
+        members.emplace_back( std::string( archive.begin() + std::ptrdiff_t( at + 46 ), archive.begin() + std::ptrdiff_t( at + 46 + name_len ) ),
+                              std::vector<char>( archive.begin() + std::ptrdiff_t( data ), archive.begin() + std::ptrdiff_t( data + size ) ) );
+        at += 46 + name_len + extra_len + comment_len;
+    }
+    return true;
+}
+
 }
 
 /**
@@ -223,6 +268,70 @@ inline std::vector<char> serializePatchesText( const PatchSet& set, int precisio
         out.insert( out.end(), block.begin(), block.end() );
     }
     return out;
+}
+
+/**
+ * @brief Reads a patch set from the bytes of a patch NPZ (the inverse of serializePatchesNpz()).
+ * @param[in] bytes [const std::vector<char>&] Archive bytes with the members `meta`, `t` and one `level<l>_zone<k>` per `meta` row.
+ * @param[out] set [PatchSet&] Receives the time and the blocks, in `meta` row order.
+ * @param[out] error [std::string&] Receives a description when the call returns false.
+ * @return [bool] false when the archive is malformed, a member is missing, or a core does not have the shape its `meta` row declares.
+ */
+inline bool parsePatchesNpz( const std::vector<char>& bytes, PatchSet& set, std::string& error ) {
+    set = PatchSet{};
+    std::vector<std::pair<std::string, std::vector<char>>> members;
+    if ( !detail::zipReadStored( bytes, members ) ) {
+        error = "not a patch archive (a stored ZIP of .npy members is expected)";
+        return false;
+    }
+    const auto member = [&]( const std::string& name ) -> const std::vector<char>* {
+        for ( const auto& [key, content] : members )
+            if ( key == name + ".npy" ) return &content;
+        return nullptr;
+    };
+    NumPyArray meta, time;
+    const std::vector<char>* meta_bytes = member( "meta" );
+    const std::vector<char>* time_bytes = member( "t" );
+    if ( !meta_bytes || !time_bytes || !parse_numpy( *meta_bytes, meta, error ) || !parse_numpy( *time_bytes, time, error ) ) {
+        if ( error.empty() ) error = "patch archive without `meta` or `t`";
+        return false;
+    }
+    if ( time.real_data.size() != 1 || meta.cols() != kPatchMetaWidth || meta.real_data.size() != meta.rows() * kPatchMetaWidth ) {
+        error = "malformed `meta` or `t` of the patch archive";
+        return false;
+    }
+    set.t = time.real_data[0];
+    for ( std::size_t row = 0; row < meta.rows(); ++row ) {
+        const double* m = meta.real_data.data() + row * kPatchMetaWidth;
+        PatchBlock b;
+        b.level = int( m[0] );
+        b.zone = int( m[1] );
+        b.bx0 = long( m[2] );
+        b.by0 = long( m[3] );
+        b.bx1 = long( m[4] );
+        b.by1 = long( m[5] );
+        b.gx0 = long( m[6] );
+        b.gy0 = long( m[7] );
+        b.w = std::size_t( m[8] );
+        b.h = std::size_t( m[9] );
+        b.x_origin = m[10];
+        b.y_origin = m[11];
+        b.dx = m[12];
+        b.dy = m[13];
+        NumPyArray core;
+        const std::vector<char>* core_bytes = member( patchEntryName( b.level, b.zone ) );
+        if ( !core_bytes || !parse_numpy( *core_bytes, core, error ) ) {
+            if ( error.empty() ) error = "patch archive without the core of " + patchEntryName( b.level, b.zone );
+            return false;
+        }
+        if ( !core.complex || core.rows() != b.h || core.cols() != b.w || core.complex_data.size() != b.w * b.h ) {
+            error = "core of " + patchEntryName( b.level, b.zone ) + " does not have the shape `meta` declares";
+            return false;
+        }
+        b.data = std::move( core.complex_data );
+        set.blocks.push_back( std::move( b ) );
+    }
+    return true;
 }
 
 }

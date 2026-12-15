@@ -244,8 +244,11 @@ void SnapshotsWindow::applyActions( GuiContext& ctx, const Actions& actions ) {
 
     if ( actions.take ) snapshots.take( solver );
     if ( actions.remove ) snapshots.removeSelected( solver );
-    if ( actions.restore ) snapshots.restoreSelected( solver, reset_flags_ );
-    if ( actions.restore_initial ) snapshots.restoreInitial( solver, reset_flags_ );
+    if ( actions.restore || actions.restore_initial ) {
+        const auto display = ctx.solver_ctl.displayLock();
+        if ( actions.restore ) snapshots.restoreSelected( solver, reset_flags_ );
+        if ( actions.restore_initial ) snapshots.restoreInitial( solver, reset_flags_ );
+    }
 
     if ( actions.restore || actions.restore_initial ) {
         solver.parameters_are_dirty.store( true );

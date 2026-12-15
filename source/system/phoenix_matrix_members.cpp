@@ -45,6 +45,37 @@ bool readMatrixMember( const PhoenixArchive& archive, const std::string& member,
     return true;
 }
 
+std::string patchesMemberName( const char* dir, const std::string& name ) {
+    return std::string( dir ) + name + ".patches.npz";
+}
+
+bool writePatchesMember( PhoenixArchive& archive, const std::string& member, const Output::PatchSet& set, std::string& err ) {
+    const std::vector<char> bytes = Output::serializePatchesNpz( set );
+    if ( bytes.empty() ) {
+        err = "'" + member + "': the level cores do not fit one archive member";
+        return false;
+    }
+    if ( !archive.writeMember( member, bytes.data(), bytes.size() ) ) {
+        err = archive.error();
+        return false;
+    }
+    return true;
+}
+
+bool readPatchesMember( const PhoenixArchive& archive, const std::string& member, const std::string& name, PhoenixPatches& patches, std::string& err ) {
+    std::vector<char> bytes;
+    if ( !archive.readMember( member, bytes ) ) {
+        err = archive.error();
+        return false;
+    }
+    patches.name = name;
+    if ( !Output::parsePatchesNpz( bytes, patches.set, err ) ) {
+        err = "'" + member + "': " + err;
+        return false;
+    }
+    return true;
+}
+
 bool readSnapshot( const PhoenixArchive& archive, const std::string& id,
                    Output::MatrixFormat fmt, PhoenixSnapshot& snap, std::string& err ) {
     std::string js;
@@ -59,6 +90,7 @@ bool readSnapshot( const PhoenixArchive& archive, const std::string& id,
         snap.time  = j.value( "time", 0.0 );
         snap.N_c   = j.value( "N_c", static_cast<std::uint32_t>( 0 ) );
         snap.N_r   = j.value( "N_r", static_cast<std::uint32_t>( 0 ) );
+        snap.zones = j.value( "zones", std::string() );
         if ( j.contains( "params" ) ) snap.params_json = j["params"].dump();
         if ( j.contains( "envelopes" ) )
             snap.envelopes = j["envelopes"].get<std::map<std::string, std::string>>();
@@ -70,6 +102,14 @@ bool readSnapshot( const PhoenixArchive& archive, const std::string& id,
                                         name, fmt, m, err ) )
                     return false;
                 snap.matrices.push_back( std::move( m ) );
+            }
+        }
+        if ( j.contains( "patches" ) && j["patches"].is_array() ) {
+            for ( const auto& nm : j["patches"] ) {
+                const std::string name = nm.get<std::string>();
+                PhoenixPatches    p;
+                if ( !readPatchesMember( archive, patchesMemberName( kSnapshotsDir, id + "_" + name ), name, p, err ) ) return false;
+                snap.patches.push_back( std::move( p ) );
             }
         }
     } catch ( const nlohmann::json::exception& ex ) {

@@ -35,7 +35,11 @@ bool applyLoadedProject( SimulationSession& session, const ProjectDirective& dir
  * The embedded system text is validated before anything is applied. A saved grid
  * that differs from this run's is interpolated into the current grid, which is a
  * physical-equivalence restore, not a bit-exact one. A saved RNG engine that
- * differs from the run's is reported and the stream left alone.
+ * differs from the run's is reported and the stream left alone. After the matrices, the refinement-zone
+ * level cores of the project are written into the levels of a zoned run (Solver::applyLevelCores()); cores
+ * written for other zones than the run's, or for a run without zones, are refused with @p err set (the clock
+ * and RNG are already restored then, so the caller abandons the run), a project without cores re-interpolates
+ * the levels from the restored base with a warning, and a grid conversion drops the cores the same way.
  * @param[in,out] session [SimulationSession&] Session that receives the restored state.
  * @param[in,out] project [PhoenixLoadData&] Loaded project; its payload is converted in place on a grid mismatch.
  * @param[in] directive [const ProjectDirective&] Import directive carrying the replay flag and excluded members.
@@ -55,7 +59,8 @@ bool applyLoadedProjectData( SimulationSession& session, PhoenixLoadData& projec
  * The gathered matrix set mirrors `Solver::outputMatrices()` so the archive
  * reproduces the on-disk output set: every active, guard-allowed slot selected
  * by `--output`, plus FFT scratch when its filter is scheduled, skipping a
- * scratch that was never allocated. `err` is currently unused.
+ * scratch that was never allocated. A run with refinement zones also gets the owner cores of every refined
+ * level (Solver::captureLevelCores()), except for the config-only profile. `err` is currently unused.
  * @param[in,out] session [SimulationSession&] Session whose configuration, clock, RNG and matrices are captured.
  * @param[in] profile [PhoenixProfile] Profile selecting which parts are gathered.
  * @param[in,out] data [PhoenixSaveData&] Receives the gathered save data.

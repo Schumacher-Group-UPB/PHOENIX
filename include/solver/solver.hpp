@@ -298,7 +298,7 @@ class Solver : public PHOENIX::Bench::Sink {
      * own matrix container and halo map. A state component fed by initial-state envelopes starts from the envelope sum evaluated on
      * the level's own cells (rings included); every other component (random `--initRandom` seeding, file-loaded terms, no envelope) has
      * its level cores interpolated from the parent, coarsest first, and is filled once (LevelTransfer::initializeFromParent()).
-     * The base state is not changed.
+     * The base state is not changed. The zone list and the level cores after this initialization are kept (initialZones(), restoreInitialLevels()).
      * Every envelope slot that acts on the levels (levelEnvelopeSlot()) is evaluated on every level (fillLevelEnvelopes()) and the cell map
      * the inline envelope helpers read is uploaded.
      * @throws std::runtime_error When the run uses a feature the levels do not support (a host-refreshed envelope chain, stochastic noise,
@@ -382,7 +382,7 @@ class Solver : public PHOENIX::Bench::Sink {
      * @brief Queues the patch file of one state matrix: the core of every zone of every refined level.
      * The cores come from the current state of the refined levels, so the call belongs between plans, where
      * every state is back in `current`. The file is `<file_name>.patches.npz` for the binary formats and
-     * `<file_name>.patches.txt` for text (FileHandler::outputPatchesToFile()), next to the matrix file `file_name`.
+     * `<file_name>.patches.txt` for text (FileHandler::outputPatchesToFile()), next to the matrix file `file_name`. The set is capturePatchSet().
      * @param[in] matrix_name [const std::string&] Declared name of the state matrix.
      * @param[in] file_name [const std::string&] Name of the matrix file without extension, including prefix and suffix.
      * @param[in] format [const std::string&] Matrix container format token; empty selects the global output filetype.
@@ -390,6 +390,51 @@ class Solver : public PHOENIX::Bench::Sink {
      * @note No-op without refined levels or when the refined levels hold no component @p matrix_name.
      */
     void queueZonePatches( const std::string& matrix_name, const std::string& file_name, const std::string& format, int precision );
+
+    /**
+     * @brief Reads the owner cores of one state component out of every refined level.
+     * @param[in] matrix_name [const std::string&] Declared name of the state component.
+     * @return [Output::PatchSet] One block per zone of the hierarchy (level, zone, base rectangle, level-cell origin, size, spacing, physical origin, core values) in zone-list order per level, stamped with the current time; no blocks when the run has no refined levels or they hold no such component.
+     * @note Reads the current state of the levels, so the call belongs between plans, where every state is back in `current`. The cores are the same cells queueZonePatches() writes to the patch files.
+     */
+    Output::PatchSet capturePatchSet( const std::string& matrix_name );
+
+    /**
+     * @brief Reads the owner cores of every state component of the refined levels: the host-side level state that, with the base state and the zone list, reproduces the run.
+     * @return [std::map<std::string, Output::PatchSet>] Cores by state-component name (capturePatchSet()); empty without refined levels.
+     * @note Used by snapshots, `.phoenix` projects and resume. Between plans only.
+     */
+    std::map<std::string, Output::PatchSet> captureLevelCores();
+
+    /**
+     * @brief Writes captured owner cores into the refined levels and rebuilds everything that is derived from them.
+     * Per component and level the cores are placed into an otherwise zero atlas, uploaded to the current and the step buffer, then every level is filled once, coarsest first (LevelTransfer::fillLevels():
+     * rings interpolated from the parent, non-owner overlap copies taken from the owners, unused cells zeroed), exactly the cells a superstep refills before reading them. The base state is neither read as a source of
+     * the cores nor changed, but the rings are interpolated from it, so call this after the base state has been restored. A component of the levels that @p cores does not mention keeps its values.
+     * @param[in] cores [const std::map<std::string, Output::PatchSet>&] Cores by state-component name, as captureLevelCores() returns them.
+     * @throws std::runtime_error When the run has no refined levels, or the blocks of a set (levels, zones, base rectangles, level-cell origins, sizes) are not those of the run's hierarchy; nothing is changed then.
+     * @note Between plans only. Applying what captureLevelCores() returned on the same zones continues bit for bit.
+     */
+    void applyLevelCores( const std::map<std::string, Output::PatchSet>& cores );
+
+    /**
+     * @brief Re-derives every refined level from the current base state: the core cells are interpolated from the parent, coarsest first, and every level is filled once (LevelTransfer::initializeFromParent()).
+     * @note The fallback for a base state restored without level cores. The base is not changed. Between plans only; no-op without refined levels.
+     */
+    void reinterpolateLevels();
+
+    /**
+     * @brief The zone list the run had after the initialization.
+     * @return [const std::vector<Zones::Zone>&] The zones, empty for a run that started without zones.
+     */
+    const std::vector<Zones::Zone>& initialZones() const { return initial_zones_; }
+
+    /**
+     * @brief Writes the level cores captured after the initialization into the refined levels (applyLevelCores()).
+     * @throws std::runtime_error When the current zone list is not initialZones().
+     * @note The reset to the initial state: call setZones( initialZones() ) first, while the base still holds the state the levels belong to (the zone change restricts the levels into the base), then reset the base state, then call this. No-op without refined levels.
+     */
+    void restoreInitialLevels();
 
     /**
      * @brief Sets t and dt of every refined level from the base level, for the superstep about to be recorded or replayed.
@@ -441,6 +486,8 @@ class Solver : public PHOENIX::Bench::Sink {
 
     std::vector<PHOENIX::TaggedDeviceBuffer> level_env_cells_; ///< Cell map of every refined level's atlas (levelEnvelopeCells()), parallel to refined_levels_.
 
+    std::vector<Zones::Zone> initial_zones_; ///< The zone list after the initialization (restoreInitialLevels()).
+    std::map<std::string, Output::PatchSet> initial_level_cores_; ///< The level cores after the initialization, by state component (restoreInitialLevels()); empty without zones.
     std::size_t level_display_serial_ = 0; ///< Display mirror serial of the copies in level_display_ (syncLevelDisplay()).
     std::vector<std::map<std::string, Type::host_vector<Type::complex>>> level_display_; ///< Host copies of the refined levels' state atlases for the GUI (syncLevelDisplay()), parallel to refined_levels_; written on the solver thread and read under the display lock.
 

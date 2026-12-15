@@ -195,9 +195,14 @@ void LevelTransfer::carryOver( const Zones::PatchHierarchy* previous, const std:
                 had_level ? std::size_t( previous->levels()[std::size_t( level )].allocatedCells() ) : 0 );
         dispatcher.synchronizeDevice();
     }
-    for ( int level = 1; level < int( hierarchy_->levels().size() ); ++level ) fill( level );
+    fillLevels();
     for ( int level = int( hierarchy_->levels().size() ) - 1; level >= 1; --level ) restrictToParent( level );
     dispatcher.synchronizeDevice();
+}
+
+void LevelTransfer::fillLevels() {
+    for ( int level = 1; level < int( hierarchy_->levels().size() ); ++level ) fill( level );
+    solver_.dispatcher().synchronizeDevice();
 }
 
 void LevelTransfer::ensureCorrectionTables() {

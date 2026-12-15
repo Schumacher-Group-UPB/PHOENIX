@@ -15,6 +15,7 @@
 #include "system/definition/matrix_registry.hpp"
 #include "system/system_parameters.hpp"
 
+#include <functional>
 #include <iostream>
 #include <map>
 #include <utility>
@@ -43,6 +44,41 @@ void restoreStateMatrix( Solver& solver, const PhoenixMatrix& m ) {
         else if ( !m.is_complex && h.real_mat ) h.real_mat->setFromHost( m.real_data );
         return;
     }
+}
+
+/**
+ * @brief Puts the saved refined-level cores of a project into the levels of a zoned run.
+ * A project without cores (saved without zones or before cores were stored) leaves the levels as the
+ * initialization interpolated them from the restored base, which is reported. Cores written for other zones
+ * than the run's are refused, as are cores for a run without zones.
+ * @param[in,out] solver [Solver&] Solver whose levels receive the cores; its base state is already restored.
+ * @param[in] project [const PhoenixLoadData&] Loaded project holding the cores.
+ * @param[in] note [const std::function<void( const std::string& )>&] Receives the status line of the fallback.
+ * @param[in,out] err [std::string&] Receives the refusal.
+ * @return [bool] false with @p err set when the cores do not belong to the run's zones.
+ */
+bool restoreLevelCores( Solver& solver, const PhoenixLoadData& project, const std::function<void( const std::string& )>& note, std::string& err ) {
+    const bool zoned = solver.zoneHierarchy() != nullptr;
+    if ( project.patches.empty() ) {
+        if ( zoned ) {
+            note( "--project import: the project holds no refinement-zone level cores; the levels are interpolated from the restored base" );
+            solver.reinterpolateLevels();
+        }
+        return true;
+    }
+    if ( !zoned ) {
+        err = "--project import: the project holds refinement-zone level cores but this run has no zones; use `exclude matrices` to resume without them";
+        return false;
+    }
+    std::map<std::string, Output::PatchSet> cores;
+    for ( const PhoenixPatches& p : project.patches ) cores.emplace( p.name, p.set );
+    try {
+        solver.applyLevelCores( cores );
+    } catch ( const std::exception& e ) {
+        err = std::string( "--project import: " ) + e.what() + "; the project's zones come from its runstring (remove the extra --zone options) or use `exclude matrices`";
+        return false;
+    }
+    return true;
 }
 
 /**
@@ -105,6 +141,7 @@ bool applyLoadedProjectData( SimulationSession& session, PhoenixLoadData& projec
         else PHOENIX::print::warn( m );
     };
 
+    bool grid_converted = false;
     if ( !project.matrices.empty() && hasMismatchedGrid( project, system ) ) {
         const std::vector<int> want_N = { (int)system.p.N_c, (int)system.p.N_r };
         if ( !PhoenixProject::convertMatrices( project, DSL::precisionCeilingName( system.precision ),
@@ -112,6 +149,7 @@ bool applyLoadedProjectData( SimulationSession& session, PhoenixLoadData& projec
             return false;
         }
         note( "--project import: saved grid differs from the current run; matrices were interpolated (physical equivalence)" );
+        grid_converted = true;
     }
 
     if ( directive.replay ) {
@@ -143,6 +181,11 @@ bool applyLoadedProjectData( SimulationSession& session, PhoenixLoadData& projec
         for ( const auto& m : project.matrices ) {
             restoreStateMatrix( *solver, m );
         }
+        if ( grid_converted && !project.patches.empty() ) {
+            note( "--project import: the level cores belong to the saved grid and are dropped; the levels are interpolated from the restored base" );
+            project.patches.clear();
+        }
+        if ( !restoreLevelCores( *solver, project, note, err ) ) return false;
     }
 
     return true;
@@ -249,6 +292,8 @@ bool buildProjectSaveData( SimulationSession& session, PhoenixProfile profile, P
             }
         }
     }
+
+    for ( auto& [name, set] : solver->captureLevelCores() ) data.patches.push_back( PhoenixPatches{ name, std::move( set ) } );
 
     (void)err;
     return true;

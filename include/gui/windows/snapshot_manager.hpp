@@ -16,6 +16,8 @@
 #include "core/types.hpp"
 #include "system/filehandler.hpp"
 #include "system/system_parameters.hpp"
+#include "system/zone_spec.hpp"
+#include "misc/patch_io.hpp"
 
 namespace PHOENIX {
 class Solver;
@@ -56,6 +58,12 @@ class SnapshotManager {
 
         std::map<std::string, std::string> state_paths; ///< Disk file paths, keyed by declared state-component name.
 
+        std::vector<Zones::Zone> zones; ///< Refinement zones of the run at capture, restored with the snapshot (empty for a run without zones).
+
+        std::map<std::string, Output::PatchSet> levels; ///< RAM-backed owner cores of the refined levels, keyed by declared state-component name (empty without zones and for pure disk snapshots). @note The base matrices above hold the restricted composite; these hold what the levels themselves held, so a restore continues exactly.
+
+        std::map<std::string, std::string> level_paths; ///< Disk patch files (`.patches.npz`) of the level cores, keyed by declared state-component name.
+
         /**
          * @brief Returns the state vector of one declared component.
          * @param[in] name [const std::string&] Declared state-component name.
@@ -86,7 +94,7 @@ class SnapshotManager {
     [[nodiscard]] bool hasSelection() const { return selected >= 0 && selected < (int)snapshots.size(); }
 
     /**
-     * @brief Total host RAM held by every snapshot's state vectors, in bytes.
+     * @brief Total host RAM held by every snapshot's state vectors and level cores, in bytes.
      * @return [std::size_t] Total size in bytes.
      */
     [[nodiscard]] std::size_t storedBytes() const;
@@ -94,7 +102,8 @@ class SnapshotManager {
     /**
      * @brief Copies the current solver state into a new snapshot without storing it.
      * Host-side capture of one entry per active state component plus the envelope runstrings, the kernel
-     * parameters and the declared system parameters. Touches no manager state, so the solver thread can
+     * parameters, the declared system parameters, and for a run with refinement zones the zone list and
+     * the owner cores of every refined level (Solver::captureLevelCores()). Touches no manager state, so the solver thread can
      * call it on a `snapshot` channel tick and hand the result over through enqueue().
      * @param[in,out] solver [Solver&] Solver whose state is copied; its thread must be the caller or parked.
      * @param[in] storage [SnapshotStorage] Storage mode recorded in the snapshot and honoured by add().
@@ -150,7 +159,12 @@ class SnapshotManager {
      * rebuilt into existing storage, because initializeMatricesFromSystem() would
      * invalidate the GUI's raw DeviceMatrix pointers and free memory the recorded
      * plan references. The state goes into both the current and the step buffer, so
-     * neither keeps stale propagated data.
+     * neither keeps stale propagated data. When the snapshot's zone list differs from the run's, the
+     * zones are changed first (Solver::setZones(), while the base still holds the state the old levels
+     * belong to), and after the base state the level cores of the snapshot are written into the refined
+     * levels (Solver::applyLevelCores(); rings and overlap copies are rebuilt by a fill). A snapshot
+     * without level cores (taken before they were stored) re-interpolates the levels from the restored
+     * base (Solver::reinterpolateLevels()). A refused zone change or cores are reported and the restore stops.
      * @param[in,out] solver [Solver&] Solver the snapshot is written into.
      * @param[in] reset_flags [int] SystemParameters::ResetFlag bitmask controlling whether a
      * restore also rebuilds parameters (ResetParams) and envelopes (ResetEnvelopes).
@@ -183,6 +197,10 @@ class SnapshotManager {
      * - ResetEnvelopes rebuilds pump/pulse/potential/fft_mask matrices (and refreshes
      *   the initial-state host buffers) from the startup definitions.
      * - Any flag resets t to 0 and flags the plan for re-record.
+     *
+     * With ResetMatrices a run with refinement zones also returns to the zone list of its start
+     * (Solver::initialZones()) and its refined levels to what the initialization produced
+     * (Solver::restoreInitialLevels()).
      * @warning Must be called with the solver parked; this touches device state and
      * must not race the solver thread.
      */
@@ -194,9 +212,10 @@ class SnapshotManager {
      * The header's declared grid is checked per dimension before loading:
      * loadMatrixFromFile writes up to 2*N elements, and a 128x256 file has as many
      * elements as a 256x128 grid but a different row layout, so a mismatch is
-     * skipped rather than corrupting the live state.
+     * skipped rather than corrupting the live state. The level cores are read from their
+     * patch files; whether they belong to the run's zones is checked when they are applied.
      * @param[in,out] solver [Solver&] Solver whose grid the vectors must match.
-     * @param[in,out] s [Snapshot&] Disk-backed snapshot to load; its host vectors are filled.
+     * @param[in,out] s [Snapshot&] Disk-backed snapshot to load; its host vectors and level cores are filled.
      */
     void loadToRam( Solver& solver, Snapshot& s );
 
@@ -216,12 +235,14 @@ class SnapshotManager {
     std::deque<std::future<void>> pending_writes_; ///< Disk writes in flight. Each is a joinable async task; destroying the manager waits for all of them.
 
     /**
-     * @brief Writes every non-empty state component to its own file on a background task.
+     * @brief Writes every non-empty state component and level-core set to its own file on a background task.
      * The vectors are copied before the task starts, so the GUI thread never blocks on disk I/O.
+     * The level cores of component `c` go to `snap_<label>_<c>.patches.npz`.
      * The task is owned by the manager and joined by finishWrites() and on destruction.
      * @param[in] dir [const std::string&] Output directory.
      * @param[in] label [const std::string&] Snapshot label used for the file stems.
      * @param[in] data [std::map<std::string, Type::host_vector<Type::complex>>] State components keyed by name, taken by value so the task owns its copy.
+     * @param[in] levels [std::map<std::string, Output::PatchSet>] Level cores keyed by component name, taken by value so the task owns its copy.
      * @param[in] N_c [Type::uint32] Grid width in cells.
      * @param[in] N_r [Type::uint32] Grid height in cells.
      * @param[in] header [const FileHandler::Header&] Geometry and time written to each file header.
@@ -229,6 +250,7 @@ class SnapshotManager {
      */
     std::map<std::string, std::string> saveAsync( const std::string& dir, const std::string& label,
                                                   std::map<std::string, Type::host_vector<Type::complex>> data,
+                                                  std::map<std::string, Output::PatchSet> levels,
                                                   Type::uint32 N_c, Type::uint32 N_r,
                                                   const FileHandler::Header& header );
 

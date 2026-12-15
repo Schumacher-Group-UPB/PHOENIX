@@ -45,7 +45,7 @@ the zip wrapper `phoenix_archive.hpp`.
 `PhoenixSaveData` is the whole input: the runstring (authoritative — the rest of
 the manifest is provenance), version/git/host/backend/device/precision, iterator
 and RNG engine, seed and step, grid and boundaries, the matrix container format,
-optional resume state, and the embedded system definition with its FNV-1a hash.
+optional resume state, the refinement-zone level cores (`patches/<name>.patches.npz`, one per state component, see [zones runtime](refinement-zones-runtime.md#capturing-and-restoring-the-level-state)), and the embedded system definition with its FNV-1a hash.
 `PhoenixProfile` chooses how much of it is written: `ConfigOnly`, `ConfigState`
 or `Full`. On the GUI side a save or load is a *request*, not a call:
 `ProjectSaveRequest` / `SetupImportRequest` are queued and consumed at the frame
@@ -58,7 +58,7 @@ session-replacing boundary.
 simulation state, not just the wavefunction: per-component host vectors keyed by
 declared state name (`states`, or `state_paths` for disk-backed), the grid it was
 taken on, the envelope runstrings, the `KernelParameters`, and the declared system
-values. `SnapshotStorage` is `RAM`, `Disk` (under `<outputPath>/snapshots/`, written
+values, and with refinement zones the zone list and the owner cores of every refined level (`zones`, `levels`; restored with `Solver::setZones()` and `Solver::applyLevelCores()`, see [zones runtime](refinement-zones-runtime.md#capturing-and-restoring-the-level-state)). `SnapshotStorage` is `RAM`, `Disk` (under `<outputPath>/snapshots/`, written
 by a background task) or `Both`; `max_snapshots` bounds the RAM set and drops the oldest.
 The files are written by `Output::writeMatrixFile()` (`include/misc/matrix_io.hpp`)
 at full round-trip precision with the `LX LY DX DY TIME` header the solver's own

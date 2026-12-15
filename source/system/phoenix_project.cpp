@@ -48,6 +48,7 @@ bool PhoenixProject::save( const std::string& path, const PhoenixSaveData& in, s
     m.saved_N         = in.N;
     if ( in.profile != PhoenixProfile::ConfigOnly ) {
         for ( const auto& mat : in.matrices ) m.matrices.push_back( mat.name );
+        for ( const auto& p : in.patches ) m.patches.push_back( p.name );
         m.has_state = in.has_state;
     }
     if ( in.profile == PhoenixProfile::Full )
@@ -108,6 +109,9 @@ bool PhoenixProject::save( const std::string& path, const PhoenixSaveData& in, s
                 return false;
             }
         }
+        for ( const auto& p : in.patches ) {
+            if ( !writePatchesMember( archive, patchesMemberName( kPatchesDir, p.name ), p.set, err ) ) return false;
+        }
     }
 
     if ( in.profile == PhoenixProfile::Full ) {
@@ -140,6 +144,10 @@ bool PhoenixProject::save( const std::string& path, const PhoenixSaveData& in, s
             nlohmann::json names = nlohmann::json::array();
             for ( const auto& mm : snap.matrices ) names.push_back( mm.name );
             sj["matrices"] = names;
+            sj["zones"]    = snap.zones;
+            nlohmann::json patch_names = nlohmann::json::array();
+            for ( const auto& p : snap.patches ) patch_names.push_back( p.name );
+            sj["patches"] = patch_names;
             if ( !archive.writeMemberString( kSnapshotsDir + snap.id + ".json", sj.dump( 2 ) ) ) {
                 err = archive.error();
                 return false;
@@ -151,6 +159,9 @@ bool PhoenixProject::save( const std::string& path, const PhoenixSaveData& in, s
                     err = archive.error();
                     return false;
                 }
+            }
+            for ( const auto& p : snap.patches ) {
+                if ( !writePatchesMember( archive, patchesMemberName( kSnapshotsDir, snap.id + "_" + p.name ), p.set, err ) ) return false;
             }
         }
     }
@@ -230,6 +241,12 @@ bool PhoenixProject::load( const std::string& path, PhoenixLoadData& out, std::s
         if ( !readMatrixMember( archive, matrixMemberName( kMatricesDir, name, matrix_fmt ), name, matrix_fmt, m, err ) )
             return false;
         out.matrices.push_back( std::move( m ) );
+    }
+
+    for ( const auto& name : out.manifest.patches ) {
+        PhoenixPatches p;
+        if ( !readPatchesMember( archive, patchesMemberName( kPatchesDir, name ), name, p, err ) ) return false;
+        out.patches.push_back( std::move( p ) );
     }
 
     archive.readMemberString( kLayout, out.layout_ini );

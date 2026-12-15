@@ -159,6 +159,112 @@ static void testRoundTrip() {
 }
 
 /**
+ * @brief Builds a patch set with two blocks on two levels and recognisable values.
+ * @param[in] seed [double] Offset added to every value, so two sets differ.
+ * @return [Output::PatchSet] The set.
+ */
+static Output::PatchSet sampleSet( double seed ) {
+    Output::PatchSet set;
+    set.t = 2.25;
+    const std::size_t sizes[2][2] = { { 5, 3 }, { 4, 6 } };
+    for ( int k = 0; k < 2; ++k ) {
+        Output::PatchBlock b;
+        b.level = k + 1;
+        b.zone  = k;
+        b.bx0 = -3 + k;
+        b.by0 = 4;
+        b.bx1 = 10 + k;
+        b.by1 = 12;
+        b.gx0 = -6 + k;
+        b.gy0 = 8;
+        b.w   = sizes[k][0];
+        b.h   = sizes[k][1];
+        b.dx  = 0.25 / ( k + 1 );
+        b.dy  = 0.5 / ( k + 1 );
+        b.x_origin = -1.5 + k;
+        b.y_origin = 0.125;
+        for ( std::size_t i = 0; i < b.w * b.h; ++i ) b.data.emplace_back( seed + 0.5 * double( i ), -seed - 0.25 * double( i ) );
+        set.blocks.push_back( std::move( b ) );
+    }
+    return set;
+}
+
+/**
+ * @brief Compares two patch sets, metadata and values.
+ * @param[in] a [const Output::PatchSet&] First set.
+ * @param[in] b [const Output::PatchSet&] Second set.
+ * @return [bool] True when time, every block field and every value are equal.
+ */
+static bool equalSets( const Output::PatchSet& a, const Output::PatchSet& b ) {
+    if ( a.t != b.t || a.blocks.size() != b.blocks.size() ) return false;
+    for ( std::size_t i = 0; i < a.blocks.size(); ++i ) {
+        const Output::PatchBlock &x = a.blocks[i], &y = b.blocks[i];
+        if ( x.level != y.level || x.zone != y.zone || x.bx0 != y.bx0 || x.by0 != y.by0 || x.bx1 != y.bx1 || x.by1 != y.by1 || x.gx0 != y.gx0 || x.gy0 != y.gy0 ||
+             x.w != y.w || x.h != y.h || x.dx != y.dx || x.dy != y.dy || x.x_origin != y.x_origin || x.y_origin != y.y_origin || !equalComplex( x.data, y.data ) )
+            return false;
+    }
+    return true;
+}
+
+/**
+ * @brief Pins the refinement-zone level cores: the patch NPZ reader inverts the writer, and a project and a snapshot inside it carry their cores and zone list through save and load.
+ */
+static void testPatches() {
+    std::printf( "-- unit: refinement-zone level cores in projects and snapshots --\n" );
+    const auto dir = testDir();
+
+    const Output::PatchSet set = sampleSet( 1.0 );
+    Output::PatchSet       parsed;
+    std::string            err;
+    CHECK( Output::parsePatchesNpz( Output::serializePatchesNpz( set ), parsed, err ), ( "parse patch npz: " + err ).c_str() );
+    CHECK( equalSets( set, parsed ), "patch npz round-trip is exact" );
+    std::vector<char> truncated = Output::serializePatchesNpz( set );
+    truncated.resize( truncated.size() / 2 );
+    CHECK( !Output::parsePatchesNpz( truncated, parsed, err ), "a truncated patch archive is refused" );
+
+    for ( const char* fmt : { "npy", "txt" } ) {
+        const std::string path = ( dir / ( std::string( "patches_" ) + fmt + ".phoenix" ) ).string();
+        PhoenixSaveData   d    = baseSave( PhoenixProfile::Full );
+        d.matrix_format        = fmt;
+        d.runstring += "--zone x2 cells 3 4 10 12\n";
+        d.patches.push_back( PhoenixPatches{ "psi", sampleSet( 1.0 ) } );
+        d.patches.push_back( PhoenixPatches{ "nR", sampleSet( 7.0 ) } );
+        PhoenixSnapshot snap;
+        snap.id      = "snap0";
+        snap.label   = "t = 1";
+        snap.time    = 1.0;
+        snap.N_c     = 4;
+        snap.N_r     = 3;
+        snap.zones   = "x2 cells 3 4 10 12";
+        snap.patches = { PhoenixPatches{ "psi", sampleSet( 3.0 ) } };
+        d.snapshots.push_back( snap );
+
+        CHECK( PhoenixProject::save( path, d, err ), ( std::string( "save patches " ) + fmt + ": " + err ).c_str() );
+        PhoenixLoadData out;
+        CHECK( PhoenixProject::load( path, out, err ), ( std::string( "load patches " ) + fmt + ": " + err ).c_str() );
+        CHECK( out.config_runstring == d.runstring, "the zone clause survives in the runstring" );
+        CHECK( out.manifest.patches == std::vector<std::string>( { "psi", "nR" } ), "manifest lists the level cores" );
+        CHECK( out.patches.size() == 2 && out.patches[0].name == "psi" && equalSets( out.patches[0].set, sampleSet( 1.0 ) ) && out.patches[1].name == "nR" &&
+                   equalSets( out.patches[1].set, sampleSet( 7.0 ) ),
+               "project level cores restored exactly" );
+        CHECK( out.snapshots.size() == 1 && out.snapshots[0].zones == snap.zones && out.snapshots[0].patches.size() == 1 &&
+                   equalSets( out.snapshots[0].patches[0].set, sampleSet( 3.0 ) ),
+               "snapshot zone list and level cores restored exactly" );
+    }
+
+    const std::string cfg = ( dir / "patches_cfg.phoenix" ).string();
+    PhoenixSaveData   d   = baseSave( PhoenixProfile::ConfigOnly );
+    d.patches.push_back( PhoenixPatches{ "psi", sampleSet( 1.0 ) } );
+    CHECK( PhoenixProject::save( cfg, d, err ), "save config-only with cores" );
+    PhoenixLoadData out;
+    CHECK( PhoenixProject::load( cfg, out, err ) && out.patches.empty() && out.manifest.patches.empty(), "config-only carries no level cores" );
+
+    const std::string plain = ( dir / "patches_none.phoenix" ).string();
+    CHECK( PhoenixProject::save( plain, baseSave( PhoenixProfile::ConfigState ), err ), "save without cores" );
+    CHECK( PhoenixProject::load( plain, out, err ) && out.patches.empty(), "a project without zones has no level cores" );
+}
+
+/**
  * @brief Pins that a config-only save carries no state and no matrices.
  */
 static void testConfigOnlyHonesty() {
@@ -246,6 +352,7 @@ static void testReadConfigRunstringAndManifest() {
  */
 int main() {
     testRoundTrip();
+    testPatches();
     testConfigOnlyHonesty();
     testSystemDefinition();
     testReadConfigRunstringAndManifest();

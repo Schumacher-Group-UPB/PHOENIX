@@ -97,6 +97,7 @@ class SnapshotsWindow {
 
     /**
      * @brief Runs the requested actions with the solver parked and rebuilds the registries after a restore.
+     * A restore also holds the display mutex, because it may replace the zone levels and the level display data that the panels read.
      * @param[in,out] ctx [GuiContext&] GUI context supplying the solver, snapshot manager and timeline recorder.
      * @param[in] actions [const Actions&] The requested actions.
      */

@@ -530,6 +530,8 @@ void Solver::initializeZoneLevels() {
     const std::set<std::string> envelope_initialized = envelopeInitializedComponents( *this );
     createZoneLevels( hierarchy, envelope_initialized );
     level_transfer_->initializeFromParent( envelope_initialized );
+    initial_zones_ = system.zones;
+    initial_level_cores_ = captureLevelCores();
     const int levels = int( hierarchy->levels().size() ) - 1;
     PHOENIX::print::info( "Refinement zones: " + std::to_string( levels ) + " refined level(s), " + std::to_string( system.zones.size() ) +
                           " zone(s); one superstep is " + std::to_string( ( std::size_t( 1 ) << ( 2 * ( levels + 1 ) ) ) / 3 ) + " level steps." );
@@ -582,6 +584,20 @@ void Solver::setZones( const std::vector<Zones::Zone>& requested ) {
                                     : std::string( "Refinement zones removed." ) );
 }
 
+void Solver::reinterpolateLevels() {
+    if ( !level_transfer_ ) return;
+    dispatcher().synchronizeDevice();
+    dispatcher().resetRefinedLevels();
+    level_transfer_->initializeFromParent();
+    level_display_.clear();
+    DeviceMatrixBase::state_generation.fetch_add( 1, std::memory_order_relaxed );
+}
+
+void Solver::restoreInitialLevels() {
+    if ( !level_transfer_ ) return;
+    applyLevelCores( initial_level_cores_ );
+}
+
 void Solver::dumpLevels() {
     if ( !level_transfer_ ) return;
     const Zones::PatchHierarchy& hierarchy = level_transfer_->hierarchy();
@@ -605,11 +621,11 @@ void Solver::dumpLevels() {
     }
 }
 
-void Solver::queueZonePatches( const std::string& matrix_name, const std::string& file_name, const std::string& format, int precision ) {
-    if ( !level_transfer_ ) return;
+Output::PatchSet Solver::capturePatchSet( const std::string& matrix_name ) {
+    Output::PatchSet set;
+    if ( !level_transfer_ ) return set;
     const Zones::PatchHierarchy& hierarchy = level_transfer_->hierarchy();
     const int ring = hierarchy.config().ring;
-    Output::PatchSet set;
     set.t = system.p.t;
     for ( std::size_t i = 0; i < refined_levels_.size(); ++i ) {
         const SystemParameters::KernelParameters& lp = refined_levels_[i];
@@ -646,7 +662,70 @@ void Solver::queueZonePatches( const std::string& matrix_name, const std::string
             set.blocks.push_back( std::move( block ) );
         }
     }
+    return set;
+}
+
+void Solver::queueZonePatches( const std::string& matrix_name, const std::string& file_name, const std::string& format, int precision ) {
+    Output::PatchSet set = capturePatchSet( matrix_name );
+    if ( set.blocks.empty() ) return;
     filehandler.queuePatches( std::move( set ), file_name, format, precision );
+}
+
+std::map<std::string, Output::PatchSet> Solver::captureLevelCores() {
+    std::map<std::string, Output::PatchSet> cores;
+    if ( refined_matrices_.empty() ) return cores;
+    for ( const MatrixContainer::StateComponent& c : refined_matrices_.front()->components() ) {
+        Output::PatchSet set = capturePatchSet( c.name );
+        if ( !set.blocks.empty() ) cores.emplace( c.name, std::move( set ) );
+    }
+    return cores;
+}
+
+void Solver::applyLevelCores( const std::map<std::string, Output::PatchSet>& cores ) {
+    if ( !level_transfer_ ) throw std::runtime_error( "the run has no refinement zones to receive the level cores" );
+    const Zones::PatchHierarchy& hierarchy = level_transfer_->hierarchy();
+    const int ring = hierarchy.config().ring;
+
+    for ( const auto& [name, set] : cores ) {
+        std::size_t next = 0;
+        for ( std::size_t level = 1; level < hierarchy.levels().size(); ++level )
+            for ( const Zones::AtlasBlock& b : hierarchy.levels()[level].blocks ) {
+                const Zones::Zone& zone = hierarchy.zones()[std::size_t( b.zone )];
+                const Output::PatchBlock* have = next < set.blocks.size() ? &set.blocks[next] : nullptr;
+                ++next;
+                if ( !have || have->level != int( level ) || have->zone != b.zone || have->bx0 != zone.x0 || have->by0 != zone.y0 || have->bx1 != zone.x1 ||
+                     have->by1 != zone.y1 || have->gx0 != b.gx0 || have->gy0 != b.gy0 || have->w != std::size_t( b.w ) || have->h != std::size_t( b.h ) ||
+                     have->data.size() != have->w * have->h )
+                    throw std::runtime_error( "the level cores of '" + name + "' were written for other refinement zones than the run's (first difference at level " +
+                                              std::to_string( level ) + ", zone " + std::to_string( b.zone ) + ")" );
+            }
+        if ( next != set.blocks.size() )
+            throw std::runtime_error( "the level cores of '" + name + "' hold " + std::to_string( set.blocks.size() ) + " blocks, the run's refinement zones have " + std::to_string( next ) );
+    }
+
+    dispatcher().synchronizeDevice();
+    dispatcher().resetRefinedLevels();
+    for ( std::size_t i = 0; i < refined_levels_.size(); ++i ) {
+        const SystemParameters::KernelParameters& lp = refined_levels_[i];
+        const Zones::LevelAtlas& atlas = hierarchy.levels()[i + 1];
+        for ( const MatrixContainer::StateComponent& c : refined_matrices_[i]->components() ) {
+            const auto found = cores.find( c.name );
+            if ( found == cores.end() ) continue;
+            Type::host_vector<Type::complex> host( std::size_t( lp.N_c ) * std::size_t( lp.N_r ), Type::complex( 0.0, 0.0 ) );
+            for ( const Output::PatchBlock& block : found->second.blocks ) {
+                if ( block.level != atlas.level ) continue;
+                const Zones::AtlasBlock& b = *std::find_if( atlas.blocks.begin(), atlas.blocks.end(), [&]( const Zones::AtlasBlock& a ) { return a.zone == block.zone; } );
+                for ( std::size_t r = 0; r < block.h; ++r )
+                    std::copy( block.data.begin() + std::ptrdiff_t( r * block.w ), block.data.begin() + std::ptrdiff_t( ( r + 1 ) * block.w ),
+                               host.begin() + std::ptrdiff_t( ( std::size_t( b.oy + ring ) + r ) * std::size_t( lp.N_c ) + std::size_t( b.ox + ring ) ) );
+            }
+            c.current->setFromHost( host );
+            if ( c.buffer ) c.buffer->setFromHost( host );
+        }
+    }
+    level_transfer_->fillLevels();
+    level_display_.clear();
+    DeviceMatrixBase::state_generation.fetch_add( 1, std::memory_order_relaxed );
 }
 
 namespace {

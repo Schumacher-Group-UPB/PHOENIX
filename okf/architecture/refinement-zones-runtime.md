@@ -73,7 +73,7 @@ out of the atlas (`PatchBlock`: level, zone, base rectangle, level-cell origin, 
 `FileHandler::outputPatchesToFile()` serialises it with `Output::serializePatchesNpz()` or `serializePatchesText()` (`misc/patch_io.hpp`; an NPZ is a stored ZIP of `.npy` members with a CRC-32) to `<matrix>.patches.npz` or `<matrix>.patches.txt`.
 The hook sits in `outputMatrices()` (interval, history, `at`, final, GUI) and `outputInitialMatrices()`, so the output plan's format and precision apply; only whole-grid, stride-1 windows write patches, since a sub-window has no
 well-defined zone cores. Layout and units: [output files](/usage/output-files.md#refinement-zone-patch-files); the run manifest lists the files and the zones. A run without zones takes none of these branches.
-`dumpLevels()` still writes the whole atlases once at the end (`level<l>_<name>.npy`, `level<l>_blocks.txt`), which the gates compare the patches against. Not written yet: patches in snapshots, `.phoenix` archives and resume files.
+`dumpLevels()` still writes the whole atlases once at the end (`level<l>_<name>.npy`, `level<l>_blocks.txt`), which the gates compare the patches against. Snapshots and `.phoenix` projects carry the same cores, see [Capturing and restoring the level state](#capturing-and-restoring-the-level-state).
 
 Verified by `tests/zones/` (`gate_a.py`: base composite and every core of nlse2d x2, x2/x4/x8, two overlapping x2 with an x4 across both and a
 zone wrapping the periodic edge against the NumPy reference, 8e-15 relative; `gate_b.py`: fused equals sequential bit for bit, CUDA against Vulkan) and by
@@ -245,6 +245,27 @@ Verified by `PHOENIX_zone_test` (`testMoveZone()`: the move rule, rejections, th
 | Moves at steps 5, 6, 11 with an x2 / x4 stack, zero boundary | fused equals sequential, `nobatch` equals `batch 4` equals the default, base and atlas bit for bit; the batched run batched |
 
 The moved zone loses accuracy against a static one because every uncovered strip is interpolated from the base (bicubic of the base state) instead of carrying the fine solution; the tracking error is a few times the static error, two orders below the base grid's.
+
+## Capturing and restoring the level state
+
+The base holds the restricted composite, so the base alone cannot reproduce a zoned run: the refined levels have to be saved with it. One host-side pair on the solver does it for snapshots, projects and resume.
+
+| Piece | Role |
+| --- | --- |
+| `Solver::capturePatchSet( name )` | The owner cores of one state component over every level, as a `PatchSet` ([patch files](/usage/output-files.md#refinement-zone-patch-files)); `queueZonePatches()` writes the same set to disk. |
+| `Solver::captureLevelCores()` | `capturePatchSet()` of every state component: the level state of the run, by component name. Between plans only. |
+| `Solver::applyLevelCores( cores )` | Checks that the blocks (level, zone, base rectangle, level-cell origin, size) are those of the run's hierarchy and throws `std::runtime_error` otherwise, changing nothing. Then it places the cores into zeroed atlases, uploads them to `current` and the step buffer of every level and runs `LevelTransfer::fillLevels()` (zero unused cells, interpolate rings from the parent, copy the non-owner overlap cells from the owners), the cells a superstep refills before it reads them. The base is not read as a source of the cores and not changed, but the level 1 ring is interpolated from it, so the base is restored first. No restriction runs, so a base that is not the restriction of the levels (after an FFT filter, before the next superstep) is kept as it is. |
+| `Solver::reinterpolateLevels()` | The fallback without cores: `LevelTransfer::initializeFromParent()` from the current base. |
+| `Solver::initialZones()`, `Solver::restoreInitialLevels()` | The zone list and level cores captured after the initialization, for the reset to the initial state. |
+
+Applying what was captured on the same zones continues bit for bit: the cores are exact fp64 host copies of the device values (converted back at the upload), and rings, overlap copies and unused cells are refilled from them as the next superstep would.
+
+* **Snapshots** (`SnapshotManager`): a snapshot stores `zones` and `levels` (`captureLevelCores()`) next to the base vectors, in RAM; a `Disk` or `Both` snapshot also writes `snap_<label>_<component>.patches.npz` and reads it back in `loadToRam()`. A restore first sets the snapshot's zone list (`Solver::setZones()`, a no-op when it equals the run's, otherwise a rebuild while the base still holds the state the old levels belong to), then restores the base as before, then `applyLevelCores()`. A snapshot without cores falls back to `reinterpolateLevels()` with an info line. Reset to initial returns to `initialZones()` first, resets the base, then `restoreInitialLevels()`: the levels are what the initialization produced, evaluated on their own cells, not interpolated from the initial base.
+* **Projects** (`.phoenix`): `PhoenixSaveData::patches` / `PhoenixLoadData::patches` hold one `PhoenixPatches` per state component, stored as `patches/<name>.patches.npz` (the patch NPZ, whatever the project's matrix format) and listed in the manifest member `patches`; a project snapshot stores its zones as `zones` (zone lines) in `snapshots/<id>.json` and its cores as `snapshots/<id>_<name>.patches.npz`. The zone list of the project itself is the `--zone` clause of its `config.runstring`. `buildProjectSaveData()` captures the cores of every state component (config-only saves none).
+* **Resume** (`--project import <file> resume`): after the base matrices are restored, the cores are applied to the run's hierarchy (`restoreLevelCores()` in `phoenix_resume.cpp`). The zone list comes from the project's runstring, with the command line appended, so an extra `--zone` makes the lists differ; cores that do not match the run's zones are refused before the run starts (`--project import failed: ... were written for other refinement zones than the run's`), as are cores for a run without zones; `exclude matrices` resumes without them. A project without cores (written without zones or by an older build) resumed into a zoned run warns `holds no refinement-zone level cores; the levels are interpolated from the restored base` and uses `reinterpolateLevels()`; a project resumed onto another grid drops its cores the same way (the cores belong to the saved grid). An initial state loaded with an `initial_state load <file>` term is not a resume: its levels are interpolated from the base, and the `<field>.patches.npz` next to the file is not read.
+
+Verified by `PHOENIX_phoenix_project_test` (`testPatches()`: NPZ reader against the writer, project and snapshot cores and zones through save and load, config-only without cores) and `PHOENIX_zone_runtime_test` (`testResume()`, CUDA and Vulkan: 40 steps against 20 steps, export, 20 resumed steps, base, level atlas with rings and patch file byte-identical; other zones refused, no-core fallback).
+The snapshot paths (`capture()`, `restoreSelected()`, `restoreInitial()`) need a GUI session and have no automated test; they use the functions above.
 
 ## Display in the GUI
 

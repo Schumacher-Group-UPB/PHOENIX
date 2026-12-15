@@ -12,13 +12,14 @@
 #include <vector>
 
 #include "core/types.hpp"
+#include "misc/patch_io.hpp"
 
 namespace PHOENIX {
 
 /**
  * @brief Save profiles; a higher profile is a strict superset of a lower one.
  * @note `ConfigOnly` carries the runstring, manifest and provenance; `ConfigState` adds
- * state.json and the matrices; `Full` adds timeline, layout, panels and snapshots.
+ * state.json, the matrices and the refined-level cores of a run with zones; `Full` adds timeline, layout, panels and snapshots.
  */
 enum class PhoenixProfile { ConfigOnly, ConfigState, Full };
 
@@ -34,6 +35,15 @@ struct PhoenixMatrix {
     bool                       is_complex = false; ///< True when the payload is complex.
     std::vector<Type::complex> complex_data;      ///< Payload when `is_complex`.
     std::vector<Type::real>    real_data;         ///< Payload when `!is_complex`.
+};
+
+/**
+ * @brief The refined-level cores of one state matrix (the patch format of `<matrix>.patches.npz`).
+ * @note Written next to `matrices/` as `patches/<name>.patches.npz`; the zone list the cores belong to is the `--zone` clause of the project's runstring.
+ */
+struct PhoenixPatches {
+    std::string      name; ///< State-matrix name (file stem).
+    Output::PatchSet set;  ///< Owner cores of every zone of every refined level.
 };
 
 /**
@@ -57,6 +67,8 @@ struct PhoenixSnapshot {
     double                               time = 0.0;   ///< Simulation time captured.
     std::uint32_t                        N_c = 0, N_r = 0; ///< Grid dimensions.
     std::vector<PhoenixMatrix>           matrices;     ///< Captured matrices.
+    std::string                          zones;        ///< Zone lines of the run at capture (Zones::formatZoneLines()); empty without zones.
+    std::vector<PhoenixPatches>          patches;      ///< Refined-level cores at capture, one per state matrix; empty without zones.
     std::string                          params_json; ///< SystemParameters subset (opaque).
     std::map<std::string, std::string>   envelopes;   ///< envelope key -> runstring.
 };
@@ -77,6 +89,7 @@ struct PhoenixManifest {
     std::string               execution_mode; ///< Execution strategy recorded with the save ("sequential" | "fused"). @note Absent in older files, which are treated as "sequential".
     std::uint32_t             rng_seed = 0, rng_step = 0; ///< RNG stream position.
     std::vector<std::string>  matrices, snapshots; ///< Member names present.
+    std::vector<std::string>  patches;            ///< State matrices whose refined-level cores are stored under `patches/`. @note Absent in files of runs without zones and in older files.
     std::string               matrix_format = "npy"; ///< Container the matrices are stored in ("npy" | "ash" | "txt"). @note Older projects have no field and are `.npy`; reader/writer extensions follow from it.
     bool                      has_state = false, has_layout = false, has_timeline = false,
                               has_provenance = false, has_panels = false; ///< Optional-member flags mirroring what save() actually wrote, so the manifest checklist never claims a member that is not in the archive.
@@ -110,6 +123,7 @@ struct PhoenixSaveData {
     std::uint64_t iteration = 0; ///< Iteration count at save.
 
     std::vector<PhoenixMatrix> matrices; ///< Matrices written under matrices/.
+    std::vector<PhoenixPatches> patches; ///< Refined-level cores written under patches/, one per state matrix; empty for a run without zones.
 
     std::string layout_ini, panels_json, timeline_json, provenance_json; ///< Optional embedded members for the full profile. @note A caller leaves these empty and lets save() synthesise provenance when absent.
     std::vector<PhoenixSnapshot> snapshots; ///< Snapshots embedded in the archive.
@@ -128,6 +142,7 @@ struct PhoenixLoadData {
     std::string                 config_runstring; ///< Stored config.runstring.
     PhoenixState                state;           ///< Stored state.json.
     std::vector<PhoenixMatrix>  matrices;        ///< Loaded matrices.
+    std::vector<PhoenixPatches> patches;         ///< Loaded refined-level cores; empty when the file has none.
 
     std::string                 layout_ini, panels_json, timeline_json, provenance_json; ///< Optional embedded members.
     std::vector<PhoenixSnapshot> snapshots;      ///< Stored snapshots.

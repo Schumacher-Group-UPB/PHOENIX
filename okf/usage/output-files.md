@@ -161,7 +161,7 @@ NPZ members (`.npy` arrays, the matrices in the run's complex type):
 The text file is one PHOENIX text matrix per zone, concatenated, with the header
 `# SIZE <w> <h> LX .. LY .. DX .. DY .. TIME .. LEVEL .. ZONE .. BX0 .. BY0 .. BX1 .. BY1 .. GX0 .. GY0 .. XORIGIN .. YORIGIN .. :: PHOENIX_ MATRIX`
 (`LX`/`LY` per the convention above, geometry at full precision) followed by the real and the imaginary block. `pyphoenix.load_patches()`
-reads both. The `manifest.json` of a zoned run lists the zones and the patch files. `level<l>_<name>.npy` and `level<l>_blocks.txt` (the whole atlases, rings included, written once at the end)
+reads both. `.phoenix` projects store the same cores as `patches/<name>.patches.npz` ([zones runtime](/architecture/refinement-zones-runtime.md#capturing-and-restoring-the-level-state)). The `manifest.json` of a zoned run lists the zones and the patch files. `level<l>_<name>.npy` and `level<l>_blocks.txt` (the whole atlases, rings included, written once at the end)
 remain a debug dump.
 
 ## Tables
