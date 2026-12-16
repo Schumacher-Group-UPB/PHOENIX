@@ -77,7 +77,8 @@ class PopoutManager {
 
     /**
      * @brief Renders every popout on its own surface.
-     * Each popout's surface is made current before its events and frame, and the main surface is made
+     * Each popout's surface is made current before its events and frame, and brought up to the current UI
+     * scale (ImGuiSurface::refreshAppearance()) before its frame opens; the main surface is made
      * current again on every path out. A popout whose dispatch entry is gone docks back rather than
      * lingering as an empty OS window.
      * @param[in,out] ctx [GuiContext&] GUI context shared with the popout's frame.

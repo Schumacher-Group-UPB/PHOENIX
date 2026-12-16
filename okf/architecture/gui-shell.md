@@ -24,7 +24,8 @@ here computes a number; every row reads or writes `SystemParameters` through the
 ## Top bar, rail, status bar
 
 * **Top bar** (`ShellBars::topBar()`, `kTopBarH` 52 px): the banner logo, the menus **File** (Save Project, Load
-  Project, Save Config as .txt, Layout: reset, save, load, default), **Window** (Pause/Resume, Stop Run, Take
+  Project, Save Config as .txt, Layout: reset, save, load, default, Preferences: the UI scale, see
+  [UI scale](/architecture/gui-design-system.md#ui-scale)), **Window** (Pause/Resume, Stop Run, Take
   Snapshot, New View, New Envelope Editor, Tile Views, the editor windows as checkable items, Properties, Snapshots
   and Developer, a Workbench list and a Pop out list) and **Help** (Keyboard Shortcuts); then the workbench tabs; then
   at the right the run state and the transport buttons Launch, Pause/Resume and Stop. Launch is enabled only without a

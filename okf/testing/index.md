@@ -48,6 +48,7 @@ on each backend the build enables. Binaries land in `bin/<group>/` under
 | `PHOENIX_phoenix_project_test` | The `.phoenix` project container: save/load round-trips for every profile and matrix container, the manifest checklist, the embedded system text and its hash, the refinement-zone level cores and zone list of projects and snapshots (patch NPZ reader), and schema rejection. |
 | `PHOENIX_timeline_recorder_test` | GUI timeline gesture coalescing (one event per slider drag) and the replay cursor. |
 | `PHOENIX_property_spec_test` | The Properties window spec (`include/gui/core/property_spec.hpp`) against the parameter registry of gpscalar, gptetm and nlse2d: every GUI-editable key is in exactly one row or in the hidden list, every key the spec names exists, the system-parameter groups. |
+| `PHOENIX_ui_scale_test` | Host-only: the UI scale rules (`include/gui/core/ui_scale.hpp`): the Auto pick (DPI, `GDK_SCALE`, `QT_SCALE_FACTOR`, desktop height), the startup precedence (explicit `--ui-scale`, persisted, Auto), the project request, the persisted `auto` / factor text and its text parse out of `imgui.ini`. `tests/gui/ui_scale_test.cpp`. |
 
 ### `bin/dsl/` — the kernel DSL and its toolchain
 

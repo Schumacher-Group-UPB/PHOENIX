@@ -12,7 +12,7 @@
  *
  * A compile-time switch (CMake option `THEME`) selects this style or the vendored
  * Adobe Spectrum one: -DTHEME=PHOENIX (default) or -DTHEME=spectrum. At run time the
- * launch appearance (`--ui-scale`, `--theme`) chooses the scale and the dark or light colours.
+ * appearance chooses the scale (Preferences or `--ui-scale`) and the dark or light colours (`--theme`).
  */
 
 #include "imgui.h"
@@ -32,17 +32,19 @@ enum class ThemeMode {
 };
 
 /**
- * @brief Process-wide GUI appearance chosen at launch (`--ui-scale`, `--theme`).
- * Every ImGui surface, including popouts, reads it when it applies the theme, so all windows agree.
+ * @brief Process-wide GUI appearance: the UI scale in effect and the colour theme chosen at launch (`--theme`).
+ * Every ImGui surface, including popouts and the capture surface, reads it when it builds its fonts and style
+ * (ImGuiSurface::refreshAppearance()), so all windows agree.
  */
 struct GuiAppearance {
-    float     scale = 1.0f;            ///< UI scale factor; zero or negative is treated as 1.
+    float     scale = 1.0f;            ///< UI scale factor in effect; zero or negative is treated as 1. Changed only by GuiApp, between frames.
     ThemeMode mode  = ThemeMode::Dark; ///< Colour theme.
 };
 
 /**
- * @brief The appearance every surface applies in its own create().
- * @return [GuiAppearance&] The single mutable instance; set it once before the first surface is created.
+ * @brief The appearance every surface applies in its own create() and refreshAppearance().
+ * @return [GuiAppearance&] The single mutable instance; GuiApp sets it before the first surface is created and
+ * changes the scale only between frames.
  */
 inline GuiAppearance& guiAppearance() {
     static GuiAppearance appearance;
@@ -50,12 +52,14 @@ inline GuiAppearance& guiAppearance() {
 }
 
 /**
- * @brief Applies the compile-time-selected GUI theme and the launch appearance to the current context.
- * Resets the whole ImGuiStyle first, so reapplying is safe. The UI scale multiplies the font
- * (ImGuiIO::FontGlobalScale) and every style size; the light mode replaces the colour table only.
- * @note Must be called after ImGui::SFML::Init() or surface creation and before
- * the first frame. The style is stored per ImGui context, so every surface applies
- * it in its own create(). The Spectrum theme ignores both scale and mode.
+ * @brief Applies the compile-time-selected GUI theme and the appearance to the current context.
+ * Resets the whole ImGuiStyle to the unscaled base first and scales every style size once
+ * (ImGuiStyle::ScaleAllSizes), so reapplying at another scale never compounds. The fonts are not
+ * scaled here: loadUiFont() rasterises them at the scaled size, so ImGuiIO::FontGlobalScale stays 1.
+ * The light mode replaces the colour table only.
+ * @note Must be called with the surface current and outside a frame. The style is stored per ImGui
+ * context, so every surface applies it itself (ImGuiSurface::refreshAppearance()). The Spectrum theme
+ * ignores both scale and mode for the style; its fonts still follow the scale.
  */
 inline void applyGuiTheme() {
 #if defined(PHOENIX_THEME_SPECTRUM)
@@ -68,7 +72,7 @@ inline void applyGuiTheme() {
     const ImVec4 Green  = light ? ImVec4( 0.12f, 0.58f, 0.42f, 1.0f ) : ImVec4( 0.298f, 0.765f, 0.541f, 1.0f );
 
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    ImGui::GetIO().FontGlobalScale = uiScale;
+    ImGui::GetIO().FontGlobalScale = 1.0f;
     ImGui::GetStyle() = ImGuiStyle();
     if ( light ) ImGui::StyleColorsLight();
     else         ImGui::StyleColorsDark();

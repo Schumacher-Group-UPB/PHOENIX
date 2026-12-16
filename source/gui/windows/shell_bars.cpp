@@ -96,7 +96,7 @@ std::string acceptEditorDrop() {
 }
 
 /**
- * @brief The File menu body: project, config and layout files.
+ * @brief The File menu body: project, config and layout files, then Preferences.
  * "Load Project" shows the Data tab, which hosts the import review, and stops a live run first.
  * @param[in,out] ctx [GuiContext&] GUI context.
  */
@@ -128,6 +128,8 @@ void fileMenu( GuiContext& ctx ) {
         if ( ImGui::MenuItem( "Load Default" ) ) ctx.pending_load_layout = out_dir + "default.layout";
         ImGui::EndMenu();
     }
+    ImGui::Separator();
+    ImGui::MenuItem( "Preferences...", nullptr, &w.preferences.open );
 }
 
 /**

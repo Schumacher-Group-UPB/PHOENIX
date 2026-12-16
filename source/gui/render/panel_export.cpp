@@ -136,6 +136,7 @@ CaptureResult PanelExporter::captureWindow( GuiContext& ctx, const std::string& 
     ensureSurface();
     auto& off = *offscreen_;
     off.makeCurrent();
+    off.refreshAppearance();
 
     CaptureResult result;
     struct CaptureFlag {

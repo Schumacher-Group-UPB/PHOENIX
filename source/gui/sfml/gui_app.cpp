@@ -8,16 +8,24 @@
 #include "gui/sfml/detail/gui_app.hpp"
 
 #include <cstdio>
+#include "imgui_internal.h"
 #include "misc/print.hpp"
 #include "misc/solver_thread.hpp"
 #include "solver/solver.hpp"
 #include "gui/core/phoenix_theme.hpp"
 #include "gui/core/theme_palette.hpp"
+#include "gui/core/ui_scale.hpp"
 #include "gui/core/workbench.hpp"
 #include "gui/widgets/layout_widgets.hpp"
 #include "gui/widgets/value_format.hpp"
 
 namespace PHOENIX::Gui {
+
+namespace {
+
+constexpr const char* kIniFile = "imgui.ini"; ///< The main surface's ImGui ini file in the working directory; also holds the persisted UI scale.
+
+}
 
 GuiApp::GuiApp( SimulationSession& session, const ProjectDirective& project,
                  const std::vector<std::string>& boot_tokens )
@@ -43,9 +51,10 @@ GuiApp::~GuiApp() {
 
 void GuiApp::init() {
     colormaps_.build();
-    guiAppearance().scale = (float)session_->system().ui_scale;
-    guiAppearance().mode  = session_->system().gui_theme == "light" ? ThemeMode::Light : ThemeMode::Dark;
-    surface_.create( 1920, 1080, "PHOENIX", colormaps_, true, "imgui.ini" );
+    resolveStartupUiScale();
+    guiAppearance().mode = session_->system().gui_theme == "light" ? ThemeMode::Light : ThemeMode::Dark;
+    surface_.create( 1920, 1080, "PHOENIX", colormaps_, true, kIniFile );
+    registerUiScaleSettings( ctx_.ui_scale );
 
     cli_shot_ = session_->system().screenshot;
     if ( cli_shot_.hidden )
@@ -105,6 +114,37 @@ bool GuiApp::update() {
     return surface_.rw.window.isOpen();
 }
 
+void GuiApp::resolveStartupUiScale() {
+    UiScaleState& s = ctx_.ui_scale;
+    s.cli_explicit  = session_->system().ui_scale_explicit;
+    s.persisted     = readPersistedUiScale( kIniFile );
+    s.setting       = startupUiScaleSetting( s.cli_explicit ? std::optional<double>( session_->system().ui_scale )
+                                                            : std::nullopt,
+                                             s.persisted );
+    if ( s.setting.automatic ) s.auto_scale = autoUiScale( queryUiScaleEnv( {} ) );
+    guiAppearance().scale = (float)effectiveUiScale( s.setting, s.auto_scale );
+}
+
+void GuiApp::applyUiScale() {
+    UiScaleState& s = ctx_.ui_scale;
+    if ( s.pending ) {
+        s.setting   = *s.pending;
+        s.persisted = *s.pending;
+        s.pending.reset();
+        ImGui::MarkIniSettingsDirty();
+        ui_scale_polled_ = {};
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if ( ( s.setting.automatic || ctx_.windows.preferences.open ) && now - ui_scale_polled_ >= kUiScalePollPeriod ) {
+        ui_scale_polled_ = now;
+        s.auto_scale     = autoUiScale( queryUiScaleEnv( surface_.rw.window.getNativeHandle() ) );
+    }
+    const float scale = (float)effectiveUiScale( s.setting, s.auto_scale );
+    if ( scale == guiAppearance().scale ) return;
+    guiAppearance().scale = scale;
+    surface_.refreshAppearance();
+}
+
 void GuiApp::applyLayout( const std::string& path ) {
     popouts_.shutdown();
     const std::string msg = loadLayout( path, ctx_ );
@@ -138,6 +178,7 @@ bool GuiApp::doFrame() {
         applyLayout( *ctx_.pending_load_layout );
         ctx_.pending_load_layout.reset();
     }
+    applyUiScale();
     dock_.workbenches.process( ctx_ );
 
     ImGui::SFML::Update( surface_.rw.window, surface_.rw.tick() );

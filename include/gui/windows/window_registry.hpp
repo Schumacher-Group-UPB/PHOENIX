@@ -16,6 +16,7 @@
 #include "gui/windows/mode_window.hpp"
 #include "gui/windows/observables_window.hpp"
 #include "gui/windows/overview_window.hpp"
+#include "gui/windows/preferences_window.hpp"
 #include "gui/windows/project_dialog.hpp"
 #include "gui/windows/properties_window.hpp"
 #include "gui/windows/run_summary_window.hpp"
@@ -63,6 +64,7 @@ struct WindowRegistry {
     SnapshotPreviewWindow snapshot_preview;   ///< Popup preview of a stored snapshot.
     SnapshotCompareWindow snapshot_compare;   ///< Side-by-side snapshot comparison.
     ShortcutsWindow       shortcuts;      ///< Keyboard Shortcuts cheat-sheet opened from Help.
+    PreferencesWindow     preferences;    ///< Per-user GUI settings (UI scale) opened from File.
     HistoryMatrixWindow   history_matrix; ///< Tabbed container that owns the HistoryViewerWindow (Browse tab) itself.
 };
 

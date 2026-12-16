@@ -137,6 +137,8 @@ they would duplicate the sum curves. The Envelope view header carries the same "
   (`useShortestReals()`), so `1e-07` is never written `9.9999999999999995e-08`.
 * **Run Summary.** An outcome card tinted by how the run ended (a divergence shows the solver message, which names a
   smaller step), Clock, Memory and Configuration key-value tables and a matrix table that fills the window.
+* **Preferences** (File > Preferences, `Small`). An Interface section with the UI scale: Auto switch with the
+  display's pick, factor field and 100 / 125 / 150 / 200 % presets; see [UI scale](/architecture/gui-design-system.md#ui-scale).
 * **Timeline.** A toolbar, the lane strip, a full-width event table and an edit card for the selected event, with an
   empty state. **Δt Schedule:** a toolbar, the plot and a trigger table with an empty state. Screenshot names write
   `Δ` as `d` (`dt_Schedule.png`).

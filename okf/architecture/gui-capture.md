@@ -38,7 +38,8 @@ selected with `open "Workbench: <name>"` (default: the Run workbench).
 
 The offscreen frames are drawn by a separate ImGui, ImPlot and ImPlot3D context set that `PanelExporter` creates
 on the first capture (nothing is created at start-up), inside `captureWindow()` at the frame boundary where no frame is
-open on any surface, and keeps until shutdown. imgui-SFML ties a context to an OS window, so the set needs a host
+open on any surface, and keeps until shutdown. Before every capture it is brought up to the current UI scale
+(`ImGuiSurface::refreshAppearance()`), so a capture matches the main window after a scale change. imgui-SFML ties a context to an OS window, so the set needs a host
 window, which is never shown: SFML shows every window it creates or adopts, so on Windows it adopts a native child of
 a top-level tool window that is never shown (a child of a hidden parent does not appear, not even in the taskbar);
 elsewhere SFML creates it and `setVisible(false)` hides it right after creation, before the contexts are set up. The frames render into an `sf::RenderTexture`, never into that window. `hidden` keeps the main

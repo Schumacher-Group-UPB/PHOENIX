@@ -10,14 +10,17 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 #include "nlohmann/json.hpp"
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "nfd.hpp"
 #include "gui/core/dock_layout.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/rail_tabs.hpp"
+#include "gui/core/ui_scale.hpp"
 #include "gui/core/workbench.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/panels/panel_manager.hpp"
@@ -67,6 +70,34 @@ constexpr const char* kPhoenixVersion = "unknown"; ///< Fallback version string 
 std::string versionFamily( const std::string& v ) {
     const size_t dash = v.find( '-' );
     return dash == std::string::npos ? v : v.substr( 0, dash );
+}
+
+constexpr const char* kPrefsIniType = "PHOENIX"; ///< Type of the PHOENIX section of imgui.ini (`[PHOENIX][...]`); with the entry name it forms kUiScaleIniSection.
+
+/**
+ * @brief ImGui settings callback for the preferences section: never opens an entry.
+ * The persisted UI scale is read once at startup by readPersistedUiScale(), outside ImGui, so an ini loaded by
+ * ImGui later (imgui.ini on the first frame, a layout, a workbench, a project) never changes the preference.
+ * @param[in] ctx [ImGuiContext*] Unused.
+ * @param[in] handler [ImGuiSettingsHandler*] Unused.
+ * @param[in] name [const char*] Unused entry name.
+ * @return [void*] Always nullptr, so ImGui skips the section's lines.
+ */
+void* prefsReadOpen( ImGuiContext*, ImGuiSettingsHandler*, const char* ) {
+    return nullptr;
+}
+
+/**
+ * @brief ImGui settings callback: writes the preferences entry when a setting is persisted.
+ * @param[in] ctx [ImGuiContext*] Unused.
+ * @param[in] handler [ImGuiSettingsHandler*] The handler; UserData is the UiScaleState.
+ * @param[in,out] buf [ImGuiTextBuffer*] The ini text being written.
+ */
+void prefsWriteAll( ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffer* buf ) {
+    const auto& state = *static_cast<const UiScaleState*>( handler->UserData );
+    if ( !state.persisted ) return;
+    buf->appendf( "%s\n%s%s\n\n", kUiScaleIniSection, kUiScaleIniKey,
+                  formatUiScaleSetting( *state.persisted ).c_str() );
 }
 
 }
@@ -367,6 +398,7 @@ LayoutState captureLayout( const GuiContext& ctx ) {
     layout.rail_tab         = static_cast<int>( ctx.windows.properties.tab );
     layout.properties_open  = ctx.windows.properties.open;
     layout.properties_width = ctx.dock.props_width;
+    layout.ui_scale         = formatUiScaleSetting( ctx.ui_scale.setting );
 
     return layout;
 }
@@ -451,7 +483,26 @@ std::string serializePortableLayout( const LayoutState& layout ) {
     j["windows_open"]   = layout.windows_open;
     j["history_buffer"] = layout.history;
     writeShellState( j, layout );
+    if ( !layout.ui_scale.empty() ) j["ui_scale"] = layout.ui_scale;
     return j.dump( 2 );
+}
+
+void registerUiScaleSettings( UiScaleState& state ) {
+    ImGuiSettingsHandler handler;
+    handler.TypeName   = kPrefsIniType;
+    handler.TypeHash   = ImHashStr( kPrefsIniType );
+    handler.ReadOpenFn = prefsReadOpen;
+    handler.WriteAllFn = prefsWriteAll;
+    handler.UserData   = &state;
+    ImGui::AddSettingsHandler( &handler );
+}
+
+std::optional<UiScaleSetting> readPersistedUiScale( const std::string& ini_path ) {
+    std::ifstream f( ini_path, std::ios::binary );
+    if ( !f ) return std::nullopt;
+    std::ostringstream text;
+    text << f.rdbuf();
+    return parsePersistedUiScale( text.str() );
 }
 
 bool deserializePortableLayout( const std::string& json, LayoutState& layout, std::string& err ) {
@@ -470,6 +521,7 @@ bool deserializePortableLayout( const std::string& json, LayoutState& layout, st
         layout.panels       = j.value( "panels", std::vector<PanelLayoutState>() );
         layout.windows_open = j.value( "windows_open", std::map<std::string, bool>() );
         layout.history      = j.value( "history_buffer", HistoryBufferState() );
+        layout.ui_scale     = j.value( "ui_scale", std::string() );
         readShellState( j, layout );
     } catch ( const std::exception& ex ) {
         err = std::string( "panels.json parse error: " ) + ex.what();

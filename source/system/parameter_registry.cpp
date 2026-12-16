@@ -1235,17 +1235,20 @@ const std::vector<ParameterDescriptor>& generalParameters() {
 
         { .cli_key = "--ui-scale",
           .display_name = "GUI scale",
-          .tooltip = "Scale factor of the GUI's fonts and layout sizes (0.5 to 3, default 1)",
+          .tooltip = "Scale factor of the GUI's fonts and layout sizes (0.5 to 3); overrides the Preferences setting for this launch",
           .category = ParamCategory::Modes,
           .type = ParamType::Real,
           .runtime_updatable = false,
           .get = getS( &S::ui_scale ),
-          .set = setS( &S::ui_scale ),
+          .set = []( S& s, const ParamValue& v ) {
+              s.ui_scale          = std::get<Type::real>( v );
+              s.ui_scale_explicit = true;
+          },
           .launch_directive = true,
           .min = Type::real( 0.5 ),
           .max = Type::real( 3.0 ),
           .arg_signature = "<factor>",
-          .details = "GUI only. Scales the font and every layout size by the factor, so a window keeps its proportions at any scale; 1.5 suits a high-DPI screen and is the setting to capture with --screenshot when checking that nothing is truncated. It applies to the Setup workspace and to a run started with -start alike, and to every popped-out window. It has no effect together with -headless or -norender.",
+          .details = "GUI only. Scales the font and every layout size by the factor, so a window keeps its proportions at any scale; 1.5 suits a high-DPI screen and is the setting to capture with --screenshot when checking that nothing is truncated. It applies to the Setup workspace and to a run started with -start alike, and to every popped-out window. It has no effect together with -headless or -norender.\nWithout it the GUI uses the scale chosen in File > Preferences (persisted in imgui.ini in the working directory), or Auto, which follows the display (monitor DPI on Windows; GDK_SCALE, QT_SCALE_FACTOR or the desktop height elsewhere). Given explicitly it wins over both for this launch, is not written to imgui.ini, and keeps a loaded project from changing the scale; the Preferences window can still change it at run time.",
           .examples = "--ui-scale 1.5\n-start --ui-scale 1.5 --screenshot after 5 ps hidden exit",
           .default_text = "1" },
 

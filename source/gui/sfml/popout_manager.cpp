@@ -63,6 +63,7 @@ void PopoutManager::pumpAll( GuiContext& ctx, const WindowTable& table ) {
         if ( !p->surface.rw.window.isOpen() )
             continue;
 
+        p->surface.refreshAppearance();
         ImGui::SFML::Update( p->surface.rw.window, p->surface.rw.tick() );
         p->surface.rw.window.clear( themeClearColor() );
 

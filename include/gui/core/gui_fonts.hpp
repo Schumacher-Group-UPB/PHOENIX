@@ -99,19 +99,25 @@ struct ScopedUiFont {
  *
  * The ImGui built-in font covers basic Latin only, so ✓, ✗, γ, ≥, ¹, ² and µ
  * would render as '?'. A symbol font is merged on top of every face to fill the glyphs the
- * primary font lacks; with no suitable system font the call is a no-op.
+ * primary font lacks; without a symbol font the faces load without that merge, and without a
+ * primary system font the atlas holds only the ImGui default font (see below).
  * The embedded FontAwesome font is merged before the symbol font into every face
  * (each can carry inline icons): both map parts of the Private-Use-Area, and
  * MergeMode only fills codepoints still missing, so the later merge would otherwise shadow the
  * icon glyphs. The symbol merge covers the whole BMP outside the PUA because ImWchar ranges are
  * 16-bit, which puts the supplementary planes out of reach. The faces are Segoe UI regular at
  * 18 / 15 / 13 px and Segoe UI semibold at 18 / 22 px (bold, or the regular face, when the
- * semibold file is missing); see UiFont. AddFontFromFileTTF appends to Fonts[] without changing
- * FontDefault, so the regular face is assigned explicitly and imgui-sfml re-uploads the atlas
- * afterwards.
- * @note Must be called after ImGui::SFML::Init() and before the first frame.
+ * semibold file is missing), each multiplied by @p scale so text is rasterised at the size it is
+ * shown (no ImGuiIO::FontGlobalScale upscaling); see UiFont. The atlas of the current context is
+ * cleared first, so the call also rebuilds it at a new scale; without a system font it holds the
+ * ImGui default font at 13 px times @p scale. AddFontFromFileTTF appends to Fonts[] without
+ * changing FontDefault, so the regular face is assigned explicitly, and imgui-sfml re-uploads the
+ * atlas texture of the current window afterwards.
+ * @param[in] scale [float] UI scale factor the faces are rasterised at; zero or negative is treated as 1.
+ * @note Must be called after ImGui::SFML::Init() with the surface current, and outside a frame (the
+ * atlas is locked between NewFrame and Render).
  */
-inline void loadUiFont() {
+inline void loadUiFont( float scale ) {
     static const char* candidates[] = {
         "C:/Windows/Fonts/segoeui.ttf",
         "C:/Windows/Fonts/arial.ttf",
@@ -132,17 +138,27 @@ inline void loadUiFont() {
         "/usr/share/fonts/TTF/DejaVuSans.ttf",
         "/System/Library/Fonts/AppleSymbols.ttf", ///< macOS
     };
-    const std::string path = findExistingFont( candidates, std::size( candidates ) );
+    if ( scale <= 0.0f ) scale = 1.0f;
+    ImGuiIO& io = ImGui::GetIO();
+    io.FontDefault = nullptr;
+    io.Fonts->Clear();
+    uiFontRegistry().erase( io.Fonts );
 
+    const std::string path = findExistingFont( candidates, std::size( candidates ) );
+    const auto        useDefaultFont = [&] {
+        ImFontConfig cfg;
+        cfg.SizePixels = 13.0f * scale;
+        io.Fonts->AddFontDefault( &cfg );
+        (void)ImGui::SFML::UpdateFontTexture();
+    };
     if ( path.empty() ) {
         PHOENIX::print::warn( "No system font found - falling back to the ImGui default font (special characters may render as '?')" );
+        useDefaultFont();
         return;
     }
     std::string bold_path = findExistingFont( bold_candidates, std::size( bold_candidates ) );
     if ( bold_path.empty() ) bold_path = path;
     const std::string sym_path = findExistingFont( symbol_candidates, std::size( symbol_candidates ) );
-
-    ImGuiIO& io = ImGui::GetIO();
 
     static const ImWchar ranges[] = {
         0x0020, 0x00FF, ///< Basic Latin + Latin-1 Supplement (¹ ² µ …)
@@ -162,8 +178,9 @@ inline void loadUiFont() {
         0,
     };
 
-    const auto addFace = [&]( const std::string& file, float size, bool with_icons ) -> ImFont* {
-        ImFont* face = io.Fonts->AddFontFromFileTTF( file.c_str(), size, nullptr, ranges );
+    const auto addFace = [&]( const std::string& file, float design_size, bool with_icons ) -> ImFont* {
+        const float size = design_size * scale;
+        ImFont*     face = io.Fonts->AddFontFromFileTTF( file.c_str(), size, nullptr, ranges );
         if ( !face ) return nullptr;
         if ( with_icons ) {
             ImFontConfig cfg;
@@ -186,6 +203,8 @@ inline void loadUiFont() {
     ImFont* regular = addFace( path, 18.0f, true );
     if ( !regular ) {
         PHOENIX::print::warn( "Failed to load UI font: " + path + " - keeping the ImGui default font" );
+        io.Fonts->Clear();
+        useDefaultFont();
         return;
     }
     UiFontSet set;

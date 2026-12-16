@@ -8,8 +8,10 @@
  */
 
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
+#include "gui/core/ui_scale.hpp"
 #include "gui/panels/matrix_panel_state.hpp"
 
 namespace PHOENIX::Gui {
@@ -111,6 +113,7 @@ struct LayoutState {
     int                          rail_tab         = 0; ///< Active rail tab (RailTab) of the Properties window.
     bool                         properties_open  = true; ///< Whether the Properties window is open.
     float                        properties_width = 0.f;  ///< Width of the Properties column in design pixels; 0 keeps the default.
+    std::string                  ui_scale;                ///< UI scale setting in effect ("auto" or a factor, formatUiScaleSetting()); travels in the .phoenix "panels.json" member only, empty when absent. applyLayoutState() ignores it: the project-load path requests it (projectUiScaleRequest()).
 };
 
 /**
@@ -202,6 +205,26 @@ std::string serializePortableLayout( const LayoutState& layout );
  * @return [bool] false with @p err set when the text is not a JSON object or fails to parse.
  */
 bool deserializePortableLayout( const std::string& json, LayoutState& layout, std::string& err );
+
+/**
+ * @brief Registers the `[PHOENIX][Preferences]` section of imgui.ini on the current context, for writing only.
+ *
+ * The section holds the persisted UI scale as `UiScale=auto` or `UiScale=<factor>`; ImGui writes it whenever it
+ * saves the ini, from UiScaleState::persisted (nothing while that is empty). ImGui never reads it back: its read
+ * callback skips the section, so ImGui's own loading of imgui.ini, layout files, workbenches and projects is
+ * unchanged and cannot alter the preference. The startup value comes from readPersistedUiScale().
+ * @param[in,out] state [UiScaleState&] Source of the written value; must outlive the context, which keeps a pointer to it.
+ * @note Call once, on the main surface's context (the one with an IniFilename), before its first frame.
+ */
+void registerUiScaleSettings( UiScaleState& state );
+
+/**
+ * @brief Reads the persisted UI scale from an imgui.ini file with a plain text parse (parsePersistedUiScale()), without ImGui.
+ * Runs before the main surface exists, so the surface is created at the resolved scale.
+ * @param[in] ini_path [const std::string&] Path of the ini file, the main surface's IniFilename.
+ * @return [std::optional<UiScaleSetting>] The persisted setting, or nothing when the file or a valid value is missing.
+ */
+std::optional<UiScaleSetting> readPersistedUiScale( const std::string& ini_path );
 
 /**
  * @brief Serialize + write the current workspace to a .layout JSON file.

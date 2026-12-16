@@ -92,6 +92,13 @@ walks `all()` and, per row:
 `--noise engine` warns and keeps the current engine when the chosen backend
 cannot build the requested one.
 
+A setter that must tell an explicit value from the default records it in an
+`*_explicit` flag of `SystemParameters` (`backend_explicit`, `ui_scale_explicit`).
+`--ui-scale` uses it for its precedence: given on the command line it overrides the
+UI scale persisted by the GUI's Preferences and the one stored in a loaded project;
+without it the GUI resolves the scale itself (see
+[UI scale](/architecture/gui-design-system.md#ui-scale)).
+
 A declared system parameter's row routes through the generic store:
 `get` calls `SystemParameters::systemValue(name)` and `set` calls
 `setSystemValue(name, value)` (`source/system/system_values.cpp`). Both read and

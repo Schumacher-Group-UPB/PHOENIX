@@ -35,7 +35,8 @@ failure. With refinement zones the same refresh also copies the level atlases of
 `PhoenixProject` (`include/system/phoenix_project.hpp`) is the `.phoenix`
 reader/writer and is deliberately GUI-free so a headless build can consume it.
 The archive is a zip of manifest, `config.runstring`, `state.json`, `matrices/`,
-and the optional `layout.ini`, `panels.json`, `timeline.json`, `provenance.json`,
+and the optional `layout.ini`, `panels.json` (panel state, window flags and the UI scale setting, see
+[UI scale](/architecture/gui-design-system.md#ui-scale)), `timeline.json`, `provenance.json`,
 `snapshots/` and `system.definition`. `phoenix_project.cpp` holds `save()`,
 `load()` and the single-member readers, `phoenix_manifest.cpp` the manifest and
 provenance JSON codec, and `phoenix_matrix_members.cpp` the matrix and snapshot

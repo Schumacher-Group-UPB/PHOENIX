@@ -27,6 +27,7 @@ class SystemCatalog;
 #include "gui/core/editor_types.hpp"
 #include "gui/core/timeline_recorder.hpp"
 #include "gui/core/notifications.hpp"
+#include "gui/core/ui_scale.hpp"
 #include "system/phoenix_cli.hpp"
 #include "system/phoenix_project.hpp"
 
@@ -246,6 +247,8 @@ struct GuiContext {
 
     std::optional<std::string> pending_save_layout; ///< Pending layout operations, consumed by GuiApp at the safe frame boundaries. Saves are captured after ImGui::Render(), for accurate geometry; loads are applied before the next ImGui::NewFrame(), which is where imgui.ini is read.
     std::optional<std::string> pending_load_layout; ///< Pending "load layout" request holding the layout file path; applied by GuiApp before the next ImGui::NewFrame() and then cleared.
+
+    UiScaleState ui_scale; ///< UI scale setting, persisted value and Auto pick. Windows raise UiScaleState::pending; GuiApp applies it before the next ImGui::NewFrame(), because the font atlas of every surface is rebuilt and the atlas is locked during a frame.
 
     bool pending_stop = false; ///< Pending "stop this run" request, raised by the Control window's Stop button and by GuiApp itself once the solver thread has finished. It must NOT be honoured inline: the teardown freezes panels, detaches the matrix registry and destroys the solver, none of which may happen while windows still render against them.
 

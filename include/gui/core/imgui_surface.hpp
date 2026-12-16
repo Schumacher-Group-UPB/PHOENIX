@@ -33,6 +33,7 @@ struct ImGuiSurface {
     ImPlotContext*   implot   = nullptr; ///< this surface's ImPlot context.
     ImPlot3DContext* implot3d = nullptr; ///< this surface's ImPlot3D context.
     bool             alive    = false;   ///< whether create() succeeded.
+    float            applied_scale = 0.f; ///< UI scale the font atlas and style were last built at; 0 before create().
 
     /**
      * @brief Creates this surface's OS window and the ImGui, ImPlot and ImPlot3D
@@ -41,6 +42,8 @@ struct ImGuiSurface {
      * CreateContext() only makes a plot context current when none is set, so the ImPlot and ImPlot3D
      * contexts are switched in explicitly before the colormaps are registered: otherwise a popout
      * created while the main contexts are current registers the palettes into the main context again.
+     * Fonts and style are built by refreshAppearance(), so a surface created at any time starts at the
+     * current UI scale.
      * @param[in] width [unsigned] Window client width in pixels.
      * @param[in] height [unsigned] Window client height in pixels.
      * @param[in] title [const char*] Window title.
@@ -61,6 +64,17 @@ struct ImGuiSurface {
      * @brief Make this surface's ImGui/ImPlot/ImPlot3D contexts current, together.
      */
     void makeCurrent();
+
+    /**
+     * @brief Brings fonts and style up to the current GuiAppearance scale.
+     * When guiAppearance().scale differs from @ref applied_scale, makes this surface current (inside create()
+     * its fresh context already is), rebuilds its
+     * font atlas at the new scale (loadUiFont(), which re-uploads the texture) and reapplies the theme
+     * (applyGuiTheme()); otherwise does nothing. The caller restores whichever surface it needs current.
+     * @note Must run outside a frame of this surface: GuiApp calls it at the frame boundary for the main
+     * surface, PopoutManager::pumpAll() before each popout frame and PanelExporter before each capture.
+     */
+    void refreshAppearance();
 
     /**
      * @brief Tears down this surface's contexts only. Never use the no-argument

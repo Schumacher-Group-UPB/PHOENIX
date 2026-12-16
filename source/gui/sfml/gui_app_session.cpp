@@ -375,6 +375,8 @@ void GuiApp::finishLaunch( std::unique_ptr<SimulationSession> next, std::vector<
                 const std::string msg = applyLayoutState( ctx_, layout_state );
                 if ( !msg.empty() )
                     notifications_.push( NotificationLevel::Warning, "Layout restore", msg );
+                if ( const auto scale = projectUiScaleRequest( layout_state.ui_scale, ctx_.ui_scale.cli_explicit ) )
+                    ctx_.ui_scale.pending = *scale;
             } else {
                 notifications_.push( NotificationLevel::Warning, "Layout restore", layout_err );
             }

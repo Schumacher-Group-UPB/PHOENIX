@@ -160,6 +160,9 @@ WindowTable buildWindowTable( GuiContext& ctx ) {
     table.push_back( { "Keyboard Shortcuts##keys", "Keyboard Shortcuts",
                        []( GuiContext& c ) { c.windows.shortcuts.render( c ); },
                        &w.shortcuts.open } );
+    table.push_back( { "Preferences##prefs", "Preferences",
+                       []( GuiContext& c ) { c.windows.preferences.render( c ); },
+                       &w.preferences.open } );
 
     return table;
 }

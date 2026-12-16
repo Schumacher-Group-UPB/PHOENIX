@@ -78,7 +78,7 @@ class PanelExporter {
      * (remembered per window id, so a tab never inherits the previous tab's growth) with its scroll
      * reset and its position forced to the canvas origin (a window's own first-use position would otherwise win), then drawn until its size and content size are unchanged for two frames, at least
      * three and at most twelve: tab selection, plot fitting and available-region sizing each need a
-     * frame to propagate. The hidden capture surface is created on the first call (see ensureSurface()). While it still scrolls it is enlarged by ImGuiWindow::ScrollMax and settled
+     * frame to propagate. The hidden capture surface is created on the first call (see ensureSurface()) and brought up to the current UI scale on every call (ImGuiSurface::refreshAppearance()), so a capture always matches the main window. While it still scrolls it is enlarged by ImGuiWindow::ScrollMax and settled
      * again, up to three rounds, never beyond the canvas. The mouse is parked off-canvas so no hover
      * state is drawn. The RenderTexture is resized while the offscreen context is current, otherwise
      * it belongs to the main context and the draw never lands in it. imgui-SFML draws into the FBO

@@ -31,8 +31,7 @@ void ImGuiSurface::create( unsigned width, unsigned height, const char* title, C
     if ( docking )
         ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
 
-    loadUiFont();
-    applyGuiTheme();
+    refreshAppearance();
 
     implot   = ImPlot::CreateContext();
     implot3d = ImPlot3D::CreateContext();
@@ -52,6 +51,16 @@ void ImGuiSurface::makeCurrent() {
     ImPlot3D::SetCurrentContext( implot3d );
 }
 
+void ImGuiSurface::refreshAppearance() {
+    const float scale = guiAppearance().scale > 0.f ? guiAppearance().scale : 1.f;
+    if ( !imgui || scale == applied_scale )
+        return;
+    makeCurrent();
+    loadUiFont( scale );
+    applyGuiTheme();
+    applied_scale = scale;
+}
+
 void ImGuiSurface::destroy() {
     if ( !alive )
         return;
@@ -64,6 +73,7 @@ void ImGuiSurface::destroy() {
     implot   = nullptr;
     implot3d = nullptr;
     alive    = false;
+    applied_scale = 0.f;
 }
 
 }

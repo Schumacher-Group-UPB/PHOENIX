@@ -201,6 +201,8 @@ class GuiApp {
     sf::Image           workspace_image_;                       ///< The grabbed docked workspace, consumed by the next batch.
     std::optional<sf::Event> pending_event_; ///< Event received by the idle wait in update(); doFrame() handles it first.
     int                 idle_frames_ = 0;                       ///< Consecutive frames without a window event; selects the idle wait while paused.
+    std::chrono::steady_clock::time_point ui_scale_polled_{};   ///< When the display was last read for Auto; the epoch until the first frame, so the window's own DPI is read then.
+    static constexpr std::chrono::milliseconds kUiScalePollPeriod{ 1000 }; ///< Wall-clock time between two display reads (while Auto is active or Preferences is open), so a move to a monitor with another DPI is followed within about a second of active frames; a paused, idle GUI draws a frame at least every 100 ms.
     static constexpr int kIdleFrames = 180;                     ///< Paused frames without input after which the loop waits for events instead of redrawing at 60 Hz.
     bool                quit_requested_ = false;                ///< A capture asked the application to exit; doFrame() closes the window.
     int                 exit_code_ = 0;                         ///< Result reported by exitCode().
@@ -257,7 +259,9 @@ class GuiApp {
      * destroys the previous SystemParameters, which every window holds references into (envelope
      * source_env pointers, registry labels, live editor values), so doing it mid-render is a
      * use-after-free. An import restores the GUI-only members after the registries are rebuilt and
-     * before the worker starts, because the layout must be applied before the next NewFrame.
+     * before the worker starts, because the layout must be applied before the next NewFrame. A
+     * restored layout that carries a UI scale requests it (applied at the next frame start, and
+     * persisted), unless `--ui-scale` was given explicitly.
      * @param[in] next [std::unique_ptr<SimulationSession>] The built session, taken over.
      * @param[in] warnings [std::vector<std::string>] Validator notes shown in the Setup launch report.
      */
@@ -265,8 +269,8 @@ class GuiApp {
 
     /**
      * @brief Attaches the GUI-only members of a Full archive.
-     * The workspace view state (imgui.ini as layout.ini, panel content and window-open flags as
-     * panels.json), the change timeline and the snapshots; shared by the Save Project dialog and
+     * The workspace view state (imgui.ini as layout.ini; panel content, window-open flags and the UI
+     * scale setting as panels.json), the change timeline and the snapshots; shared by the Save Project dialog and
      * the session's end-export extras provider.
      * @param[in,out] data [PHOENIX::PhoenixSaveData&] Archive payload that receives the members.
      */
@@ -352,6 +356,27 @@ class GuiApp {
      * @return [std::vector<int>] The ids of the panels frozen by this stop.
      */
     std::vector<int> freezePanelsAsResults();
+
+    /**
+     * @brief Resolves the UI scale before the main surface exists, so the surface is created at it.
+     * An explicit `--ui-scale` wins, then the setting persisted in imgui.ini (readPersistedUiScale(), a text parse
+     * that leaves ImGui's own ini loading alone), then Auto (startupUiScaleSetting()). For Auto the display is read
+     * without a window (queryUiScaleEnv() with a null handle: the primary monitor's DPI on Windows). The first
+     * applyUiScale() re-reads it with the window's own DPI and rebuilds only when that differs, so the common case
+     * builds the main atlas once.
+     */
+    void resolveStartupUiScale();
+
+    /**
+     * @brief Applies a pending UI scale request and follows the display while Auto is active.
+     * A request (Preferences window, project load) becomes the setting in effect and the persisted one, and
+     * imgui.ini is marked dirty so ImGui saves it. While Auto is active or the Preferences window is open, the
+     * display is re-read at most every kUiScalePollPeriod of wall-clock time, and at once on the first frame and
+     * after a request. When the resolved factor changed, guiAppearance().scale is updated and the main
+     * surface rebuilds its fonts and style; popouts and the capture surface follow before their next frame.
+     * @note Runs at the start of doFrame(), before ImGui::NewFrame(), on the main surface.
+     */
+    void applyUiScale();
 
     /**
      * @brief Loads a layout file, logging any warning once.
