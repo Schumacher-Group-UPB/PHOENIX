@@ -122,15 +122,14 @@ void EnvelopeEditorManager::renderPanel( GuiContext& ctx, EnvelopeEditorPanel& p
         ImGui::SetNextWindowDockID( target, ImGuiCond_Appearing );
     const std::string target_name = ctx.envelopes.validIndex( p.selected_target ) ? ctx.envelopes[p.selected_target].label : std::string( "---" );
     EditorChrome      chrome;
-    chrome.data = [&] {
+    chrome.data.push_back( [&] {
         ImGui::AlignTextToFramePadding();
         const std::string text = std::string( p.reference_mode ? "Reference for " : "Editing " ) + target_name + ( p.staged ? "  (staged)" : "" );
         ImGui::PushStyleColor( ImGuiCol_Text, Theme::textDim() );
         ImGui::TextUnformatted( text.c_str() );
         ImGui::PopStyleColor();
-        ImGui::SameLine();
-        previewTabSwitch( p );
-    };
+    } );
+    chrome.data.push_back( [&] { previewTabSwitch( p ); } );
     chrome.sidebar = [&] {
         CompactRows compact;
         const bool  spatial = p.active_preview_tab == EnvelopeEditorPanel::PreviewTab::Spatial;

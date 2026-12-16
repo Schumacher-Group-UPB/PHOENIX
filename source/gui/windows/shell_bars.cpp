@@ -62,6 +62,89 @@ float buttonWidth( const char* label ) {
 }
 
 /**
+ * @brief Texts of the transport buttons.
+ */
+struct TransportLabels {
+    std::string launch;       ///< Launch button.
+    std::string pause;        ///< Pause or Resume, by the current state.
+    std::string pause_widest; ///< The wider of the two, so the button keeps its width.
+    std::string stop;         ///< Stop button.
+};
+
+/**
+ * @brief The transport button texts.
+ * @param[in] paused [bool] Whether the run is paused.
+ * @return [TransportLabels] Icon and name of each button.
+ */
+TransportLabels transportLabels( bool paused ) {
+    const std::string pause = std::string( Icon::kPause ) + "  ";
+    return { std::string( Icon::kPlay ) + "  Launch", pause + ( paused ? "Resume" : "Pause" ), pause + "Resume",
+             std::string( Icon::kStop ) + "  Stop" };
+}
+
+/**
+ * @brief Width reserved for the run-state readout, including the space after it.
+ * @return [float] Width in pixels.
+ */
+float stateWidth() { return Layout::px( 132.f ) + ImGui::GetStyle().ItemSpacing.x; }
+
+/**
+ * @brief Text of a workbench tab; the collapsed list adds a chevron.
+ * @param[in] name [const std::string&] Workbench name.
+ * @param[in] fit [TabsFit] How the tabs are drawn.
+ * @return [std::string] Tab text.
+ */
+std::string workbenchTabLabel( const std::string& name, TabsFit fit ) {
+    return fit == TabsFit::List ? name + "  " + Icon::kChevronDown : name;
+}
+
+/**
+ * @brief Width of a workbench tab.
+ * @param[in] label [const std::string&] Text from workbenchTabLabel().
+ * @param[in] fit [TabsFit] How the tabs are drawn.
+ * @return [float] Width in pixels.
+ */
+float workbenchTabWidth( const std::string& label, TabsFit fit ) {
+    return ImGui::CalcTextSize( label.c_str() ).x + 2.f * Layout::px( fit == TabsFit::Full ? 20.f : 10.f );
+}
+
+/**
+ * @brief Width of the workbench tab strip without the add button.
+ * @param[in] set [const WorkbenchSet&] The workbenches.
+ * @param[in] fit [TabsFit] How the tabs are drawn.
+ * @return [float] Width in pixels.
+ */
+float workbenchTabsWidth( const WorkbenchSet& set, TabsFit fit ) {
+    const auto& items = set.items();
+    float       total = 4.f;
+    for ( int i = 0; i < (int)items.size(); ++i )
+        if ( fit != TabsFit::List || i == set.active() )
+            total += workbenchTabWidth( workbenchTabLabel( items[(size_t)i].name, fit ), fit );
+    return total;
+}
+
+/**
+ * @brief Measures the parts of the top bar right of the menus.
+ * @param[in] ctx [const GuiContext&] GUI context supplying the workbenches.
+ * @return [TopBarWidths] Widths in pixels.
+ */
+TopBarWidths topBarWidths( const GuiContext& ctx ) {
+    const WorkbenchSet&   set  = ctx.dock.workbenches;
+    const float           add  = Layout::px( 8.f ) + Layout::fieldH();
+    const float           gaps = 2.f * ImGui::GetStyle().ItemSpacing.x;
+    const TransportLabels text = transportLabels( false );
+    TopBarWidths          w;
+    w.tabs            = workbenchTabsWidth( set, TabsFit::Full ) + add;
+    w.tabs_tight      = workbenchTabsWidth( set, TabsFit::Tight ) + add;
+    w.tabs_list       = workbenchTabsWidth( set, TabsFit::List ) + add;
+    w.state           = stateWidth();
+    w.transport       = buttonWidth( text.launch.c_str() ) + buttonWidth( text.pause_widest.c_str() ) + buttonWidth( text.stop.c_str() ) + gaps;
+    w.transport_icons = 3.f * Layout::fieldH() + gaps;
+    w.gap             = Layout::px( 16.f );
+    return w;
+}
+
+/**
  * @brief Menu item whose accelerator column shows the key of a global shortcut.
  * @param[in] label [const char*] Item text.
  * @param[in] action [ShortcutAction] Shortcut whose key label is shown.
@@ -254,8 +337,14 @@ void ShellBars::topBar( GuiContext& ctx, const WindowTable& table ) {
 
         ImGui::SetCursorPos( ImVec2( Layout::px( 16.f ) + bh * 3.f + Layout::px( 20.f ), y0 ) );
         menus( ctx, table );
-        workbenchTabs( ctx, bar_w );
-        transport( ctx, bar_w );
+        const float        left    = ImGui::GetCursorPosX() + Layout::px( 16.f );
+        const float        right   = bar_w - Layout::px( 16.f );
+        const TopBarWidths w       = topBarWidths( ctx );
+        const TopBarFit    fit     = fitTopBar( w, right - left );
+        const float        right_x = right - topBarRightWidth( w, fit );
+        const float        tabs_w  = topBarTabsWidth( w, fit );
+        workbenchTabs( ctx, std::max( left, std::min( ( bar_w - tabs_w ) * 0.5f, right_x - w.gap - tabs_w ) ), fit.tabs );
+        transport( ctx, right_x, fit );
 
         ImGui::GetWindowDrawList()->AddLine( ImVec2( ImGui::GetWindowPos().x, ImGui::GetWindowPos().y + bar_h - 1.f ),
                                              ImVec2( ImGui::GetWindowPos().x + bar_w, ImGui::GetWindowPos().y + bar_h - 1.f ),
@@ -291,20 +380,19 @@ void ShellBars::menus( GuiContext& ctx, const WindowTable& table ) {
     }
 }
 
-void ShellBars::workbenchTabs( GuiContext& ctx, float bar_w ) {
+void ShellBars::workbenchTabs( GuiContext& ctx, float x0, TabsFit fit ) {
     WorkbenchSet& set   = ctx.dock.workbenches;
     const auto&   items = set.items();
     const float   h     = Layout::fieldH();
-    const float   pad   = Layout::px( 20.f );
-    const float   plus  = h;
+    const bool    list  = fit == TabsFit::List;
+    const float   total = workbenchTabsWidth( set, fit );
 
-    std::vector<float> w;
-    float              total = 4.f;
-    for ( const auto& it : items ) {
-        w.push_back( ImGui::CalcTextSize( it.name.c_str() ).x + 2.f * pad );
-        total += w.back();
-    }
-    const float x0 = std::max( ImGui::GetCursorPosX() + Layout::px( 16.f ), ( bar_w - total - plus - Layout::px( 8.f ) ) * 0.5f );
+    bool       open_rename = false;
+    const auto startRename = [&]( int i ) {
+        rename_index_ = i;
+        std::snprintf( rename_buf_, sizeof( rename_buf_ ), "%s", items[(size_t)i].name.c_str() );
+        open_rename = true;
+    };
     ImGui::SetCursorPos( ImVec2( x0, ( ImGui::GetWindowHeight() - h ) * 0.5f ) );
 
     ImDrawList*  dl    = ImGui::GetWindowDrawList();
@@ -312,47 +400,54 @@ void ShellBars::workbenchTabs( GuiContext& ctx, float bar_w ) {
     dl->AddRectFilled( start, ImVec2( start.x + total, start.y + h ), ImGui::GetColorU32( Theme::surface() ), Layout::px( Layout::kRadiusSm ) );
     float x = start.x + 2.f;
     for ( int i = 0; i < (int)items.size(); ++i ) {
+        if ( list && i != set.active() ) continue;
+        const std::string label = workbenchTabLabel( items[(size_t)i].name, fit );
+        const float       w     = workbenchTabWidth( label, fit );
         ImGui::SetCursorScreenPos( ImVec2( x, start.y + 2.f ) );
         ImGui::PushID( i );
-        const bool clicked = ImGui::InvisibleButton( "##wb", ImVec2( std::max( 1.f, w[(size_t)i] ), std::max( 1.f, h - 4.f ) ) );
+        const bool clicked = ImGui::InvisibleButton( "##wb", ImVec2( std::max( 1.f, w ), std::max( 1.f, h - 4.f ) ) );
         const bool hovered = ImGui::IsItemHovered();
-        const bool dbl     = hovered && ImGui::IsMouseDoubleClicked( ImGuiMouseButton_Left );
+        const bool dbl     = !list && hovered && ImGui::IsMouseDoubleClicked( ImGuiMouseButton_Left );
         const bool active  = i == set.active();
-        if ( clicked && !active ) set.requestSwitch( i );
+        if ( clicked && list ) ImGui::OpenPopup( "##wb_list" );
+        else if ( clicked && !active ) set.requestSwitch( i );
         const std::string dropped = acceptEditorDrop();
         if ( !dropped.empty() ) set.requestMoveEditor( dropped, i );
-        if ( dbl ) {
-            rename_index_ = i;
-            std::snprintf( rename_buf_, sizeof( rename_buf_ ), "%s", items[(size_t)i].name.c_str() );
-            ImGui::OpenPopup( "##wb_rename" );
-        }
+        if ( dbl ) startRename( i );
         if ( hovered && ImGui::IsMouseClicked( ImGuiMouseButton_Right ) ) ImGui::OpenPopup( "##wb_menu" );
-        const ImVec2 a( x, start.y + 2.f ), b( x + w[(size_t)i], start.y + h - 2.f );
+        const ImVec2 a( x, start.y + 2.f ), b( x + w, start.y + h - 2.f );
         const bool drop_hot = editorDragActive() && !active && ImGui::IsMouseHoveringRect( a, b );
         if ( active ) dl->AddRectFilled( a, b, ImGui::GetColorU32( Theme::accent() ), Layout::px( 6.f ) );
         else if ( drop_hot ) dl->AddRectFilled( a, b, ImGui::GetColorU32( Theme::accentSoft() ), Layout::px( 6.f ) );
         else if ( hovered ) dl->AddRectFilled( a, b, ImGui::GetColorU32( Theme::surfaceHi() ), Layout::px( 6.f ) );
         if ( drop_hot ) dl->AddRect( a, b, ImGui::GetColorU32( Theme::accent() ), Layout::px( 6.f ), 0, 1.5f );
-        const ImVec2 ts = ImGui::CalcTextSize( items[(size_t)i].name.c_str() );
+        const ImVec2 ts = ImGui::CalcTextSize( label.c_str() );
         dl->AddText( ImVec2( a.x + ( b.x - a.x - ts.x ) * 0.5f, a.y + ( b.y - a.y - ts.y ) * 0.5f ),
-                     ImGui::GetColorU32( active ? Theme::contrastOn( Theme::accent() ) : Theme::textDim() ), items[(size_t)i].name.c_str() );
-        if ( ImGui::BeginPopup( "##wb_menu" ) ) {
-            if ( ImGui::MenuItem( "Rename..." ) ) {
-                rename_index_ = i;
-                std::snprintf( rename_buf_, sizeof( rename_buf_ ), "%s", items[(size_t)i].name.c_str() );
-                ImGui::CloseCurrentPopup();
-                ImGui::OpenPopup( "##wb_rename" );
+                     ImGui::GetColorU32( active ? Theme::contrastOn( Theme::accent() ) : Theme::textDim() ), label.c_str() );
+        if ( list ) {
+            ImGui::SetNextWindowPos( ImVec2( a.x, b.y + Layout::px( 4.f ) ) );
+            if ( ImGui::BeginPopup( "##wb_list" ) ) {
+                for ( int k = 0; k < (int)items.size(); ++k ) {
+                    ImGui::PushID( k );
+                    if ( ImGui::MenuItem( items[(size_t)k].name.c_str(), nullptr, k == i ) && k != i ) set.requestSwitch( k );
+                    ImGui::PopID();
+                }
+                ImGui::EndPopup();
             }
+        }
+        if ( ImGui::BeginPopup( "##wb_menu" ) ) {
+            if ( ImGui::MenuItem( "Rename..." ) ) startRename( i );
             if ( ImGui::MenuItem( "Duplicate" ) ) set.requestDuplicate( i );
             if ( ImGui::MenuItem( "Reset to default arrangement" ) ) set.requestReset( i );
             if ( ImGui::MenuItem( "Delete", nullptr, false, items.size() > 1 ) ) set.requestDelete( i );
             ImGui::EndPopup();
         }
         ImGui::PopID();
-        x += w[(size_t)i];
+        x += w;
     }
+    if ( open_rename ) ImGui::OpenPopup( "##wb_rename" );
     if ( ImGui::BeginPopup( "##wb_rename" ) ) {
-        ImGui::SetKeyboardFocusHere();
+        if ( ImGui::IsWindowAppearing() ) ImGui::SetKeyboardFocusHere();
         ImGui::SetNextItemWidth( Layout::px( 200.f ) );
         if ( ImGui::InputText( "##wb_name", rename_buf_, sizeof( rename_buf_ ), ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll ) ) {
             set.rename( rename_index_, rename_buf_ );
@@ -377,45 +472,48 @@ void ShellBars::workbenchTabs( GuiContext& ctx, float bar_w ) {
     }
 }
 
-void ShellBars::transport( GuiContext& ctx, float bar_w ) {
-    const RunState state = runState( ctx );
-    const bool     live  = ctx.hasSolver();
-    const bool     paused = ctx.solver_ctl.paused();
-    const std::string launch = std::string( Icon::kPlay ) + "  Launch";
-    const std::string pause  = std::string( Icon::kPause ) + "  " + ( paused ? "Resume" : "Pause" );
-    const std::string stop   = std::string( Icon::kStop ) + "  Stop";
-    const float       gap    = ImGui::GetStyle().ItemSpacing.x;
-    const float       wl = buttonWidth( launch.c_str() ), wp = buttonWidth( ( std::string( Icon::kPause ) + "  Resume" ).c_str() ),
-                      ws = buttonWidth( stop.c_str() );
-    const float       state_w = Layout::px( 132.f );
-    const float       x0 = bar_w - Layout::px( 16.f ) - ( wl + wp + ws + 2.f * gap ) - state_w - gap;
-    const float       y0 = ( ImGui::GetWindowHeight() - Layout::fieldH() ) * 0.5f;
+void ShellBars::transport( GuiContext& ctx, float x0, const TopBarFit& fit ) {
+    const RunState        state  = runState( ctx );
+    const bool            live   = ctx.hasSolver();
+    const bool            paused = ctx.solver_ctl.paused();
+    const TransportLabels text   = transportLabels( paused );
+    const bool            full   = fit.transport_labels;
+    const float           fh     = Layout::fieldH();
+    const float           y0     = ( ImGui::GetWindowHeight() - fh ) * 0.5f;
+    const auto            width  = [&]( const std::string& label ) { return ImVec2( full ? buttonWidth( label.c_str() ) : fh, 0.f ); };
+    const auto            label  = [&]( const std::string& text_label, const char* icon, const char* id ) { return full ? text_label : std::string( icon ) + id; };
+    const auto            hint   = [&]( const char* name ) {
+        if ( !full && ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) ) tooltipRich( name );
+    };
 
     ImGui::SetCursorPos( ImVec2( x0, y0 ) );
-    {
+    if ( fit.state ) {
         ScopedUiFont f( UiFont::Small );
         const ImVec2 p = ImGui::GetCursorScreenPos();
         const float  cy = p.y + Layout::fieldH() * 0.5f;
         ImGui::GetWindowDrawList()->AddCircleFilled( ImVec2( p.x + Layout::px( 5.f ), cy ), Layout::px( 4.5f ),
                                                      ImGui::GetColorU32( state == RunState::Idle ? Theme::withAlpha( Theme::textDim(), 0.7f ) : runStateColor( state ) ) );
-        const std::string label = runStateLabel( state );
+        const char* state_text = runStateLabel( state );
         ImGui::GetWindowDrawList()->AddText( ImVec2( p.x + Layout::px( 18.f ), cy - ImGui::GetFontSize() * 0.5f ),
-                                             ImGui::GetColorU32( Theme::textDim() ), label.c_str() );
+                                             ImGui::GetColorU32( Theme::textDim() ), state_text );
     }
-    ImGui::SetCursorPos( ImVec2( x0 + state_w + gap, y0 ) );
+    ImGui::SetCursorPos( ImVec2( x0 + ( fit.state ? stateWidth() : 0.f ), y0 ) );
     {
         ScopedDisabled lock( live || ctx.launch_busy );
-        if ( buttonPrimary( launch.c_str(), ImVec2( wl, 0.f ) ) ) ctx.windows.setup.requestLaunch( ctx );
+        if ( buttonPrimary( label( text.launch, Icon::kPlay, "##launch" ).c_str(), width( text.launch ) ) ) ctx.windows.setup.requestLaunch( ctx );
+        hint( "Launch" );
     }
     ImGui::SameLine();
     {
         ScopedDisabled lock( !live );
-        if ( buttonSecondary( pause.c_str(), ImVec2( wp, 0.f ) ) ) ctx.solver_ctl.togglePaused();
+        if ( buttonSecondary( label( text.pause, Icon::kPause, "##pause" ).c_str(), width( text.pause_widest ) ) ) ctx.solver_ctl.togglePaused();
+        hint( paused ? "Resume" : "Pause" );
     }
     ImGui::SameLine();
     {
         ScopedDisabled lock( !live );
-        if ( buttonDanger( stop.c_str(), ImVec2( ws, 0.f ) ) ) ctx.pending_stop = true;
+        if ( buttonDanger( label( text.stop, Icon::kStop, "##stop" ).c_str(), width( text.stop ) ) ) ctx.pending_stop = true;
+        hint( "Stop" );
     }
 }
 

@@ -192,13 +192,13 @@ void EnvelopeEditorManager::renderView( GuiContext& ctx ) {
     EnvelopeEditorPanel* target = ctx.envelopes.count() > 0 ? sourcesPanel( ctx ) : nullptr;
 
     EditorChrome chrome;
-    chrome.data = [&] {
+    chrome.data.push_back( [&] {
         ImGui::AlignTextToFramePadding();
         const std::string text = target ? ( target->reference_mode ? "Reference" : ctx.envelopes[target->selected_target].label ) : std::string( "no envelope" );
         ImGui::PushStyleColor( ImGuiCol_Text, Theme::textDim() );
         ImGui::TextUnformatted( text.c_str() );
         ImGui::PopStyleColor();
-    };
+    } );
     chrome.actions.push_back( { "envview_toprops", Icon::kSources, "", "Edit components: show the selected envelope in the Properties Sources tab.", false,
                                 [&ctx] { ctx.windows.properties.show( RailTab::Sources ); } } );
     chrome.sidebar = [&] {

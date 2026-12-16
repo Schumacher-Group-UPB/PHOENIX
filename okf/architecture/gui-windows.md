@@ -39,8 +39,12 @@ Envelope editors, Δt Schedule, Shortcuts) get the uniform header; Properties an
   tab bar (the bar appears only while several editors share a dock node); its free header area drags and undocks it,
   and dragging the type chip carries the editor to a workbench (see
   [GUI shell](/architecture/gui-shell.md), Workbenches).
+* **Narrow headers.** `drawEditorHeader()` measures its parts and draws the first layout of `fitEditorHeader()`
+  (`bar_fit.hpp`) that fits: action labels go first (icon and tooltip stay), then the type name on the chip, then the
+  data slot moves into rows below the header, and last the actions, split, pop-out and close move into a **More**
+  menu next to the gear. The data items are measured while they are drawn, so a width change shows one frame later.
 * **Chrome.** A window fills the slot, actions and sidebar through `setEditorChrome( EditorChrome )` just before
-  `beginWindow()`: `data`, `actions`, `sidebar` and `sidebar_default_open`. The callbacks run inside `beginWindow()`
+  `beginWindow()`: `data` (a list of items, so that they can wrap), `actions`, `sidebar` and `sidebar_default_open`. The callbacks run inside `beginWindow()`
   (data) and `endWindow()` (sidebar), so they may capture locals by reference.
 * **Sidebar.** The gear toggles a right-hand sidebar (`kSidebarW` 320 design px, resizable) that `endWindow()` draws
   with compact kit rows. Besides `chrome.sidebar`, a body adds sections with `addSidebarSection( id, icon, title,

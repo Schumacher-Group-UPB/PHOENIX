@@ -17,6 +17,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 
+#include "gui/core/bar_fit.hpp"
 #include "gui/core/editor_types.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/gui_fonts.hpp"
@@ -358,7 +359,12 @@ void drawEditorCard( ImGuiWindow* w ) {
 /**
  * @brief Draws the uniform editor header and decides whether the settings sidebar is open.
  * Layout: type chip (opens the type switcher popup) and data slot on the left; the editor's header
- * actions, settings gear, split (new editor of the type), pop-out (dock back when hosted) and close on the right; a hairline underneath. While the editor is docked, the
+ * actions, settings gear, split (new editor of the type), pop-out (dock back when hosted) and close on the right; a hairline underneath.
+ * A header that is too narrow drops parts in the order of fitEditorHeader(): the action labels, the type name, the
+ * data slot (which wraps into rows below) and last every button but the gear, which move into a "More" menu. The
+ * data items are measured as they are drawn, so a change of their width takes effect one frame later. The menu names
+ * an action by its label, or by its tooltip up to the first colon. It opens at the mouse, where ImGui keeps it on screen.
+ * While the editor is docked, the
  * free header area drags the editor's dock node: moving it undocks it and shows the docking targets.
  * Dragging the type chip instead carries the editor as a kEditorDragPayload that the top bar's workbench tabs and
  * "+" button accept; a drag does not open the switcher. Result panels are not draggable: they hold the retained data
@@ -393,10 +399,42 @@ bool drawEditorHeader( GuiContext& ctx, const char* title_id, bool* p_open, bool
     }
     ImGui::SetCursorPosY( y0 + ( h - fh ) * 0.5f );
 
+    const float sp         = ImGui::GetStyle().ItemSpacing.x;
+    const float action_gap = Layout::px( 8.f );
+    const int   n          = ( p_open && !hosted ) ? 4 : 3;
+    const auto  labelWidth = []( const std::string& s ) { return ImGui::CalcTextSize( s.c_str() ).x + 2.f * ImGui::GetStyle().FramePadding.x; };
+    const auto  actionText = []( const HeaderAction& a ) { return std::string( a.icon ) + "  " + a.label; };
+    const auto  dataKey    = []( size_t i ) { return ImGui::GetID( ( "##ed_data_w" + std::to_string( i ) ).c_str() ); };
+
+    DeferredActions&          deferred = g_deferred[title_id];
+    std::vector<HeaderAction> actions  = chrome.actions;
+    actions.insert( actions.end(), deferred.shown.begin(), deferred.shown.end() );
+
+    const std::string  chip_full = std::string( type.icon ) + "  " + type.name + "  " + Icon::kChevronDown;
+    const std::string  chip_icon = std::string( type.icon ) + "  " + Icon::kChevronDown;
+    EditorHeaderWidths widths;
     {
-        const std::string label = std::string( type.icon ) + "  " + type.name + "  " + Icon::kChevronDown;
+        ScopedUiFont f( UiFont::Bold );
+        widths.chip      = labelWidth( chip_full );
+        widths.chip_icon = labelWidth( chip_icon );
+    }
+    for ( size_t i = 0; i < chrome.data.size(); ++i ) widths.data += st->GetFloat( dataKey( i ) ) + ( i > 0 ? sp : 0.f );
+    for ( size_t i = 0; i < actions.size(); ++i ) {
+        const float after = i + 1 < actions.size() ? sp : action_gap;
+        widths.actions += ( actions[i].label.empty() ? fh : labelWidth( actionText( actions[i] ) ) ) + after;
+        widths.action_icons += fh + after;
+    }
+    widths.buttons = n * fh + ( n - 1 ) * sp;
+    widths.menu    = 2.f * fh + sp;
+    widths.gap     = sp;
+
+    const float           row_x0 = ImGui::GetCursorPosX();
+    const float           row_x1 = ImGui::GetWindowContentRegionMax().x;
+    const EditorHeaderFit fit    = fitEditorHeader( widths, row_x1 - row_x0 );
+
+    {
         ScopedUiFont      f( UiFont::Bold );
-        const bool        clicked = ImGui::Button( ( label + "##ed_type" ).c_str() );
+        const bool        clicked = ImGui::Button( ( ( fit.chip_name ? chip_full : chip_icon ) + "###ed_type" ).c_str() );
         const ImVec2      moved   = ImGui::GetMouseDragDelta( ImGuiMouseButton_Left, 0.f );
         const bool        dragged = moved.x * moved.x + moved.y * moved.y > Layout::px( 4.f ) * Layout::px( 4.f );
         if ( ( clicked && !dragged ) || ctx.open_type_menu ) ImGui::OpenPopup( "##ed_types" );
@@ -417,58 +455,103 @@ bool drawEditorHeader( GuiContext& ctx, const char* title_id, bool* p_open, bool
             endTooltipFrame();
             ImGui::EndDragDropSource();
         }
+        if ( !fit.chip_name && ImGui::IsItemHovered() && !ImGui::IsItemActive() ) tooltipRich( type.name );
     }
     ImGui::SetNextWindowPos( ImVec2( ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y + Layout::px( 4.f ) ) );
     drawTypeMenu( ctx, title_id, type );
-    if ( chrome.data ) {
-        ImGui::SameLine();
-        chrome.data();
-    }
-
-    const float sp   = ImGui::GetStyle().ItemSpacing.x;
-    const int   n    = ( p_open && !hosted ) ? 4 : 3;
-    float       width = n * fh + ( n - 1 ) * sp;
-    const auto  actionWidth = [&]( const HeaderAction& a ) {
-        return a.label.empty() ? fh : ImGui::CalcTextSize( a.label.c_str() ).x + ImGui::CalcTextSize( a.icon ).x +
-                                          3.f * ImGui::GetStyle().FramePadding.x + Layout::px( 8.f );
+    const auto drawData = [&]( size_t i ) {
+        ImGui::BeginGroup();
+        chrome.data[i]();
+        ImGui::EndGroup();
+        st->SetFloat( dataKey( i ), ImGui::GetItemRectSize().x );
     };
-    DeferredActions&          deferred = g_deferred[title_id];
-    std::vector<HeaderAction> actions  = chrome.actions;
-    actions.insert( actions.end(), deferred.shown.begin(), deferred.shown.end() );
-    for ( const HeaderAction& a : actions ) width += sp + actionWidth( a );
-    if ( !actions.empty() ) width += Layout::px( 8.f );
-    ImGui::SameLine( std::max( ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - width ) );
-    for ( const HeaderAction& a : actions ) {
-        const std::string id = a.label.empty() ? a.id : std::string( a.icon ) + "  " + a.label + "##" + a.id;
-        ImGui::BeginDisabled( a.disabled );
-        const bool clicked   = a.label.empty() ? buttonIcon( id.c_str(), a.icon, a.tooltip.empty() ? nullptr : a.tooltip.c_str(), a.active )
-                                               : buttonSecondary( id.c_str() );
-        ImGui::EndDisabled();
-        if ( !a.label.empty() && ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) && !a.tooltip.empty() )
-            tooltipRich( a.label.c_str(), a.tooltip.c_str() );
-        if ( clicked && a.on_click ) a.on_click();
-        if ( clicked ) deferred.clicked.insert( a.id );
-        ImGui::SameLine();
+    if ( fit.data_inline )
+        for ( size_t i = 0; i < chrome.data.size(); ++i ) {
+            ImGui::SameLine();
+            drawData( i );
+        }
+    ImGui::SameLine();
+    ImGui::SetCursorPosX( std::max( ImGui::GetCursorPosX(), row_x1 - editorHeaderRightWidth( widths, fit ) ) );
+
+    const ImVec2 win_pos   = ImGui::GetWindowPos();
+    const ImVec2 win_size  = ImGui::GetWindowSize();
+    const auto   runAction = [&]( const HeaderAction& a ) {
+        if ( a.on_click ) a.on_click();
+        deferred.clicked.insert( a.id );
+    };
+    const auto split  = [&] { requestEditor( ctx, type.kind, title_id, false ); };
+    const auto popout = [&] {
+        if ( hosted ) ctx.popouts.requestDock( title_id );
+        else          ctx.popouts.requestPopout( title_id, win_pos, win_size );
+    };
+    const char* split_text  = "New editor of this type";
+    const char* popout_text = hosted ? "Dock back into the main window" : "Pop out into a separate window";
+
+    if ( !fit.menu && !actions.empty() ) {
+        for ( const HeaderAction& a : actions ) {
+            const bool labelled = fit.action_labels && !a.label.empty();
+            ImGui::BeginDisabled( a.disabled );
+            const bool clicked = labelled ? buttonSecondary( ( actionText( a ) + "##" + a.id ).c_str() )
+                                          : buttonIcon( a.id.c_str(), a.icon, nullptr, a.active );
+            ImGui::EndDisabled();
+            if ( ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) ) {
+                if ( !a.label.empty() )        tooltipRich( a.label.c_str(), a.tooltip.empty() ? nullptr : a.tooltip.c_str() );
+                else if ( !a.tooltip.empty() ) tooltipRich( a.tooltip.c_str() );
+            }
+            if ( clicked ) runAction( a );
+            ImGui::SameLine();
+        }
+        ImGui::SetCursorPosX( ImGui::GetCursorPosX() + action_gap - sp );
     }
-    if ( !actions.empty() ) ImGui::SetCursorPosX( ImGui::GetCursorPosX() + Layout::px( 8.f ) - sp );
     if ( buttonIcon( "##ed_gear", Icon::kSettings, "Editor settings", sidebar_open ) ) {
         sidebar_open = !sidebar_open;
         st->SetInt( key, sidebar_open ? 1 : 0 );
     }
     ImGui::SameLine();
-    if ( buttonIcon( "##ed_split", Icon::kLayout, "New editor of this type", false, true ) )
-        requestEditor( ctx, type.kind, title_id, false );
-    ImGui::SameLine();
-    if ( buttonIcon( "##ed_popout", Icon::kPopOut, hosted ? "Dock back into the main window" : "Pop out into a separate window", false, true ) ) {
-        if ( hosted ) ctx.popouts.requestDock( title_id );
-        else          ctx.popouts.requestPopout( title_id, ImGui::GetWindowPos(), ImGui::GetWindowSize() );
-    }
-    if ( n == 4 ) {
+    if ( fit.menu ) {
+        if ( buttonIcon( "##ed_more", Icon::kMore, "More", false, true ) ) ImGui::OpenPopup( "##ed_more_menu" );
+        std::function<void()> chosen;
+        if ( ImGui::BeginPopup( "##ed_more_menu" ) ) {
+            for ( const HeaderAction& a : actions ) {
+                const std::string text = !a.label.empty() ? a.label : !a.tooltip.empty() ? a.tooltip.substr( 0, a.tooltip.find( ':' ) ) : a.id;
+                if ( ImGui::MenuItem( ( text + "##" + a.id ).c_str(), nullptr, a.active, !a.disabled ) ) chosen = [&] { runAction( a ); };
+                if ( !a.tooltip.empty() && a.tooltip != text && ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) )
+                    tooltipRich( text.c_str(), a.tooltip.c_str() );
+            }
+            if ( !actions.empty() ) ImGui::Separator();
+            if ( ImGui::MenuItem( split_text ) ) chosen = split;
+            if ( ImGui::MenuItem( popout_text ) ) chosen = popout;
+            if ( n == 4 && ImGui::MenuItem( "Close" ) ) chosen = [&] { *p_open = false; };
+            ImGui::EndPopup();
+        }
+        if ( chosen ) chosen();
+    } else {
+        if ( buttonIcon( "##ed_split", Icon::kLayout, split_text, false, true ) ) split();
         ImGui::SameLine();
-        if ( buttonIcon( "##ed_close", Icon::kClose, "Close", false, true ) ) *p_open = false;
+        if ( buttonIcon( "##ed_popout", Icon::kPopOut, popout_text, false, true ) ) popout();
+        if ( n == 4 ) {
+            ImGui::SameLine();
+            if ( buttonIcon( "##ed_close", Icon::kClose, "Close", false, true ) ) *p_open = false;
+        }
     }
 
-    ImGui::SetCursorPosY( y0 + h );
+    float header_h = h;
+    if ( !fit.data_inline ) {
+        const float row_h = fh + Layout::px( 8.f );
+        float       x     = row_x0;
+        for ( size_t i = 0; i < chrome.data.size(); ++i ) {
+            const float w = st->GetFloat( dataKey( i ) );
+            if ( i == 0 || x + w > row_x1 ) {
+                x = row_x0;
+                header_h += row_h;
+            }
+            ImGui::SetCursorPos( ImVec2( x, y0 + header_h - row_h ) );
+            drawData( i );
+            x += ImGui::GetItemRectSize().x + sp;
+        }
+    }
+
+    ImGui::SetCursorPos( ImVec2( row_x0, y0 + header_h ) );
     const ImVec2 wp = ImGui::GetWindowPos();
     const float  ly = ImGui::GetCursorScreenPos().y;
     ImGui::GetWindowDrawList()->AddLine( ImVec2( wp.x, ly ), ImVec2( wp.x + ImGui::GetWindowWidth(), ly ),

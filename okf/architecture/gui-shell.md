@@ -31,7 +31,9 @@ here computes a number; every row reads or writes `SystemParameters` through the
   at the right the run state and the transport buttons Launch, Pause/Resume and Stop. Launch is enabled only without a
   solver, the other two only with one. Load Project selects the Data tab and stops a live run. Accelerators come from
   `kShortcuts` (`shortcuts.hpp`), the one table of global keys that `handleShortcut()` dispatches and the Keyboard
-  Shortcuts window lists.
+  Shortcuts window lists. When the bar is too narrow (large UI scale, small window, many workbenches), `fitTopBar()`
+  (`bar_fit.hpp`) drops parts in this order: the run state (the status bar still shows it), half of the tab padding,
+  the transport labels, and last the tabs collapse into the active one, whose click lists all workbenches.
 * **Rail** (`ShellBars::rail()`, `kRailW` 56 px): one icon button per `RailTab` (`include/gui/core/rail_tabs.hpp`:
   Run, System, Grid, Initial state, Sources, Time & solver, Output, Hardware, Analysis, Data, Developer). One table
   (`railTabInfo()`: label, icon, tooltip) drives the rail, the Properties tab titles and the screenshot aliases.

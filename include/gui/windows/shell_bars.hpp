@@ -10,6 +10,7 @@
 
 #include <SFML/Graphics/Texture.hpp>
 
+#include "gui/core/bar_fit.hpp"
 #include "gui/core/window_dispatch.hpp"
 
 namespace PHOENIX::Gui {
@@ -39,6 +40,7 @@ class ShellBars {
    private:
     /**
      * @brief Draws the top bar.
+     * The tabs are centred while there is room; a bar that is too narrow drops parts in the order of fitTopBar().
      * @param[in,out] ctx [GuiContext&] GUI context.
      * @param[in] table [const WindowTable&] Windows offered by the "Pop out" submenu.
      */
@@ -55,17 +57,20 @@ class ShellBars {
      * @brief Draws the workbench tabs, the add button and the per-tab context menu.
      * Every tab and the add button accept an editor dragged by its header type chip (kEditorDragPayload) and raise
      * WorkbenchSet::requestMoveEditor() for it: into that workbench, or into a new one for the add button.
+     * With TabsFit::List only the active tab is drawn, and a click on it lists all workbenches.
      * @param[in,out] ctx [GuiContext&] GUI context whose workbench set receives the requests.
-     * @param[in] bar_w [float] Width of the top bar in pixels, used to centre the tabs.
+     * @param[in] x0 [float] Left edge of the tabs in window coordinates.
+     * @param[in] fit [TabsFit] How the tabs are drawn.
      */
-    void workbenchTabs( GuiContext& ctx, float bar_w );
+    void workbenchTabs( GuiContext& ctx, float x0, TabsFit fit );
 
     /**
-     * @brief Draws the run-state readout and the Launch / Pause / Stop buttons, right aligned.
+     * @brief Draws the run-state readout and the Launch / Pause / Stop buttons.
      * @param[in,out] ctx [GuiContext&] GUI context receiving the launch, pause and stop requests.
-     * @param[in] bar_w [float] Width of the top bar in pixels.
+     * @param[in] x0 [float] Left edge of the block in window coordinates.
+     * @param[in] fit [const TopBarFit&] Whether the run state and the button labels are shown.
      */
-    void transport( GuiContext& ctx, float bar_w );
+    void transport( GuiContext& ctx, float x0, const TopBarFit& fit );
 
     /**
      * @brief Draws the left icon rail.

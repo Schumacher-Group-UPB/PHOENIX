@@ -64,13 +64,14 @@ enum class WindowSize {
 };
 
 /**
- * @brief One action button of the editor header, drawn between the data slot and the settings gear.
+ * @brief One action button of the editor header, drawn between the data slot and the settings gear, or listed in the
+ * "More" menu when the header is too narrow.
  */
 struct HeaderAction {
     std::string           id;               ///< ImGui id of the button (unique within the header).
     const char*           icon = nullptr;   ///< Icon from the Icon:: table.
     std::string           label;            ///< Optional text after the icon; empty makes a square icon button.
-    std::string           tooltip;          ///< Hover text; empty falls back to the id.
+    std::string           tooltip;          ///< Hover text, "Name: explanation" for an action without a label: the "More" menu shows the part before the colon. Empty falls back to the id.
     bool                  active = false;   ///< Draw as toggled on.
     std::function<void()> on_click;         ///< Called on the frame the button is clicked.
     bool                  disabled = false; ///< Draw greyed and ignore clicks.
@@ -83,7 +84,7 @@ struct HeaderAction {
  * endWindow() (sidebar), so they may capture the caller's locals by reference.
  */
 struct EditorChrome {
-    std::function<void()> data;    ///< Draws the data selector and view switch in the header, right of the type chip; may be empty.
+    std::vector<std::function<void()>> data; ///< Items of the data slot (data selector, view switch), drawn right of the type chip, or wrapped into rows below it when the header is too narrow; may be empty.
     std::vector<HeaderAction> actions; ///< Header actions drawn left of the settings gear (Save, Export, Add ...).
     std::function<void()> sidebar; ///< Draws the body of the settings sidebar (kit sections); empty shows a placeholder.
     bool sidebar_default_open = false; ///< Whether the sidebar is open before the user toggles the gear.

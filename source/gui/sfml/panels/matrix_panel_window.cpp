@@ -612,12 +612,9 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
         ImGui::SetNextWindowDockID( target, ImGuiCond_Appearing );
     const SourceInfo info = inspectSource( ctx, p );
     EditorChrome     chrome;
-    chrome.data = [&] {
-        matrixPicker( ctx, p, "##hdr_matsel", 0.f );
-        ImGui::SameLine();
-        viewModeSwitch( p, info );
-    };
-    chrome.actions.push_back( { "mp_save", Icon::kSave, "", p.save_status_msg.empty() ? "Save current view to PNG (_image / _lines / _volume)" : p.save_status_msg,
+    chrome.data.push_back( [&] { matrixPicker( ctx, p, "##hdr_matsel", 0.f ); } );
+    chrome.data.push_back( [&] { viewModeSwitch( p, info ); } );
+    chrome.actions.push_back( { "mp_save", Icon::kSave, "", "Save view: " + ( p.save_status_msg.empty() ? std::string( "write the current view to PNG (_image / _lines / _volume)" ) : p.save_status_msg ),
                                 false, [&] { saveView( ctx, p ); } } );
     chrome.sidebar = [&] {
         CompactRows compact;
