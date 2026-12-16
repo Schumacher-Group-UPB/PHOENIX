@@ -1,0 +1,230 @@
+/**
+ * @file tracked_points_fft_window.cpp
+ * @brief "Time Evolution FFT" popout: window frame, toolbar and frame-level orchestration.
+ */
+
+#ifdef SFML_RENDER
+
+#include "gui/windows/tracked_points_window.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <cstdio>
+#include <deque>
+#include <limits>
+#include <map>
+#include <numeric>
+#include <string>
+#include <utility>
+#include <vector>
+#include "implot.h"
+#include "solver/solver.hpp"
+#include "analysis/spectrum.hpp"
+#include "gui/core/gui_context.hpp"
+#include "gui/core/icons.hpp"
+#include "gui/core/theme_palette.hpp"
+#include "gui/core/solver_control.hpp"
+#include "gui/core/window_frame.hpp"
+#include "gui/core/matrix_registry.hpp"
+#include "gui/widgets/controls.hpp"
+#include "gui/widgets/gui_widgets.hpp"
+#include "gui/widgets/plot_controls.hpp"
+#include "gui/render/panel_export.hpp"
+#include "gui/windows/detail/fft_window_util.hpp"
+#include "gui/windows/tracked_points.hpp"
+#include "gui/widgets/layout_widgets.hpp"
+
+namespace PHOENIX::Gui {
+
+using namespace PHOENIX::Analysis;
+using namespace PHOENIX::Gui::fft_util;
+
+void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
+    if ( !show_fft_ ) return;
+    auto& points = ctx.tracked_points.points;
+
+    const bool visible = beginWindow( ctx, kTimeEvolutionFftWindowId, &show_fft_, 0, WindowSize::Medium );
+    if ( visible && points.empty() )
+        (void)emptyState( Icon::kSpectrum, "No points tracked yet. Right-click a 2D matrix view to track a point; "
+                                           "its spectrum is plotted here." );
+    if ( !visible || points.empty() ) {
+        if ( !points.empty() ) updateFftCache( ctx );
+        endWindow();
+        renderFloatingFftPlots( ctx );
+        return;
+    }
+
+    renderFftToolbar( ctx );
+    updateFftCache( ctx );
+
+    const float avail_h = ImGui::GetContentRegionAvail().y;
+    const float max_sub = std::max( 120.f, avail_h * 0.92f );
+    fft_ui_.subplot_h   = std::clamp( fft_ui_.subplot_h, 100.f, max_sub );
+    const float sub_h   = fft_ui_.subplot_h;
+
+    renderFftPlots( ctx, sub_h );
+
+    (void)draggableSplitterV( "##tevfft_split", fft_ui_.subplot_h, 100.f, max_sub );
+
+    tabBar( ctx, "##tevfft_tabs", fftTabs( ctx ) );
+
+    endWindow();
+    renderFloatingFftPlots( ctx );
+}
+
+void TrackedPointsWindow::updateFftCache( GuiContext& ctx ) {
+    if ( !fft_ui_.cadence_seeded ) {
+        fft_ui_.cadence.interval_s = 0.5f;
+        fft_ui_.cadence_seeded     = true;
+    }
+
+    syncSpectral( ctx );
+    const bool inputs_changed = fft_ui_.cache.empty() || fft_ui_.dirty ||
+                                (int)ctx.tracked_points.points.size() != fft_ui_.n_points_seen;
+    if ( fftCadenceDue( fft_ui_.cadence, fft_ui_.last_time, inputs_changed ) )
+        refreshFftCache( ctx );
+
+    if ( fft_ui_.band_lo >= fft_ui_.band_hi )
+        std::swap( fft_ui_.band_lo, fft_ui_.band_hi );
+}
+
+void TrackedPointsWindow::renderFftToolbar( GuiContext& ctx ) {
+    auto body_spectrum = [&]() {
+        const SegmentItem db_items[] = { { "Linear", Theme::accent() },
+                                         { "Log",    Theme::accent() },
+                                         { "dB",     Theme::accent() } };
+        (void)segmentedSingle( "##tevfft_db", db_items, 3, fft_ui_.db_mode );
+        attachTooltip( "Amplitude scale: linear, log10, or dB re: the line's own maximum" );
+        ImGui::SameLine();
+        (void)toggleChip( "Peaks##tevfft_pks", fft_ui_.show_peaks, Theme::accent() );
+        attachTooltip( "Annotate the detected peaks on the spectrum" );
+        ImGui::SameLine();
+        (void)toggleChip( "Peak track##tevfft_trk", fft_ui_.show_peak_track, Theme::accent() );
+        attachTooltip( "Plot each activated peak's frequency over time. Activate a peak in\n"
+                       "the Peaks tab (the \xe2\x80\x98Track\xe2\x80\x98 toggle); peaks are followed by\n"
+                       "frequency continuity within a tolerance window. A short-time Fourier\n"
+                       "readout: the spectrum is already computed over the trailing window." );
+        ImGui::SameLine();
+        if ( fft_ui_.show_peak_track ) {
+            (void)toggleChip( "Amp##tevfft_amp", fft_ui_.show_amplitude, Theme::accent() );
+            attachTooltip( "Show the dominant peak amplitude on the secondary Y axis" );
+            ImGui::SameLine();
+            const SegmentItem mode_items[] = { { "Mapped",  Theme::accent() },
+                                               { "Scatter", Theme::accent() } };
+            (void)segmentedSingle( "##tevfft_mode", mode_items, 2, fft_ui_.peak_track_mode );
+            attachTooltip( "Mapped: follow peaks by frequency continuity.\n"
+                           "Scatter: plot every detected peak as a point (energy\n"
+                           "landscape), with no association between frames." );
+            ImGui::SameLine();
+        }
+        (void)toggleChip( "Peak FFT##tevfft_pfft", fft_ui_.show_peak_track_fft, Theme::accent() );
+        attachTooltip( "FFT of the peak-frequency track: slow modulation of the\n"
+                       "oscillation frequency (needs a few tracked peak samples)" );
+        ImGui::SameLine();
+        (void)toggleChip( "Band##tevfft_band", fft_ui_.show_band, Theme::accent() );
+        attachTooltip( "Drag the two band lines on the spectrum; the Cursor tab\n"
+                       "reports the integrated band power per point" );
+    };
+
+    auto body_export = [&]() {
+        ImGui::TextDisabled( "Folder: %s", exportDir( ctx.system(), ExportKind::Csv ).c_str() );
+        if ( ghostButton( "Spectrum CSV##gev_spec" ) )
+            exportPeakGraph( ctx, PeakGraph::Spectrum );
+        attachTooltip( "Each point's frequency, magnitude and phase (primary FFT component)" );
+        if ( ghostButton( "Detected peaks CSV##gev_pks" ) )
+            writePointFiles( ctx, { PointFile::Scatter } );
+        attachTooltip( "Every detected peak over time: frequency, amplitude, FWHM, Q, relative power" );
+        if ( ghostButton( "Peak tracks CSV##gev_tracks" ) )
+            writePointFiles( ctx, { PointFile::Peaks, PointFile::Tracks } );
+        attachTooltip( "Every followed peak's tracked series, with its chirp, growth rate, onset time and mean linewidth" );
+        if ( fft_ui_.show_peak_track_fft && ghostButton( "Peak FFT CSV##gev_pfft" ) )
+            exportPeakGraph( ctx, PeakGraph::PeakFft );
+        if ( fft_ui_.show_fwhm && ghostButton( "FWHM CSV##gev_fwhm" ) )
+            exportPeakGraph( ctx, PeakGraph::Fwhm );
+        if ( fft_ui_.show_relpow && ghostButton( "Share CSV##gev_rel" ) )
+            exportPeakGraph( ctx, PeakGraph::RelPow );
+        if ( fft_ui_.show_spacing && ghostButton( "Spacing CSV##gev_sp" ) )
+            exportPeakGraph( ctx, PeakGraph::Spacing );
+        if ( accentButton( ICON_FLOPPY "  Save PNG##tevfft_png" ) ) {
+            const std::string saved = saveWindowPng( ctx, "fft", "time_evolution",
+                                                     "spectrum", (double)ctx.system().p.t );
+            last_export_.set( saved.empty() ? "ERROR: could not write FFT PNG" : ( "Saved: " + saved ) );
+        }
+        attachTooltip( "Save the FFT window to a PNG (captures the whole window)" );
+        last_export_.draw();
+    };
+
+    auto body_plot = [&]() {
+        ImGui::TextDisabled( "Spectrum" );
+        ImGui::SameLine();
+        (void)autoscaleButtons( "##fft_auto_spec", fft_ui_.fft_follow );
+        if ( fft_ui_.show_peak_track ) {
+            ImGui::SameLine();
+            ImGui::TextDisabled( "Track" );
+            ImGui::SameLine();
+            (void)autoscaleButtons( "##fft_auto_trk", fft_ui_.peak_follow );
+        }
+        if ( fft_ui_.show_peak_track_fft ) {
+            ImGui::SameLine();
+            ImGui::TextDisabled( "Peak FFT" );
+            ImGui::SameLine();
+            (void)autoscaleButtons( "##fft_auto_pfft", fft_ui_.peakfft_follow );
+        }
+        if ( fft_ui_.show_fwhm ) {
+            ImGui::SameLine();
+            ImGui::TextDisabled( "FWHM" );
+            ImGui::SameLine();
+            (void)autoscaleButtons( "##fft_auto_fwhm", fft_ui_.fwhm_follow );
+        }
+        if ( fft_ui_.show_relpow ) {
+            ImGui::SameLine();
+            ImGui::TextDisabled( "Share" );
+            ImGui::SameLine();
+            (void)autoscaleButtons( "##fft_auto_relpow", fft_ui_.relpow_follow );
+        }
+        if ( fft_ui_.show_spacing ) {
+            ImGui::SameLine();
+            ImGui::TextDisabled( "Spacing" );
+            ImGui::SameLine();
+            (void)autoscaleButtons( "##fft_auto_sp", fft_ui_.spacing_follow );
+        }
+        ImGui::SameLine();
+        (void)fftCadenceRow( "##tevfft_rate", fft_ui_.cadence );
+    };
+
+    auto body_buffer = [&]() {
+        int& max_hist = ctx.tracked_points.max_hist;
+        HistoryWindowControl h{ hist_window_, max_hist };
+        const int old_max = max_hist;
+        if ( historyWindowRow( "##tevfft_win", h ) ) {
+            hist_window_ = h.window;
+            markSpectralEdited( false );
+            ctx.tracked_points.setMaxHist( ctx, h.max );
+            if ( h.max < old_max )
+                trimHistoryLocked( ctx, h.max );
+        }
+    };
+
+    windowToolbarBegin();
+    toolbarPopover( "spectrum", ICON_CHART_LINE, "Spectrum", body_spectrum );
+    toolbarPopover( "plot", ICON_CHART_SIMPLE, "Plot", body_plot );
+    toolbarPopover( "window", ICON_SLIDERS, "Window", [this] { renderWindowFnMenu(); }, ToolbarSide::Left,
+                    "Window function applied before the FFT" );
+    toolbarPopover( "buffer", ICON_CROP, "Buffer", body_buffer );
+    toolbarPopover( "export", ICON_DOWNLOAD, "Export", body_export, ToolbarSide::Right );
+    windowToolbarEnd();
+}
+
+std::vector<TabPage> TrackedPointsWindow::fftTabs( GuiContext& ctx ) {
+    (void)ctx;
+    return {
+        { "Peaks",    [this]( GuiContext& c ) { renderPeaksTab( c ); } },
+        { "Cursor",   [this]( GuiContext& c ) { renderCursorTab( c ); } },
+        { "Analysis", [this]( GuiContext& c ) { renderAnalysisTab( c ); } },
+    };
+}
+
+}
+
+#endif

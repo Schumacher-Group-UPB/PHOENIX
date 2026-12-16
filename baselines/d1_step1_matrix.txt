@@ -1,0 +1,53 @@
+# D1 subplan 05 -- Step 1 equivalence ratchet (harness spec + manual comparison list).
+#
+# Purpose: lock the DRY integrator refactor (subplans 01-03) as behaviour-preserving and
+# give the owner a repeatable list of configurations to compare pre-D1 vs post-D1 by eye.
+# Correctness stays manual (D-D1-7 / B234 D-16/D-23/D-51): there are NO numeric
+# acceptance thresholds here -- the automated gate is PHOENIX_integrator_plan_test.
+#
+# Usage (harness, informal timing):
+#   PHOENIX --harness baselines/d1_step1_matrix.txt warmup 10 reps 100 path <dir>
+#
+# Usage (manual physics comparison -- see baselines/d1_equivalence.md):
+#   run ONE line below with the pre-D1 binary and again with the post-D1 binary, e.g.
+#     PHOENIX <line> -headless -start --path <out-dir> --process output all
+#   then diff <out-dir>/run_*/ (wavefunction, scalar, ...) between the two runs.
+#
+# The lines use `--solver <scheme>` (sequential, fixed-step).
+#
+# Matrix: RK4 (fixed), DP45 / BoSha / NSRK78 (embedded-adaptive tableaus, run here in
+#         FIXED-step mode) and SSFM (operator-split) x gpscalar / gptetm x fp32 / fp64.
+# The error-controlled adaptive retry path (`--solver <scheme> adaptive`) is deliberately NOT
+# exercised here: it is a known rough edge (see plan 04/08 notes) and is validated separately
+# once it is fixed.
+# Lines must NOT contain --benchmark (the harness injects its own window) or --path.
+
+# --- RK4 (fixed, 4-stage) ---
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver RK4 --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver RK4 --precision fp64
+--system gptetm --N 256 256 --L 20 20 --time 200 --solver RK4 --precision fp32
+--system gptetm --N 256 256 --L 20 20 --time 200 --solver RK4 --precision fp64
+
+# --- DP45 (embedded-adaptive Dormand-Prince 5(4), fixed-step mode here) ---
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver DP45 --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver DP45 --precision fp64
+--system gptetm --N 256 256 --L 20 20 --time 200 --solver DP45 --precision fp32
+--system gptetm --N 256 256 --L 20 20 --time 200 --solver DP45 --precision fp64
+
+# --- BoSha (embedded-adaptive Bogacki-Shampine 3(2), fixed-step mode here) ---
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver BoSha --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver BoSha --precision fp64
+--system gptetm --N 256 256 --L 20 20 --time 200 --solver BoSha --precision fp32
+--system gptetm --N 256 256 --L 20 20 --time 200 --solver BoSha --precision fp64
+
+# --- NSRK78 (embedded-adaptive nullspace RK, 13-stage 8th order, fixed-step mode here) ---
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver NSRK78 --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver NSRK78 --precision fp64
+--system gptetm --N 256 256 --L 20 20 --time 200 --solver NSRK78 --precision fp32
+--system gptetm --N 256 256 --L 20 20 --time 200 --solver NSRK78 --precision fp64
+
+# --- SSFM (split-step Fourier, operator-split -- not a Butcher tableau, D-D1-5) ---
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver SSFM --precision fp32
+--system gpscalar --N 256 256 --L 20 20 --time 200 --solver SSFM --precision fp64
+--system gptetm --N 256 256 --L 20 20 --time 200 --solver SSFM --precision fp32
+--system gptetm --N 256 256 --L 20 20 --time 200 --solver SSFM --precision fp64

@@ -1,0 +1,77 @@
+// tests/solver/zone_runtime_fixtures/multicomp.system -- test system with six complex state components.
+//
+// Three coupled nonlinear Schrodinger components (psi_a, psi_b, psi_c) share the density g * (|psi_a|^2 + |psi_b|^2 + |psi_c|^2)
+// and each feeds a local reservoir (n_a, n_b, n_c) that decays, is fed by |psi|^2 and the `pump` envelope, and blue-shifts its
+// component. Six state components make every level transfer take two launches (4 + 2 components), which no built-in system does.
+
+-- System --
+name        : multicomp
+version     : 1
+generator   : phoenix-c1
+title       : Six-component test system
+description : Three coupled nonlinear Schrodinger components with three local reservoirs, used to test the multi-launch level transfer.
+
+stability_omega : g * (abs2(in(psi_a)) + abs2(in(psi_b)) + abs2(in(psi_c)))
+
+-- Units --
+length : mum
+time   : ps
+
+-- Parameters --
+g     : float64 | float32 = 1.0 & live & description "Nonlinear self-interaction strength."
+m     : float64 | float32 = 1.0 & live & description "Particle mass."
+gamma : float64 | float32 = 0.3 & live & description "Reservoir decay rate."
+kappa : float64 | float32 = 0.2 & live & description "Reservoir blue shift."
+feed  : float64 | float32 = 0.1 & live & description "Reservoir feeding by the local density."
+
+-- Matrices --
+psi_a           : complex64 | complex32 = 0.0 & state & output & init envelope initial_state_a
+psi_b           : complex64 | complex32 = 0.0 & state & output & init envelope initial_state_b
+psi_c           : complex64 | complex32 = 0.0 & state & output & init envelope initial_state_c
+n_a             : complex64 | complex32 = 0.0 & state & output
+n_b             : complex64 | complex32 = 0.0 & state & output
+n_c             : complex64 | complex32 = 0.0 & state & output
+initial_state_a : complex64 | complex32 = 0.0 & input & envelope
+initial_state_b : complex64 | complex32 = 0.0 & input & envelope
+initial_state_c : complex64 | complex32 = 0.0 & input & envelope
+pump            : float64 | float32 | float16 = 0.0 & input & envelope
+
+-- Guards --
+PHOENIX_USE_PUMP : pump not empty
+
+-- Kernel --
+    var wa = in(psi_a)[i];
+    var wb = in(psi_b)[i];
+    var wc = in(psi_c)[i];
+    var na = cabs2(wa);
+    var nb = cabs2(wb);
+    var nc = cabs2(wc);
+    var total = na + nb + nc;
+
+    var rhs_a = cmul_scalar(cmi_conjugate(derivative_stencil_2d(in(psi_a), i)), -0.5 / m);
+    rhs_a = cadd(rhs_a, cmi_conjugate(cmul_scalar(wa, g * total + kappa * creal(in(n_a)[i]))));
+    out(psi_a)[i] = rhs_a;
+
+    var rhs_b = cmul_scalar(cmi_conjugate(derivative_stencil_2d(in(psi_b), i)), -0.5 / m);
+    rhs_b = cadd(rhs_b, cmi_conjugate(cmul_scalar(wb, g * total + kappa * creal(in(n_b)[i]))));
+    out(psi_b)[i] = rhs_b;
+
+    var rhs_c = cmul_scalar(cmi_conjugate(derivative_stencil_2d(in(psi_c), i)), -0.5 / m);
+    rhs_c = cadd(rhs_c, cmi_conjugate(cmul_scalar(wc, g * total + kappa * creal(in(n_c)[i]))));
+    out(psi_c)[i] = rhs_c;
+
+    var rv_a = cadd(cmul_scalar(in(n_a)[i], -gamma), cmake(feed * na, 0.0));
+    var rv_b = cadd(cmul_scalar(in(n_b)[i], -gamma), cmake(feed * nb, 0.0));
+    var rv_c = cadd(cmul_scalar(in(n_c)[i], -gamma), cmake(feed * nc, 0.0));
+    #if PHOENIX_USE_PUMP
+        [unroll]
+        for (int k = 0; k < n_pump; ++k) {
+            var amp = pump_amp[k] * (1.0 - w) + w * pump_amp_next[k];
+            rv_a = cadd(rv_a, cmul_scalar(amp, pump[i + k * stage_stride]));
+            rv_b = cadd(rv_b, cmul_scalar(amp, 0.5 * pump[i + k * stage_stride]));
+            rv_c = cadd(rv_c, cmul_scalar(amp, 0.25 * pump[i + k * stage_stride]));
+        }
+    #endif
+    out(n_a)[i] = rv_a;
+    out(n_b)[i] = rv_b;
+    out(n_c)[i] = rv_c;

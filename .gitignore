@@ -15,11 +15,44 @@ data
 *.zip
 *.tar
 *.exe
-build_*
+# Build trees and outputs. Anchored to the repository root on purpose: a bare
+# `build` also matches the knowledge-base directory okf/build/, which silently
+# kept the whole Build section out of version control.
+/build
+/build_*
+/build-aux
 .ipynb_checkpoints
 __pycache__
 tmp_*
 bin/
 *-info
 *.swp
-build
+.opencode
+
+# Build artefacts and run outputs that kept showing up untracked
+*.obj
+*.lib
+imgui.ini
+baselines/
+nvrtc_diag.*
+
+# Example notebook run outputs (keep the notebooks, drop the data)
+examples/**/results*/
+examples/**/runs/
+examples/**/assets/
+examples/**/phoenix_tmp/
+examples/**/*.mp4
+
+# Python packaging / test tooling
+dist/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# pyphoenix run artefacts
+phoenix_tmp/
+.jitcache/
+*.phoenix

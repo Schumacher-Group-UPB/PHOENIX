@@ -43,12 +43,10 @@ if __name__ == "__main__":
 
     N_files = len(files)//args.skip
 
-    # Create animation of files. Plot every single file using contourf.
     lambdas_ = [eval("lambda mat: "+func, { "np" : np }) for func in args.func.split(";")]
     
     fig,axes = plt.subplots( 1, len(lambdas_), figsize=(5*len(lambdas_),5) )
 
-    # Find maximum and minimum values
     if args.fixedrange:
         mmax, mmin = -1E10, 1E10
         for current in files:
@@ -67,7 +65,6 @@ if __name__ == "__main__":
             try:
                 z = lambda_(re+im*1j)
                 ax.tricontourf(x,y,z,levels=30,cmap=args.colormap,vmin=mmin,vmax=mmax)
-                # Colorbar
                 if args.noframe:
                     ax.set_xticks([])
                     ax.set_yticks([])

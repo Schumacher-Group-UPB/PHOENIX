@@ -1,23 +1,57 @@
 [build-system]
-requires = ["setuptools>=42", "wheel"]
+requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
-packages=["phoenix"]
-
-#[tool.setuptools.packages.find]
-#where = ["pyphoenix"]
-
-[tool.setuptools]
-packages = ["pyphoenix"]
 
 [project]
 name = "pyphoenix"
-version = "0.4.0"
-dependencies = ["requests","numpy","scipy","matplotlib","h5py","jupyter","xmltodict"]
-description = "Python Wrapper for the PHOENIX solver"
+version = "0.8.1"
+description = "Thin Python wrapper for launching PHOENIX and reading its results"
 authors = [
     {name = "Workgroup Stefan Schumacher"}
 ]
-readme = "README.md"
+readme = "pyphoenix/README.md"
 requires-python = ">=3.9"
+dependencies = [
+    "numpy>=1.23",
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.12",
+    "Operating System :: OS Independent",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Physics",
+]
+
+[project.optional-dependencies]
+examples = ["matplotlib>=3.6", "scipy>=1.9"]
+dev = ["pytest>=7", "pytest-cov", "ruff", "build", "twine"]
+notebook = ["jupyterlab", "ipykernel", "matplotlib>=3.6", "scipy>=1.9"]
+
+[project.scripts]
+pyphoenix = "pyphoenix.__main__:main"
+
 [project.urls]
 "Homepage" = "https://github.com/Schumacher-Group-UPB/PHOENIX"
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+include = ["pyphoenix*"]
+exclude = ["pyphoenix.tests*"]
+
+[tool.setuptools.package-data]
+pyphoenix = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["pyphoenix/tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py39"
+
+[tool.ruff.lint]
+# Conservative, version-stable rule set (pycodestyle import/error + pyflakes).
+select = ["E4", "E7", "E9", "F"]

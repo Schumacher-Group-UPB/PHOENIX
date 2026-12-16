@@ -27,39 +27,15 @@
 
                 # Output
                 [ValueParameter]@{ 
+                    Keys = @("--process"); 
+                    Name = "process"; 
+                    Description = "'output <WHAT> every <X> [exactly]' for files ('type npy|ash|txt', 'precision <n>'), '<channel> every <X> [exactly]' or '<channel> at <t>... [exactly]' for gui|points|cuts|stats|history|series|stability.";
+                },
+                [ValueParameter]@{ 
                     Keys = @("--output"); 
                     Name = "output"; 
-                    Description = "Comma-separated list of output keys.";
+                    Description = "Alias of '--process output': '<WHAT> every <X> [exactly]', 'type npy|ash|txt', 'precision <n>'.";
                 },
-                [ValueParameter]@{ 
-                    Keys = @("--outEvery"); 
-                    Name = "outEvery"; 
-                    Description = "Interval (ps) between outputs.";
-                },
-                [ValueParameter]@{ 
-                    Keys = @("--outputFileType"); 
-                    Name = "outputFileType"; 
-                    Description = "Format of output files, e.g., 'npy'.";
-                    Source = [StaticSource]@{
-                        Name = "File mode";
-                        Description = "";
-                        Items = @(
-                            [SourceItem]@{
-                                Name = "txt";
-                                Description = "Uses human readable .txt format. Slow."
-                            },
-                            [SourceItem]@{
-                                Name = "npy";
-                                Description = "Uses binary numpy format."
-                            },
-                            [SourceItem]@{
-                                Name = "ash";
-                                Description = "Similar to npy, but stores aligned instead of interleaved real and imaginary parts."
-                            }
-                        )
-                    }
-                },
-
                 # Grid and Time Settings
                 [ValueParameter]@{ 
                     Keys = @("--N", "--gridsize"); 
@@ -67,9 +43,9 @@
                     Description = "Spatial grid dimensions.";
                 },
                 [ValueParameter]@{ 
-                    Keys = @("--subgrids", "--sg"); 
-                    Name = "subgrids"; 
-                    Description = "Subgrid layout for parallelization.";
+                    Keys = @("--solver"); 
+                    Name = "solver"; 
+                    Description = "Scheme + launch shape + adaptive control, e.g. 'RK4 fused subgrid 2 2' or 'DP45 adaptive tol 1e-6 min 1e-3 max 0.5'.";
                 },
                 [ValueParameter]@{ 
                     Keys = @("--L", "--gridlength", "--xmax"); 
@@ -77,49 +53,12 @@
                     Description = "Physical dimensions of the system.";
                 },
                 [ValueParameter]@{ 
-                    Keys = @("--tmax", "--tend"); 
-                    Name = "tmax"; 
-                    Description = "Maximum simulation time (ps).";
-                },
-                [ValueParameter]@{ 
-                    Keys = @("--tstep", "--dt"); 
-                    Name = "timestep"; 
-                    Description = "Simulation timestep (ps).";
-                },
-                [FlagParameter]@{ 
-                    Keys = @("-adaptive", "-adaptiveTimestep"); 
-                    Name = "adaptive timestep"; 
-                    Description = "Enable adaptive timestep if available.";
-                },
-                [ValueParameter]@{ 
-                    Keys = @("--rkvdt"); 
-                    Name = "rkvdt"; 
-                    Description = "Minimum and maximum timestep for adaptive iterator.";
-                },
-                [ValueParameter]@{ 
-                    Keys = @("--tol"); 
-                    Name = "tolerance"; 
-                    Description = "Tolerance for adaptive timestep.";
+                    Keys = @("--time"); 
+                    Name = "time"; 
+                    Description = "End time, fixed step and optional schedule: '<END> [step <DT>] [at <T> step <DT> ...]'.";
                 },
 
-                # Iteration
-                [ValueParameter]@{ 
-                    Keys = @("--iterator"); 
-                    Name = "iterator"; 
-                    Description = "Integration method for time evolution.";
-                },
-
-                # History
-                [ValueParameter]@{ 
-                    Keys = @("--historyMatrix"); 
-                    Name = "historyMatrix"; 
-                    Description = "Matrix history output settings.";
-                },
-                [ValueParameter]@{ 
-                    Keys = @("--historyTime"); 
-                    Name = "historyTime"; 
-                    Description = "Time-based matrix output control.";
-                },
+                # Iteration is configured through --solver above.
 
                 # Physics Parameters
                 [ValueParameter]@{ 
@@ -157,12 +96,6 @@
                     Name = "deltaLT"; 
                     Description = "TE/TM splitting energy difference.";
                 },
-                [FlagParameter]@{ 
-                    Keys = @("-tetm"); 
-                    Name = "tetm"; 
-                    Description = "Enable TE/TM splitting.";
-                },
-
                 # Initial State
                 [ValueParameter]@{ 
                     Keys = @("--initRandom", "--iR"); 
@@ -170,9 +103,9 @@
                     Description = "Randomly initialize Psi with amplitude and seed.";
                 },
                 [ValueParameter]@{ 
-                    Keys = @("--fftEvery"); 
-                    Name = "fftEvery"; 
-                    Description = "FFT mask application frequency.";
+                    Keys = @("--fft"); 
+                    Name = "fft"; 
+                    Description = "FFT filter cadence: '[every <X> [it|ps|s]]' (off by default).";
                 },
 
                 # SI and Scaled Constants
@@ -272,11 +205,6 @@
                     Keys = @("--threads"); 
                     Name = "threads"; 
                     Description = "Number of OpenMP threads to use.";
-                },
-                [ValueParameter]@{ 
-                    Keys = @("--blocksize"); 
-                    Name = "blocksize"; 
-                    Description = "Block size for computation.";
                 },
 
                 # Reservoir Control

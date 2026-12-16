@@ -3,44 +3,43 @@
 
 output_path="b_benchmarks/benchmark_3070ti_fixed/"
 N_list=(100 200 300 400 500 600 700 800 1000 1200 1400 1600)
-makef=true
+makef=false
 
 system_parameters=(
-    "--pump 40 add 30 0 0 plus 1 none gauss" # Center Pump
-    "--pump -1 add+adaptive 2.5 0 15 plus 5 none gauss+outerExponent" # Potential Well
-    "--pump -1 add+adaptive 2.5 0 7.5 plus 5 none gauss+outerExponent" # Potential Well
-    "--pump -0.975 add+adaptive 2.5 0 0 plus 5 none gauss+outerExponent" # Potential Well
-    "--pump -0.95 add+adaptive 2.5 0 -7.5 plus 5 none gauss+outerExponent" # Potential Well
-    "--pump -0.93 add+adaptive 2.5 0 -15 plus 5 none gauss+outerExponent" # Potential Well
-    "--pump 10 add 2.5 0 19 plus 1 none gauss" # Narrow
-    "--outEvery 200"
-    #"--pulse 10 add 2 0 19 plus 1 none gauss 10 1e-2 2"
-    #"--pulse 40 add 2 0 19 plus 1 none gauss 30 1e-2 2"
-    "--tmax 50"
-    "-nosfml"
-    "--output max"
+    "--system gpscalar"
+    "--envelope pump 40 add width 30 30 pos 0 0 exponent 1 charge none type gauss" # Center Pump
+    "--envelope pump -1 add+adaptive width 2.5 2.5 pos 0 15 exponent 5 charge none type gauss+outerExponent" # Potential Well
+    "--envelope pump -1 add+adaptive width 2.5 2.5 pos 0 7.5 exponent 5 charge none type gauss+outerExponent" # Potential Well
+    "--envelope pump -0.975 add+adaptive width 2.5 2.5 pos 0 0 exponent 5 charge none type gauss+outerExponent" # Potential Well
+    "--envelope pump -0.95 add+adaptive width 2.5 2.5 pos 0 -7.5 exponent 5 charge none type gauss+outerExponent" # Potential Well
+    "--envelope pump -0.93 add+adaptive width 2.5 2.5 pos 0 -15 exponent 5 charge none type gauss+outerExponent" # Potential Well
+    "--envelope pump 10 add width 2.5 2.5 pos 0 19 exponent 1 charge none type gauss" # Narrow
+    #"--process output scalar every 200it"
+    #"--envelope pulse 10 add width 2 2 pos 0 19 exponent 1 charge none type gauss time iexp t0 10 sigma 2 freq 1e-2"
+    #"--envelope pulse 40 add width 2 2 pos 0 19 exponent 1 charge none type gauss time iexp t0 30 sigma 2 freq 1e-2"
+    "--time 50"
+    "-headless"
+    "--process output psi every 200it"
     "--initRandom 0.5 random"
 )
 
 
-# Path to the program to launch
-launch_program="./main_[FP].exe"
+# Path to the program to launch (one binary serves every precision)
+launch_program="./bin/PHOENIX"
 
 if [ "$makef" = true ]; then
-    make clean
-    make SFML=FALSE FP32=TRUE TARGET=${launch_program/\[FP\]/fp32} -j10
-    make clean
-    make SFML=FALSE TARGET=${launch_program/\[FP\]/fp64} -j10
+    cmake -B build -S . -DBUILD_ARCH=gpu -DSFML=OFF -DARCH=86 -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+    cmake --build build --config Release -j10
 fi
 
 # Construct Folder
 for fp in "fp32" "fp64"; do
     output_path_fp="$output_path$fp/"
-    launch_program_fp="${launch_program/\[FP\]/$fp}"
+    launch_program_fp="$launch_program"
     for N in "${N_list[@]}"; do
         output_path_N="$output_path_fp$N/"
         mkdir -p "$output_path_N"
-        command=("$launch_program_fp" "${system_parameters[@]}" "--path" "$output_path_N" "--N" "$N")
+        command=("$launch_program_fp" "${system_parameters[@]}" "--precision" "$fp" "--path" "$output_path_N" "--N" "$N")
         eval "${command[@]}" | tee -a "$output_path_N/output.log"
     done
 done

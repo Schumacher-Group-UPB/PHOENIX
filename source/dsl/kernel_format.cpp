@@ -1,0 +1,81 @@
+/**
+ * @file kernel_format.cpp
+ * @brief Catalog-to-Slang type mapping and precision ranking.
+ */
+
+#include "dsl/kernel_format.hpp"
+
+#include <cstdint>
+#include <cstdio>
+
+namespace PHOENIX::DSL {
+
+std::string doubleLiteral( double value ) {
+    char buf[64];
+    std::snprintf( buf, sizeof( buf ), "%.17g", value );
+    std::string s = buf;
+    if ( s.find_first_of( ".eEn" ) == std::string::npos ) s += ".0";
+    return s + "lf";
+}
+
+std::string slangElementType( VectorType t ) {
+    switch ( t ) {
+        case VectorType::Int32: return "int";
+        case VectorType::Int64: return "int64_t";
+        case VectorType::Float16: return "half";
+        case VectorType::Float32: return "float";
+        case VectorType::Float64: return "double";
+        case VectorType::Complex32: return "complex<float>";
+        case VectorType::Complex64: return "complex<double>";
+    }
+    return "?";
+}
+
+bool vectorTypeFromString( const std::string& s, VectorType& out ) {
+    for ( VectorType t : kCanonicalVectorOrder )
+        if ( s == vectorTypeName( t ) ) {
+            out = t;
+            return true;
+        }
+    return false;
+}
+
+int vectorRank( VectorType t ) {
+    switch ( t ) {
+        case VectorType::Int32: return 0;
+        case VectorType::Int64: return 1;
+        case VectorType::Float16: return 0;
+        case VectorType::Float32: return 1;
+        case VectorType::Float64: return 2;
+        case VectorType::Complex32: return 1;
+        case VectorType::Complex64: return 2;
+    }
+    return -1;
+}
+
+bool sameFamily( VectorType a, VectorType b ) {
+    const auto fam = []( VectorType t ) -> int {
+        switch ( t ) {
+            case VectorType::Int32:
+            case VectorType::Int64: return 0;
+            case VectorType::Float16:
+            case VectorType::Float32:
+            case VectorType::Float64: return 1;
+            case VectorType::Complex32:
+            case VectorType::Complex64: return 2;
+        }
+        return -1;
+    };
+    return fam( a ) == fam( b );
+}
+
+const char* precisionCeilingName( PrecisionCeiling c ) {
+    switch ( c ) {
+        case PrecisionCeiling::FP16: return "fp16";
+        case PrecisionCeiling::FP32: return "fp32";
+        case PrecisionCeiling::FP64: return "fp64";
+    }
+    return "?";
+}
+
+}

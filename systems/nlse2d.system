@@ -1,0 +1,80 @@
+// systems/nlse2d.system -- plain 2D nonlinear Schrodinger equation.
+//
+// Physics (hbar = 1):
+//
+//     i dpsi/dt = -(1 / 2m) laplacian(psi) + g |psi|^2 psi
+//
+// Rearranged into the RK right-hand side the solver integrates:
+//
+//     dpsi/dt = i/(2m) laplacian(psi) - i g |psi|^2 psi
+//
+// One complex `state` component, no reservoir/pump/potential.
+//
+// `psi` carries `& fft`: the split-step Fourier method needs the spectrum
+// scratch of every wavefunction it propagates. The three SSFM blocks below make
+// operator splitting available: the linear block applies the exact dispersion
+// in k space, and the nonlinear block is `auto` -- derived from the compute
+// kernel body with every derivative term removed, so the two can never drift
+// apart.
+// `psi` also carries `& normalize`, so `--imagTime <amp>` rescales it to that
+// norm every step (a fixed-norm ground-state relaxation); without `--imagTime`
+// the annotation has no effect on real-time evolution.
+// No `dt_default` is declared, so the default timestep is the generic
+// 0.5 * dx * dy.
+
+-- System --
+name        : nlse2d
+version     : 1
+generator   : phoenix-c1
+title       : Nonlinear Schrodinger 2D
+description : Plain 2D nonlinear Schrodinger equation: one complex state, no reservoir or pump, with an operator-split (SSFM) path.
+
+// Pointwise nonlinear angular frequency (1/ps): the solver reduces it to its maximum and adds it to the kinetic
+// frequency when it bounds the timestep.
+stability_omega : g * abs2(in(psi))
+
+-- Units --
+length : mum
+time   : ps
+
+-- Parameters --
+g : float64 | float32 = 1.0 & live & description "Nonlinear self-interaction strength (units where hbar = 1)."
+m : float64 | float32 = 1.0 & live & description "Particle mass (units where hbar = 1)."
+
+-- Matrices --
+psi           : complex64 | complex32 = 0.0 & state & output & normalize & fft
+              & init envelope initial_state
+initial_state : complex64 | complex32 = 0.0 & input & envelope
+
+-- Kernel --
+    var wf = in(psi)[i];
+    var norm = cabs2(wf);
+
+    // Built-in 2D Laplacian. The concrete stencil is selected at run time with
+    // `--solver ... hamilton 5cell|9cell|9cell4th` (or pinned in a custom
+    // system by naming a concrete stencil, e.g. derivative_stencil_2d_9cell_4th).
+    var laplacian = derivative_stencil_2d(in(psi), i);
+
+    // i/(2m) * laplacian = cmi_conjugate(laplacian) * (-1/(2m)).
+    var rhs = cmul_scalar(cmi_conjugate(laplacian), -0.5 / m);
+    // -i g |psi|^2 psi = cmi_conjugate(g |psi|^2 psi).
+    rhs = cadd(rhs, cmi_conjugate(cmul_scalar(wf, g * norm)));
+
+    out(psi)[i] = rhs;
+
+-- Kernel SSFM Linear --
+    // Exact free-particle half step in k space: exp(-i * k^2/(2m) * dt/2).
+    var N2 = stage_stride;
+    var k_x = ssfm_kx(i, row_stride, dx);
+    var k_y = ssfm_ky(i, row_stride, stage_stride, dy);
+    var linear = (k_x * k_x + k_y * k_y) / (2.0 * m);
+
+    var phase = cdiv_scalar(cmul_scalar(cmul_scalar(minus_i, linear), dt), 2.0);
+    out(psi)[i] = cmul(cdiv_scalar(in(psi)[i], N2), cexp(phase));
+
+-- Kernel SSFM Nonlinear --
+auto
+
+-- Kernel SSFM Independent --
+    // No pulses and no noise: the split is complete after the second half step.
+    out(psi)[i] = in(psi)[i];

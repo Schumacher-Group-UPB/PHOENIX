@@ -1,0 +1,129 @@
+/**
+ * @file colormap_store.cpp
+ * @brief Palette loading and the index mapping into the ImPlot and ImPlot3D colormap tables.
+ */
+
+#ifdef SFML_RENDER
+
+#include "gui/widgets/kit.hpp"
+#include "gui/core/colormap_store.hpp"
+#include "gui/widgets/gui_widgets.hpp"
+
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include "imgui.h"
+#include "implot.h"
+#include "implot3d.h"
+
+#include "resources/vik.hpp"
+#include "resources/viko.hpp"
+#include "resources/viridis.hpp"
+#include "resources/plasma.hpp"
+#include "resources/inferno.hpp"
+#include "resources/magma.hpp"
+#include "resources/hot.hpp"
+#include "resources/turbo_cmap.hpp"
+#include "resources/grayscale.hpp"
+
+namespace PHOENIX::Gui {
+
+constexpr int kAutoAmplitude = 0; ///< Palette indices that "auto" resolves to: vik for amplitude, viko for phase. Shared by resolve() and the plot-library id mapping so that reordering build() cannot silently change what auto means.
+constexpr int kAutoPhase     = 1; ///< Palette index that "auto" resolves to for phase plots (viko); see kAutoAmplitude.
+
+void ColormapStore::build() {
+    auto add = [&]( const char* name, const auto& data ) {
+        Entry e;
+        e.name = name;
+        e.palette.readColorPaletteFromMemory( data );
+        e.palette.initColors();
+        entries_.push_back( std::move( e ) );
+    };
+    add( "vik",       Misc::Resources::cmap_vik );
+    add( "viko",      Misc::Resources::cmap_viko );
+    add( "viridis",   Misc::Resources::cmap_viridis );
+    add( "plasma",    Misc::Resources::cmap_plasma );
+    add( "inferno",   Misc::Resources::cmap_inferno );
+    add( "magma",     Misc::Resources::cmap_magma );
+    add( "hot",       Misc::Resources::cmap_hot );
+    add( "turbo",     Misc::Resources::cmap_turbo );
+    add( "grayscale", Misc::Resources::cmap_grayscale );
+}
+
+void ColormapStore::registerWithPlotLibs() {
+    constexpr int kSamples = 256;
+    auto registerAll = [&]( auto&& addColormap ) {
+        std::vector<ImVec4> cols;
+        cols.reserve( kSamples );
+        for ( const auto& e : entries_ ) {
+            cols.clear();
+            const int n = (int)e.palette.output_colors.size();
+            if ( n < 1 ) continue;
+            for ( int k = 0; k < kSamples; k++ ) {
+                const int idx = std::clamp(
+                    (int)std::round( (double)k / ( kSamples - 1 ) * ( n - 1 ) ),
+                    0, n - 1 );
+                const auto& c = e.palette.output_colors[idx];
+                cols.push_back( { c.r / 255.f, c.g / 255.f, c.b / 255.f, 1.f } );
+            }
+            addColormap( e.name.c_str(), cols.data(), kSamples );
+        }
+    };
+
+    const int implot3d_base = ImPlot3D::GetColormapCount();
+    const int implot_base   = ImPlot::GetColormapCount();
+    assert( ( implot3d_base_ < 0 || implot3d_base_ == implot3d_base ) &&
+            ( implot_base_ < 0 || implot_base_ == implot_base ) &&
+            "colormap base index differs between plot contexts" );
+    implot3d_base_ = implot3d_base;
+    implot_base_   = implot_base;
+
+    registerAll( []( const char* name, const ImVec4* cols, int n ) {
+        ImPlot3D::AddColormap( name, cols, n, false );
+    } );
+    registerAll( []( const char* name, const ImVec4* cols, int n ) {
+        ImPlot::AddColormap( name, cols, n, false );
+    } );
+}
+
+ColorPalette& ColormapStore::resolve( int colormap_idx, bool is_phase ) {
+    if ( colormap_idx < 0 || colormap_idx >= count() )
+        return entries_[is_phase ? kAutoPhase : kAutoAmplitude].palette;
+    return entries_[colormap_idx].palette;
+}
+
+int ColormapStore::implotColormap( int colormap_idx ) const {
+    if ( implot_base_ < 0 || count() == 0 ) return -1;
+    const int cm = ( colormap_idx < 0 ) ? kAutoAmplitude : std::clamp( colormap_idx, 0, count() - 1 );
+    return implot_base_ + cm;
+}
+
+int ColormapStore::implot3dColormap( int colormap_idx, bool is_phase ) const {
+    if ( implot3d_base_ < 0 || count() == 0 ) return -1;
+    int cm = colormap_idx;
+    if ( cm < 0 ) cm = is_phase ? kAutoPhase : kAutoAmplitude;
+    cm = std::clamp( cm, 0, count() - 1 );
+    return implot3d_base_ + cm;
+}
+
+bool ColormapStore::combo( const char* id, int& colormap_idx ) const {
+    bool changed = false;
+    const char* preview = ( colormap_idx < 0 || colormap_idx >= count() )
+        ? "auto" : entries_[colormap_idx].name.c_str();
+    if ( comboBegin( id, preview ) ) {
+        if ( ImGui::Selectable( "auto", colormap_idx < 0 ) ) { colormap_idx = -1; changed = true; }
+        if ( colormap_idx < 0 ) ImGui::SetItemDefaultFocus();
+        for ( int i = 0; i < count(); i++ ) {
+            bool sel = ( colormap_idx == i );
+            if ( ImGui::Selectable( entries_[i].name.c_str(), sel ) ) { colormap_idx = i; changed = true; }
+            if ( sel ) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+    attachTooltip( "Select colormap ('auto' picks vik for amplitude, viko for phase)" );
+    return changed;
+}
+
+}
+
+#endif

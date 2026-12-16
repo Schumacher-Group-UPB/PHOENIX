@@ -1,0 +1,148 @@
+name: Containers
+
+# Builds the two container lanes from the repository Dockerfile and pushes them
+# to the GitHub Container Registry.  The jobs consume the same pinned Slang /
+# glslang / SFML versions as the release binaries, so an image and an archive
+# built from the same tag differ only in provenance.
+#
+#   ghcr.io/<owner>/<repo>:<version>-vulkan    PHOENIX_GUI_vulkan      (~0.8 GB)
+#   ghcr.io/<owner>/<repo>:<version>-cuda13.3  PHOENIX_GUI_cuda_vulkan (fat)
+#   ghcr.io/<owner>/<repo>:latest-vulkan       / :latest-cuda13.3      (moving)
+#
+# pyphoenix defaults to the `latest-*` lanes and is overridable with
+# PHOENIX_IMAGE / PHOENIX_IMAGE_TAG / PHOENIX_CUDA_LANE.
+#
+# Disk: the CUDA lane needs the CUDA devel base (~6 GB) plus a full build tree.
+# A stock ubuntu-24.04 runner has ~14 GB free, which is not enough, so the
+# runner is pruned first.  Without that step the cuda build fails with
+# "No space left on device" - the same trap binaries.yml documents for the
+# runfile CUDA install.
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: containers-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  images:
+    name: container images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+
+    steps:
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: false
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: false
+          swap-storage: false
+
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # ghcr.io rejects upper-case repository names; the GitHub slug keeps the
+      # original casing.
+      - name: Resolve image tags
+        id: tags
+        run: |
+          set -euo pipefail
+          repo="ghcr.io/$(printf '%s' '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')"
+          version="${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}"
+          {
+            echo "repo=${repo}"
+            echo "version=${version}"
+            echo "vulkan=${repo}:${version}-vulkan"
+            echo "vulkan_latest=${repo}:latest-vulkan"
+            echo "cuda=${repo}:${version}-cuda13.3"
+            echo "cuda_latest=${repo}:latest-cuda13.3"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Both lanes are built in this one job so they share the BuildKit layer
+      # cache: the `build` stage (apt, source copy, Slang SPIR-V module) is
+      # produced once, and only the per-lane configure/compile differs.
+      - name: Build and push the vulkan lane
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: runtime-vulkan
+          push: true
+          tags: |
+            ${{ steps.tags.outputs.vulkan }}
+            ${{ steps.tags.outputs.vulkan_latest }}
+          cache-from: type=gha,scope=phoenix-vulkan
+          cache-to: type=gha,mode=max,scope=phoenix-vulkan
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.tags.outputs.version }}
+
+      - name: Build and push the cuda lane
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: runtime-cuda
+          push: true
+          tags: |
+            ${{ steps.tags.outputs.cuda }}
+            ${{ steps.tags.outputs.cuda_latest }}
+          cache-from: |
+            type=gha,scope=phoenix-vulkan
+            type=gha,scope=phoenix-cuda
+          cache-to: type=gha,mode=max,scope=phoenix-cuda
+
+      # The image is only useful if it can actually run: pull it back and make
+      # the solver do work.  Vulkan has no GPU on a hosted runner, so this
+      # exercises the lavapipe (software) path - which is exactly what a user
+      # without a driver would hit, and it proves the bundled Slang toolchain
+      # can JIT-compile a kernel.
+      - name: Smoke test the vulkan image
+        run: |
+          set -euo pipefail
+          image="${{ steps.tags.outputs.vulkan_latest }}"
+          mkdir -p smoke
+          docker run --rm "$image" --help > /dev/null
+          # No GPU on a hosted runner, so this exercises lavapipe: it proves the
+          # bundled Slang toolchain can JIT-compile and the bind mount works.
+          docker run --rm -v "$PWD/smoke:/out" "$image" -headless --system gpscalar \
+            --N 32 32 --L 40 40 --time 4 --process output scalar --path /out
+          test -s smoke/manifest.json
+
+      # The CUDA lane cannot *run* without an NVIDIA driver - cuda_vulkan links
+      # libcuda.so.1 at load time and a hosted runner has none. Verify what can
+      # be verified: the binary starts against the toolkit's stub driver (the
+      # same trick binaries.yml uses) and the bundled toolchain emits SPIR-V.
+      - name: Smoke test the cuda image
+        run: |
+          set -euo pipefail
+          image="${{ steps.tags.outputs.cuda_latest }}"
+          docker run --rm -e LD_LIBRARY_PATH=/usr/local/cuda/lib64/stubs "$image" --help > /dev/null
+          docker run --rm --entrypoint /bin/bash "$image" -lc '
+            set -e
+            test -x /opt/phoenix/bin/PHOENIX_GUI_cuda_vulkan
+            ls /opt/phoenix/lib/libslang-glslang-*.so
+            printf "%s\n" "[shader(\"compute\")]" "[numthreads(1, 1, 1)]" \
+              "void computeMain(uniform RWStructuredBuffer<float> o) { o[0] = 1.0; }" > /tmp/p.slang
+            /opt/phoenix/bin/slangc -target spirv -o /tmp/p.spv /tmp/p.slang
+            test -s /tmp/p.spv'

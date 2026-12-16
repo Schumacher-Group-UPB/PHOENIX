@@ -1,0 +1,170 @@
+// examples/reproductions/example_7/gp4exciton.system
+//
+// Four-component indirect-exciton condensate of H. Sigurdsson, T. C. H. Liew,
+// O. Kyriienko and I. A. Shelykh, arXiv:1310.0877 / Phys. Rev. B 89, 035302
+// (2014).  The mean-field spinor is Psi = (Psi_+2, Psi_+1, Psi_-1, Psi_-2):
+// two bright (m = +/-1) and two dark (m = +/-2) exciton components.
+//
+//   i hbar d_t Psi_s = E Psi_s + (SOI)_s + V0 n Psi_s
+//                       - W |Psi_s'|^2 Psi_s + W (bright-dark exchange)
+//                       + (V_trap - mu) Psi_s
+//
+// with n = sum_s |Psi_s|^2, E = -hbar^2 lap / (2 m_X), the pair s' being the
+// opposite bright/dark partner of s (see the kernel), and
+//
+//   S_R = chi [ beta (d_y - i d_x) + alpha (d_x - i d_y) ].
+//
+// The chemical-potential shift `mu_shift` is what makes the imaginary-time run
+// converge to a finite density: with `--imagTime` and no `& normalize` on the
+// states, the solver integrates d_tau Psi = -(H - mu) Psi / hbar, whose fixed
+// point is H Psi = mu Psi.  `mu_shift` is therefore the density knob.
+//
+// Numerical note: `chi_so` multiplies the SOI operator.  Eq. (4) of the paper
+// writes chi = m_e/m_X = 4.762, but the paper's panels and the Fig. 8 stripe
+// period are reproduced with the effective value chi_so = 1: at chi = 4.762 the
+// single-particle minimum is |K0| = 13.9 1/mum (lambda = 0.45 mum) and long
+// imaginary-time runs break the cloud into a radial stripe lattice instead of
+// the paper's half vortices.  With chi_so = 1 the quoted alpha, beta act
+// directly as the SOI strengths, the stripe period is ~2 mum, and Figs. 3-6
+// show the paper's core, ring and warped-vortex structure.  The Fig. 8 period
+// is seed-set, so the stripe estimate is a consistency check, not a prediction.
+
+-- System --
+name        : gp4exciton
+version     : 1
+generator   : phoenix-c1
+title       : Four-component indirect-exciton condensate
+description : Bright/dark exciton spinor with Rashba-Dresselhaus SOI and bright-dark exchange interaction.
+
+-- Units --
+length : mum
+time   : ps
+energy : eV
+
+-- Parameters --
+v0      : float64 | float32 = 22.0e-6 & unit eV*mum^2 & live
+        & description "Total-density interaction V0."
+w_ex    : float64 | float32 = 2.0e-6  & unit eV*mum^2 & live
+        & description "Bright-dark exchange interaction W."
+beta    : float64 | float32 = 1.0e-6  & unit eV*mum & live
+        & description "Dresselhaus SOI strength beta."
+alpha   : float64 | float32 = 0.0     & unit eV*mum & live
+        & description "Rashba SOI strength alpha."
+chi_so  : float64 | float32 = 1.0     & live
+        & description "Effective SOI prefactor (paper Eq. (4) value m_e/m_X = 4.762; the figures use 1, see header)."
+mu_shift: float64 | float32 = 22.0e-6 & unit eV & live
+        & description "Chemical-potential shift; fixes the density of the imaginary-time fixed point."
+so_conj : float64 | float32 = 1.0 & live
+        & description "Sign of the conjugate SOI term; +1 is the paper's -S_R^* (Hermitian), -1 the non-Hermitian +S_R^* check."
+m_eff   : float64 | float32 = 1.194   & live
+        & description "Exciton mass m_X in solver units (0.21 m_e)."
+h_bar_s : float64 | float32 = 6.5821195e-4 & live
+        & description "Scaled reduced Planck constant (hbar * e * 1e12)."
+
+m_eff_scaled     : float64 | float32 = FORMULA(-0.5 * h_bar_s * h_bar_s / m_eff)
+one_over_h_bar_s : float64 | float32 = FORMULA(1.0 / h_bar_s)
+one_over_2dx     : float64 | float32 = FORMULA(0.5 / dx)
+one_over_2dy     : float64 | float32 = FORMULA(0.5 / dy)
+
+-- Matrices --
+psi_p2 : complex64 | complex32 = 0.0 & state & output & label "Psi+2" & group psi
+       & init envelope initial_p2
+psi_p1 : complex64 | complex32 = 0.0 & state & output & label "Psi+1" & group psi
+       & init envelope initial_p1
+psi_m1 : complex64 | complex32 = 0.0 & state & output & label "Psi-1" & group psi
+       & init envelope initial_m1
+psi_m2 : complex64 | complex32 = 0.0 & state & output & label "Psi-2" & group psi
+       & init envelope initial_m2
+initial_p2 : complex64 | complex32 = 0.0 & input & envelope
+initial_p1 : complex64 | complex32 = 0.0 & input & envelope
+initial_m1 : complex64 | complex32 = 0.0 & input & envelope
+initial_m2 : complex64 | complex32 = 0.0 & input & envelope
+trap       : float64 | float32 | float16 = 0.0 & input & envelope & label "trap" & group potential
+
+-- Kernel --
+    var p2 = in(psi_p2)[i];
+    var p1 = in(psi_p1)[i];
+    var m1 = in(psi_m1)[i];
+    var m2 = in(psi_m2)[i];
+
+    var p2c = cconj(p2);
+    var p1c = cconj(p1);
+    var m1c = cconj(m1);
+    var m2c = cconj(m2);
+    var n = cabs2(p2) + cabs2(p1) + cabs2(m1) + cabs2(m2);
+
+    // Five-point Laplacian of every component.
+    var lap_p2 = cmul_scalar(p2, m2_over_dx2_p_dy2);
+    lap_p2 = cadd(lap_p2, cmul_scalar(cadd(in(psi_p2)[i + row_stride], in(psi_p2)[i - row_stride]), one_over_dy2));
+    lap_p2 = cadd(lap_p2, cmul_scalar(cadd(in(psi_p2)[i + 1], in(psi_p2)[i - 1]), one_over_dx2));
+    var lap_p1 = cmul_scalar(p1, m2_over_dx2_p_dy2);
+    lap_p1 = cadd(lap_p1, cmul_scalar(cadd(in(psi_p1)[i + row_stride], in(psi_p1)[i - row_stride]), one_over_dy2));
+    lap_p1 = cadd(lap_p1, cmul_scalar(cadd(in(psi_p1)[i + 1], in(psi_p1)[i - 1]), one_over_dx2));
+    var lap_m1 = cmul_scalar(m1, m2_over_dx2_p_dy2);
+    lap_m1 = cadd(lap_m1, cmul_scalar(cadd(in(psi_m1)[i + row_stride], in(psi_m1)[i - row_stride]), one_over_dy2));
+    lap_m1 = cadd(lap_m1, cmul_scalar(cadd(in(psi_m1)[i + 1], in(psi_m1)[i - 1]), one_over_dx2));
+    var lap_m2 = cmul_scalar(m2, m2_over_dx2_p_dy2);
+    lap_m2 = cadd(lap_m2, cmul_scalar(cadd(in(psi_m2)[i + row_stride], in(psi_m2)[i - row_stride]), one_over_dy2));
+    lap_m2 = cadd(lap_m2, cmul_scalar(cadd(in(psi_m2)[i + 1], in(psi_m2)[i - 1]), one_over_dx2));
+
+    // First derivatives of the fields the SOI couples in.
+    var dx_p1 = cmul_scalar(csub(in(psi_p1)[i + 1], in(psi_p1)[i - 1]), one_over_2dx);
+    var dy_p1 = cmul_scalar(csub(in(psi_p1)[i + row_stride], in(psi_p1)[i - row_stride]), one_over_2dy);
+    var dx_p2 = cmul_scalar(csub(in(psi_p2)[i + 1], in(psi_p2)[i - 1]), one_over_2dx);
+    var dy_p2 = cmul_scalar(csub(in(psi_p2)[i + row_stride], in(psi_p2)[i - row_stride]), one_over_2dy);
+    var dx_m1 = cmul_scalar(csub(in(psi_m1)[i + 1], in(psi_m1)[i - 1]), one_over_2dx);
+    var dy_m1 = cmul_scalar(csub(in(psi_m1)[i + row_stride], in(psi_m1)[i - row_stride]), one_over_2dy);
+    var dx_m2 = cmul_scalar(csub(in(psi_m2)[i + 1], in(psi_m2)[i - 1]), one_over_2dx);
+    var dy_m2 = cmul_scalar(csub(in(psi_m2)[i + row_stride], in(psi_m2)[i - row_stride]), one_over_2dy);
+
+    // S = chi [beta (d_y - i d_x) + alpha (d_x - i d_y)]
+    var A1 = cadd(cmul_scalar(dy_p1, beta), cmul_scalar(dx_p1, alpha));
+    var B1 = cadd(cmul_scalar(dx_p1, beta), cmul_scalar(dy_p1, alpha));
+    var S1 = cmul_scalar(csub(A1, cmul(imag_unit, B1)), chi_so);
+    var A2 = cadd(cmul_scalar(dy_p2, beta), cmul_scalar(dx_p2, alpha));
+    var B2 = cadd(cmul_scalar(dx_p2, beta), cmul_scalar(dy_p2, alpha));
+    var S2 = cmul_scalar(csub(A2, cmul(imag_unit, B2)), chi_so);
+    var A3 = cadd(cmul_scalar(dy_m1, beta), cmul_scalar(dx_m1, alpha));
+    var B3 = cadd(cmul_scalar(dx_m1, beta), cmul_scalar(dy_m1, alpha));
+    var S3 = cmul_scalar(csub(A3, cmul(imag_unit, B3)), chi_so);
+    var A4 = cadd(cmul_scalar(dy_m2, beta), cmul_scalar(dx_m2, alpha));
+    var B4 = cadd(cmul_scalar(dx_m2, beta), cmul_scalar(dy_m2, alpha));
+    var S4 = cmul_scalar(csub(A4, cmul(imag_unit, B4)), chi_so);
+    // S* = -chi [beta (d_y + i d_x) + alpha (d_x + i d_y)]
+    var S1c = cmul_scalar(cmul_scalar(cneg(cadd(A1, cmul(imag_unit, B1))), so_conj), chi_so);
+    var S2c = cmul_scalar(cmul_scalar(cneg(cadd(A2, cmul(imag_unit, B2))), so_conj), chi_so);
+    var S3c = cmul_scalar(cmul_scalar(cneg(cadd(A3, cmul(imag_unit, B3))), so_conj), chi_so);
+    var S4c = cmul_scalar(cmul_scalar(cneg(cadd(A4, cmul(imag_unit, B4))), so_conj), chi_so);
+
+    var vt = trap[i];
+
+    // Hamiltonian terms in eV.  mu_shift is subtracted from every component,
+    // which turns the imaginary-time flow into the grand-canonical one.
+    var H_p2 = cadd(cmul_scalar(lap_p2, m_eff_scaled), S1);
+    H_p2 = cadd(H_p2, cmul_scalar(p2, v0 * n));
+    H_p2 = cadd(H_p2, cmul_scalar(p2, -w_ex * cabs2(m2)));
+    H_p2 = cadd(H_p2, cmul_scalar(cmul(cmul(m2c, p1), m1), w_ex));
+    H_p2 = cadd(H_p2, cmul_scalar(p2, vt - mu_shift));
+
+    var H_p1 = cadd(cmul_scalar(lap_p1, m_eff_scaled), S2c);
+    H_p1 = cadd(H_p1, cmul_scalar(p1, v0 * n));
+    H_p1 = cadd(H_p1, cmul_scalar(p1, -w_ex * cabs2(m1)));
+    H_p1 = cadd(H_p1, cmul_scalar(cmul(cmul(m1c, p2), m2), w_ex));
+    H_p1 = cadd(H_p1, cmul_scalar(p1, vt - mu_shift));
+
+    var H_m1 = cadd(cmul_scalar(lap_m1, m_eff_scaled), S4);
+    H_m1 = cadd(H_m1, cmul_scalar(m1, v0 * n));
+    H_m1 = cadd(H_m1, cmul_scalar(m1, -w_ex * cabs2(p1)));
+    H_m1 = cadd(H_m1, cmul_scalar(cmul(cmul(p1c, p2), m2), w_ex));
+    H_m1 = cadd(H_m1, cmul_scalar(m1, vt - mu_shift));
+
+    var H_m2 = cadd(cmul_scalar(lap_m2, m_eff_scaled), S3c);
+    H_m2 = cadd(H_m2, cmul_scalar(m2, v0 * n));
+    H_m2 = cadd(H_m2, cmul_scalar(m2, -w_ex * cabs2(p2)));
+    H_m2 = cadd(H_m2, cmul_scalar(cmul(cmul(p2c, p1), m1), w_ex));
+    H_m2 = cadd(H_m2, cmul_scalar(m2, vt - mu_shift));
+
+    out(psi_p2)[i] = cmul_scalar(cmi_conjugate(H_p2), one_over_h_bar_s);
+    out(psi_p1)[i] = cmul_scalar(cmi_conjugate(H_p1), one_over_h_bar_s);
+    out(psi_m1)[i] = cmul_scalar(cmi_conjugate(H_m1), one_over_h_bar_s);
+    out(psi_m2)[i] = cmul_scalar(cmi_conjugate(H_m2), one_over_h_bar_s);

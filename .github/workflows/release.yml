@@ -1,0 +1,158 @@
+name: Release
+
+# Tag-driven release: six backend/platform binaries (see binaries.yml) plus the
+# pyphoenix source distribution and wheel, all attached to one GitHub release.
+# Manual runs from the Actions tab build everything but do not publish.
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  binaries:
+    name: Binaries
+    uses: ./.github/workflows/binaries.yml
+    with:
+      version: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+
+  # Standalone installable package: the sdist extracts to a directory with
+  # pyproject.toml + pyphoenix/, so `pip install .` works without cloning the
+  # repository. The wheel is attached as well for `pip install <wheel>`.
+  python:
+    name: pyphoenix (sdist + wheel + src zip)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Install build tooling
+        run: python -m pip install --upgrade build
+
+      # pyproject.toml carries the package version and is bumped by hand. Keep
+      # the artifacts in step with the tag without requiring a second commit.
+      - name: Align the package version with the release tag
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          current="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          if [ "${current}" != "${version}" ]; then
+            echo "::notice::pyproject.toml says ${current}; building as ${version} to match ${GITHUB_REF_NAME}"
+            python - "${version}" <<'PY'
+          import pathlib, re, sys
+          version = sys.argv[1]
+          pyproject = pathlib.Path("pyproject.toml")
+          text = pyproject.read_text(encoding="utf-8")
+          pyproject.write_text(
+              re.sub(r'(?m)^version = "[^"]*"$', 'version = "%s"' % version, text, count=1),
+              encoding="utf-8",
+          )
+          vfile = pathlib.Path("pyphoenix/_version.py")
+          vtext = vfile.read_text(encoding="utf-8")
+          vfile.write_text(
+              re.sub(r'(?m)^__version__ = "[^"]*"$', '__version__ = "%s"' % version, vtext, count=1),
+              encoding="utf-8",
+          )
+          print("pyphoenix version ->", version)
+          PY
+          fi
+
+      - name: Build sdist + wheel
+        run: python -m build
+
+      # The tarball is the canonical sdist, but a plain zip with pyproject.toml
+      # at its root is the most portable "download, extract, pip install ."
+      # package - no cd into a versioned folder, no tar on older Windows.
+      - name: Create a source zip for `pip install .`
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          root="$PWD"
+          tmp="$(mktemp -d)"
+          tar -xzf "dist/pyphoenix-${version}.tar.gz" -C "$tmp"
+          (cd "${tmp}/pyphoenix-${version}" && zip -qr "${root}/dist/pyphoenix-${version}-src.zip" .)
+          python - "dist/pyphoenix-${version}-src.zip" <<'PY'
+          import sys, zipfile
+          names = zipfile.ZipFile(sys.argv[1]).namelist()
+          assert "pyproject.toml" in names, names[:10]
+          print("src zip ok:", len(names), "entries")
+          PY
+
+      - name: Check the wheel ships the thin wrapper modules
+        run: |
+          python -c "import glob, zipfile; w = glob.glob('dist/*.whl')[0]; names = zipfile.ZipFile(w).namelist(); required = {'pyphoenix/binary.py', 'pyphoenix/runner.py', 'pyphoenix/results.py', 'pyphoenix/io.py'}; missing = required.difference(names); assert not missing, (missing, names); print(w)"
+
+      # Proves the released sdist is usable on its own: extract, install into a
+      # clean venv, import. This is the exact "download, extract, pip install ."
+      # flow end users get.
+      - name: Check the sdist installs without a repository checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          tar -xzf dist/pyphoenix-*.tar.gz -C "$tmp"
+          python -m venv "$tmp/venv"
+          "$tmp/venv/bin/python" -m pip install --quiet --upgrade pip
+          "$tmp/venv/bin/python" -m pip install --quiet "$tmp"/pyphoenix-*/
+          "$tmp/venv/bin/python" -c "import pyphoenix; print('pyphoenix', pyphoenix.__version__)"
+
+      - name: Upload package artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: pyphoenix-python
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish GitHub release
+    needs: [binaries, python]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download every artifact
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # No checkout in this job, so `gh` cannot infer the repository from a
+          # git remote - name it explicitly.
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" > /dev/null 2>&1 || \
+            gh release create "$TAG" --title "$TAG" --generate-notes --verify-tag
+          gh release upload "$TAG" dist/* --clobber

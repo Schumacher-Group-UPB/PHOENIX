@@ -1,0 +1,83 @@
+name: pyphoenix
+
+# Python-only CI: no CUDA, no Slang, no solver build. Exercises the package
+# install, the GPU-free test suite and the linter on Linux + Windows and the
+# oldest/newest supported interpreter.
+#
+# Runners are pinned instead of `-latest`: ubuntu-latest moved to 26.04, which
+# actions/python-versions does not build Python 3.9 for (3.9 exists for 22.04
+# and 24.04 only). windows-latest drifts the same way.
+on:
+  push:
+    paths:
+      - 'pyphoenix/**'
+      - 'examples/**'
+      - 'pyproject.toml'
+      - '.github/workflows/pyphoenix.yml'
+  pull_request:
+    paths:
+      - 'pyphoenix/**'
+      - 'examples/**'
+      - 'pyproject.toml'
+      - '.github/workflows/pyphoenix.yml'
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / py${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, python: '3.9'  }
+          - { os: ubuntu-24.04, python: '3.12' }
+          - { os: windows-2022, python: '3.9'  }
+          - { os: windows-2022, python: '3.12' }
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install package (dev extras)
+        run: python -m pip install --upgrade pip && python -m pip install -e ".[dev]"
+
+      - name: Run tests
+        run: python -m pytest -q
+
+      - name: Lint
+        run: ruff check pyphoenix
+
+  build:
+    name: build sdist + wheel
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Install build tooling
+        run: python -m pip install --upgrade build
+
+      - name: Build
+        run: python -m build
+
+      - name: Check the wheel ships the thin wrapper modules
+        run: python -c "import glob, zipfile; w = glob.glob('dist/*.whl')[0]; names = zipfile.ZipFile(w).namelist(); required = {'pyphoenix/binary.py', 'pyphoenix/runner.py', 'pyphoenix/results.py', 'pyphoenix/io.py'}; missing = required.difference(names); assert not missing, (missing, names); print(w)"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: pyphoenix-dist
+          path: dist/
+          if-no-files-found: error

@@ -1,0 +1,106 @@
+/**
+ * @file envelope_registry.cpp
+ * @brief Row set and target resolution for the envelope editor's matrix registry.
+ */
+
+#ifdef SFML_RENDER
+
+#include "gui/envelope/envelope_registry.hpp"
+
+#include "solver/solver.hpp"
+#include "system/system_parameters.hpp"
+#include "system/definition/active_system.hpp"
+#include "system/definition/envelope_registry.hpp"
+
+namespace PHOENIX::Gui {
+
+namespace {
+
+/**
+ * @brief Whether a target matrix passes its declared `only_when` guard.
+ * Mirrors the same gate in MatrixRegistry so the envelope rows agree with the
+ * matrix rows the user sees; an undefined guard define counts as active.
+ * @param[in] md [const System::MatrixDecl&] Matrix declaration whose `only_when` guard is tested.
+ * @param[in] sys [const SystemParameters&] System parameters supplying the guard defines.
+ * @return [bool] true when the matrix has no guard, the guard define is undefined, or it is non-zero.
+ */
+bool matrixActive( const System::MatrixDecl& md, const SystemParameters& sys ) {
+    if ( !md.only_when ) return true;
+    const auto it = sys.guard_defines.find( *md.only_when );
+    return it == sys.guard_defines.end() || it->second != 0;
+}
+
+}
+
+void EnvelopeRegistry::buildFromSystem( SystemParameters& sys ) {
+    items_.clear();
+
+    const System::SystemDocument& doc = System::activeDocument();
+    const auto&                   reg = sys.envelope_registry;
+
+    for ( const System::EnvelopeSlot& slot : reg.slots() ) {
+        const System::MatrixDecl* md = doc.matrix( slot.name );
+
+        EnvelopeDescriptor d;
+        d.label        = slot.name;
+        d.source_env   = slot.envelope;
+        d.is_complex   = slot.is_complex;
+        d.available    = md ? matrixActive( *md, sys ) : true;
+        d.unavail_reason = d.available ? "" : "Not allocated yet. It will allocate on first use.";
+        items_.push_back( std::move( d ) );
+    }
+}
+
+void EnvelopeRegistry::build( Solver& solver ) {
+    auto& sys = solver.system;
+    auto& mat = solver.matrix;
+
+    buildFromSystem( sys );
+
+    size_t idx = 0;
+    for ( const System::EnvelopeSlot& slot : sys.envelope_registry.slots() ) {
+        if ( idx >= items_.size() ) break;
+        auto& d = items_[idx++];
+
+        auto h = mat.handleFor( slot.name );
+        if ( h.state ) {
+            d.host_target  = h.initial_host;
+            d.cmplx_target = h.complex_mat;
+        } else if ( h.real_mat ) {
+            d.real_target = h.real_mat;
+        } else if ( h.complex_mat ) {
+            d.cmplx_target = h.complex_mat;
+        } else {
+            for ( const MatrixContainer::StateComponent& c : mat.components() ) {
+                if ( !c.initial ) continue;
+                const System::MatrixSlot* ms = mat.registry().slot( c.name );
+                if ( !ms ) continue;
+                bool refs = false;
+                for ( const System::InitLayer& l : ms->init )
+                    if ( ( l.kind == System::InitKind::Envelope || l.kind == System::InitKind::Copy ) && l.arg == slot.name ) {
+                        refs = true;
+                        break;
+                    }
+                if ( refs ) { d.host_target = c.initial; break; }
+            }
+        }
+
+        const bool constructed = h.complex_mat ? h.complex_mat->getTotalSize() > 0
+                               : h.real_mat    ? h.real_mat->getTotalSize() > 0
+                                               : false;
+        if ( !constructed && !d.host_target ) {
+            d.available      = false;
+            d.unavail_reason = "Not allocated yet. It will allocate on first use.";
+        }
+    }
+}
+
+int EnvelopeRegistry::firstAvailable() const {
+    for ( int i = 0; i < count(); i++ )
+        if ( items_[i].available ) return i;
+    return -1;
+}
+
+}
+
+#endif

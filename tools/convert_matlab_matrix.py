@@ -32,24 +32,20 @@ def load_matrix(filename: str, name: str, dim: str, complex: bool = False, rotat
     :param rotate: Rotate the Matrix by 90 degrees
     """
 
-    # Load the matlab file
     mat = sio.loadmat(args.file)
     name = [ name for name in mat.keys() if not name.startswith("__") ][0]
 
     print(f"Loading .mat of shape {mat[name].shape}")
     N = np.sqrt(np.prod(mat[name].shape)).astype(int)
 
-    # Dimensions
     xmax,ymax = args.dim.split(",") if "," in args.dim else (args.dim,args.dim)
     dx,dy = float(xmax)/N, float(ymax)/N
 
-    # Convert the matlab file to PC3
     z = mat[name].flatten()
     print(f"Minimum value: {np.min(z)}, Maximum value: {np.max(z)}")
     return z,N,xmax,ymax,dx,dy
 
 if __name__ == "__main__":
-    # Parser
     parser = argparse.ArgumentParser()
     parser.add_argument("--file", type=str, required=True, help="Path to the matlab file")
     parser.add_argument("-complex", action="store_true", help="Whether to convert the complex part of the variable")
@@ -59,7 +55,6 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=str, required=False, help="Source file name with .txt extension.", default=None)
     args = parser.parse_args()
 
-    # Load the matlab file
     z,N,xmax,ymax,dx,dy = load_matrix(args.file, "u", args.dim, args.complex, args.rotate)
 
     # if N is uneven, we will add a zero at the end of each row and column.
@@ -68,10 +63,8 @@ if __name__ == "__main__":
         uneven = True
         print("PULSE requireds even matrices. Padding matrix from {} to {}".format(N, N+1))
 
-    # Save the PC3 file
     destination = args.file.replace(".mat", ".txt") if args.out is None else args.out
     with open(destination, "w") as f:
-        # Write Header
         size = N+1 if uneven else N
         f.write(f"# SIZE {size} {size} {xmax} {ymax} {dx} {dy} :: PYTHON-GENERATED\n")
         for i in range(N):
